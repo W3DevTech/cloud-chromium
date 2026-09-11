@@ -1,0 +1,3 @@
+[submodule "deps/chromium"]
+	path = deps/chromium
+	url = https://github.com/W3Dev/chromium.git

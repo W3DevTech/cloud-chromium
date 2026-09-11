@@ -1,0 +1,15 @@
+{
+  "name": "cloud-chromium",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "services/*"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "test:integration": "bun test tests/integration"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2"
+  }
+}
