@@ -1,6 +1,9 @@
 {
   "name": "cloud-chromium",
-  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
   "mounts": [
     "source=cloud-chromium-bun-cache,target=/home/node/.bun/install/cache,type=volume",
     "source=cloud-chromium-node-modules,target=/workspaces/cloud-chromium/node_modules,type=volume"
