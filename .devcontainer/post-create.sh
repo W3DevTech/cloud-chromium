@@ -4,8 +4,8 @@ set -euo pipefail
 # Keep submodule metadata aligned with .gitmodules before initializing.
 git submodule sync -- deps/chromium
 
-# Initialize and update only the Chromium submodule (including nested submodules).
-git submodule update --init --recursive deps/chromium
+# Initialize the pinned source; gclient resolves Chromium's native dependencies.
+git submodule update --init --depth 1 deps/chromium
 
 if [[ -f bun.lock || -f bun.lockb ]]; then
   bun install --frozen-lockfile
