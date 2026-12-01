@@ -19,6 +19,11 @@ Selecting a Space activates its own profile-bound window. A background lease
 change must preserve the user's focus. The integration issuer is Dex. The
 root BSD-3-Clause license covers project-authored code.
 
+On December 1, GitHub-hosted Intel macOS booted the Debian 13.8 worker VM
+and verified its private HTTP response through the SSH forward. The Apple
+Silicon browser and full authenticated client journey still require their
+own passing run. [Hosted connectivity evidence](https://github.com/W3DevTech/cloud-chromium/actions/runs/46726709949).
+
 [Mac build](https://github.com/W3DevTech/cloud-chromium/actions/workflows/macos-fork-build.yml) ·
 [Mac and Linux acceptance](https://github.com/W3DevTech/cloud-chromium/actions/workflows/mac-linux-acceptance.yml) ·
 [Worker and CLI setup](../../../../README.md).
