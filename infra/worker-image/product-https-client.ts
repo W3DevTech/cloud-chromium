@@ -62,7 +62,28 @@ if (mode === "owner") {
   await request("/product/spaces", 403, undefined, issued.token);
   console.log("PASS Dex TLS PKCE and replay protection, owner/guest Space ACL, scoped worker command");
 
-  await verifyTaskCli(owner, space, command);
+  if (process.env.CLOUD_CHROME_TEST_SYSTEM_STORE === "1") {
+    const { signInThroughFixture } = await import("../../tests/fixtures/cli-sign-in");
+    const { readProductCredential } = await import("../../apps/cli/src/product-session");
+    const commandUrl = new URL("/product/commands", worker);
+    const key = { service: "Cloud Chromium product sessions", name: worker.origin };
+    assert((await Bun.secrets.get(key)) == null, "Test requires an unused fixture origin in the OS credential store");
+    try {
+      await signInThroughFixture(commandUrl, "--system-store", users[0]!, issuer, process.env.NODE_EXTRA_CA_CERTS!);
+      const token = await readProductCredential(commandUrl, { kind: "system" });
+      try {
+        await verifyTaskCli(owner, space, command, true);
+      } finally {
+        await request("/product/logout", 200, {}, token);
+      }
+      await request("/product/spaces", 403, undefined, token);
+      console.log("PASS a separate Task CLI process used the OS credential store and logout revoked its session");
+    } finally {
+      await Bun.secrets.delete(key);
+    }
+  } else {
+    await verifyTaskCli(owner, space, command);
+  }
 
   await request("/viewer/session", 403, command("page.stream"), guest.sessionId);
   const viewing = await request("/viewer/session", 201, command("page.stream"), owner.sessionId);
@@ -146,7 +167,8 @@ async function login(user: User): Promise<ProductSession> {
 async function verifyTaskCli(
   session: ProductSession,
   space: { id: string; lease: { epoch: number; runtimeGeneration: number } },
-  command: (method: string, params?: unknown) => unknown
+  command: (method: string, params?: unknown) => unknown,
+  systemStore = false
 ): Promise<void> {
   const fixtureUrl = "data:text/html," + encodeURIComponent(`<title>Fixture</title>
 <input id="message"><button id="apply" onclick="document.title =
@@ -158,7 +180,7 @@ async function verifyTaskCli(
   const taskId = taskReceipt.result.task.id as string;
   const scriptPath = join(tmpdir(), "cloud-chromium-task-cli-" + crypto.randomUUID() + ".ts");
   const sessionPath = join(tmpdir(), "cloud-chromium-product-session-" + crypto.randomUUID() + ".json");
-  await writeFile(sessionPath, JSON.stringify({ controlOrigin: worker.origin, session }), { mode: 0o600 });
+  if (!systemStore) await writeFile(sessionPath, JSON.stringify({ controlOrigin: worker.origin, session }), { mode: 0o600 });
   await writeFile(scriptPath, await readFile(new URL("../../tests/fixtures/a4-task.ts", import.meta.url)));
   try {
     const child = Bun.spawn([
@@ -168,9 +190,13 @@ async function verifyTaskCli(
       stdout: "pipe", stderr: "pipe",
       env: {
         PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
+        XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
         NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS,
         CLOUD_CHROME_COMMAND_URL: new URL("/product/commands", worker).href,
-        CLOUD_CHROME_PRODUCT_SESSION_PATH: sessionPath,
+        CLOUD_CHROME_PRODUCT_SESSION_PATH: systemStore ? undefined : sessionPath,
+        CLOUD_CHROME_PRODUCT_SESSION_STORE: systemStore ? "system" : undefined,
         FIXTURE_PAGE_URL: fixtureUrl
       }
     });
@@ -193,7 +219,7 @@ async function verifyTaskCli(
           failureType = parsed.error?.code ?? parsed.error?.name ?? failureType;
         } catch { /* Continue with the next sanitized output source. */ }
       }
-      assert.fail("Docker worker CLI Task script failed: " + failureType);
+      assert.fail("Worker CLI Task script failed: " + failureType);
     }
     const result = JSON.parse(stdout!).value as {
       kept: string; pruned: string; finished: {

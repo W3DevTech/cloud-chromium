@@ -72,5 +72,5 @@ export CLOUD_CHROME_TEST_SSH_TARGET="$ssh_target"
 export CLOUD_CHROME_TEST_FIXTURE_DIR="$scratch"
 
 bun "$repo/tests/integration/native-login-smoke.ts" --client-only --restart-checks
-bun "$repo/infra/worker-image/product-https-client.ts" verify
+CLOUD_CHROME_TEST_SYSTEM_STORE=1 bun "$repo/infra/worker-image/product-https-client.ts" verify
 printf 'PASS macOS Chromium native browser sign-in, pinned origin, sign-out, and navigation teardown\n'

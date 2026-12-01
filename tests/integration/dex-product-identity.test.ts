@@ -1,3 +1,4 @@
+import { signInThroughFixture } from "../fixtures/cli-sign-in";
 import { chmod, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,35 +88,8 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     });
     const httpsCommand = new URL("/product/commands", gateway.url);
     const credentialsFile = join(root, "product-session.json");
-    const signInViaBrowser = async (destination: string) => {
-      const signIn = Bun.spawn([process.execPath, "--no-env-file", "services/auth-server/sign-in.ts",
-        httpsCommand.href, destination, redirectUri.href], { stdout: "pipe", stderr: "pipe",
-          env: { ...process.env, NODE_EXTRA_CA_CERTS: cert } });
-      const output = signIn.stdout.getReader();
-      try {
-        const decoder = new TextDecoder();
-        let firstLine = "";
-        while (!firstLine.includes("\n")) {
-          const chunk = await output.read();
-          if (chunk.done) {
-            throw new Error("The sign-in command did not publish its authorization URL");
-          }
-          firstLine += decoder.decode(chunk.value, { stream: true });
-        }
-        const copiedCallback = await authorize({ authorizationUrl: firstLine.split("\n", 1)[0]! },
-          credentials[0]!, issuer);
-        const foreignCallback = new URL(copiedCallback);
-        foreignCallback.searchParams.set("state", "invalid-state");
-        expect((await fetch(foreignCallback)).status).toBe(400);
-        expect((await fetch(copiedCallback)).status).toBe(200);
-        expect(await signIn.exited).toBe(0);
-      } finally {
-        output.releaseLock();
-        if (signIn.exitCode === null) {
-          signIn.kill();
-        }
-      }
-    };
+    const signInViaBrowser = (destination: string) =>
+      signInThroughFixture(httpsCommand, destination, credentials[0]!, issuer, cert);
     await signInViaBrowser(credentialsFile);
     expect((await stat(credentialsFile)).mode & 0o777).toBe(0o600);
     const { session: alice } = await Bun.file(credentialsFile).json() as { session: ProductSession };
