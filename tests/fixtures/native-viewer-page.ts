@@ -4,6 +4,7 @@ export const nativeViewerFixtureHtml = `<!doctype html>
 <title>Native login fixture</title>
 <style>
   body { margin: 0; height: 100vh; display: grid; place-items: center; background: rgb(32, 54, 180); }
+  body::after { content: ""; position: absolute; top: 180vh; width: 1px; height: 1px; }
   body.edited { background: rgb(32, 180, 54); }
   input { box-sizing: border-box; width: 65vw; height: 32vh; padding: 10px; }
   #remote-upload, #download { position: absolute; left: 20px; display: block; width: 240px; height: 40px; }
@@ -14,6 +15,18 @@ export const nativeViewerFixtureHtml = `<!doctype html>
 <input id="remote-upload" aria-label="Remote file upload" type="file">
 <a id="download" href="/download" download="fixture.bin">Download file</a>
 <script>
+  let scrolled = false;
+  addEventListener("scroll", () => {
+    scrolled = true;
+    document.title = scrollY > 0 ? "Scrolled fixture" : "Native login fixture";
+  });
+  addEventListener("resize", () => {
+    if (scrolled) document.title = "Resized " + innerWidth + " × " + innerHeight +
+      " content " + document.documentElement.clientWidth + " × " + document.documentElement.clientHeight;
+  });
+  addEventListener("pageshow", event => {
+    if (event.persisted) document.title = "Native login fixture";
+  });
   const field = document.querySelector("input");
   field.onfocus = () => { document.title = "Fixture field focused"; };
   field.oninput = () => {
@@ -105,5 +118,45 @@ export async function exerciseNativeViewerPage(
   await evaluateViewer("document.querySelector('#reload').click()");
   await waitFor(`${ready} && ${title} === "Native login fixture" && ${pixel}[2] > 140 && ${pixel}[1] < 95`,
     "original fixture after remote reload");
+  for (const [delta, expectedTitle] of [[420, "Scrolled fixture"], [-1100, "Native login fixture"]] as const) {
+    await evaluateViewer(`(() => {
+      const canvas = document.querySelector('#surface');
+      const rect = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new WheelEvent('wheel', {clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2, deltaY: ${delta}}));
+    })()`);
+    await waitFor(`${ready} && ${title} === ${JSON.stringify(expectedTitle)}`, "worker scroll position");
+  }
+  const viewport = "document.querySelector('#remote-viewport').textContent";
+  const before = await evaluateViewer(viewport);
+  const desired = await evaluateViewer(`(() => {
+    const stage = document.querySelector('#stage');
+    return Math.min(1920, Math.max(240, Math.round(stage.clientWidth))) + ' × ' +
+      Math.min(1080, Math.max(160, Math.round(stage.clientHeight)));
+  })()`);
+  if (typeof desired !== "string" || before === desired) throw new Error("Missing distinct resize target");
+  await evaluateViewer("document.querySelector('#resize').click()");
+  await waitFor(`${ready} && ${title} === ${JSON.stringify("Resized " + desired + " content ")} + ${viewport}`,
+    "requested window size and synchronized content viewport").catch(async error => {
+    console.error("Resize observations", { before, desired, reported: await evaluateViewer(viewport),
+      fixtureSize: await evaluateViewer(`${title}.match(/^Resized [0-9 ×]+ content [0-9 ×]+$/)?.[0]`) });
+    throw error;
+  });
+  const url = "document.querySelector('#remote-url').value";
+  const firstUrl = await evaluateViewer(url);
+  if (typeof firstUrl !== "string") throw new Error("Missing initial worker page URL");
+  const secondUrl = new URL("/second", firstUrl).href;
+  await evaluateViewer(`${url} = ${JSON.stringify(secondUrl)}; document.querySelector('#navigate').requestSubmit()`);
+  await waitFor(`${ready} && ${title} === "Second document" && !document.querySelector('#back').disabled`, "new history entry");
+  for (const [button, href, pageTitle] of [
+    ["back", firstUrl, "Native login fixture"], ["forward", secondUrl, "Second document"],
+    ["back", firstUrl, "Native login fixture"],
+  ] as const) {
+    await waitFor(`!document.querySelector('#${button}').disabled`, "history control");
+    await evaluateViewer(`document.querySelector('#${button}').click()`);
+    await waitFor(`${ready} && ${url} === ${JSON.stringify(href)} && ${title} === ${JSON.stringify(pageTitle)}`,
+      "worker URL and title after " + button);
+  }
+  console.log("PASS worker scrolling, viewport resize, and back/forward history synchronized with the viewer");
   console.log("PASS viewer canvas click, text insertion, worker repaint, scoped clipboard copy/paste and reload");
 }
