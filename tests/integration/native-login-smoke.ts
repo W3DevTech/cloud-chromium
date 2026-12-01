@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createServer } from "node:net";
 import { createStandaloneControlPlaneAsync } from "../../services/control-plane/src/standalone-server";
 import { OpenIdLoginProvider } from "../../packages/identity/src";
 import { authorizeDex, dexCallback, redirectUri, type FixtureLogin } from "../fixtures/dex-login";
+import { exerciseNativeViewerPage, nativeViewerFixtureHtml } from "../fixtures/native-viewer-page";
 
 const browserBinary = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 const workerBinary = process.env.CLOUD_CHROME_TEST_WORKER_BINARY ?? browserBinary;
@@ -26,10 +27,9 @@ if (clientOnly) {
   }
 }
 
-const build = resolve(process.argv[2] ?? "deps/chromium/out/WP07-R1-Coherent");
 const scratch = await mkdtemp(join(tmpdir(), "cloud-chrome-native-login-"));
 const caddyName = `cloud-chrome-login-${crypto.randomUUID().slice(0, 8)}`;
-const caddyImage = "caddy:2-alpine";
+const caddyImage = "caddy@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648";
 const caddyPort = clientOnly ? undefined : await freePort();
 const configuredOrigin = process.env.CLOUD_CHROME_TEST_PRODUCT_ORIGIN ??
   process.env.CLOUD_CHROME_TEST_WORKER_ORIGIN;
@@ -147,9 +147,6 @@ https://worker.test:${caddyPort} {
   reverse_proxy 127.0.0.1:__CONTROL_PORT__
 }
 `, { mode: 0o600 });
-  } else {
-    const resolver = process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES;
-    if (resolver) process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES = resolver;
   }
   if (issuerCertificate) suppliedPins.push(spki(issuerCertificate));
   pins = [...new Set(suppliedPins)].join(",");
@@ -168,7 +165,7 @@ https://worker.test:${caddyPort} {
       fetch(request) {
         assert.equal(request.headers.has("authorization"), false,
           "An arbitrary fixture page received an Authorization header");
-        return new Response(`<!doctype html><title>Native login fixture</title><body>Viewer auth smoke</body>`, {
+        return new Response(nativeViewerFixtureHtml, {
           headers: { "content-type": "text/html", "cache-control": "no-store" },
         });
       },
@@ -236,6 +233,7 @@ https://worker.test:${caddyPort} {
   await viewer.call("Log.enable");
   const requestUrls = new Map<string, string>();
   const extraHeaders = new Map<string, Record<string, string>>();
+  const viewerSessionStatuses: number[] = [];
   const recordAuthorization = (requestId: string) => {
     const url = requestUrls.get(requestId);
     const headers = extraHeaders.get(requestId);
@@ -261,6 +259,9 @@ https://worker.test:${caddyPort} {
       recordAuthorization(params.requestId);
     } else if (method === "Network.webSocketHandshakeResponseReceived") {
       webSocketHandshakes.push(params.response.status);
+    } else if (method === "Network.responseReceived" &&
+               new URL(params.response.url).pathname === "/viewer/session") {
+      viewerSessionStatuses.push(params.response.status);
     }
   });
 
@@ -303,7 +304,7 @@ https://worker.test:${caddyPort} {
   assert.equal(new URL(callbackPage.url).search, "", "Authorization code stayed in callback URL");
   console.log("PASS browser sign-in uses Dex, state-checked loopback callback, and no pasted bearer");
 
-  const connectionValues = clientOnly ? {
+  const connectionValues: Record<string, string> = clientOnly ? {
     "#space-id": process.env.CLOUD_CHROME_TEST_SPACE_ID!,
     "#page-id": process.env.CLOUD_CHROME_TEST_PAGE_ID!,
     "#lease-epoch": process.env.CLOUD_CHROME_TEST_EPOCH!,
@@ -333,12 +334,31 @@ https://worker.test:${caddyPort} {
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#remote-title').textContent === 'Native login fixture'`),
   "remote page after product sign-in", 15_000);
+  await exerciseNativeViewerPage(expression => evaluate(viewer, expression));
   await waitFor(async () => authorizationHeaders.length > 0, "session bearer sent to pinned origin");
   const nativeSessionId = authorizationHeaders[0]!.token;
   assert(await isSessionActive(nativeSessionId, productProvider, gatewayOrigin),
     "Native product session did not exist before logout");
   assert(webSocketHandshakes.some(status => status === 101), "Viewer WebSocket did not connect");
   console.log("PASS product session controls a registered viewer and reaches only its pinned TLS origin");
+
+  await click(viewer, "disconnect");
+  await waitFor(() => evaluate<boolean>(viewer,
+    `document.querySelector('#surface').hidden && !document.querySelector('#connection').elements.namedItem('space-id').disabled`),
+  "viewer disconnect");
+  await evaluate(viewer, `(() => {
+    for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
+      document.querySelector(selector).value = value;
+    }
+    document.querySelector('#connection').requestSubmit();
+    return true;
+  })()`);
+  await waitFor(() => evaluate<boolean>(viewer,
+    `!document.querySelector('#surface').hidden && document.querySelector('#remote-title').textContent === 'Native login fixture'`),
+  "same-runtime viewer reconnect", 25_000);
+  assert(await isSessionActive(nativeSessionId, productProvider, gatewayOrigin),
+    "Disconnect/reconnect unexpectedly revoked the product session");
+  console.log("PASS viewer disconnect and reconnect reuse the same runtime and product session");
 
   await click(viewer, "sign-out");
   await waitFor(() => evaluate<boolean>(viewer,
@@ -396,16 +416,83 @@ https://worker.test:${caddyPort} {
     .map(header => header.token).find(token => token !== nativeSessionId);
   assert(teardownSessionId, "Second browser login did not use a new product session");
   assert(await isSessionActive(teardownSessionId, productProvider, gatewayOrigin));
+  let finalSessionId = teardownSessionId;
+
+  if (clientOnly && process.argv.includes("--restart-checks")) {
+    const oldGeneration = Number(connectionValues["#runtime-generation"]);
+    const newScope = await restartFixture();
+    assert.equal(await isSessionActive(teardownSessionId, undefined, gatewayOrigin), false,
+      "Old product session remained valid after control-plane restart");
+    await viewer.call("Page.navigate", { url: "chrome://cloud-chrome-remote/" });
+    await waitFor(() => evaluate<boolean>(viewer,
+      `document.readyState === 'complete' && !!document.querySelector('#sign-in')`),
+    "fresh viewer after control-plane restart");
+    await click(viewer, "sign-in");
+    await completeDexLogin(viewer, pages, issuer, credentials[0]!);
+    await waitFor(() => evaluate<boolean>(viewer,
+      `document.querySelector('#account-status').textContent.startsWith('Signed in')`),
+    "fresh product session after restart", 25_000);
+
+    const freshSessionRequestStart = authorizationHeaders.length;
+    for (const [selector, key] of Object.entries({
+      "#space-id": "CLOUD_CHROME_TEST_SPACE_ID",
+      "#page-id": "CLOUD_CHROME_TEST_PAGE_ID",
+      "#lease-epoch": "CLOUD_CHROME_TEST_EPOCH",
+      "#runtime-generation": "CLOUD_CHROME_TEST_RUNTIME_GENERATION",
+    })) connectionValues[selector] = newScope[key]!;
+    const freshGeneration = connectionValues["#runtime-generation"];
+    connectionValues["#runtime-generation"] = String(oldGeneration);
+    const beforeStaleRequest = viewerSessionStatuses.length;
+    await evaluate(viewer, `(() => {
+      for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
+        document.querySelector(selector).value = value;
+      }
+      document.querySelector('#connection').requestSubmit();
+      return true;
+    })()`);
+    await waitFor(async () => viewerSessionStatuses.slice(beforeStaleRequest).includes(409),
+      "old runtime generation rejection", 15_000);
+    const foundFreshSessionId = await waitFor(async () => authorizationHeaders
+      .slice(freshSessionRequestStart).map(header => header.token)
+      .find(token => token !== teardownSessionId), "fresh session authorization", 15_000);
+    assert(foundFreshSessionId);
+    const freshSessionId = foundFreshSessionId;
+    assert(await isSessionActive(freshSessionId, undefined, gatewayOrigin));
+    finalSessionId = freshSessionId;
+    console.log("PASS product API rejects the prior runtime generation after restart");
+    await postProduct(gatewayOrigin, "/product/runtime", freshSessionId, {
+      spaceId: newScope["CLOUD_CHROME_TEST_SPACE_ID"], action: "open",
+    });
+    const spaces = await getProductSpaces(gatewayOrigin, freshSessionId);
+    const currentSpace = spaces.find(space => space.id === newScope["CLOUD_CHROME_TEST_SPACE_ID"]);
+    assert(currentSpace?.lease, "Reopened Space did not publish its current lease");
+    assert(currentSpace.lease.runtimeGeneration > oldGeneration,
+      "Runtime generation did not increase after restart");
+    await click(viewer, "disconnect");
+    connectionValues["#runtime-generation"] = freshGeneration;
+    await evaluate(viewer, `(() => {
+      for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
+        document.querySelector(selector).value = value;
+      }
+      document.querySelector('#connection').requestSubmit();
+      return true;
+    })()`);
+    await waitFor(() => evaluate<boolean>(viewer,
+      `!document.querySelector('#surface').hidden && document.querySelector('#remote-title').textContent === 'Native login fixture'`),
+    "viewer reopen on replacement runtime", 30_000);
+    assert(await isSessionActive(freshSessionId, undefined, gatewayOrigin));
+    console.log("PASS native viewer reopens on the restarted runtime after fresh sign-in");
+  }
   await viewer.call("Page.navigate", { url: clientOnly
     ? process.env.CLOUD_CHROME_TEST_REMOTE_URL!
     : fixture!.url.href });
-  await waitFor(async () => !await isSessionActive(teardownSessionId, productProvider, gatewayOrigin),
+  await waitFor(async () => !await isSessionActive(finalSessionId, productProvider, gatewayOrigin),
     "native session revocation on WebUI navigation", 10_000);
   assert.equal(await evaluate<boolean>(viewer, `window.productSession === undefined`), true);
   console.log("PASS leaving the trusted viewer revokes its in-memory product session");
 
   console.log(JSON.stringify({
-    browser: "Linux Chromium fork",
+    browser: process.platform === "darwin" ? "macOS Chromium" : "Linux Chromium",
     dexIssuer: issuer.href,
     workerOrigin: gatewayOrigin,
     bearerRequests: authorizationHeaders.length,
@@ -445,6 +532,110 @@ async function isSessionActive(
     headers: { authorization: `Bearer ${sessionId}` },
     credentials: "omit",
     redirect: "error",
+    signal: AbortSignal.timeout(8_000),
   });
   return response.ok;
+}
+
+async function getProductSpaces(
+  origin: string,
+  sessionId: string,
+): Promise<Array<{ id: string; lease?: { epoch: number; runtimeGeneration: number } }>> {
+  const response = await fetch(`${origin}/product/spaces`, {
+    headers: { authorization: `Bearer ${sessionId}` },
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(8_000),
+  });
+  assert.equal(response.status, 200, "Product API did not return the signed-in user's Spaces");
+  return response.json() as Promise<Array<{
+    id: string; lease?: { epoch: number; runtimeGeneration: number };
+  }>>;
+}
+
+async function postProduct(
+  origin: string,
+  path: string,
+  sessionId: string,
+  body: object,
+): Promise<void> {
+  const response = await fetch(`${origin}${path}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${sessionId}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(60_000),
+  });
+  assert.equal(response.status, 200, "Product API runtime operation failed");
+  await response.body?.cancel();
+}
+
+async function completeDexLogin(
+  _viewer: CdpConnection,
+  pages: () => Promise<Array<{ url: string; webSocketDebuggerUrl: string; type: string }>>,
+  issuer: URL,
+  credential: FixtureLogin,
+): Promise<void> {
+  const authPage = await waitFor(async () => [...await pages()].reverse().find(page =>
+    page.type === "page" && (page.url.startsWith(issuer.origin + "/dex/auth") ||
+      page.url.startsWith("http://127.0.0.1:49152/"))), "Dex reauthentication tab");
+  assert(authPage);
+  if (!authPage.url.startsWith(issuer.origin + "/dex/auth")) return;
+  const auth = await connectCdp(authPage.webSocketDebuggerUrl);
+  try {
+    await auth.call("Runtime.enable");
+    const loginForm = await waitFor(() => evaluate<boolean>(auth,
+      `document.readyState === 'complete' && (!!document.querySelector('input[type=password]') || location.pathname.endsWith('/complete'))`),
+    "Dex reauthentication result");
+    if (loginForm && await evaluate<boolean>(auth,
+      `!!document.querySelector('input[type=password]')`)) {
+      await evaluate(auth, `(() => {
+        const inputs = [...document.querySelectorAll('input')];
+        const account = inputs.find(input => ['email','login','username'].includes(input.name.toLowerCase()) || input.type === 'email') ||
+          inputs.find(input => input.type !== 'password' && input.type !== 'hidden');
+        const password = inputs.find(input => input.type === 'password');
+        if (!account || !password) throw new Error('Dex login form fields not found');
+        account.value = ${JSON.stringify(credential.email)};
+        password.value = ${JSON.stringify(credential.password)};
+        account.dispatchEvent(new Event('input', {bubbles:true}));
+        password.dispatchEvent(new Event('input', {bubbles:true}));
+        document.querySelector('form')?.requestSubmit();
+        return true;
+      })()`);
+    }
+  } finally {
+    auth.socket.close();
+  }
+}
+
+async function restartFixture(): Promise<Record<string, string>> {
+  const sshConfig = process.env.CLOUD_CHROME_TEST_SSH_CONFIG;
+  const sshTarget = process.env.CLOUD_CHROME_TEST_SSH_TARGET;
+  const fixtureDirectory = process.env.CLOUD_CHROME_TEST_FIXTURE_DIR;
+  assert(sshConfig && sshTarget && fixtureDirectory,
+    "Client-only restart acceptance requires the configured SSH fixture");
+  const restart = Bun.spawnSync(["ssh", "-F", sshConfig, sshTarget,
+    "bash", "~/ci-fixture/native-login/restart-control-plane.sh"], {
+    stdout: "ignore", stderr: "ignore", timeout: 180_000,
+  });
+  assert.equal(restart.exitCode, 0, "Guest control-plane restart failed");
+  const copy = Bun.spawnSync(["scp", "-F", sshConfig,
+    `${sshTarget}:ci-fixture/native-login/client.env`,
+    join(fixtureDirectory, "restarted-client.env")], {
+    stdout: "ignore", stderr: "ignore", timeout: 30_000,
+  });
+  assert.equal(copy.exitCode, 0, "Could not retrieve the updated public Space scope");
+  const raw = await readFile(join(fixtureDirectory, "restarted-client.env"), "utf8");
+  const values = Object.fromEntries(raw.trim().split("\n").map(line => {
+    const index = line.indexOf("=");
+    return [line.slice(0, index), line.slice(index + 1)];
+  }));
+  assert(values.CLOUD_CHROME_TEST_SPACE_ID && values.CLOUD_CHROME_TEST_PAGE_ID &&
+    values.CLOUD_CHROME_TEST_EPOCH && values.CLOUD_CHROME_TEST_RUNTIME_GENERATION,
+  "Restarted guest scope file was incomplete");
+  return values;
 }

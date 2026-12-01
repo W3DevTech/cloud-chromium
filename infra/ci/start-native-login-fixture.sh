@@ -11,15 +11,14 @@ if [[ ! -f "$repo/services/auth-server/start-local.sh" || ! -x /opt/cloud-chromi
   exit 2
 fi
 mkdir -m 700 -p "$root"
-mkdir -m 700 "$state"
-mkdir -m 700 "$state/logs" "$state/profiles"
-
 for port in 19443 18443 18888 8787; do
   if ss -H -ltn "sport = :$port" | grep -q .; then
     echo "Required fixture port $port is already in use" >&2
     exit 2
   fi
 done
+mkdir -m 700 "$state"
+mkdir -m 700 "$state/logs" "$state/profiles"
 
 cd "$repo"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
@@ -28,7 +27,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
   > /dev/null 2> "$state/logs/worker-cert.log"
 chmod 0444 "$state/worker.crt"
 
-cat > "$state/fixture.ts" <<'TS'
+cat > "$state/fixture.ts" <<TS
+import { nativeViewerFixtureHtml } from "$repo/tests/fixtures/native-viewer-page.ts";
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 18888,
@@ -36,7 +36,7 @@ const server = Bun.serve({
     if (request.headers.has("authorization")) {
       return new Response("authorization header rejected", { status: 400 });
     }
-    return new Response(`<!doctype html><title>Native login fixture</title><body>Guest fixture</body>`, {
+    return new Response(nativeViewerFixtureHtml, {
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
     });
   }
@@ -104,6 +104,7 @@ CLOUD_CHROME_PRINCIPAL_ID=$CLOUD_CHROME_PRINCIPAL_ID
 NODE_EXTRA_CA_CERTS=$NODE_EXTRA_CA_CERTS
 ENV
 chmod 0600 "$state/server.env"
+install -m 0700 infra/ci/restart-native-login-control-plane.sh "$state/restart-control-plane.sh"
 nohup bun services/control-plane/src/serve-entry.ts \
   > "$state/logs/control-plane.log" 2>&1 < /dev/null &
 echo "$!" > "$state/control-plane.pid"
