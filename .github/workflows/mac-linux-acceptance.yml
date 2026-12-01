@@ -116,7 +116,24 @@ jobs:
           bun install --ignore-scripts
           ssh_config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
           ssh -F "$ssh_config" linux-worker 'cd "$HOME/project" && bash infra/ci/start-native-login-fixture.sh'
+          samples="$RUNNER_TEMP/guest-resources.tsv"
+          printf 'utc\tchrome_processes\tchrome_sum_rss_kib\tmem_total_kib\tmem_available_kib\troot_used_kib\n' > "$samples"
+          sample='bash "$HOME/project/infra/ci/worker-resource-sample.sh"'
+          ssh -F "$ssh_config" linux-worker "$sample" >> "$samples"
+          ssh -F "$ssh_config" linux-worker "while $sample; do sleep 5; done" >> "$samples" &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
           bash infra/ci/run-macos-native-login.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$ssh_config" linux-worker
+          ssh -F "$ssh_config" linux-worker "$sample" >> "$samples"
+          awk 'NR > 1 && $2 > 0 { found=1 } END { exit !found }' "$samples"
+      - name: Save guest resource measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-linux-guest-resources
+          path: ${{ runner.temp }}/guest-resources.tsv
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Stop the guest and its worker
         if: always()
         run: |
