@@ -95,6 +95,9 @@ jobs:
         run: |
           set -euxo pipefail
           cd "$RUNNER_TEMP/chromium-workspace"
+          # The pinned DEPS hooks resolve src/.vpython3 from the workspace.
+          ln -s chromium src
+          test -f src/.vpython3
           gclient config --spec 'solutions = [{"name": "chromium", "url": "https://github.com/W3Dev/chromium.git", "managed": False}]'
           gclient sync --no-history --nohooks
           gclient runhooks

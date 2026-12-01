@@ -8846,10 +8846,10 @@ index 0000000000000000000000000000000000000000..fb4ca40889602f90586b01d6ec63c37c
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/controls.ts b/chrome/browser/resources/cloud_chrome_remote/controls.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad50d54d19369daab278191332e0e19dfaccd088
+index 0000000000000000000000000000000000000000..eb9233af8071cc0d28560c50071414f2f2382d12
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/controls.ts
-@@ -0,0 +1,516 @@
+@@ -0,0 +1,521 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8868,6 +8868,7 @@ index 0000000000000000000000000000000000000000..ad50d54d19369daab278191332e0e19d
 +  documentGeneration: number;
 +  surfaceRevision: number;
 +  transferGeneration?: number;
++  documentIdentity?: string;
 +  viewportWidth: number;
 +  viewportHeight: number;
 +}
@@ -8949,7 +8950,8 @@ index 0000000000000000000000000000000000000000..ad50d54d19369daab278191332e0e19d
 +  }
 +  const state = value as Partial<PageState>;
 +  const {url, title, loading, canGoBack, canGoForward, canControl,
-+    documentGeneration, surfaceRevision, transferGeneration, viewportWidth, viewportHeight} = state;
++    documentGeneration, surfaceRevision, transferGeneration, documentIdentity,
++    viewportWidth, viewportHeight} = state;
 +  if (typeof url !== 'string' || url.length > 4096 || typeof title !== 'string' ||
 +      title.length > 512 || typeof loading !== 'boolean' ||
 +      typeof canGoBack !== 'boolean' || typeof canGoForward !== 'boolean' ||
@@ -8967,6 +8969,8 @@ index 0000000000000000000000000000000000000000..ad50d54d19369daab278191332e0e19d
 +    transferGeneration: typeof transferGeneration === 'number' &&
 +        Number.isSafeInteger(transferGeneration) && transferGeneration >= documentGeneration ?
 +        transferGeneration : undefined,
++    documentIdentity: typeof documentIdentity === 'string' && documentIdentity.length <= 256 ?
++        documentIdentity : undefined,
 +  };
 +}
 +
@@ -8995,7 +8999,8 @@ index 0000000000000000000000000000000000000000..ad50d54d19369daab278191332e0e19d
 +  fileSave.hidden = !pointInputReady || downloadUrl === null;
 +  remoteStatus.textContent = message ?? (state?.loading ? 'Loading remote page' :
 +      state?.canControl ? 'Space control active' : 'Read-only view');
-+  setMoveSource(state?.url ?? '', ready ? state?.transferGeneration : undefined);
++  setMoveSource(state?.url ?? '', ready ? state?.transferGeneration : undefined,
++    ready ? state?.documentIdentity : undefined);
 +}
 +
 +function scheduleState(session: ControlSession) {
@@ -9555,10 +9560,10 @@ index 0000000000000000000000000000000000000000..087c2f831242593c8b5978ba6e36bd0e
 +</html>
 diff --git a/chrome/browser/resources/cloud_chrome_remote/moves.ts b/chrome/browser/resources/cloud_chrome_remote/moves.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f87ce4557da1aafa690bd7bc0a8e6b7a5bb4452
+index 0000000000000000000000000000000000000000..e6ed4af1abb1d98d9f8aa9bb2c76504a25802d69
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/moves.ts
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,243 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -9580,6 +9585,7 @@ index 0000000000000000000000000000000000000000..5f87ce4557da1aafa690bd7bc0a8e6b7
 +  sourceRuntimeGeneration: number;
 +  sourceEpoch: number;
 +  sourceTabGeneration: number;
++  sourceDocumentIdentity?: string;
 +  destinationSpaceId: string;
 +  destinationRuntimeGeneration: number;
 +  destinationEpoch: number;
@@ -9599,7 +9605,7 @@ index 0000000000000000000000000000000000000000..5f87ce4557da1aafa690bd7bc0a8e6b7
 +  request: MoveRequest;
 +  connection: AbortController;
 +  destinations: Destination[]|null;
-+  source: {url: string; generation: number}|null;
++  source: {url: string; generation: number; documentIdentity?: string}|null;
 +  pending: TransferInput|null;
 +  waiting: boolean;
 +  canRetry: boolean;
@@ -9688,11 +9694,13 @@ index 0000000000000000000000000000000000000000..5f87ce4557da1aafa690bd7bc0a8e6b7
 +  }
 +}
 +
-+export function setMoveSource(url: string, generation: number|undefined) {
++export function setMoveSource(
++    url: string, generation: number|undefined, documentIdentity?: string) {
 +  if (!active) {
 +    return;
 +  }
-+  active.source = generation !== undefined && /^https?:\/\//.test(url) ? {url, generation} : null;
++  active.source = generation !== undefined && /^https?:\/\//.test(url) ?
++      {url, generation, ...(documentIdentity ? {documentIdentity} : {})} : null;
 +  render();
 +}
 +
@@ -9782,6 +9790,7 @@ index 0000000000000000000000000000000000000000..5f87ce4557da1aafa690bd7bc0a8e6b7
 +    sourceRuntimeGeneration: identity.runtimeGeneration, sourceEpoch: identity.epoch,
 +    sourceTabGeneration: source.generation, destinationSpaceId: choice.id,
 +    destinationRuntimeGeneration: choice.runtimeGeneration, destinationEpoch: choice.epoch,
++    ...(source.documentIdentity ? {sourceDocumentIdentity: source.documentIdentity} : {}),
 +    url: source.url, deadlineMs: 0,
 +  };
 +  void runMove(move, 'submit');
@@ -11802,10 +11811,10 @@ index 0000000000000000000000000000000000000000..58e8a775d0f7854d05a405007a6ab3cb
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475dc5347349
+index 0000000000000000000000000000000000000000..a3d54b0d06790d2516bfb00e8008b0abe6ad8b38
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,573 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -11822,6 +11831,7 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +
 +#include <array>
 +#include <atomic>
++#include <cstdint>
 +#include <optional>
 +#include <string_view>
 +#include <utility>
@@ -11842,8 +11852,11 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +#include "content/public/browser/storage_partition.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/browser/web_ui.h"
++#include "net/http/http_response_headers.h"
 +#include "net/traffic_annotation/network_traffic_annotation.h"
 +#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
 +#include "ui/base/page_transition_types.h"
 +#include "ui/base/window_open_disposition.h"
 +#include "url/gurl.h"
@@ -11926,11 +11939,12 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +  const auto issuer = ProductIssuer();
 +  if (!issuer || !authorization.is_valid() ||
 +      !authorization.SchemeIs("https") || authorization.has_username() ||
-+      authorization.has_password() ||
++      authorization.has_password() || authorization.has_ref() ||
++      !authorization.has_query() ||
 +      url::Origin::Create(*issuer) != url::Origin::Create(authorization)) {
 +    return false;
 +  }
-+  std::string issuer_path = issuer->path();
++  std::string issuer_path(issuer->path());
 +  if (base::EndsWith(issuer_path, "/", base::CompareCase::SENSITIVE)) {
 +    issuer_path.pop_back();
 +  }
@@ -11979,9 +11993,7 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +#endif
 +    return;
 +  }
-+  const std::string body = accepted
-+                               ? "Sign-in complete. Return to Cloud Chromium."
-+                               : "This sign-in callback was rejected.";
++  const std::string body = "This sign-in callback was rejected.";
 +  const std::string response =
 +      "HTTP/1.1 " + std::string(accepted ? "200 OK" : "400 Bad Request") +
 +      "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n"
@@ -12016,15 +12028,17 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +  auto loader = network::SimpleURLLoader::Create(std::move(request),
 +                                                  kLoginTrafficAnnotation);
 +  loader->AttachStringForUpload("{}", "application/json");
-+  auto* factory = browser_context->GetDefaultStoragePartition()
-+                      ->GetURLLoaderFactoryForBrowserProcess();
++  auto factory = browser_context->GetDefaultStoragePartition()
++                     ->GetURLLoaderFactoryForBrowserProcess();
++  auto* factory_ptr = factory.get();
 +  auto* loader_ptr = loader.get();
 +  loader_ptr->DownloadToString(
-+      factory,
++      factory_ptr,
 +      base::BindOnce(
 +          [](std::unique_ptr<network::SimpleURLLoader>,
-+             std::unique_ptr<std::string>) {},
-+          std::move(loader)),
++             scoped_refptr<network::SharedURLLoaderFactory>,
++             std::optional<std::string>) {},
++          std::move(loader), std::move(factory)),
 +      64 * 1024);
 +}
 +
@@ -12037,7 +12051,8 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +  while (!cancelled->load() && base::TimeTicks::Now() < deadline) {
 +    pollfd ready{.fd = server_fd.get(), .events = POLLIN};
 +    const int wait_ms = static_cast<int>(
-+        std::min((deadline - base::TimeTicks::Now()).InMilliseconds(), 500));
++        std::min<int64_t>(
++            (deadline - base::TimeTicks::Now()).InMilliseconds(), 500));
 +    if (poll(&ready, 1, std::max(wait_ms, 1)) <= 0) {
 +      continue;
 +    }
@@ -12140,7 +12155,7 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +                          base::Unretained(this)));
 +}
 +
-+void CloudChromeLoginHandler::HandleSignIn(const base::Value::List& args) {
++void CloudChromeLoginHandler::HandleSignIn(const base::ListValue& args) {
 +  AllowJavascript();
 +  if (args.empty() || !args[0].is_string() || !callback_id_.empty() ||
 +      !session_id_.empty()) {
@@ -12161,7 +12176,7 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +    return;
 +  }
 +  callback_listener_ = std::make_unique<base::ScopedFD>(std::move(listener));
-+  base::Value::Dict body;
++  base::DictValue body;
 +  body.Set("redirectUri", redirect_uri_);
 +  PostJson("/product/login/start", std::move(body),
 +           base::BindOnce(&CloudChromeLoginHandler::OnLoginStart,
@@ -12169,9 +12184,10 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +}
 +
 +void CloudChromeLoginHandler::OnLoginStart(
-+    std::unique_ptr<std::string> response_body) {
++    std::optional<std::string> response_body) {
 +  auto response = response_body
-+                      ? base::JSONReader::ReadDict(*response_body)
++                      ? base::JSONReader::ReadDict(*response_body,
++                                                   base::JSON_PARSE_RFC)
 +                      : std::nullopt;
 +  if (!response) {
 +    RejectLogin("The product provider did not start sign-in");
@@ -12217,7 +12233,7 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +    RejectLogin("Sign-in was declined by the identity provider");
 +    return;
 +  }
-+  base::Value::Dict body;
++  base::DictValue body;
 +  body.Set("flowId", flow_id_);
 +  body.Set("redirectUri", redirect_uri_);
 +  body.Set("state", callback->state);
@@ -12231,9 +12247,10 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +}
 +
 +void CloudChromeLoginHandler::OnLoginComplete(
-+    std::unique_ptr<std::string> response_body) {
++    std::optional<std::string> response_body) {
 +  auto response = response_body
-+                      ? base::JSONReader::ReadDict(*response_body)
++                      ? base::JSONReader::ReadDict(*response_body,
++                                                   base::JSON_PARSE_RFC)
 +                      : std::nullopt;
 +  const std::string* session_id =
 +      response ? response->FindString("sessionId") : nullptr;
@@ -12248,7 +12265,7 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +  }
 +  session_id_ = *session_id;
 +  subject_id_ = *subject_id;
-+  base::Value::Dict result;
++  base::DictValue result;
 +  result.Set("sessionId", session_id_);
 +  result.Set("subjectId", subject_id_);
 +  result.Set("expiresAtMs", *expiry);
@@ -12257,7 +12274,7 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +  callback_id_.clear();
 +}
 +
-+void CloudChromeLoginHandler::HandleSignOut(const base::Value::List& args) {
++void CloudChromeLoginHandler::HandleSignOut(const base::ListValue& args) {
 +  AllowJavascript();
 +  if (args.empty() || !args[0].is_string()) {
 +    return;
@@ -12268,14 +12285,14 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +    callback_id_.clear();
 +    return;
 +  }
-+  base::Value::Dict body;
++  base::DictValue body;
 +  PostJson("/product/logout", std::move(body),
 +           base::BindOnce(&CloudChromeLoginHandler::OnLogout,
 +                          weak_factory_.GetWeakPtr()));
 +}
 +
 +void CloudChromeLoginHandler::HandleCancelSignIn(
-+    const base::Value::List& args) {
++    const base::ListValue& args) {
 +  AllowJavascript();
 +  if (args.empty() || !args[0].is_string()) {
 +    return;
@@ -12286,9 +12303,10 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +}
 +
 +void CloudChromeLoginHandler::OnLogout(
-+    std::unique_ptr<std::string> response_body) {
++    std::optional<std::string> response_body) {
 +  const auto response = response_body
-+                            ? base::JSONReader::ReadDict(*response_body)
++                            ? base::JSONReader::ReadDict(*response_body,
++                                                         base::JSON_PARSE_RFC)
 +                            : std::nullopt;
 +  const std::string* status = response ? response->FindString("status") : nullptr;
 +  if (!status || *status != "revoked") {
@@ -12304,11 +12322,11 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +
 +void CloudChromeLoginHandler::PostJson(
 +    std::string path,
-+    base::Value::Dict body,
-+    base::OnceCallback<void(std::unique_ptr<std::string>)> callback) {
++    base::DictValue body,
++    base::OnceCallback<void(std::optional<std::string>)> callback) {
 +  std::string body_json;
 +  if (!base::JSONWriter::Write(body, &body_json)) {
-+    std::move(callback).Run(nullptr);
++    std::move(callback).Run(std::nullopt);
 +    return;
 +  }
 +  auto request = std::make_unique<network::ResourceRequest>();
@@ -12324,17 +12342,19 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +                                              kLoginTrafficAnnotation);
 +  loader_->SetAllowHttpErrorResults(true);
 +  loader_->AttachStringForUpload(std::move(body_json), "application/json");
-+  auto* factory = web_ui()->GetWebContents()
-+                      ->GetBrowserContext()
-+                      ->GetDefaultStoragePartition()
-+                      ->GetURLLoaderFactoryForBrowserProcess();
++  auto factory = web_ui()->GetWebContents()
++                     ->GetBrowserContext()
++                     ->GetDefaultStoragePartition()
++                     ->GetURLLoaderFactoryForBrowserProcess();
++  auto* factory_ptr = factory.get();
 +  loader_->DownloadToString(
-+      factory,
++      factory_ptr,
 +      base::BindOnce(
 +          [](std::unique_ptr<network::SimpleURLLoader>* loader,
++             scoped_refptr<network::SharedURLLoaderFactory> keep_factory,
 +             int expected_status,
-+             base::OnceCallback<void(std::unique_ptr<std::string>)> callback,
-+             std::unique_ptr<std::string> body) {
++             base::OnceCallback<void(std::optional<std::string>)> callback,
++             std::optional<std::string> body) {
 +            const auto* response = (*loader)->ResponseInfo();
 +            if (!response || !response->headers ||
 +                response->headers->response_code() != expected_status) {
@@ -12343,7 +12363,8 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +            loader->reset();
 +            std::move(callback).Run(std::move(body));
 +          },
-+          &loader_, path == "/product/logout" ? 200 : 201,
++          &loader_, std::move(factory),
++          path == "/product/logout" ? 200 : 201,
 +          std::move(callback)),
 +      64 * 1024);
 +}
@@ -12360,7 +12381,7 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +  if (callback_id_.empty()) {
 +    return;
 +  }
-+  base::Value::Dict result;
++  base::DictValue result;
 +  result.Set("error", reason);
 +  RejectJavascriptCallback(base::Value(callback_id_), std::move(result));
 +  callback_id_.clear();
@@ -12369,7 +12390,7 @@ index 0000000000000000000000000000000000000000..2e913a38b8a8db140284e81b685f475d
 +}  // namespace cloud_chrome::remote
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..84c42ada465247473040785c4670fa3fd6bf6313
+index 0000000000000000000000000000000000000000..a6e736ee00e39e6db0144610997552cc06997b3e
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 @@ -0,0 +1,60 @@
@@ -12405,16 +12426,16 @@ index 0000000000000000000000000000000000000000..84c42ada465247473040785c4670fa3f
 +  void RegisterMessages() override;
 +
 + private:
-+  void HandleSignIn(const base::Value::List& args);
-+  void HandleCancelSignIn(const base::Value::List& args);
-+  void HandleSignOut(const base::Value::List& args);
-+  void OnLoginStart(std::unique_ptr<std::string> response_body);
++  void HandleSignIn(const base::ListValue& args);
++  void HandleCancelSignIn(const base::ListValue& args);
++  void HandleSignOut(const base::ListValue& args);
++  void OnLoginStart(std::optional<std::string> response_body);
 +  void OnCallback(
 +      std::optional<cloud_chrome::identity::LoginCallback> callback);
-+  void OnLoginComplete(std::unique_ptr<std::string> response_body);
-+  void OnLogout(std::unique_ptr<std::string> response_body);
-+  void PostJson(std::string path, base::Value::Dict body,
-+                base::OnceCallback<void(std::unique_ptr<std::string>)> callback);
++  void OnLoginComplete(std::optional<std::string> response_body);
++  void OnLogout(std::optional<std::string> response_body);
++  void PostJson(std::string path, base::DictValue body,
++                base::OnceCallback<void(std::optional<std::string>)> callback);
 +  void RejectLogin(const std::string& reason);
 +
 +  std::unique_ptr<network::SimpleURLLoader> loader_;
@@ -12435,10 +12456,10 @@ index 0000000000000000000000000000000000000000..84c42ada465247473040785c4670fa3f
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_CLOUD_CHROME_LOGIN_HANDLER_H_
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2cd19683e07436838c38cae839e05f4e8a501e35
+index 0000000000000000000000000000000000000000..a66b0da5c1d03699f671b3d58a40ff79e93a72a7
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.cc
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,98 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -12488,7 +12509,8 @@ index 0000000000000000000000000000000000000000..2cd19683e07436838c38cae839e05f4e
 +  auto bindings = web_ui->GetBindings();
 +  bindings.Put(content::BindingsPolicyValue::kWebUi);
 +  web_ui->SetBindings(bindings);
-+  web_ui->AddMessageHandler(std::make_unique<CloudChromeLoginHandler>());
++  web_ui->AddMessageHandler(
++      std::make_unique<cloud_chrome::remote::CloudChromeLoginHandler>());
 +
 +  auto* source = content::WebUIDataSource::CreateAndAdd(
 +      web_ui->GetWebContents()->GetBrowserContext(),
@@ -12721,7 +12743,7 @@ index 549877b42f7f6dcc3a6e2f62ea575faec94578b2..bcc6c5be39e9e4d347d2616c606ff0f5
    // capturing, they call the corresponding |capturer_| functions.
    void SetFrameSinkId(const viz::FrameSinkId& frame_sink_id);
 diff --git a/content/browser/devtools/protocol/devtools_protocol_browsertest.cc b/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
-index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..091f9b73167a92dc1a6b50d9dc7727faa049a257 100644
+index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..d6a680dbc3ba3dcbb09b6ea25e0d3cf11b47f26b 100644
 --- a/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
 +++ b/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
 @@ -22,6 +22,7 @@
@@ -12740,561 +12762,10 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..091f9b73167a92dc1a6b50d9dc7727fa
  #include "base/values.h"
  #include "build/build_config.h"
  #include "components/download/public/common/download_file_factory.h"
-@@ -1453,6 +1455,665 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, ScreencastSendsLastRepaint) {
+@@ -1453,6 +1455,114 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, ScreencastSendsLastRepaint) {
    SendCommandSync("Page.stopScreencast");
  }
  
-+IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest,
-+                       ScreencastRepeatsUnchangedSurface) {
-+  shell()->LoadURL(GURL(
-+      "data:text/html,<style>html,body{margin:0;width:100%;height:100%;"
-+      "background:%23ff0000}</style>"));
-+  EXPECT_TRUE(WaitForLoadStop(shell()->web_contents()));
-+  Attach();
-+  SendCommandSync("Page.enable");
-+
-+  base::DictValue params;
-+  params.Set("format", "png");
-+  params.Set("maxFramesInFlight", 1);
-+  params.Set("frameRate", 30);
-+  SendCommandSync("Page.startScreencast", std::move(params));
-+  ASSERT_FALSE(error());
-+
-+  // A static page has no compositor damage to drive new screencast frames.
-+  // Each acknowledged frame must therefore be followed by a native refresh
-+  // capture rather than waiting for a page mutation.
-+  constexpr int kExpectedFrameCount = 3;
-+  constexpr int kMaxColorDiff = 20;
-+  base::TimeTicks refresh_start;
-+  for (int i = 0; i < kExpectedFrameCount; ++i) {
-+    base::DictValue frame = WaitForNotification("Page.screencastFrame", true);
-+    std::optional<int> session_id = frame.FindInt("sessionId");
-+    const std::string* data = frame.FindString("data");
-+    ASSERT_TRUE(session_id && data) << "Did not receive screencast frame " << i;
-+    SkBitmap bitmap = DecodePNG(*data);
-+    EXPECT_TRUE(ColorsMatchWithinLimit(
-+        SK_ColorRED, bitmap.getColor(bitmap.width() / 2, bitmap.height() / 2),
-+        kMaxColorDiff));
-+
-+    base::DictValue ack;
-+    ack.Set("sessionId", *session_id);
-+    SendCommandSync("Page.screencastFrameAck", std::move(ack));
-+    if (i == 0) {
-+      refresh_start = base::TimeTicks::Now();
-+    }
-+  }
-+  EXPECT_LT(base::TimeTicks::Now() - refresh_start, base::Seconds(2));
-+
-+  SendCommandSync("Page.stopScreencast");
-+}
-+
-+#if BUILDFLAG(ENABLE_LIBAOM)
-+IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, StartStopScreenRecording) {
-+  shell()->LoadURL(
-+      GURL("data:text/html,<body style='background:#123456;'></body>"));
-+  EXPECT_TRUE(WaitForLoadStop(shell()->web_contents()));
-+  Attach();
-+
-+  const base::DictValue* start_result =
-+      SendCommandSync("Page.startScreenRecording");
-+  ASSERT_TRUE(start_result);
-+  const std::string* stream_handle_ptr = start_result->FindString("stream");
-+  ASSERT_TRUE(stream_handle_ptr);
-+  std::string stream_handle = *stream_handle_ptr;
-+  EXPECT_FALSE(stream_handle.empty());
-+
-+  EXPECT_TRUE(
-+      content::ExecJs(shell()->web_contents(),
-+                      "document.body.style.backgroundColor = '#654321';"));
-+
-+  const base::DictValue* stop_result =
-+      SendCommandSync("Page.stopScreenRecording");
-+  ASSERT_TRUE(stop_result);
-+
-+  base::DictValue read_params;
-+  read_params.Set("handle", stream_handle);
-+  const base::DictValue* read_response =
-+      SendCommandSync("IO.read", std::move(read_params));
-+  ASSERT_TRUE(read_response);
-+  const std::string* data = read_response->FindString("data");
-+  ASSERT_TRUE(data);
-+}
-+#endif  // BUILDFLAG(ENABLE_LIBAOM)
-+
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
-+                       NoCrashDeviceMetricsOverrideAutoResize) {
-+  NavigateToURLBlockUntilNavigationsComplete(
-+      shell(), GURL("data:text/html,<body></body>"), 1);
-+
-+  // Enable auto resize.
-+  gfx::Size min_size(10, 10);
-+  gfx::Size max_size(100, 100);
-+
-+  RenderWidgetHostImpl* rwh = static_cast<RenderWidgetHostImpl*>(
-+      shell()->web_contents()->GetPrimaryMainFrame()->GetRenderWidgetHost());
-+  rwh->GetView()->EnableAutoResize(min_size, max_size);
-+
-+  Attach();
-+
-+  // Send command.
-+  auto params = base::DictValue();
-+  params.Set("width", 50);
-+  params.Set("height", 50);
-+  params.Set("deviceScaleFactor", 1);
-+  params.Set("mobile", false);
-+  ASSERT_FALSE(
-+      SendCommandSync("Emulation.setDeviceMetricsOverride", std::move(params)));
-+
-+  // Should not crash and should return an error.
-+  EXPECT_EQ(*error()->FindInt("code"),
-+            static_cast<int>(crdtp::DispatchCode::SERVER_ERROR));
-+  EXPECT_EQ(*error()->FindString("message"),
-+            "Target does not support metrics override");
-+}
-+
-+#if BUILDFLAG(IS_ANDROID)
-+// Disabled, see http://crbug.com/469947.
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, DISABLED_SynthesizePinchGesture) {
-+  GURL test_url = GetTestUrl("devtools", "synthetic_gesture_tests.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  int old_width = EvalJs(shell(), "window.innerWidth").ExtractInt();
-+
-+  int old_height = EvalJs(shell(), "window.innerHeight").ExtractInt();
-+
-+  base::DictValue params;
-+  params.Set("x", old_width / 2);
-+  params.Set("y", old_height / 2);
-+  params.Set("scaleFactor", 2.0);
-+  SendCommandSync("Input.synthesizePinchGesture", std::move(params));
-+
-+  int new_width = EvalJs(shell(), "window.innerWidth").ExtractInt();
-+  ASSERT_DOUBLE_EQ(2.0, static_cast<double>(old_width) / new_width);
-+
-+  int new_height = EvalJs(shell(), "window.innerHeight").ExtractInt();
-+  ASSERT_DOUBLE_EQ(2.0, static_cast<double>(old_height) / new_height);
-+}
-+
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, DISABLED_SynthesizeScrollGesture) {
-+  GURL test_url = GetTestUrl("devtools", "synthetic_gesture_tests.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  ASSERT_EQ(0, EvalJs(shell(), "document.body.scrollTop"));
-+
-+  base::DictValue params;
-+  params.Set("x", 0);
-+  params.Set("y", 0);
-+  params.Set("xDistance", 0);
-+  params.Set("yDistance", -100);
-+  SendCommandSync("Input.synthesizeScrollGesture", std::move(params));
-+
-+  ASSERT_EQ(100, EvalJs(shell(), "document.body.scrollTop"));
-+}
-+
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, DISABLED_SynthesizeTapGesture) {
-+  GURL test_url = GetTestUrl("devtools", "synthetic_gesture_tests.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  ASSERT_EQ(0, EvalJs(shell(), "document.body.scrollTop"));
-+
-+  base::DictValue params;
-+  params.Set("x", 16);
-+  params.Set("y", 16);
-+  params.Set("gestureSourceType", "touch");
-+  SendCommandSync("Input.synthesizeTapGesture", std::move(params));
-+
-+  // The link that we just tapped should take us to the bottom of the page. The
-+  // new value of |document.body.scrollTop| will depend on the screen dimensions
-+  // of the device that we're testing on, but in any case it should be greater
-+  // than 0.
-+  ASSERT_GT(EvalJs(shell(), "document.body.scrollTop").ExtractInt(), 0);
-+}
-+#endif  // BUILDFLAG(IS_ANDROID)
-+
-+// TODO(crbug.com/40825729): Flaky on multiple bots.
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, DISABLED_PageCrash) {
-+  ASSERT_TRUE(embedded_test_server()->Start());
-+  GURL test_url = embedded_test_server()->GetURL("/devtools/navigation.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  base::DictValue command_params;
-+  command_params.Set("discover", true);
-+  SendCommandSync("Target.setDiscoverTargets", std::move(command_params));
-+
-+  base::DictValue params = WaitForNotification("Target.targetCreated", true);
-+  EXPECT_THAT(*params.FindStringByDottedPath("targetInfo.type"), Eq("page"));
-+  std::string target_id = *params.FindStringByDottedPath("targetInfo.targetId");
-+
-+  ClearNotifications();
-+  {
-+    content::ScopedAllowRendererCrashes scoped_allow_renderer_crashes;
-+    SendCommandAsync("Page.crash");
-+    params = WaitForNotification("Target.targetCrashed", true);
-+  }
-+  EXPECT_EQ(*params.FindString("targetId"), target_id);
-+
-+  ClearNotifications();
-+  shell()->LoadURL(test_url);
-+  WaitForNotification("Inspector.targetReloadedAfterCrash", true);
-+}
-+
-+#if BUILDFLAG(IS_ANDROID)
-+#define MAYBE_PageCrashInFrame DISABLED_PageCrashInFrame
-+#else
-+#define MAYBE_PageCrashInFrame PageCrashInFrame
-+#endif
-+IN_PROC_BROWSER_TEST_F(SitePerProcessDevToolsProtocolTest,
-+                       MAYBE_PageCrashInFrame) {
-+  ASSERT_TRUE(embedded_test_server()->Start());
-+  GURL test_url =
-+      embedded_test_server()->GetURL("/devtools/page-with-oopif.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  base::DictValue command_params;
-+  command_params.Set("discover", true);
-+  SendCommandSync("Target.setDiscoverTargets", std::move(command_params));
-+
-+  base::DictValue params;
-+  std::string frame_target_id;
-+  for (int targetCount = 1; true; targetCount++) {
-+    params = WaitForNotification("Target.targetCreated", true);
-+    if (*params.FindStringByDottedPath("targetInfo.type") == "iframe") {
-+      frame_target_id = *params.FindStringByDottedPath("targetInfo.targetId");
-+      break;
-+    }
-+    ASSERT_LT(targetCount, 2);
-+  }
-+
-+  command_params = base::DictValue();
-+  command_params.Set("targetId", frame_target_id);
-+  command_params.Set("flatten", true);
-+  const base::DictValue* result =
-+      SendCommandSync("Target.attachToTarget", std::move(command_params));
-+  ASSERT_TRUE(result);
-+  const std::string* session_id = result->FindString("sessionId");
-+  ASSERT_TRUE(session_id);
-+
-+  ClearNotifications();
-+  {
-+    content::ScopedAllowRendererCrashes scoped_allow_renderer_crashes;
-+    SendSessionCommand("Page.crash", base::DictValue(), *session_id, false);
-+    params = WaitForNotification("Target.targetCrashed", true);
-+  }
-+  EXPECT_EQ(frame_target_id, *params.FindString("targetId"));
-+}
-+
-+class FlattenedDevToolsProtocolTest
-+    : public SitePerProcessDevToolsProtocolTest {
-+ public:
-+  void DispatchProtocolNotification(DevToolsAgentHostImpl* host,
-+                                    const std::string& session_id,
-+                                    const std::string& message_json,
-+                                    bool expect_crash,
-+                                    bool use_cbor = false) {
-+    DevToolsSession* session = host->GetSessionByIdForTesting(session_id);
-+
-+    std::unique_ptr<RenderProcessHostWatcher> watcher;
-+    if (expect_crash) {
-+      watcher = std::make_unique<RenderProcessHostWatcher>(
-+          session->GetAgentHost()->GetProcessHost(),
-+          RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
-+    }
-+
-+    blink::mojom::DevToolsMessagePtr message =
-+        blink::mojom::DevToolsMessage::New();
-+    if (use_cbor) {
-+      std::vector<uint8_t> cbor;
-+      crdtp::Status status =
-+          crdtp::json::ConvertJSONToCBOR(crdtp::SpanFrom(message_json), &cbor);
-+      CHECK(status.ok()) << status.ToASCIIString();
-+      message->data = mojo_base::BigBuffer(cbor);
-+    } else {
-+      message->data = mojo_base::BigBuffer(base::as_byte_span(message_json));
-+    }
-+
-+    session->DispatchProtocolNotification(std::move(message), nullptr);
-+
-+    if (expect_crash) {
-+      watcher->Wait();
-+      EXPECT_FALSE(watcher->did_exit_normally());
-+    }
-+  }
-+};
-+
-+IN_PROC_BROWSER_TEST_F(FlattenedDevToolsProtocolTest,
-+                       SessionIdValidationSucceeds) {
-+  ASSERT_TRUE(embedded_test_server()->Start());
-+  GURL test_url =
-+      embedded_test_server()->GetURL("/devtools/page-with-oopif.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  // Root session of the client.
-+  DevToolsAgentHostImpl* host_impl =
-+      static_cast<DevToolsAgentHostImpl*>(agent_host_.get());
-+
-+  // Enable auto-attach to attach OOPIF subframe.
-+  base::DictValue command_params;
-+  command_params.Set("autoAttach", true);
-+  command_params.Set("waitForDebuggerOnStart", false);
-+  command_params.Set("flatten", true);
-+  SendCommandSync("Target.setAutoAttach", std::move(command_params));
-+
-+  // Get session id of subframe.
-+  auto notification = WaitForNotification("Target.attachedToTarget", true);
-+  const std::string* session_id_ptr = notification.FindString("sessionId");
-+  ASSERT_TRUE(session_id_ptr);
-+  std::string session_id = *session_id_ptr;
-+
-+  // Simulate a message from the renderer that HAS the correct sessionId.
-+  std::string message_json =
-+      "{\"method\":\"Test.test\",\"params\":{},\"sessionId\":\"" + session_id +
-+      "\"}";
-+
-+  ClearNotifications();
-+  DispatchProtocolNotification(host_impl, session_id, message_json, false);
-+
-+  WaitForNotification("Test.test", true);
-+}
-+
-+IN_PROC_BROWSER_TEST_F(FlattenedDevToolsProtocolTest,
-+                       SessionIdValidationFails) {
-+  ASSERT_TRUE(embedded_test_server()->Start());
-+  GURL test_url =
-+      embedded_test_server()->GetURL("/devtools/page-with-oopif.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  // Root session, auto-attach OOPIF.
-+  base::DictValue command_params;
-+  command_params.Set("autoAttach", true);
-+  command_params.Set("waitForDebuggerOnStart", false);
-+  command_params.Set("flatten", true);
-+  SendCommandSync("Target.setAutoAttach", std::move(command_params));
-+
-+  auto notification = WaitForNotification("Target.attachedToTarget", true);
-+  const std::string* session_id_ptr = notification.FindString("sessionId");
-+  ASSERT_TRUE(session_id_ptr);
-+  std::string session_id = *session_id_ptr;
-+
-+  DevToolsAgentHostImpl* host_impl =
-+      static_cast<DevToolsAgentHostImpl*>(agent_host_.get());
-+
-+  // Simulate a message from the renderer that MISSES the sessionId.
-+  std::string message_json = "{\"method\":\"Test.test\",\"params\":{}}";
-+
-+  DispatchProtocolNotification(host_impl, session_id, message_json, true);
-+}
-+
-+IN_PROC_BROWSER_TEST_F(FlattenedDevToolsProtocolTest,
-+                       SessionIdValidationFailsWrongId) {
-+  ASSERT_TRUE(embedded_test_server()->Start());
-+  GURL test_url =
-+      embedded_test_server()->GetURL("/devtools/page-with-oopif.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  // Root session, auto-attach OOPIF.
-+  base::DictValue command_params;
-+  command_params.Set("autoAttach", true);
-+  command_params.Set("waitForDebuggerOnStart", false);
-+  command_params.Set("flatten", true);
-+  SendCommandSync("Target.setAutoAttach", std::move(command_params));
-+
-+  auto notification = WaitForNotification("Target.attachedToTarget", true);
-+  const std::string* session_id_ptr = notification.FindString("sessionId");
-+  ASSERT_TRUE(session_id_ptr);
-+  std::string session_id = *session_id_ptr;
-+
-+  DevToolsAgentHostImpl* host_impl =
-+      static_cast<DevToolsAgentHostImpl*>(agent_host_.get());
-+
-+  // Simulate a message from the renderer that has a WRONG sessionId.
-+  std::string message_json =
-+      "{\"method\":\"Test.test\",\"params\":{},\"sessionId\":\"wrong_id\"}";
-+
-+  DispatchProtocolNotification(host_impl, session_id, message_json, true);
-+}
-+
-+IN_PROC_BROWSER_TEST_F(FlattenedDevToolsProtocolTest,
-+                       RootSessionValidationFails) {
-+  ASSERT_TRUE(embedded_test_server()->Start());
-+  GURL test_url =
-+      embedded_test_server()->GetURL("/devtools/page-with-oopif.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  DevToolsAgentHostImpl* host_impl =
-+      static_cast<DevToolsAgentHostImpl*>(agent_host_.get());
-+
-+  // Root session message with a sessionId should fail.
-+  std::string message_json =
-+      "{\"method\":\"Test.test\",\"params\":{},\"sessionId\":\"12345\"}";
-+
-+  DispatchProtocolNotification(host_impl, "", message_json, true);
-+}
-+
-+IN_PROC_BROWSER_TEST_F(FlattenedDevToolsProtocolTest,
-+                       SessionIdValidationFailsCBOR) {
-+  ASSERT_TRUE(embedded_test_server()->Start());
-+  GURL test_url =
-+      embedded_test_server()->GetURL("/devtools/page-with-oopif.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  // Root session, auto-attach OOPIF.
-+  base::DictValue command_params;
-+  command_params.Set("autoAttach", true);
-+  command_params.Set("waitForDebuggerOnStart", false);
-+  command_params.Set("flatten", true);
-+  SendCommandSync("Target.setAutoAttach", std::move(command_params));
-+
-+  auto notification = WaitForNotification("Target.attachedToTarget", true);
-+  const std::string* session_id_ptr = notification.FindString("sessionId");
-+  ASSERT_TRUE(session_id_ptr);
-+  std::string session_id = *session_id_ptr;
-+
-+  DevToolsAgentHostImpl* host_impl =
-+      static_cast<DevToolsAgentHostImpl*>(agent_host_.get());
-+
-+  // Simulate a message from the renderer that has a WRONG sessionId in CBOR.
-+  std::string message_json =
-+      "{\"method\":\"Test.test\",\"params\":{},\"sessionId\":\"wrong_id\"}";
-+
-+  DispatchProtocolNotification(host_impl, session_id, message_json, true,
-+                               /*use_cbor=*/true);
-+}
-+
-+// TODO(crbug.com/440535492): Flaky on Win dbg. Re-enable this test.
-+#if BUILDFLAG(IS_WIN) && !defined(NDEBUG)
-+#define MAYBE_PageCrashClearsPendingCommands \
-+  DISABLED_PageCrashClearsPendingCommands
-+#else
-+#define MAYBE_PageCrashClearsPendingCommands PageCrashClearsPendingCommands
-+#endif
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
-+                       MAYBE_PageCrashClearsPendingCommands) {
-+  ASSERT_TRUE(embedded_test_server()->Start());
-+  GURL test_url = embedded_test_server()->GetURL("/devtools/navigation.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+
-+  base::DictValue command_params;
-+  command_params.Set("discover", true);
-+
-+  SendCommandSync("Target.setDiscoverTargets", std::move(command_params));
-+
-+  base::DictValue params = WaitForNotification("Target.targetCreated", true);
-+  EXPECT_THAT(*params.FindStringByDottedPath("targetInfo.type"), Eq("page"));
-+  std::string target_id = *params.FindStringByDottedPath("targetInfo.targetId");
-+
-+  SendCommandSync("Debugger.enable");
-+
-+  command_params = base::DictValue();
-+  command_params.Set("expression", "console.log('first page'); debugger");
-+  SendCommandAsync("Runtime.evaluate", std::move(command_params));
-+  WaitForNotification("Debugger.paused");
-+
-+  {
-+    content::ScopedAllowRendererCrashes scoped_allow_renderer_crashes;
-+    shell()->LoadURL(GURL(blink::kChromeUICrashURL));
-+    params = WaitForNotification("Target.targetCrashed", true);
-+  }
-+  ClearNotifications();
-+  SendCommandAsync("Page.reload");
-+  WaitForNotification("Inspector.targetReloadedAfterCrash", true);
-+  command_params = base::DictValue();
-+  command_params.Set("expression", "console.log('second page')");
-+  SendCommandSync("Runtime.evaluate", std::move(command_params));
-+  EXPECT_THAT(console_messages_, ElementsAre("first page", "second page"));
-+}
-+
-+// TODO(crbug.com/40811521): Disabled due to flakiness. Flaky on mac and linux
-+// la-cros
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
-+                       DISABLED_NavigationPreservesMessages) {
-+  ASSERT_TRUE(embedded_test_server()->Start());
-+  GURL test_url = embedded_test_server()->GetURL("/devtools/navigation.html");
-+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
-+  Attach();
-+  SendCommandAsync("Page.enable");
-+
-+  base::DictValue params;
-+  test_url = GetTestUrl("devtools", "navigation.html");
-+  params.Set("url", test_url.spec());
-+  TestNavigationObserver navigation_observer(shell()->web_contents());
-+  SendCommandSync("Page.navigate", std::move(params));
-+  navigation_observer.Wait();
-+
-+  EXPECT_GE(received_responses_count(), 2);
-+  EXPECT_TRUE(HasExistingNotification("Page.frameStartedLoading"));
-+}
-+
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
-+                       NavigationToFileUrlRequiresFileAccess) {
-+  Attach();
-+
-+  base::DictValue params;
-+  GURL test_url = GetTestUrl("devtools", "navigation.html");
-+  params.Set("url", test_url.spec());
-+  ASSERT_TRUE(SendCommandSync("Page.navigate", params.Clone()));
-+
-+  Detach();
-+  SetMayReadLocalFiles(false);
-+
-+  Attach();
-+
-+  ASSERT_FALSE(SendCommandSync("Page.navigate", params.Clone()));
-+  EXPECT_THAT(
-+      error()->FindInt("code"),
-+      testing::Optional(static_cast<int>(crdtp::DispatchCode::SERVER_ERROR)));
-+}
-+
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
-+                       NavigationToViewSourceFileUrlRequiresFileAccess) {
-+  Attach();
-+
-+  base::DictValue params;
-+  GURL test_url = GetTestUrl("devtools", "navigation.html");
-+  params.Set("url", "view-source:" + test_url.spec());
-+  ASSERT_TRUE(SendCommandSync("Page.navigate", params.Clone()));
-+
-+  Detach();
-+  SetMayReadLocalFiles(false);
-+
-+  Attach();
-+
-+  ASSERT_FALSE(SendCommandSync("Page.navigate", params.Clone()));
-+  EXPECT_THAT(
-+      error()->FindInt("code"),
-+      testing::Optional(static_cast<int>(crdtp::DispatchCode::SERVER_ERROR)));
-+}
-+
-+#if BUILDFLAG(IS_CHROMEOS)
-+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
-+                       NavigationToExternalFileUrlRequiresFileAccess) {
-+  Attach();
-+
-+  base::DictValue params;
-+  params.Set("url", "externalfile://path/to/file");
-+
-+  Detach();
-+  SetMayReadLocalFiles(false);
-+
-+  Attach();
-+
-+  ASSERT_FALSE(SendCommandSync("Page.navigate", params.Clone()));
-+  EXPECT_THAT(
-+      error()->FindInt("code"),
-+      testing::Optional(static_cast<int>(crdtp::DispatchCode::SERVER_ERROR)));
-+}
-+#endif
-+
 +IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest,
 +                       ScreencastRepeatsUnchangedSurface) {
 +  shell()->LoadURL(
@@ -13406,7 +12877,7 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..091f9b73167a92dc1a6b50d9dc7727fa
  #if BUILDFLAG(ENABLE_LIBAOM)
  IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, StartStopScreenRecording) {
    shell()->LoadURL(
-@@ -2468,6 +3129,46 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, BrowserCreateAndCloseTarget) {
+@@ -2468,6 +2578,46 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, BrowserCreateAndCloseTarget) {
    EXPECT_THAT(result()->FindBool("success"), testing::Optional(true));
  }
  
