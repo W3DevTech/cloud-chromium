@@ -105,6 +105,9 @@ test.skipIf(chrome === undefined)("CLI moves the existing local tab to a separat
         method: "pages.list", params: {}, expectedEpoch: remote.epoch,
         expectedRuntimeGeneration: remote.runtimeGeneration, deadlineMs: Date.now() + 10_000 })
     })).json() as { result: { pages: Array<{ pageId: string; url: string; title: string }> } };
+    if (process.env.CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE === "1") {
+      expect(cliResult.result.phase).toBe("completed");
+    }
     if (cliResult.result.phase === "completed") {
       expect(sourcePages.result.pages.some((page) => page.pageId === local!.pageId)).toBe(false);
     } else {

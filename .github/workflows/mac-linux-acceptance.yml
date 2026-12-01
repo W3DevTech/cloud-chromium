@@ -81,6 +81,7 @@ jobs:
           bash services/auth-server/start-local.sh "$dex"
           trap 'docker stop "$(cat "$dex/container-id")" >/dev/null' EXIT
           export CLOUD_CHROME_TEST_CHROME_BINARY="$RUNNER_TEMP/worker-build/bundle/chrome"
+          export CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE=1
           export CLOUD_CHROME_TEST_DEX_ISSUER=https://127.0.0.1:19443/dex
           export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
           export NODE_EXTRA_CA_CERTS="$dex/issuer.crt"

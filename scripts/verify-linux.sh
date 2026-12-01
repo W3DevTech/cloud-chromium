@@ -83,6 +83,7 @@ if [[ -n ${CLOUD_CHROME_TEST_CHROME_BINARY:-} ]]; then
     ./services/control-plane/test/chromium-viewer-controls-real.test.ts \
     ./services/control-plane/test/chromium-viewer-frame-scope.test.ts \
     ./services/control-plane/test/space-runtime-manager.test.ts ./services/control-plane/test/chromium-transfer-real.test.ts \
+    ./services/control-plane/test/standalone-remote-move-real.test.ts \
     ./services/control-plane/test/standalone-transfer-http.test.ts ./services/control-plane/test/standalone-crash-recovery.test.ts
   if [[ -n ${CLOUD_CHROME_TEST_DEX_ISSUER:-} ]]; then
     if [[ ! -r ${CLOUD_CHROME_TEST_DEX_CREDENTIALS:-} ]]; then
