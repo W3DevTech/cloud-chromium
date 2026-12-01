@@ -1,2 +1,10 @@
 node_modules/
 bun.lock
+.env
+
+# Local Chromium gclient state, dependency caches, and build outputs.
+deps/.gclient*
+deps/.gcs_entries
+deps/.cipd/
+deps/src
+deps/chromium/out/

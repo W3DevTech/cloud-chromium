@@ -1,0 +1,12 @@
+{
+  "name": "@cloud-chrome/identity",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "openid-client": "6.9.1"
+  }
+}

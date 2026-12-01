@@ -1,0 +1,2491 @@
+import type { ChromiumTransferTabs, TransferEffectFence } from "./chromium-transfer";
+import { TransferOutcomeUnknownError, type TransferSourceTab } from "./transfers";
+import { ChromiumFileUpload } from "./chromium-file-upload";
+import { downloadPageFile } from "./chromium-file-download";
+import { ChromiumPageEvents, type ChromiumEventScope } from "./chromium-page-events";
+import { ChromiumFrameRefs } from "./chromium-frame-refs";
+import type { SpaceTabCheckpoint, TabCheckpointPage } from "./tab-checkpoints";
+import {
+  ContractErrorException,
+  type CommandEnvelope,
+  type TransferRecord,
+  type PageSummary
+} from "@cloud-chrome/contracts";
+import { chmod, mkdir, mkdtemp, open, readFile, rmdir, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { launchGuardedChromium } from "./linux-chromium-launcher";
+import {
+  documentJpegSize, encodeDocumentJpeg, ViewerFrameSamplers, type ViewerCaptureScheduler
+} from "./viewer-frame-scope";
+
+export interface ChromiumRuntimeConfig {
+  executablePath: string;
+  userDataDir: string;
+  profileDirectory?: string;
+  cdpPort: number;
+  headless: boolean;
+  noSandbox: boolean;
+  viewportWidth: number;
+  viewportHeight: number;
+  startupTimeoutMs: number;
+  artifactNamespace?: string;
+  eventScope?: ChromiumEventScope;
+  initialPageId?: string;
+  restoreTabs?: SpaceTabCheckpoint;
+}
+
+export interface ChromiumArtifact {
+  contentType: string;
+  data: Uint8Array;
+  fileName: string;
+}
+
+export interface ChromiumRecordingDescriptor {
+  recordingId: string;
+  format: "mp4" | "webm";
+  contentType: string;
+  status: "recording" | "completed";
+  startedAtMs: number;
+  stoppedAtMs?: number;
+  artifactId?: string;
+  bytes?: number;
+}
+
+export interface ChromiumRuntimeResult {
+  eventCursor?: number;
+  result?: unknown;
+}
+
+interface ChromiumProcess {
+  kill(signal?: string): void;
+  stdin?: ChromiumProcessStdin;
+  exited?: Promise<number>;
+}
+
+interface ChromiumProcessStdin {
+  write(data: Uint8Array): number | Promise<number>;
+  end(): void | Promise<void>;
+}
+
+interface BunRuntime {
+  spawn(
+    command: readonly string[],
+    options?: Record<string, unknown>
+  ): ChromiumProcess;
+  file(path: string): { arrayBuffer(): Promise<ArrayBuffer> };
+}
+
+interface CdpMessage {
+  id?: number;
+  method?: string;
+  params?: Record<string, unknown>;
+  sessionId?: string;
+  result?: Record<string, unknown>;
+  error?: { message?: string };
+}
+
+interface CdpSocket {
+  addEventListener(
+    type: string,
+    listener: (event: { data?: unknown }) => void
+  ): void;
+  send(data: string): void;
+  close(): void;
+}
+
+interface CdpVersion {
+  webSocketDebuggerUrl?: string;
+}
+
+interface CdpPendingReply {
+  resolve: (message: CdpMessage) => void;
+  reject: (error: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
+type CdpEventObserver = (message: CdpMessage) => void;
+
+interface FrameStreamSink {
+  pageId: string;
+  format: "jpeg" | "mjpeg";
+  controller: ReadableStreamDefaultController<Uint8Array>;
+}
+
+interface ActiveRecording {
+  descriptor: ChromiumRecordingDescriptor;
+  pageId: string;
+  sink: FfmpegRecordingSink;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+interface ChromiumPageTarget {
+  pageId: string;
+  targetId: string;
+  sessionId: string;
+  url: string;
+  title: string;
+  documentGeneration: number;
+  loaderId?: string;
+  mainFrameId?: string;
+  loading?: boolean;
+  viewportRevision?: number;
+  viewerSize?: { width: number; height: number };
+  /** Transfer fencing also counts same-document URL changes. */
+  transferNavigationGeneration?: number;
+  lifecycleState: "open" | "closed";
+  screencastStarted: boolean;
+}
+
+interface CdpTargetInfo extends Record<string, unknown> {
+  targetId?: string;
+  type?: string;
+  url?: string;
+  title?: string;
+}
+
+/**
+ * Linux-first real Chromium runtime used by the standalone control-plane.
+ *
+ * The runtime deliberately owns one browser target and one user-data directory
+ * per process. Authorization and lease checks remain in LocalCommandTransport;
+ * this class only translates already-authorized commands to CDP.
+ */
+export class ChromiumRuntime implements ChromiumTransferTabs {
+  private readonly viewerFrameSamplers = new ViewerFrameSamplers();
+  private readonly fileUploads = new ChromiumFileUpload();
+  private readonly frameRefs = new ChromiumFrameRefs();
+  private readonly pageEvents: ChromiumPageEvents;
+  private readonly attachingPages = new Map<string, Promise<ChromiumPageTarget>>();
+  private readonly transferAllocations = new Map<string, Promise<string>>();
+  private readonly transferNavigations = new Map<string, { pageId: string; started: boolean; loaderId?: string; readyGeneration?: number }>();
+  private readonly artifacts = new Map<string, ChromiumArtifact>();
+  private readonly recordingRequests = new Map<string, ChromiumRecordingDescriptor>();
+  private readonly recordingPageIds = new Map<string, string>();
+  private readonly activeRecordings = new Map<string, ActiveRecording>();
+  private readonly recordingFinishes = new Map<string, Promise<ChromiumRecordingDescriptor>>();
+  private readonly streamSinks = new Set<FrameStreamSink>();
+  private readonly pages = new Map<string, ChromiumPageTarget>();
+  private readonly pageIdsByTarget = new Map<string, string>();
+  private readonly pageIdsBySession = new Map<string, string>();
+  private readonly eventUnsubscribe: () => void;
+  private nextRecordingId = 1;
+  private nextPageNumber = 1;
+  private activePageId: string | undefined;
+  private stopPromise: Promise<void> | undefined;
+  private constructor(
+    private readonly config: ChromiumRuntimeConfig,
+    private readonly process: ChromiumProcess,
+    private readonly connection: CdpConnection,
+    initialPage: ChromiumPageTarget
+  ) {
+    this.pageEvents = new ChromiumPageEvents(config.eventScope);
+    this.activePageId = initialPage.pageId;
+    this.pages.set(initialPage.pageId, initialPage);
+    const initialPageNumber = /^page-([1-9][0-9]*)$/.exec(initialPage.pageId);
+    if (initialPageNumber !== null) {
+      this.nextPageNumber = Number(initialPageNumber[1]) + 1;
+    }
+    this.pageIdsByTarget.set(initialPage.targetId, initialPage.pageId);
+    this.pageIdsBySession.set(initialPage.sessionId, initialPage.pageId);
+    this.eventUnsubscribe = connection.observe((message) => this.handleEvent(message));
+  }
+
+  static async launch(config: ChromiumRuntimeConfig): Promise<ChromiumRuntime> {
+    validateConfig(config);
+    const userDataDir = config.userDataDir;
+    await mkdir(userDataDir, { recursive: true, mode: 0o700 });
+    if (process.platform !== "linux" && config.cdpPort === 0) {
+      await unlink(join(userDataDir, "DevToolsActivePort")).catch((error: unknown) => {
+        if (!isNodeError(error, "ENOENT")) {
+          throw error;
+        }
+      });
+    }
+
+    const command = chromiumArguments({ ...config, userDataDir });
+    const browserProcess = process.platform === "linux"
+      ? await launchGuardedChromium(userDataDir, config.cdpPort === 0, command, config.startupTimeoutMs)
+      : bunRuntime().spawn(command, {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore"
+      });
+
+    try {
+      const endpoint = config.cdpPort === 0
+        ? await waitForEphemeralDevTools(userDataDir, config.startupTimeoutMs)
+        : {
+          port: config.cdpPort,
+          version: await waitForDevTools(config.cdpPort, config.startupTimeoutMs)
+        };
+      const version = endpoint.version;
+      if (version.webSocketDebuggerUrl === undefined) {
+        throw new Error("chromium_devtools_websocket_url_missing");
+      }
+      const devToolsSocketUrl = new URL(version.webSocketDebuggerUrl);
+      if (
+        devToolsSocketUrl.protocol !== "ws:" ||
+        devToolsSocketUrl.hostname !== "127.0.0.1" ||
+        Number(devToolsSocketUrl.port) !== endpoint.port
+      ) {
+        throw new Error("chromium_devtools_websocket_url_invalid");
+      }
+
+      const connection = await CdpConnection.connect(devToolsSocketUrl.toString());
+      const targets = await connection.send("Target.getTargets", {});
+      const targetInfos = Array.isArray(targets.result?.targetInfos)
+        ? (targets.result!.targetInfos as CdpTargetInfo[]).filter((value) =>
+          value.type === "page" && typeof value.targetId === "string")
+        : [];
+      const remaining = [...targetInfos];
+      const assignments: Array<{ info: CdpTargetInfo; pageId: string }> = [];
+      const checkpoint = config.restoreTabs;
+      if (checkpoint !== undefined && checkpoint.pages.length > 0) {
+        for (const saved of checkpoint.pages) {
+          const matchIndex = remaining.findIndex((candidate) => candidate.url === saved.url);
+          const info = matchIndex >= 0
+            ? remaining.splice(matchIndex, 1)[0]
+            : await createPageTarget(connection, saved.url);
+          assignments.push({ info, pageId: saved.pageId });
+        }
+        const blankIndex = remaining.findIndex((candidate) => candidate.url === "about:blank");
+        if (blankIndex >= 0 && remaining.length === 1 &&
+          !checkpoint.pages.some((candidate) => candidate.url === "about:blank")) {
+          const [startupBlank] = remaining.splice(blankIndex, 1);
+          await connection.send("Target.closeTarget", { targetId: startupBlank.targetId });
+        }
+        for (const info of remaining) {
+          assignments.push({ info, pageId: "" });
+        }
+      } else if (checkpoint !== undefined) {
+        const blank = remaining.find((candidate) => candidate.url === "about:blank");
+        const info = blank ?? await createPageTarget(connection, "about:blank");
+        if (blank !== undefined) {
+          remaining.splice(remaining.indexOf(blank), 1);
+        }
+        assignments.push({ info, pageId: "page-" + checkpoint.nextPageNumber });
+        for (const extra of remaining) {
+          assignments.push({ info: extra, pageId: "" });
+        }
+      } else {
+        const existingPage = remaining.shift();
+        const info = existingPage ?? await createPageTarget(connection, "about:blank");
+        assignments.push({ info, pageId: config.initialPageId ?? "page-1" });
+        for (const extra of remaining) {
+          assignments.push({ info: extra, pageId: "" });
+        }
+      }
+      const initialAssignment = assignments.shift();
+      if (initialAssignment === undefined) {
+        throw new Error("chromium_initial_page_missing");
+      }
+      const targetId = requireString(initialAssignment.info.targetId, "targetId");
+      const attached = await connection.send("Target.attachToTarget", {
+        targetId,
+        flatten: true
+      });
+      const sessionId = requireString(attached.result?.sessionId, "sessionId");
+
+      await connection.send("Page.enable", {}, sessionId);
+      await connection.send("Runtime.enable", {}, sessionId);
+      await connection.send("DOM.enable", {}, sessionId);
+      await connection.send("Page.setLifecycleEventsEnabled", { enabled: true }, sessionId);
+      const frameTree = await connection.send("Page.getFrameTree", {}, sessionId);
+
+      const initialPage: ChromiumPageTarget = {
+        pageId: initialAssignment.pageId || config.initialPageId || "page-1",
+        targetId,
+        sessionId,
+        url: typeof initialAssignment.info.url === "string" ? initialAssignment.info.url : "about:blank",
+        title: typeof initialAssignment.info.title === "string" ? initialAssignment.info.title : "",
+        documentGeneration: 0,
+        ...mainFrameIdentity(frameTree),
+        lifecycleState: "open",
+        screencastStarted: false
+      };
+      const runtime = new ChromiumRuntime(
+        { ...config, userDataDir, cdpPort: endpoint.port },
+        browserProcess,
+        connection,
+        initialPage
+      );
+      if (checkpoint !== undefined) {
+        runtime.nextPageNumber = checkpoint.nextPageNumber + (checkpoint.pages.length === 0 ? 1 : 0);
+      }
+      for (const assignment of assignments) {
+        await runtime.attachPageTarget(assignment.info, assignment.pageId || undefined);
+      }
+      if (checkpoint?.activePageId !== null && checkpoint?.activePageId !== undefined) {
+        const activePage = [...runtime.pages.values()].find((candidate) =>
+          candidate.pageId === checkpoint.activePageId
+        );
+        if (activePage !== undefined) {
+          await connection.send("Target.activateTarget", { targetId: activePage.targetId });
+          runtime.activePageId = activePage.pageId;
+        }
+      }
+      await connection.send("Target.setDiscoverTargets", { discover: true });
+      return runtime;
+    } catch (error) {
+      await stopChromiumProcess(browserProcess);
+      throw error;
+    }
+  }
+
+  get userDataDir(): string {
+    return this.config.userDataDir;
+  }
+
+  get cdpPort(): number {
+    return this.config.cdpPort;
+  }
+
+  get exited(): Promise<number> | undefined {
+    return this.process.exited;
+  }
+
+  get target(): string {
+    return this.pages.values().next().value?.targetId ?? "";
+  }
+
+  async captureTabCheckpoint(
+    spaceId: string, runtimeGeneration: number, profileRef: string
+  ): Promise<SpaceTabCheckpoint> {
+    const listing = await this.listPages(spaceId, runtimeGeneration);
+    return {
+      spaceId,
+      profileRef,
+      runtimeGeneration,
+      pages: listing.pages.map((page): TabCheckpointPage => ({
+        pageId: page.pageId, url: page.url, title: page.title
+      })),
+      activePageId: listing.activePageId,
+      nextPageNumber: this.nextPageNumber
+    };
+  }
+
+  allocateTransferTab(transferId: string, fence: TransferEffectFence): Promise<string> {
+    fence();
+    const existing = this.transferAllocations.get(transferId);
+    if (existing !== undefined) {
+      return existing;
+    }
+    // Remember even a rejected allocation: a lost CDP reply must never create
+    // another target. Recovery after process loss is deliberately unsupported.
+    const allocation = (async () => {
+      try {
+        fence();
+        const created = await this.connection.send("Target.createTarget", { url: "about:blank" });
+        const targetId = requireString(created.result?.targetId, "created targetId");
+        const page = await this.attachPageTarget({ targetId, type: "page", url: "about:blank" });
+        this.transferNavigations.set(transferId, { pageId: page.pageId, started: false });
+        return page.pageId;
+      } catch {
+        throw new TransferOutcomeUnknownError("transfer_destination_allocation_unknown");
+      }
+    })();
+    this.transferAllocations.set(transferId, allocation);
+    return allocation;
+  }
+
+  async openTransferTab(transfer: TransferRecord, fence: TransferEffectFence): Promise<void> {
+    const navigation = this.transferNavigations.get(transfer.transferId);
+    if (navigation === undefined || navigation.pageId !== transfer.destinationTabId) {
+      throw new ContractErrorException("REF_STALE", "Transfer destination identity is stale");
+    }
+    const page = this.requireOpenPage(navigation.pageId);
+    if (!navigation.started) {
+      fence();
+      navigation.started = true;
+      let reply: CdpMessage;
+      try {
+        reply = await this.connection.send("Page.navigate", { url: transfer.url }, page.sessionId);
+      } catch {
+        throw new TransferOutcomeUnknownError("transfer_destination_navigation_unknown");
+      }
+      if (typeof reply.result?.errorText === "string" || reply.result?.isDownload === true) {
+        throw new Error("transfer_destination_navigation_failed");
+      }
+      navigation.loaderId = typeof reply.result?.loaderId === "string" ? reply.result.loaderId : undefined;
+    }
+    if (navigation.loaderId === undefined) {
+      throw new TransferOutcomeUnknownError("transfer_destination_loader_unknown");
+    }
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      fence();
+      this.requireOpenPage(navigation.pageId);
+      const generation = page.documentGeneration + (page.transferNavigationGeneration ?? 0);
+      if (navigation.readyGeneration !== undefined && navigation.readyGeneration !== generation) {
+        throw new ContractErrorException("REF_STALE", "Transfer destination navigated after readiness");
+      }
+      let reply: CdpMessage;
+      try {
+        reply = await this.connection.send("Runtime.evaluate", {
+          expression: `document.readyState === "complete" && location.href !== "chrome-error://chromewebdata/" &&
+            (location.href !== "about:blank" || ${JSON.stringify(transfer.url)} === "about:blank")`,
+          returnByValue: true
+        }, page.sessionId);
+      } catch {
+        throw new TransferOutcomeUnknownError("transfer_destination_readiness_unknown");
+      }
+      if (isRecord(reply.result?.result) && reply.result.result.value === true &&
+        page.loaderId === navigation.loaderId) {
+        fence();
+        navigation.readyGeneration = page.documentGeneration + (page.transferNavigationGeneration ?? 0);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new TransferOutcomeUnknownError("transfer_destination_readiness_timeout");
+  }
+
+  async transferSourceTab(transfer: Pick<TransferRecord,
+    "sourceSpaceId" | "sourceRuntimeGeneration" | "sourcePageId">): Promise<TransferSourceTab | undefined> {
+    await this.listPages(transfer.sourceSpaceId, transfer.sourceRuntimeGeneration);
+    const page = transfer.sourcePageId === undefined ? undefined : this.pages.get(transfer.sourcePageId);
+    if (page === undefined) {
+      return undefined;
+    }
+    let documentIdentity: string | undefined;
+    try {
+      const identity = await this.connection.send("Target.getDocumentIdentity", {
+        targetId: page.targetId
+      });
+      documentIdentity = typeof identity.result?.documentIdentity === "string"
+        ? identity.result.documentIdentity
+        : undefined;
+    } catch {
+      // Older browsers do not implement the atomic transfer extension. They
+      // remain usable, but source tabs are retained after destination readiness.
+    }
+    return {
+      spaceId: transfer.sourceSpaceId,
+      pageId: page.pageId,
+      runtimeGeneration: transfer.sourceRuntimeGeneration,
+      tabGeneration: page.documentGeneration + (page.transferNavigationGeneration ?? 0),
+      ...(documentIdentity === undefined ? {} : { documentIdentity }),
+      lifecycleState: page.lifecycleState
+    };
+  }
+
+  async closeTransferSource(transfer: TransferRecord, fence: TransferEffectFence): Promise<void> {
+    fence();
+    const source = await this.transferSourceTab(transfer);
+    if (source === undefined || source.tabGeneration !== transfer.sourceTabGeneration) {
+      throw new ContractErrorException("REF_STALE", "Transfer source changed before close");
+    }
+    if (transfer.sourceDocumentIdentity === undefined ||
+      source.documentIdentity !== transfer.sourceDocumentIdentity) {
+      throw new ContractErrorException("REF_STALE", "Atomic source document identity is unavailable or stale");
+    }
+    if (source.lifecycleState === "closed") {
+      return;
+    }
+    const page = this.requireOpenPage(source.pageId);
+    if ([...this.pages.values()].filter((candidate) => candidate.lifecycleState === "open").length <= 1) {
+      throw new Error("transfer_source_last_tab_retained");
+    }
+    await this.closePageStreams(page);
+    // All async preparation precedes this final document/authority fence.
+    fence();
+    if (page.lifecycleState !== "open" ||
+      page.documentGeneration + (page.transferNavigationGeneration ?? 0) !== transfer.sourceTabGeneration ||
+      page.url !== transfer.url) {
+      throw new ContractErrorException("REF_STALE", "Transfer source changed before close");
+    }
+    let reply: CdpMessage;
+    try {
+      reply = await this.connection.send("Target.closeTargetIfUnchanged", {
+        targetId: page.targetId,
+        expectedDocumentIdentity: transfer.sourceDocumentIdentity,
+        expectedUrl: transfer.url
+      });
+    } catch {
+      throw new TransferOutcomeUnknownError("transfer_source_close_unknown");
+    }
+    if (reply.result?.closed !== true) {
+      throw new ContractErrorException("REF_STALE", "Browser source document changed before atomic close");
+    }
+    const closeDeadline = Date.now() + 10_000;
+    while (Date.now() < closeDeadline) {
+      fence();
+      let targets: CdpMessage;
+      try {
+        targets = await this.connection.send("Target.getTargets", {});
+      } catch {
+        throw new TransferOutcomeUnknownError("transfer_source_close_status_unknown");
+      }
+      const targetInfos = Array.isArray(targets.result?.targetInfos)
+        ? targets.result.targetInfos
+        : undefined;
+      if (targetInfos === undefined) {
+        throw new TransferOutcomeUnknownError("transfer_source_close_status_unknown");
+      }
+      if (!targetInfos.some((target) => isRecord(target) && target.targetId === page.targetId)) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (Date.now() >= closeDeadline) {
+      throw new TransferOutcomeUnknownError("transfer_source_close_timeout");
+    }
+    try {
+      await this.markPageClosed(page);
+    } catch {
+      throw new TransferOutcomeUnknownError("transfer_source_closed_cleanup_unknown");
+    }
+  }
+
+  async apply(
+    command: CommandEnvelope,
+    assertAuthority?: () => void
+  ): Promise<ChromiumRuntimeResult> {
+    if (command.method === "browser.events.read") {
+      if (assertAuthority === undefined || this.config.eventScope?.spaceId !== command.spaceId ||
+        this.config.eventScope.runtimeGeneration !== command.expectedRuntimeGeneration) {
+        throw new ContractErrorException("NOT_AUTHORIZED", "Browser events require their current Space runtime");
+      }
+      assertAuthority();
+      return { result: this.pageEvents.read(command.params) };
+    }
+    if (command.method === "pages.list") {
+      return {
+        result: await this.listPages(command.spaceId, command.expectedRuntimeGeneration)
+      };
+    }
+    if (command.method === "pages.create") {
+      const params = asRecord(command.params);
+      const url = params.url === undefined ? "about:blank" : requireString(params.url, "url");
+      const page = await this.createPage(url);
+      return {
+        result: {
+          page: this.pageSummary(page, command.spaceId, command.expectedRuntimeGeneration)
+        }
+      };
+    }
+    if (command.pageId === undefined) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Page commands require pageId");
+    }
+    const page = this.requireOpenPage(command.pageId);
+    if (
+      command.expectedDocumentGeneration !== undefined &&
+      command.expectedDocumentGeneration !== page.documentGeneration
+    ) {
+      throw new ContractErrorException("REF_STALE", "Page document generation is stale");
+    }
+
+    switch (command.method) {
+      case "page.activate":
+        await this.connection.send("Target.activateTarget", { targetId: page.targetId });
+        this.activePageId = page.pageId;
+        return {
+          result: this.pageSummary(page, command.spaceId, command.expectedRuntimeGeneration)
+        };
+      case "page.close":
+        return {
+          result: await this.closePage(
+            page,
+            command.spaceId,
+            command.expectedRuntimeGeneration
+          )
+        };
+      case "page.goto":
+        await this.navigate(command, page);
+        return {};
+      case "page.click":
+        await this.click(command, page);
+        return {};
+      case "page.fill":
+        await this.fill(command, page);
+        return {};
+      case "page.frame_snapshot":
+      case "page.frame_click":
+      case "page.frame_fill": {
+        const fence = () => {
+          if (assertAuthority === undefined) {
+            throw new ContractErrorException("NOT_AUTHORIZED", "Frame commands require a Space authority check");
+          }
+          assertAuthority();
+          if (page.lifecycleState !== "open" || command.expectedDocumentGeneration !== page.documentGeneration) {
+            throw new ContractErrorException("REF_STALE", "The top-level frame document changed");
+          }
+        };
+        if (command.method === "page.frame_snapshot") {
+          return { result: await this.frameRefs.snapshot(
+            this.connection, page, command.params, command.deadlineMs, fence
+          ) };
+        }
+        await this.frameRefs.act(
+          this.connection, page, command.params, command.deadlineMs,
+          fence, command.method === "page.frame_click" ? "click" : "fill"
+        );
+        return {};
+      }
+      case "page.dialog.accept":
+      case "page.dialog.dismiss": {
+        const fence = () => {
+          if (assertAuthority === undefined) {
+            throw new ContractErrorException("NOT_AUTHORIZED", "Dialog response requires a Space authority check");
+          }
+          assertAuthority();
+          if (page.lifecycleState !== "open" || command.expectedDocumentGeneration !== page.documentGeneration) {
+            throw new ContractErrorException("REF_STALE", "The browser dialog document changed");
+          }
+        };
+        fence();
+        await this.pageEvents.respond(
+          page,
+          command.method === "page.dialog.accept" ? "accept" : "dismiss",
+          command.params,
+          fence,
+          (fields) => this.connection.send("Page.handleJavaScriptDialog", fields,
+            page.sessionId, command.deadlineMs - Date.now())
+        );
+        return {};
+      }
+      case "page.file_upload":
+      case "page.file_download": {
+        const documentGeneration = command.expectedDocumentGeneration;
+        const fence = () => {
+          if (assertAuthority === undefined) {
+            throw new ContractErrorException("NOT_AUTHORIZED", "File transfer requires a Space authority check");
+          }
+          assertAuthority();
+          if (page.lifecycleState !== "open" || documentGeneration !== page.documentGeneration) {
+            throw new ContractErrorException("REF_STALE", "The file transfer document changed");
+          }
+          if (Date.now() >= command.deadlineMs) {
+            throw new ContractErrorException("DEADLINE_EXCEEDED", "File transfer deadline expired");
+          }
+        };
+        const result = command.method === "page.file_upload"
+          ? await this.fileUploads.choose(
+            this.connection, page.sessionId, command.params, command.deadlineMs, fence
+          )
+          : await downloadPageFile(
+            this.connection, page.sessionId, page.url, command.params, command.deadlineMs, fence
+          );
+        return { result };
+      }
+      case "page.screenshot":
+        await this.captureScreenshot(command.requestId, page);
+        return {};
+      case "page.evaluate":
+        await this.evaluate(command, page);
+        return {};
+      case "page.key_press":
+        await this.keyPress(command, page);
+        return {};
+      case "page.mouse_click":
+        await this.mouseClick(command, page);
+        return {};
+      case "page.snapshot":
+        await this.evaluate({
+          ...command,
+          params: { expression: "document.documentElement.outerHTML" }
+        }, page);
+        return {};
+      case "page.stream":
+        return {};
+      case "page.viewer_state":
+        return { result: await this.viewerState(command, page, assertAuthority) };
+      case "page.viewer_navigate":
+        await this.viewerNavigate(command, page, assertAuthority);
+        return {};
+      case "page.viewer_input":
+        await this.viewerInput(command, page, assertAuthority);
+        return {};
+      case "page.viewer_file_upload":
+      case "page.viewer_file_download": {
+        const params = asRecord(command.params);
+        const fence = () => assertViewerEffect(command, page, params, assertAuthority);
+        fence();
+        const viewport = await this.viewerViewport(command, page);
+        const point = {
+          x: viewerCoordinate(params.x, "x") * viewport.width,
+          y: viewerCoordinate(params.y, "y") * viewport.height
+        };
+        fence();
+        if (command.method === "page.viewer_file_upload") {
+          if (page.mainFrameId === undefined) {
+            throw new ContractErrorException("REF_STALE", "The remote page frame is unavailable");
+          }
+          return { result: await this.fileUploads.choose(
+            this.connection, page.sessionId, params, command.deadlineMs, fence,
+            { ...point, frameId: page.mainFrameId }
+          ) };
+        }
+        return { result: await downloadPageFile(
+          this.connection, page.sessionId, page.url, params, command.deadlineMs, fence, point
+        ) };
+      }
+      case "page.viewer_resize":
+        await this.viewerResize(command, page, assertAuthority);
+        return {};
+      case "page.viewer_clipboard":
+        return { result: await this.viewerClipboard(command, page, assertAuthority) };
+      case "page.recording.start":
+        await this.startRecording(command, page);
+        return {};
+      case "page.recording.stop":
+        await this.stopRecording(command, page);
+        return {};
+      default:
+        throw new ContractErrorException(
+          "INVALID_ARGUMENT",
+          "Unsupported real Chromium command method"
+        );
+    }
+  }
+
+  artifactFor(requestId: string): ChromiumArtifact | undefined {
+    const artifact = this.artifacts.get(requestId);
+    if (artifact === undefined) {
+      return undefined;
+    }
+    return {
+      ...artifact,
+      data: artifact.data.slice()
+    };
+  }
+
+  artifactById(artifactId: string): ChromiumArtifact | undefined {
+    return this.artifactFor(artifactId);
+  }
+
+  recordingFor(requestId: string): ChromiumRecordingDescriptor | undefined {
+    const descriptor = this.recordingRequests.get(requestId);
+    return descriptor === undefined ? undefined : { ...descriptor };
+  }
+
+  async openMjpegStream(
+    _spaceId: string,
+    pageId: string,
+    _expectedRuntimeGeneration: number
+  ): Promise<ReadableStream<Uint8Array> | undefined> {
+    return this.openFrameStream("mjpeg", pageId);
+  }
+
+  async openJpegFrameStream(
+    _spaceId: string,
+    pageId: string,
+    _expectedRuntimeGeneration: number
+  ): Promise<ReadableStream<Uint8Array> | undefined> {
+    return this.openFrameStream("jpeg", pageId);
+  }
+
+  async openTaggedJpegFrameStream(
+    _spaceId: string,
+    pageId: string,
+    _expectedRuntimeGeneration: number,
+    scheduleCapture: ViewerCaptureScheduler = (capture) => capture()
+  ): Promise<ReadableStream<Uint8Array> | undefined> {
+    const page = this.pages.get(pageId);
+    if (page?.lifecycleState !== "open" || this.stopPromise !== undefined) {
+      return undefined;
+    }
+    return this.viewerFrameSamplers.open(pageId, () =>
+      scheduleCapture(() => this.captureTaggedViewerFrame(page)));
+  }
+
+  private async captureTaggedViewerFrame(page: ChromiumPageTarget): Promise<Uint8Array | undefined> {
+    const documentGeneration = page.documentGeneration;
+    const surfaceRevision = viewerSurfaceRevision(page);
+    const current = () => page.lifecycleState === "open" && page.loading !== true &&
+      page.documentGeneration === documentGeneration && viewerSurfaceRevision(page) === surfaceRevision;
+    if (!current()) {
+      return undefined;
+    }
+
+    // Do not label frames previously queued by Page.screencastFrame. Sample
+    // the selected page after a renderer paint opportunity, while checking
+    // browser-observed frame/loader identity and viewport around the capture.
+    const deadline = performance.now() + 750;
+    const send = (method: string, params: Record<string, unknown> = {}) =>
+      this.connection.send(method, params, page.sessionId, deadline - performance.now());
+    const boundary = async () => {
+      const [tree, layout] = await Promise.all([send("Page.getFrameTree"), send("Page.getLayoutMetrics")]);
+      const frameTree = tree.result?.frameTree;
+      const frame = isRecord(frameTree) && isRecord(frameTree.frame) ? frameTree.frame : undefined;
+      const viewport = layout.result?.cssVisualViewport;
+      if (typeof frame?.id !== "string" || typeof frame.loaderId !== "string" ||
+          frame.id !== page.mainFrameId || frame.loaderId !== page.loaderId ||
+          !isRecord(viewport)) {
+        return undefined;
+      }
+      const width = viewport.clientWidth;
+      const height = viewport.clientHeight;
+      if (typeof width !== "number" || typeof height !== "number" ||
+          !Number.isFinite(width) || !Number.isFinite(height) ||
+          width <= 0 || height <= 0 || width * height > 8192 * 4096) {
+        return undefined;
+      }
+      return { frameId: frame.id, fingerprint: JSON.stringify([
+        frame.id, frame.loaderId, frame.url, width, height,
+        viewport.pageX, viewport.pageY, viewport.offsetX, viewport.offsetY, viewport.scale
+      ]) };
+    };
+    const before = await boundary();
+    if (before === undefined || !current()) {
+      return undefined;
+    }
+    const world = await send("Page.createIsolatedWorld", {
+      frameId: before.frameId, worldName: "CloudChromeViewerCapture"
+    });
+    const contextId = world.result?.executionContextId;
+    if (typeof contextId !== "number" || !Number.isSafeInteger(contextId) || !current()) {
+      return undefined;
+    }
+    const paint = await send("Runtime.evaluate", {
+      contextId, awaitPromise: true, returnByValue: true,
+      expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
+    });
+    if (paint.result?.exceptionDetails !== undefined || !isRecord(paint.result?.result) ||
+        paint.result.result.value !== true || !current() || performance.now() >= deadline) {
+      return undefined;
+    }
+    const screenshot = await send("Page.captureScreenshot", {
+      format: "jpeg", quality: 75, fromSurface: true, captureBeyondViewport: false
+    });
+    const after = await boundary();
+    const data = screenshot.result?.data;
+    if (!current() || after?.fingerprint !== before.fingerprint || typeof data !== "string" ||
+        data.length > Math.ceil(16 * 1024 * 1024 / 3) * 4) {
+      return undefined;
+    }
+    const jpeg = decodeBase64(data);
+    const size = documentJpegSize(jpeg);
+    if (!size || size.width <= 0 || size.height <= 0 || size.width * size.height > 8192 * 4096 ||
+        (page.viewerSize !== undefined &&
+          (size.width !== page.viewerSize.width || size.height !== page.viewerSize.height))) {
+      return undefined;
+    }
+    return encodeDocumentJpeg(jpeg, documentGeneration, surfaceRevision);
+  }
+
+  private async openFrameStream(
+    format: FrameStreamSink["format"],
+    pageId: string
+  ): Promise<ReadableStream<Uint8Array> | undefined> {
+    const page = this.pages.get(pageId);
+    if (page === undefined || page.lifecycleState !== "open") {
+      return undefined;
+    }
+    let sink: FrameStreamSink | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        sink = { pageId, format, controller };
+        this.streamSinks.add(sink);
+      },
+      cancel: () => {
+        if (sink !== undefined) {
+          this.streamSinks.delete(sink);
+        }
+        void this.stopScreencastIfIdle(page);
+      }
+    });
+    try {
+      await this.ensureScreencast(page);
+      const screenshot = await this.connection.send(
+        "Page.captureScreenshot",
+        { format: "jpeg", quality: 75, fromSurface: true },
+        page.sessionId
+      );
+      const data = requireString(asRecord(screenshot.result).data, "screenshot data");
+      if (
+        sink !== undefined &&
+        this.streamSinks.has(sink) &&
+        sink.controller.desiredSize !== null &&
+        sink.controller.desiredSize > 0
+      ) {
+        const frame = decodeBase64(data);
+        sink.controller.enqueue(format === "mjpeg" ? mjpegPacket(frame) : frame);
+      }
+      return stream;
+    } catch (error) {
+      if (sink !== undefined) {
+        this.streamSinks.delete(sink);
+        try {
+          sink.controller.error(error);
+        } catch {
+          // The stream may already have been canceled by its consumer.
+        }
+      }
+      await this.stopScreencastIfIdle(page);
+      throw error;
+    }
+  }
+
+  stop(): Promise<void> {
+    if (this.stopPromise !== undefined) {
+      return this.stopPromise;
+    }
+    this.stopPromise = this.stopRuntime().catch((error: unknown) => {
+      this.stopPromise = undefined;
+      throw error;
+    });
+    return this.stopPromise;
+  }
+
+  private async stopRuntime(): Promise<void> {
+    this.eventUnsubscribe();
+    this.viewerFrameSamplers.stop();
+    for (const sink of this.streamSinks) {
+      sink.controller.close();
+    }
+    this.streamSinks.clear();
+    for (const recordingId of [...this.activeRecordings.keys()]) {
+      await this.finishRecording(recordingId).catch(() => undefined);
+    }
+    await Promise.allSettled(this.recordingFinishes.values());
+    await Promise.all([...this.pages.values()].map((page) =>
+      this.stopScreencastIfIdle(page)
+    ));
+    const exited = this.process.exited;
+    if (exited !== undefined) {
+      void this.connection.send("Browser.close", {}, undefined, 5_000).catch(() => undefined);
+      await waitForExitOrTimeout(exited, 5_000);
+    } else {
+      await this.connection.send("Browser.close", {}, undefined, 3_000).catch(() => undefined);
+    }
+    this.connection.close();
+    await stopChromiumProcess(this.process);
+    await this.fileUploads.stop();
+  }
+
+  private async listPages(
+    spaceId: string,
+    runtimeGeneration: number
+  ): Promise<{ pages: PageSummary[]; activePageId: string | null }> {
+    const response = await this.connection.send("Target.getTargets", {});
+    const rawTargets = response.result?.targetInfos;
+    if (!Array.isArray(rawTargets)) {
+      throw new ContractErrorException("RUNTIME_REPLACED", "Chromium page targets are unavailable");
+    }
+
+    const liveTargetIds = new Set<string>();
+    for (const value of rawTargets) {
+      if (!isRecord(value) || value.type !== "page" || typeof value.targetId !== "string") {
+        continue;
+      }
+      const targetId = value.targetId;
+      const info = value as CdpTargetInfo;
+      liveTargetIds.add(targetId);
+      const pageId = this.pageIdsByTarget.get(targetId);
+      const page = pageId === undefined ? undefined : this.pages.get(pageId);
+      if (page !== undefined && page.lifecycleState === "closed") {
+        continue;
+      }
+      if (page === undefined) {
+        await this.attachPageTarget(info);
+      } else {
+        this.updatePageInfo(page, info);
+      }
+    }
+
+    for (const page of this.pages.values()) {
+      if (page.lifecycleState === "open" && !liveTargetIds.has(page.targetId)) {
+        await this.markPageClosed(page);
+      }
+    }
+    if (
+      this.activePageId === undefined ||
+      this.pages.get(this.activePageId)?.lifecycleState !== "open"
+    ) {
+      this.activePageId = [...this.pages.values()].find((page) =>
+        page.lifecycleState === "open"
+      )?.pageId;
+    }
+
+    return {
+      pages: [...this.pages.values()]
+        .filter((page) => page.lifecycleState === "open")
+        .map((page) => this.pageSummary(page, spaceId, runtimeGeneration)),
+      activePageId: this.activePageId ?? null
+    };
+  }
+
+  private async createPage(url: string): Promise<ChromiumPageTarget> {
+    const created = await this.connection.send("Target.createTarget", { url });
+    const targetId = requireString(created.result?.targetId, "created targetId");
+    const page = await this.attachPageTarget({ targetId, type: "page", url });
+    await this.connection.send("Target.activateTarget", { targetId });
+    this.activePageId = page.pageId;
+    return page;
+  }
+
+  private async attachPageTarget(info: CdpTargetInfo, pageId?: string): Promise<ChromiumPageTarget> {
+    const targetId = requireString(info.targetId, "targetId");
+    const existingId = this.pageIdsByTarget.get(targetId);
+    const existing = existingId === undefined ? undefined : this.pages.get(existingId);
+    if (existing !== undefined) {
+      if (pageId !== undefined && existing.pageId !== pageId) {
+        throw new ContractErrorException("RUNTIME_REPLACED", "Restored target identity conflicts with an open page");
+      }
+      return existing;
+    }
+    const pending = this.attachingPages.get(targetId);
+    if (pending !== undefined) {
+      return pending;
+    }
+    const attached = this.attachNewPageTarget(info, pageId);
+    this.attachingPages.set(targetId, attached);
+    try {
+      return await attached;
+    } finally {
+      this.attachingPages.delete(targetId);
+    }
+  }
+
+  private async attachNewPageTarget(info: CdpTargetInfo, pageId?: string): Promise<ChromiumPageTarget> {
+    const targetId = requireString(info.targetId, "targetId");
+    const attached = await this.connection.send("Target.attachToTarget", {
+      targetId,
+      flatten: true
+    });
+    const sessionId = requireString(attached.result?.sessionId, "sessionId");
+    await this.connection.send("Page.enable", {}, sessionId);
+    await this.connection.send("Runtime.enable", {}, sessionId);
+    await this.connection.send("DOM.enable", {}, sessionId);
+    await this.connection.send("Page.setLifecycleEventsEnabled", { enabled: true }, sessionId);
+    const frameTree = await this.connection.send("Page.getFrameTree", {}, sessionId);
+
+    const page: ChromiumPageTarget = {
+      pageId: pageId ?? this.allocatePageId(),
+      targetId,
+      sessionId,
+      url: typeof info.url === "string" ? info.url : "about:blank",
+      title: typeof info.title === "string" ? info.title : "",
+      documentGeneration: 0,
+      ...mainFrameIdentity(frameTree),
+      lifecycleState: "open",
+      screencastStarted: false
+    };
+    this.pages.set(page.pageId, page);
+    this.pageIdsByTarget.set(targetId, page.pageId);
+    this.pageIdsBySession.set(sessionId, page.pageId);
+    if (this.activePageId === undefined) {
+      this.activePageId = page.pageId;
+    }
+    return page;
+  }
+
+  private requireOpenPage(pageId: string): ChromiumPageTarget {
+    const page = this.pages.get(pageId);
+    if (page === undefined || page.lifecycleState !== "open") {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Page is closed or unavailable");
+    }
+    return page;
+  }
+
+  private async closePage(
+    page: ChromiumPageTarget,
+    spaceId: string,
+    runtimeGeneration: number
+  ): Promise<PageSummary> {
+    const pageList = await this.listPages(spaceId, runtimeGeneration);
+    if (pageList.pages.length <= 1) {
+      throw new ContractErrorException(
+        "INVALID_ARGUMENT",
+        "The last open page cannot be closed; create another page first"
+      );
+    }
+    const currentPage = this.requireOpenPage(page.pageId);
+    const wasActive = this.activePageId === currentPage.pageId;
+    await this.closePageStreams(currentPage);
+    const closed = await this.connection.send("Target.closeTarget", {
+      targetId: currentPage.targetId
+    });
+    if (closed.result?.success === false) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Chromium refused to close the page");
+    }
+    await this.markPageClosed(currentPage);
+    if (wasActive) {
+      const next = [...this.pages.values()].find((candidate) =>
+        candidate.pageId !== currentPage.pageId && candidate.lifecycleState === "open"
+      );
+      this.activePageId = next?.pageId;
+      if (next !== undefined) {
+        await this.connection.send("Target.activateTarget", { targetId: next.targetId });
+      }
+    }
+    return this.pageSummary(currentPage, spaceId, runtimeGeneration);
+  }
+
+  private async closePageStreams(page: ChromiumPageTarget): Promise<void> {
+    this.viewerFrameSamplers.close(page.pageId);
+    for (const sink of [...this.streamSinks]) {
+      if (sink.pageId === page.pageId) {
+        this.streamSinks.delete(sink);
+        try {
+          sink.controller.close();
+        } catch {
+          // A disconnected client may already have canceled the stream.
+        }
+      }
+    }
+    for (const [recordingId, recording] of [...this.activeRecordings]) {
+      if (recording.pageId === page.pageId) {
+        await this.finishRecording(recordingId).catch(() => undefined);
+      }
+    }
+    await this.stopScreencastIfIdle(page);
+  }
+
+  private async markPageClosed(page: ChromiumPageTarget): Promise<void> {
+    if (page.lifecycleState === "closed") {
+      return;
+    }
+    this.pageEvents.invalidate(page.pageId);
+    await this.closePageStreams(page);
+    page.lifecycleState = "closed";
+    if (this.activePageId === page.pageId) {
+      this.activePageId = [...this.pages.values()].find((candidate) =>
+        candidate.pageId !== page.pageId && candidate.lifecycleState === "open"
+      )?.pageId;
+    }
+  }
+
+  private async refreshPageInfo(page: ChromiumPageTarget): Promise<void> {
+    const response = await this.connection.send("Target.getTargetInfo", {
+      targetId: page.targetId
+    });
+    const info = response.result?.targetInfo;
+    if (isRecord(info)) {
+      this.updatePageInfo(page, info);
+    }
+  }
+
+  private updatePageInfo(page: ChromiumPageTarget, info: CdpTargetInfo): void {
+    if (typeof info.url === "string") {
+      page.url = info.url;
+    }
+    if (typeof info.title === "string") {
+      page.title = info.title;
+    }
+  }
+
+  private pageSummary(
+    page: ChromiumPageTarget,
+    spaceId: string,
+    runtimeGeneration: number
+  ): PageSummary {
+    return {
+      pageId: page.pageId,
+      spaceId,
+      runtimeGeneration,
+      documentGeneration: page.documentGeneration,
+      transferGeneration: page.documentGeneration + (page.transferNavigationGeneration ?? 0),
+      url: page.url,
+      title: page.title,
+      active: this.activePageId === page.pageId,
+      lifecycleState: page.lifecycleState
+    };
+  }
+
+  private allocatePageId(): string {
+    let pageId: string;
+    do {
+      pageId = "page-" + this.nextPageNumber++;
+    } while (this.pages.has(pageId));
+    return pageId;
+  }
+
+  private async navigate(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
+    const params = asRecord(command.params);
+    const url = requireString(params.url, "url");
+    const loaded = this.connection.waitForEvent(
+      "Page.loadEventFired",
+      page.sessionId,
+      command.deadlineMs - Date.now()
+    );
+    await this.connection.send("Page.navigate", { url }, page.sessionId);
+    await loaded;
+    await this.refreshPageInfo(page);
+  }
+
+  private async viewerState(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    assertAuthority?: () => void
+  ): Promise<unknown> {
+    requireViewerAuthority(page, assertAuthority);
+    const revision = viewerSurfaceRevision(page);
+    const [history, viewport] = await Promise.all([
+      this.viewerHistory(command, page),
+      this.viewerViewport(command, page),
+      this.refreshPageInfo(page)
+    ]);
+    requireViewerAuthority(page, assertAuthority);
+    if (revision !== viewerSurfaceRevision(page)) {
+      throw new ContractErrorException("REF_STALE", "Viewer surface changed during observation");
+    }
+    return {
+      url: visibleViewerUrl(page.url),
+      title: page.title.slice(0, 512),
+      loading: page.loading ?? false,
+      canGoBack: history.index > 0,
+      canGoForward: history.index < history.entries.length - 1,
+      documentGeneration: page.documentGeneration,
+      surfaceRevision: revision,
+      transferGeneration: page.documentGeneration + (page.transferNavigationGeneration ?? 0),
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height
+    };
+  }
+
+  private async viewerNavigate(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    assertAuthority?: () => void
+  ): Promise<void> {
+    const params = asRecord(command.params);
+    assertViewerEffect(command, page, params, assertAuthority);
+    const timeout = () => command.deadlineMs - Date.now();
+    switch (params.action) {
+      case "goto": {
+        const url = requireViewerNavigationUrl(params.url);
+        const reply = await this.connection.send("Page.navigate", { url }, page.sessionId, timeout());
+        if (typeof reply.result?.errorText === "string" || reply.result?.isDownload === true) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Viewer navigation did not open a page");
+        }
+        return;
+      }
+      case "reload":
+        requireViewerNavigationUrl(page.url, true);
+        await this.connection.send("Page.reload", { loaderId: page.loaderId }, page.sessionId, timeout());
+        return;
+      case "back":
+      case "forward": {
+        const { index, entries } = await this.viewerHistory(command, page);
+        const entry = entries[index + (params.action === "back" ? -1 : 1)];
+        if (!isRecord(entry) || !Number.isSafeInteger(entry.id)) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "No viewer history entry in that direction");
+        }
+        requireViewerNavigationUrl(entry.url, true);
+        assertViewerEffect(command, page, params, assertAuthority);
+        await this.connection.send("Page.navigateToHistoryEntry", { entryId: entry.id }, page.sessionId, timeout());
+        return;
+      }
+      default:
+        throw new ContractErrorException("INVALID_ARGUMENT", "Unsupported viewer navigation action");
+    }
+  }
+
+  private async viewerInput(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    assertAuthority?: () => void
+  ): Promise<void> {
+    const params = asRecord(command.params);
+    assertViewerEffect(command, page, params, assertAuthority);
+    const timeout = () => command.deadlineMs - Date.now();
+    if (params.type === "text") {
+      const text = requireString(params.text, "text");
+      if (text.length > 4096) {
+        throw new ContractErrorException("INVALID_ARGUMENT", "Viewer text is too long");
+      }
+      await this.connection.send("Input.insertText", { text }, page.sessionId, timeout());
+      return;
+    }
+    if (params.type !== "click" && params.type !== "scroll" && params.type !== "select") {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Unsupported viewer input type");
+    }
+    const relativeX = viewerCoordinate(params.x, "x");
+    const relativeY = viewerCoordinate(params.y, "y");
+    const viewport = await this.viewerViewport(command, page);
+    const x = relativeX * viewport.width;
+    const y = relativeY * viewport.height;
+    assertViewerEffect(command, page, params, assertAuthority);
+    if (params.type === "click" || params.type === "select") {
+      const location = { x, y, button: "left", clickCount: 1 };
+      const end = params.type === "select" ? {
+        x: viewerCoordinate(params.endX, "endX") * viewport.width,
+        y: viewerCoordinate(params.endY, "endY") * viewport.height
+      } : { x, y };
+      const events: Array<Record<string, unknown>> = [{ type: "mousePressed", ...location, buttons: 1 }];
+      if (params.type === "select") {
+        events.push({ type: "mouseMoved", ...end, button: "left", buttons: 1 });
+      }
+      events.push({ ...location, ...end, type: "mouseReleased" });
+      // Enqueue the complete gesture so another authority cannot inherit a
+      // button press from a previous lease.
+      await Promise.all(events.map((event) =>
+        this.connection.send("Input.dispatchMouseEvent", event, page.sessionId, timeout())));
+    } else {
+      const deltaX = viewerWheelDelta(params.deltaX, "deltaX");
+      const deltaY = viewerWheelDelta(params.deltaY, "deltaY");
+      await this.connection.send("Input.dispatchMouseEvent", {
+        type: "mouseWheel", x, y, deltaX, deltaY
+      }, page.sessionId, timeout());
+    }
+  }
+
+  private async viewerResize(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    assertAuthority?: () => void
+  ): Promise<void> {
+    const params = asRecord(command.params);
+    const width = viewerDimension(params.width, "width", 240, 1920);
+    const height = viewerDimension(params.height, "height", 160, 1080);
+    assertViewerEffect(command, page, params, assertAuthority);
+    await this.connection.send("Emulation.setDeviceMetricsOverride", {
+      width, height, deviceScaleFactor: 1, mobile: false
+    }, page.sessionId, command.deadlineMs - Date.now());
+    page.viewerSize = { width, height };
+    page.viewportRevision = (page.viewportRevision ?? 0) + 1;
+  }
+
+  private async viewerClipboard(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    assertAuthority?: () => void
+  ): Promise<{ text: string } | undefined> {
+    const params = asRecord(command.params);
+    if (params.operation !== "copy" && params.operation !== "paste") {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Unsupported viewer clipboard operation");
+    }
+    const text = params.operation === "paste" ? params.text : undefined;
+    if (params.operation === "paste" &&
+      (typeof text !== "string" || text.length === 0 || text.length > VIEWER_CLIPBOARD_LIMIT)) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Viewer clipboard requires bounded plain text");
+    }
+    assertViewerEffect(command, page, params, assertAuthority);
+    if (!page.mainFrameId) {
+      throw new ContractErrorException("REF_STALE", "Viewer main frame is unavailable");
+    }
+    const timeout = () => command.deadlineMs - Date.now();
+    const { result: world } = await this.connection.send("Page.createIsolatedWorld", {
+      frameId: page.mainFrameId, worldName: "CloudChromeViewerClipboard"
+    }, page.sessionId, timeout());
+    const contextId = world?.executionContextId;
+    if (!Number.isSafeInteger(contextId)) {
+      throw new ContractErrorException("RUNTIME_REPLACED", "Viewer clipboard context is unavailable");
+    }
+    assertViewerEffect(command, page, params, assertAuthority);
+    const { result } = await this.connection.send("Runtime.evaluate", {
+      expression: viewerClipboardExpression(typeof text === "string" ? text : undefined),
+      contextId, returnByValue: true
+    }, page.sessionId, timeout());
+    const value = isRecord(result?.result) ? result.result.value : undefined;
+    if (!isRecord(value)) {
+      throw new ContractErrorException("REF_STALE", "Viewer clipboard context changed");
+    }
+    if (value.status === "password") {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Viewer clipboard is unavailable for password fields");
+    }
+    if (value.status !== "applied") {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Viewer clipboard needs selected text or a focused editable field");
+    }
+    return text === undefined && typeof value.text === "string" && value.text.length <= VIEWER_CLIPBOARD_LIMIT
+      ? { text: value.text }
+      : undefined;
+  }
+
+  private async viewerHistory(command: CommandEnvelope, page: ChromiumPageTarget):
+    Promise<{ index: number; entries: unknown[] }> {
+    const { result } = await this.connection.send("Page.getNavigationHistory", {},
+      page.sessionId, command.deadlineMs - Date.now());
+    const index = result?.currentIndex;
+    const entries = result?.entries;
+    if (typeof index !== "number" || !Number.isInteger(index) || !Array.isArray(entries)) {
+      throw new ContractErrorException("RUNTIME_REPLACED", "Viewer history is unavailable");
+    }
+    return { index, entries };
+  }
+
+  private async viewerViewport(command: CommandEnvelope, page: ChromiumPageTarget):
+    Promise<{ width: number; height: number }> {
+    const { result } = await this.connection.send("Page.getLayoutMetrics", {},
+      page.sessionId, command.deadlineMs - Date.now());
+    const viewport = result?.cssVisualViewport;
+    if (!isRecord(viewport)) {
+      throw new ContractErrorException("RUNTIME_REPLACED", "Viewer viewport is unavailable");
+    }
+    const width = requireFiniteNumber(viewport.clientWidth, "viewportWidth");
+    const height = requireFiniteNumber(viewport.clientHeight, "viewportHeight");
+    if (width <= 0 || height <= 0) {
+      throw new ContractErrorException("RUNTIME_REPLACED", "Viewer viewport is unavailable");
+    }
+    return { width, height };
+  }
+
+  private async click(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
+    const params = asRecord(command.params);
+    const selector = selectorString(params.selector);
+    const point = await this.elementPoint(selector, command.deadlineMs, page.sessionId);
+    await this.mouseClickAt(point.x, point.y, page.sessionId);
+  }
+
+  private async fill(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
+    const params = asRecord(command.params);
+    const selector = selectorString(params.selector);
+    const value = requireString(params.value, "value");
+    const expression = elementExpression(selector, `
+      if (!(element instanceof HTMLInputElement) &&
+          !(element instanceof HTMLTextAreaElement) &&
+          !element.isContentEditable) {
+        throw new Error("target_is_not_editable");
+      }
+      element.focus();
+      if ("select" in element && typeof element.select === "function") {
+        element.select();
+      }
+      return true;
+    `);
+    await this.evaluateExpression(expression, command.deadlineMs, page.sessionId);
+    await this.connection.send("Input.insertText", { text: value }, page.sessionId);
+  }
+
+  private async evaluate(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget
+  ): Promise<unknown> {
+    const params = asRecord(command.params);
+    const expression = requireString(params.expression, "expression");
+    return this.evaluateExpression(expression, command.deadlineMs, page.sessionId);
+  }
+
+  private async keyPress(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
+    const params = asRecord(command.params);
+    const key = requireString(params.key, "key");
+    await this.connection.send(
+      "Input.dispatchKeyEvent",
+      { type: "keyDown", key },
+      page.sessionId
+    );
+    await this.connection.send(
+      "Input.dispatchKeyEvent",
+      { type: "keyUp", key },
+      page.sessionId
+    );
+  }
+
+  private async mouseClick(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
+    const params = asRecord(command.params);
+    const x = requireFiniteNumber(params.x, "x");
+    const y = requireFiniteNumber(params.y, "y");
+    await this.mouseClickAt(x, y, page.sessionId);
+  }
+
+  private async mouseClickAt(x: number, y: number, sessionId: string): Promise<void> {
+    await this.connection.send(
+      "Input.dispatchMouseEvent",
+      { type: "mouseMoved", x, y },
+      sessionId
+    );
+    await this.connection.send(
+      "Input.dispatchMouseEvent",
+      { type: "mousePressed", x, y, button: "left", clickCount: 1 },
+      sessionId
+    );
+    await this.connection.send(
+      "Input.dispatchMouseEvent",
+      { type: "mouseReleased", x, y, button: "left", clickCount: 1 },
+      sessionId
+    );
+  }
+
+  private async elementPoint(
+    selector: string,
+    deadlineMs: number,
+    sessionId: string
+  ): Promise<{ x: number; y: number }> {
+    const expression = elementExpression(selector, `
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        throw new Error("target_is_not_visible");
+      }
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2
+      };
+    `);
+    const result = await this.evaluateExpression(expression, deadlineMs, sessionId);
+    if (!isRecord(result)) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Click target has no box");
+    }
+    return {
+      x: requireFiniteNumber(result.x, "x"),
+      y: requireFiniteNumber(result.y, "y")
+    };
+  }
+
+  private async evaluateExpression(
+    expression: string,
+    deadlineMs: number,
+    sessionId: string
+  ): Promise<unknown> {
+    if (deadlineMs <= Date.now()) {
+      throw new ContractErrorException("DEADLINE_EXCEEDED", "Runtime action deadline exceeded");
+    }
+    const response = await this.connection.send(
+      "Runtime.evaluate",
+      {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture: true
+      },
+      sessionId
+    );
+    const result = asRecord(response.result?.result);
+    const exception = response.result?.exceptionDetails;
+    if (exception !== undefined) {
+      const exceptionRecord = asRecord(exception);
+      const exceptionValue = isRecord(exceptionRecord.exception)
+        ? exceptionRecord.exception
+        : undefined;
+      throw new ContractErrorException(
+        "INVALID_ARGUMENT",
+        stringFromRecord(exceptionRecord, "text") ??
+          (exceptionValue === undefined
+            ? undefined
+            : stringFromRecord(exceptionValue, "description")) ??
+          "Runtime evaluation failed"
+      );
+    }
+    return result.value;
+  }
+
+  private async captureScreenshot(
+    requestId: string,
+    page: ChromiumPageTarget
+  ): Promise<void> {
+    const response = await this.connection.send(
+      "Page.captureScreenshot",
+      {
+        format: "png",
+        fromSurface: true,
+        captureBeyondViewport: true
+      },
+      page.sessionId
+    );
+    const data = requireString(asRecord(response.result).data, "screenshot data");
+    this.artifacts.set(requestId, {
+      contentType: "image/png",
+      data: decodeBase64(data),
+      fileName: requestId + ".png"
+    });
+  }
+
+  private async ensureScreencast(page: ChromiumPageTarget): Promise<void> {
+    if (page.screencastStarted) {
+      return;
+    }
+    await this.connection.send(
+      "Page.startScreencast",
+      {
+        format: "jpeg",
+        quality: 75,
+        maxWidth: this.config.viewportWidth,
+        maxHeight: this.config.viewportHeight,
+        everyNthFrame: 1,
+        frameRate: 30
+      },
+      page.sessionId
+    );
+    page.screencastStarted = true;
+  }
+
+  private async stopScreencastIfIdle(page: ChromiumPageTarget): Promise<void> {
+    if (
+      !page.screencastStarted ||
+      [...this.streamSinks].some((sink) => sink.pageId === page.pageId) ||
+      [...this.activeRecordings.values()].some((recording) => recording.pageId === page.pageId)
+    ) {
+      return;
+    }
+    await this.connection.send("Page.stopScreencast", {}, page.sessionId).catch(() => undefined);
+    page.screencastStarted = false;
+  }
+
+  private handleEvent(message: CdpMessage): void {
+    if (message.method === "Target.targetCreated") {
+      const info = message.params?.targetInfo;
+      if (this.config.eventScope !== undefined && isRecord(info) && info.type === "page" &&
+        typeof info.targetId === "string" && typeof info.openerId === "string") {
+        const openerId = this.pageIdsByTarget.get(info.openerId);
+        const opener = openerId === undefined ? undefined : this.pages.get(openerId);
+        if (opener !== undefined && opener.lifecycleState === "open") {
+          const openerAtCreation = {
+            pageId: opener.pageId,
+            sessionId: opener.sessionId,
+            documentGeneration: opener.documentGeneration
+          };
+          void this.attachPageTarget(info).then((popup) => {
+            if (popup.lifecycleState === "open") {
+              this.pageEvents.popup(openerAtCreation, popup.pageId, popup.url);
+            }
+          }).catch(() => undefined);
+        }
+      }
+      return;
+    }
+    if (message.method === "Page.javascriptDialogOpening" ||
+      message.method === "Page.javascriptDialogClosed") {
+      const pageId = message.sessionId === undefined ? undefined : this.pageIdsBySession.get(message.sessionId);
+      const page = pageId === undefined ? undefined : this.pages.get(pageId);
+      if (page?.lifecycleState === "open") {
+        if (message.method === "Page.javascriptDialogOpening") {
+          this.pageEvents.opened(page, message.params);
+        } else {
+          this.pageEvents.closed(page, message.params);
+        }
+      }
+      return;
+    }
+    if (message.method === "Target.targetDestroyed") {
+      const targetId = message.params?.targetId;
+      const pageId = typeof targetId === "string"
+        ? this.pageIdsByTarget.get(targetId)
+        : undefined;
+      const page = pageId === undefined ? undefined : this.pages.get(pageId);
+      if (page !== undefined && page.lifecycleState === "open") {
+        void this.markPageClosed(page);
+      }
+      return;
+    }
+    if (message.method === "Target.targetInfoChanged") {
+      const targetInfo = message.params?.targetInfo;
+      if (isRecord(targetInfo) && typeof targetInfo.targetId === "string") {
+        const pageId = this.pageIdsByTarget.get(targetInfo.targetId);
+        const page = pageId === undefined ? undefined : this.pages.get(pageId);
+        if (page !== undefined) {
+          this.updatePageInfo(page, targetInfo);
+        }
+      }
+      return;
+    }
+    if (message.method === "Page.frameNavigated") {
+      const pageId = message.sessionId === undefined
+        ? undefined
+        : this.pageIdsBySession.get(message.sessionId);
+      const page = pageId === undefined ? undefined : this.pages.get(pageId);
+      const frame = message.params?.frame;
+      if (page !== undefined && isRecord(frame) && frame.parentId === undefined) {
+        page.mainFrameId = stringFromRecord(frame, "id");
+        const url = stringFromRecord(frame, "url");
+        const loaderId = stringFromRecord(frame, "loaderId");
+        if (url !== undefined) {
+          page.url = url;
+        }
+        if (loaderId !== undefined && loaderId !== page.loaderId) {
+          this.pageEvents.invalidate(page.pageId);
+          page.loaderId = loaderId;
+          page.documentGeneration += 1;
+        }
+      }
+      return;
+    }
+    if (message.method === "Page.frameStartedLoading" ||
+      message.method === "Page.frameStoppedLoading") {
+      const pageId = message.sessionId === undefined ? undefined :
+        this.pageIdsBySession.get(message.sessionId);
+      const page = pageId === undefined ? undefined : this.pages.get(pageId);
+      if (page?.mainFrameId !== undefined && page.mainFrameId === message.params?.frameId) {
+        page.loading = message.method === "Page.frameStartedLoading";
+      }
+      return;
+    }
+    if (message.method === "Page.navigatedWithinDocument") {
+      const pageId = message.sessionId === undefined
+        ? undefined
+        : this.pageIdsBySession.get(message.sessionId);
+      const page = pageId === undefined ? undefined : this.pages.get(pageId);
+      const url = message.params === undefined
+        ? undefined
+        : stringFromRecord(message.params, "url");
+      if (page !== undefined && url !== undefined) {
+        page.transferNavigationGeneration = (page.transferNavigationGeneration ?? 0) + 1;
+        page.url = url;
+      }
+      return;
+    }
+    if (message.method !== "Page.screencastFrame" || message.sessionId === undefined) {
+      return;
+    }
+    const pageId = this.pageIdsBySession.get(message.sessionId);
+    const page = pageId === undefined ? undefined : this.pages.get(pageId);
+    if (page === undefined || page.lifecycleState !== "open") {
+      return;
+    }
+    const params = message.params;
+    if (params === undefined || typeof params.data !== "string") {
+      return;
+    }
+    const frame = decodeBase64(params.data);
+    if (typeof params.sessionId === "number" && Number.isSafeInteger(params.sessionId)) {
+      void this.connection.send(
+        "Page.screencastFrameAck",
+        { sessionId: params.sessionId },
+        page.sessionId
+      ).catch(() => undefined);
+    }
+    for (const sink of this.streamSinks) {
+      if (
+        sink.pageId === page.pageId &&
+        sink.controller.desiredSize !== null &&
+        sink.controller.desiredSize > 0
+      ) {
+        sink.controller.enqueue(
+          sink.format === "mjpeg" ? mjpegPacket(frame) : frame.slice()
+        );
+      }
+    }
+    for (const recording of this.activeRecordings.values()) {
+      if (recording.pageId === page.pageId) {
+        recording.sink.push(frame);
+      }
+    }
+  }
+
+  private async startRecording(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget
+  ): Promise<void> {
+    const params = asRecord(command.params);
+    const format = params.format === undefined ? "webm" : requireString(params.format, "format");
+    if (format !== "mp4" && format !== "webm") {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Recording format must be mp4 or webm");
+    }
+    const fps = params.fps === undefined ? 10 : requireFiniteNumber(params.fps, "fps");
+    if (!Number.isInteger(fps) || fps < 1 || fps > 30) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Recording fps must be between 1 and 30");
+    }
+    const durationMs = params.durationMs === undefined
+      ? 60_000
+      : requireFiniteNumber(params.durationMs, "durationMs");
+    if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > 60_000) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Recording duration must be 1-60000ms");
+    }
+
+    await this.ensureScreencast(page);
+    const recordingId = "recording-" + this.nextRecordingId++;
+    const descriptor: ChromiumRecordingDescriptor = {
+      recordingId,
+      format,
+      contentType: format === "mp4" ? "video/mp4" : "video/webm",
+      status: "recording",
+      startedAtMs: Date.now()
+    };
+    const sink = await FfmpegRecordingSink.start(format, fps);
+    const active: ActiveRecording = { descriptor, pageId: page.pageId, sink };
+    active.timer = setTimeout(() => {
+      void this.finishRecording(recordingId).catch(() => undefined);
+    }, durationMs);
+    this.activeRecordings.set(recordingId, active);
+    this.recordingPageIds.set(recordingId, page.pageId);
+    this.recordingRequests.set(command.requestId, descriptor);
+  }
+
+  private async stopRecording(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget
+  ): Promise<void> {
+    const params = asRecord(command.params);
+    const recordingId = requireString(params.recordingId, "recordingId");
+    if (this.recordingPageIds.get(recordingId) !== page.pageId) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Recording belongs to another page");
+    }
+    const result = await this.finishRecording(recordingId);
+    this.recordingRequests.set(command.requestId, result);
+  }
+
+  private async finishRecording(
+    recordingId: string
+  ): Promise<ChromiumRecordingDescriptor> {
+    const finishing = this.recordingFinishes.get(recordingId);
+    if (finishing !== undefined) {
+      return finishing;
+    }
+    const active = this.activeRecordings.get(recordingId);
+    if (active === undefined) {
+      const completed = [...this.recordingRequests.values()].find((recording) =>
+        recording.recordingId === recordingId && recording.status === "completed"
+      );
+      if (completed !== undefined) {
+        return { ...completed };
+      }
+      throw new ContractErrorException("INVALID_ARGUMENT", "Recording is unavailable");
+    }
+    this.activeRecordings.delete(recordingId);
+    if (active.timer !== undefined) {
+      clearTimeout(active.timer);
+    }
+    const finishPromise = this.finalizeRecording(recordingId, active);
+    this.recordingFinishes.set(recordingId, finishPromise);
+    try {
+      return await finishPromise;
+    } finally {
+      if (this.recordingFinishes.get(recordingId) === finishPromise) {
+        this.recordingFinishes.delete(recordingId);
+      }
+    }
+  }
+
+  private async finalizeRecording(
+    recordingId: string,
+    active: ActiveRecording
+  ): Promise<ChromiumRecordingDescriptor> {
+    const data = await active.sink.finish();
+    const artifactId = [this.config.artifactNamespace, recordingId, "artifact"]
+      .filter((segment) => segment !== undefined)
+      .join("-");
+    this.artifacts.set(artifactId, {
+      contentType: active.descriptor.contentType,
+      data,
+      fileName: recordingId + (active.descriptor.format === "mp4" ? ".mp4" : ".webm")
+    });
+    const result: ChromiumRecordingDescriptor = {
+      ...active.descriptor,
+      status: "completed",
+      stoppedAtMs: Date.now(),
+      artifactId,
+      bytes: data.byteLength
+    };
+    for (const [requestId, descriptor] of this.recordingRequests) {
+      if (descriptor.recordingId === recordingId) {
+        this.recordingRequests.set(requestId, result);
+      }
+    }
+    const page = this.pages.get(active.pageId);
+    if (page !== undefined) {
+      await this.stopScreencastIfIdle(page);
+    }
+    return result;
+  }
+}
+
+class CdpConnection {
+  private readonly pending = new Map<number, CdpPendingReply>();
+  private readonly observers = new Set<CdpEventObserver>();
+  private nextId = 1;
+
+  private constructor(private readonly socket: CdpSocket) {
+    socket.addEventListener("message", (event) => this.receive(event.data));
+    socket.addEventListener("close", () => this.closed());
+  }
+
+  static async connect(url: string): Promise<CdpConnection> {
+    const socket = new WebSocket(url) as unknown as CdpSocket;
+    await new Promise<void>((resolvePromise, reject) => {
+      let settled = false;
+      socket.addEventListener("open", () => {
+        if (!settled) {
+          settled = true;
+          resolvePromise();
+        }
+      });
+      socket.addEventListener("error", () => {
+        if (!settled) {
+          settled = true;
+          reject(new Error("chromium_devtools_websocket_connect_failed"));
+        }
+      });
+    });
+    return new CdpConnection(socket);
+  }
+
+  async send(
+    method: string,
+    params: Record<string, unknown>,
+    sessionId?: string,
+    timeoutMs = 15_000
+  ): Promise<CdpMessage> {
+    const id = this.nextId++;
+    const message: CdpMessage = { id, method, params };
+    if (sessionId !== undefined) {
+      message.sessionId = sessionId;
+    }
+    return new Promise<CdpMessage>((resolvePromise, reject) => {
+      const timeout = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new ContractErrorException(
+          "DEADLINE_EXCEEDED",
+          "Chromium DevTools command timed out"
+        ));
+      }, Math.max(1, timeoutMs));
+      this.pending.set(id, { resolve: resolvePromise, reject, timeout });
+      this.socket.send(JSON.stringify(message));
+    }).then((reply) => {
+      if (reply.error !== undefined) {
+        throw new Error(reply.error.message ?? "chromium_devtools_command_failed");
+      }
+      return reply;
+    });
+  }
+
+  observe(observer: CdpEventObserver): () => void {
+    this.observers.add(observer);
+    return () => this.observers.delete(observer);
+  }
+
+  waitForEvent(method: string, sessionId: string, timeoutMs: number): Promise<CdpMessage> {
+    const boundedTimeout = Math.max(1, timeoutMs);
+    return new Promise<CdpMessage>((resolvePromise, reject) => {
+      const observer: CdpEventObserver = (message) => {
+        if (message.method !== method || message.sessionId !== sessionId) {
+          return;
+        }
+        this.observers.delete(observer);
+        clearTimeout(timeout);
+        resolvePromise(message);
+      };
+      const timeout = setTimeout(() => {
+        this.observers.delete(observer);
+        reject(new ContractErrorException("DEADLINE_EXCEEDED", "Chromium event deadline exceeded"));
+      }, boundedTimeout);
+      this.observers.add(observer);
+    });
+  }
+
+  close(): void {
+    this.socket.close();
+    this.closed();
+  }
+
+  private receive(data: unknown): void {
+    const text = dataToString(data);
+    if (text === undefined) {
+      return;
+    }
+    let message: CdpMessage;
+    try {
+      message = JSON.parse(text) as CdpMessage;
+    } catch {
+      return;
+    }
+    if (message.id !== undefined) {
+      const pending = this.pending.get(message.id);
+      if (pending !== undefined) {
+        this.pending.delete(message.id);
+        clearTimeout(pending.timeout);
+        pending.resolve(message);
+      }
+      return;
+    }
+    for (const observer of [...this.observers]) {
+      observer(message);
+    }
+  }
+
+  private closed(): void {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new Error("chromium_devtools_connection_closed"));
+    }
+    this.pending.clear();
+  }
+}
+
+class FfmpegRecordingSink {
+  private readonly queue: Uint8Array[] = [];
+  private draining: Promise<void> | undefined;
+  private closed = false;
+
+  private constructor(
+    private readonly process: ChromiumProcess,
+    private readonly stdin: ChromiumProcessStdin,
+    private readonly outputPath: string,
+    private readonly temporaryDirectory: string
+  ) {}
+
+  static async start(
+    format: "mp4" | "webm",
+    fps: number
+  ): Promise<FfmpegRecordingSink> {
+    const temporaryDirectory = await mkdtemp(join(tmpdir(), "cloud-chrome-recording-"));
+    const outputPath = join(temporaryDirectory, "recording." + format);
+    try {
+      await chmod(temporaryDirectory, 0o700);
+      const outputFile = await open(outputPath, "wx", 0o600);
+      await outputFile.close();
+      const process = bunRuntime().spawn([
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "mjpeg",
+        "-framerate",
+        String(fps),
+        "-i",
+        "-",
+        "-an",
+        ...(format === "mp4"
+          ? ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+          : ["-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p"]),
+        "-y",
+        outputPath
+      ], {
+        stdin: "pipe",
+        stdout: "ignore",
+        stderr: "ignore"
+      });
+      if (process.stdin === undefined) {
+        process.kill("SIGTERM");
+        if (process.exited !== undefined) {
+          await process.exited;
+        }
+        throw new Error("ffmpeg_stdin_unavailable");
+      }
+      return new FfmpegRecordingSink(
+        process,
+        process.stdin,
+        outputPath,
+        temporaryDirectory
+      );
+    } catch (error) {
+      await unlink(outputPath).catch(() => undefined);
+      await rmdir(temporaryDirectory).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  push(frame: Uint8Array): void {
+    if (this.closed || this.queue.length >= 32) {
+      return;
+    }
+    this.queue.push(frame.slice());
+    if (this.draining === undefined) {
+      this.draining = this.drain().finally(() => {
+        this.draining = undefined;
+      });
+    }
+  }
+
+  async finish(): Promise<Uint8Array> {
+    this.closed = true;
+    try {
+      if (this.draining !== undefined) {
+        await this.draining;
+      }
+      while (this.queue.length > 0) {
+        await this.stdin.write(this.queue.shift()!);
+      }
+      await this.stdin.end();
+      const exitCode = this.process.exited === undefined
+        ? 0
+        : await this.process.exited;
+      if (exitCode !== 0) {
+        throw new Error("ffmpeg_recording_failed");
+      }
+      const data = await bunRuntime().file(this.outputPath).arrayBuffer();
+      return new Uint8Array(data);
+    } finally {
+      await unlink(this.outputPath).catch(() => undefined);
+      await rmdir(this.temporaryDirectory).catch(() => undefined);
+    }
+  }
+
+  private async drain(): Promise<void> {
+    while (!this.closed && this.queue.length > 0) {
+      await this.stdin.write(this.queue.shift()!);
+    }
+  }
+}
+
+async function createPageTarget(connection: CdpConnection, url: string): Promise<CdpTargetInfo> {
+  const response = await connection.send("Target.createTarget", { url });
+  return {
+    targetId: requireString(response.result?.targetId, "created targetId"),
+    type: "page",
+    url
+  };
+}
+
+function validateConfig(config: ChromiumRuntimeConfig): void {
+  if (config.executablePath.trim().length === 0) {
+    throw new Error("chromium_executable_path_required");
+  }
+  if (!config.userDataDir.startsWith("/")) {
+    throw new Error("chromium_user_data_dir_must_be_absolute");
+  }
+  if (!Number.isInteger(config.cdpPort) || config.cdpPort < 0 || config.cdpPort > 65_535) {
+    throw new Error("chromium_cdp_port_invalid");
+  }
+  if (!Number.isInteger(config.viewportWidth) || config.viewportWidth <= 0) {
+    throw new Error("chromium_viewport_width_invalid");
+  }
+  if (!Number.isInteger(config.viewportHeight) || config.viewportHeight <= 0) {
+    throw new Error("chromium_viewport_height_invalid");
+  }
+  if (config.initialPageId !== undefined && config.initialPageId.trim().length === 0) {
+    throw new Error("chromium_initial_page_id_invalid");
+  }
+}
+
+function chromiumArguments(config: ChromiumRuntimeConfig): readonly string[] {
+  const args = [
+    config.executablePath,
+    `--user-data-dir=${config.userDataDir}`,
+    `--remote-debugging-port=${config.cdpPort}`,
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-allow-origins=*",
+    "--no-first-run",
+    "--no-default-browser-check",
+    `--window-size=${config.viewportWidth},${config.viewportHeight}`
+  ];
+  if (config.profileDirectory !== undefined) {
+    args.push(`--profile-directory=${config.profileDirectory}`);
+  }
+  if (config.headless) {
+    args.push("--headless=new");
+  }
+  if (config.noSandbox) {
+    args.push("--no-sandbox");
+  }
+  args.push("about:blank");
+  return args;
+}
+
+async function waitForDevTools(port: number, timeoutMs: number): Promise<CdpVersion> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = "chromium_devtools_startup_timeout";
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+      if (response.ok) {
+        return await response.json() as CdpVersion;
+      }
+      lastError = `chromium_devtools_http_${response.status}`;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    await sleep(50);
+  }
+  throw new Error(lastError);
+}
+
+async function waitForEphemeralDevTools(
+  userDataDir: string,
+  timeoutMs: number
+): Promise<{ port: number; version: CdpVersion }> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = "chromium_devtools_startup_timeout";
+  while (Date.now() < deadline) {
+    try {
+      const activePort = await readFile(join(userDataDir, "DevToolsActivePort"), "utf8");
+      const port = Number(activePort.split(/\r?\n/, 1)[0]);
+      if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
+        throw new Error("chromium_devtools_active_port_invalid");
+      }
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+      if (response.ok) {
+        return { port, version: await response.json() as CdpVersion };
+      }
+      lastError = `chromium_devtools_http_${response.status}`;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    await sleep(50);
+  }
+  throw new Error(lastError);
+}
+
+async function stopChromiumProcess(process: ChromiumProcess): Promise<void> {
+  try {
+    process.kill("SIGTERM");
+  } catch {
+    // It may already have exited; check the exit promise before giving up.
+  }
+  if (process.exited === undefined) {
+    return;
+  }
+
+  const exitedGracefully = await waitForExitOrTimeout(process.exited, 3_000);
+  if (exitedGracefully) {
+    return;
+  }
+  try {
+    process.kill("SIGKILL");
+  } catch {
+    // The child may have exited while SIGKILL was being sent.
+  }
+  if (!await waitForExitOrTimeout(process.exited, 3_000)) {
+    throw new Error("chromium_process_exit_timeout");
+  }
+}
+
+function waitForExitOrTimeout(exited: Promise<number>, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), timeoutMs);
+    void exited.then(
+      () => {
+        clearTimeout(timer);
+        resolve(true);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(true);
+      }
+    );
+  });
+}
+
+function isNodeError(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
+}
+
+function bunRuntime(): BunRuntime {
+  const bun = (globalThis as { Bun?: BunRuntime }).Bun;
+  if (bun === undefined) {
+    throw new Error("bun_runtime_required");
+  }
+  return bun;
+}
+
+const VIEWER_CLIPBOARD_LIMIT = 16_384;
+
+function viewerClipboardExpression(text: string | undefined): string {
+  // Evaluate the editable-target/password check and edit in a single isolated
+  // world task. Input.insertText in a second protocol call would leave a window
+  // in which the page could change the focused destination.
+  const operation = text === undefined ? `
+    const selection = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
+      ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)
+      : window.getSelection()?.toString() ?? '';
+    return selection.length > 0 && selection.length <= ${VIEWER_CLIPBOARD_LIMIT}
+      ? {status:'applied', text:selection} : {status:'invalid'};
+  ` : `
+    const editable = field instanceof HTMLTextAreaElement
+      ? !field.readOnly && !field.disabled
+      : field instanceof HTMLInputElement &&
+        ['search','tel','text','url'].includes(field.type) && !field.readOnly && !field.disabled;
+    return editable && document.execCommand('insertText', false, ${JSON.stringify(text)})
+      ? {status:'applied'} : {status:'invalid'};
+  `;
+  return `(() => {
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement && field.type === 'password') {
+      return {status:'password'};
+    }
+    // Focus in a nested context needs a separate scoped frame selection.
+    if (field instanceof HTMLIFrameElement || field?.shadowRoot?.activeElement) {
+      return {status:'invalid'};
+    }
+    ${operation}
+  })()`;
+}
+
+function mainFrameIdentity(reply: CdpMessage): Pick<ChromiumPageTarget, "mainFrameId" | "loaderId"> {
+  const tree = reply.result?.frameTree;
+  if (!isRecord(tree) || !isRecord(tree.frame)) {
+    return {};
+  }
+  return {
+    mainFrameId: stringFromRecord(tree.frame, "id"),
+    loaderId: stringFromRecord(tree.frame, "loaderId")
+  };
+}
+
+function viewerSurfaceRevision(page: ChromiumPageTarget): number {
+  return page.documentGeneration + (page.transferNavigationGeneration ?? 0) + (page.viewportRevision ?? 0);
+}
+
+function requireViewerAuthority(page: ChromiumPageTarget, assertAuthority?: () => void): void {
+  if (assertAuthority === undefined) {
+    throw new ContractErrorException("NOT_AUTHORIZED", "Viewer commands require a lease authority check");
+  }
+  assertAuthority();
+  if (page.lifecycleState !== "open") {
+    throw new ContractErrorException("REF_STALE", "Viewer page has closed");
+  }
+}
+
+function assertViewerEffect(
+  command: CommandEnvelope,
+  page: ChromiumPageTarget,
+  params: Record<string, unknown>,
+  assertAuthority?: () => void
+): void {
+  requireViewerAuthority(page, assertAuthority);
+  if (command.expectedDocumentGeneration !== page.documentGeneration ||
+    params.surfaceRevision !== viewerSurfaceRevision(page)) {
+    throw new ContractErrorException("REF_STALE", "Viewer document or viewport changed");
+  }
+  if (page.loading === true) {
+    throw new ContractErrorException("REF_STALE", "Viewer page is still navigating");
+  }
+}
+
+function requireViewerNavigationUrl(value: unknown, allowBlank = false): string {
+  if (allowBlank && value === "about:blank") {
+    return value;
+  }
+  if (typeof value === "string" && value.length <= 4096) {
+    try {
+      const url = new URL(value);
+      if ((url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password) {
+        return url.href;
+      }
+    } catch {
+      // Report malformed and disallowed URLs with the same stable error.
+    }
+  }
+  throw new ContractErrorException("INVALID_ARGUMENT", "Viewer navigation requires an HTTP(S) URL");
+}
+
+function visibleViewerUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    if (url.protocol === "http:" || url.protocol === "https:") {
+      url.username = "";
+      url.password = "";
+      return url.href.length <= 4096 ? url.href : url.origin;
+    }
+    return url.href === "about:blank" ? url.href : url.protocol;
+  } catch {
+    return "";
+  }
+}
+
+function viewerCoordinate(value: unknown, field: string): number {
+  const coordinate = requireFiniteNumber(value, field);
+  if (coordinate < 0 || coordinate >= 1) {
+    throw new ContractErrorException("INVALID_ARGUMENT", `${field} is outside the viewer surface`);
+  }
+  return coordinate;
+}
+
+function viewerWheelDelta(value: unknown, field: string): number {
+  const delta = requireFiniteNumber(value, field);
+  if (Math.abs(delta) > 1200) {
+    throw new ContractErrorException("INVALID_ARGUMENT", `${field} is outside the viewer wheel limit`);
+  }
+  return delta;
+}
+
+function viewerDimension(value: unknown, field: string, min: number, max: number): number {
+  const dimension = requireFiniteNumber(value, field);
+  if (!Number.isInteger(dimension) || dimension < min || dimension > max) {
+    throw new ContractErrorException("INVALID_ARGUMENT", `${field} is outside the viewer dimension limit`);
+  }
+  return dimension;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ContractErrorException("INVALID_ARGUMENT", "Command result must be an object");
+  }
+  return value as Record<string, unknown>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function requireString(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new ContractErrorException("INVALID_ARGUMENT", field + " must not be empty");
+  }
+  return value;
+}
+
+function requireFiniteNumber(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new ContractErrorException("INVALID_ARGUMENT", field + " must be finite");
+  }
+  return value;
+}
+
+function selectorString(value: unknown): string {
+  if (typeof value === "string") {
+    return requireString(value, "selector");
+  }
+  const selector = asRecord(value);
+  const kind = requireString(selector.kind, "selector.kind");
+  if (kind === "css") {
+    return requireString(selector.value, "selector.value");
+  }
+  if (kind === "text") {
+    return "text=" + requireString(selector.value, "selector.value");
+  }
+  if (kind === "role") {
+    const role = requireString(selector.role, "selector.role");
+    return selector.name === undefined
+      ? "role=" + role
+      : "role=" + role + "[name=" + requireString(selector.name, "selector.name") + "]";
+  }
+  throw new ContractErrorException(
+    "INVALID_ARGUMENT",
+    "Real Chromium CDP runtime does not accept ref selectors"
+  );
+}
+
+function stringFromRecord(record: Record<string, unknown>, field: string): string | undefined {
+  return typeof record[field] === "string" ? record[field] as string : undefined;
+}
+
+function elementExpression(selector: string, body: string): string {
+  const encodedSelector = JSON.stringify(selector);
+  return `(() => {
+    const selector = ${encodedSelector};
+    const roleMatch = selector.match(/^role=([^[]+)(?:\\[name=(.*)\\])?$/);
+    let element;
+    if (roleMatch) {
+      const role = roleMatch[1];
+      const name = roleMatch[2];
+      const candidates = Array.from(document.querySelectorAll(
+        role === "button" ? "button,[role=button]" : "[role=" + role + "]"
+      ));
+      element = name === undefined
+        ? candidates[0]
+        : candidates.find((candidate) =>
+          (candidate.getAttribute("aria-label") || candidate.textContent || "").trim() === name
+        );
+    } else if (selector.startsWith("text=")) {
+      const text = selector.slice(5);
+      element = Array.from(document.querySelectorAll("body *")).find((candidate) =>
+        (candidate.textContent || "").trim() === text
+      );
+    } else {
+      element = document.querySelector(selector);
+    }
+    if (!element) {
+      throw new Error("target_not_found");
+    }
+    ${body}
+  })()`;
+}
+
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function mjpegPacket(frame: Uint8Array): Uint8Array {
+  const header = new TextEncoder().encode(
+    `--cloud-chrome-frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.byteLength}\r\n\r\n`
+  );
+  const trailer = new TextEncoder().encode("\r\n");
+  const packet = new Uint8Array(header.byteLength + frame.byteLength + trailer.byteLength);
+  packet.set(header, 0);
+  packet.set(frame, header.byteLength);
+  packet.set(trailer, header.byteLength + frame.byteLength);
+  return packet;
+}
+
+function dataToString(data: unknown): string | undefined {
+  if (typeof data === "string") {
+    return data;
+  }
+  if (data instanceof ArrayBuffer) {
+    return new TextDecoder().decode(data);
+  }
+  return undefined;
+}
+
+function sleep(milliseconds: number): Promise<void> {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
+}

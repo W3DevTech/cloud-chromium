@@ -7,9 +7,13 @@
   ],
   "scripts": {
     "test": "bun test",
-    "test:integration": "bun test tests/integration"
+    "test:integration": "bun test ./tests/integration",
+    "typecheck": "tsc -p tsconfig.json",
+    "generate:contracts": "bun packages/contracts/scripts/generate-schema.ts",
+    "control-plane:serve": "bun services/control-plane/src/serve-entry.ts"
   },
   "devDependencies": {
+    "@types/bun": "1.4.2",
     "typescript": "^5.9.2"
   }
 }

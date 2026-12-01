@@ -1,0 +1,196 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "bun:test";
+import type { CommandEnvelope, PageSummary, TransferRecord } from "@cloud-chrome/contracts";
+import {
+  ChromiumRuntime,
+  ChromiumSpaceRuntimeManager,
+  ChromiumTransferCoordinator,
+  InMemoryStore,
+  LeaseService,
+  SpaceAuthorizationService,
+  SpaceRegistry,
+  TransferOutcomeUnknownError,
+  TransferService
+} from "../src";
+
+const executablePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
+
+test.skipIf(executablePath === undefined)("real Linux Chromium URL transfer: readiness, isolated accounts, retry, navigation and partial close", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cloud-chrome-wp08-"));
+  let releaseDestination!: () => void;
+  let destinationRequested!: () => void;
+  const requested = new Promise<void>((resolve) => { destinationRequested = resolve; });
+  const release = new Promise<void>((resolve) => { releaseDestination = resolve; });
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(request: Request) {
+      const path = new URL(request.url).pathname;
+      const account = request.headers.get("cookie")?.includes("fixture-account=B") ? "B" : "A";
+      if (path === "/delayed") {
+        destinationRequested();
+        await release;
+      }
+      return new Response(`<title>fixture-account-${account}</title><body>URL-only fixture</body>`, {
+        headers: { "content-type": "text/html", ...(path === "/login-b"
+          ? { "set-cookie": "fixture-account=B; Path=/; HttpOnly; SameSite=Lax" }
+          : path === "/login-a" ? { "set-cookie": "fixture-account=A; Path=/; HttpOnly; SameSite=Lax" } : {}) }
+      });
+    }
+  });
+  const store = new InMemoryStore();
+  const spaces = new SpaceRegistry();
+  const authorization = new SpaceAuthorizationService(spaces);
+  const leases = new LeaseService(store, authorization);
+  const actor = { subjectId: "fixture-operator", teamId: "fixture-team" };
+  const transfers = new TransferService(store, { spaces, authorization });
+  const manager = new ChromiumSpaceRuntimeManager({
+    runtime: { executablePath: executablePath!, headless: true, noSandbox: true,
+      viewportWidth: 640, viewportHeight: 480, startupTimeoutMs: 20_000 },
+    userDataRoot: root, defaultProfileRef: "source"
+  });
+  const command = (spaceId: string, method: string, pageId?: string, params: unknown = {}): CommandEnvelope => ({
+    protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId, method, pageId, params,
+    expectedEpoch: 1, expectedRuntimeGeneration: 1, deadlineMs: Date.now() + 20_000
+  });
+  const pages = async (id: string): Promise<PageSummary[]> =>
+    ((await manager.apply(command(id, "pages.list"))).result as { pages: PageSummary[] }).pages;
+  const goto = async (id: string, pageId: string, path: string) => {
+    await manager.apply(command(id, "page.goto", pageId, { url: new URL(path, server.url).href }));
+  };
+  const coordinator = new ChromiumTransferCoordinator(transfers, spaces, authorization, leases, manager);
+  const execute = (id: string) => coordinator.execute(id, { actor, sourceEpoch: 1, destinationEpoch: 1,
+    destinationRuntimeGeneration: 1, deadlineMs: Date.now() + 25_000 });
+  const request = async (id: string, pageId: string): Promise<TransferRecord> => {
+    const page = (await pages("source")).find((value) => value.pageId === pageId)!;
+    const draft = { transferId: id, sourceSpaceId: "source", destinationSpaceId: "destination",
+      sourcePageId: pageId, sourceRuntimeGeneration: 1, url: page.url, sourceTabGeneration: 0, actor };
+    const snapshot = await source.transferSourceTab({ ...draft } as unknown as TransferRecord);
+    atomicCloseAvailable ||= snapshot?.documentIdentity !== undefined;
+    return transfers.request({ ...draft, sourceTabGeneration: snapshot!.tabGeneration,
+      ...(snapshot?.documentIdentity === undefined ? {} : { sourceDocumentIdentity: snapshot.documentIdentity }) });
+  };
+  let source!: ChromiumRuntime;
+  let atomicCloseAvailable = false;
+  try {
+    for (const id of ["source", "destination"]) {
+      const space = spaces.create({ id, profileRef: id, location: "local", teamId: actor.teamId, ownerId: actor.subjectId });
+      authorization.grantOwner(space, Date.now());
+      leases.grant({ spaceId: id, principalId: actor.subjectId, holder: "human", runtimeGeneration: 1,
+        nowMs: Date.now(), ttlMs: 120_000 }, actor);
+      await manager.open(space);
+    }
+    source = manager.get("source") as ChromiumRuntime;
+    const destination = manager.get("destination") as ChromiumRuntime;
+    await goto("source", "page-1", "/login-a");
+    await goto("source", "page-1", "/page");
+    await goto("destination", "page-1", "/login-b");
+    await goto("destination", "page-1", "/page");
+    expect((await pages("source"))[0]?.title).toBe("fixture-account-A");
+    expect((await pages("destination"))[0]?.title).toBe("fixture-account-B");
+    await manager.apply(command("source", "pages.create", undefined, { url: "about:blank" }));
+
+    // Destination request is deliberately held while the original tab remains open.
+    // Source already loaded this URL before enabling the delayed response.
+    await manager.apply(command("source", "page.evaluate", "page-1", {
+      expression: "history.replaceState({}, '', '/delayed')"
+    }));
+    await request("delayed-move", "page-1");
+    const moving = execute("delayed-move");
+    await Promise.race([requested, new Promise<never>((_resolve, reject) =>
+      setTimeout(() => reject(new Error("destination_request_timeout")), 15_000))]);
+    expect((await pages("source")).some((page) => page.pageId === "page-1")).toBe(true);
+    expect(transfers.get("delayed-move")?.phase).toBe("opening");
+    releaseDestination();
+    const moved = await moving;
+    expect(moved.phase).toBe(atomicCloseAvailable ? "completed" : "failed");
+    expect((await pages("source")).some((page) => page.pageId === "page-1")).toBe(!atomicCloseAvailable);
+    if (!atomicCloseAvailable) {
+      expect(moved.result).toMatchObject({ outcome: "partial", destinationReady: true,
+        sourceRetained: true, sourceClosed: false });
+    }
+    const destinationAfterMove = await pages("destination");
+    expect(destinationAfterMove.find((page) => page.pageId === moved.destinationTabId)).toMatchObject({
+      url: new URL("/delayed", server.url).href, title: "fixture-account-B"
+    });
+    expect((await execute("delayed-move")).destinationTabId).toBe(moved.destinationTabId);
+    expect(await pages("destination")).toHaveLength(2);
+
+    // Source has only its remaining tab: close is refused without undoing destination browsing.
+    await goto("source", "page-2", "/page");
+    expect((await pages("source"))[0]?.title).toBe("fixture-account-A");
+    await request("partial-move", "page-2");
+    const partial = await execute("partial-move");
+    expect(partial.result).toMatchObject({ outcome: "partial", destinationReady: true,
+      sourceRetained: true, sourceClosed: false, sourceState: "open" });
+    expect(await pages("source")).toHaveLength(atomicCloseAvailable ? 1 : 2);
+    expect((await pages("destination")).find((page) => page.pageId === partial.destinationTabId)?.title)
+      .toBe("fixture-account-B");
+
+    // Lose the successful destination-open response. Retry must use its exact target.
+    await manager.apply(command("source", "pages.create", undefined, { url: "about:blank" }));
+    const originalOpen = destination.openTransferTab.bind(destination);
+    let loseResponse = true;
+    destination.openTransferTab = async (transfer, fence) => {
+      await originalOpen(transfer, fence);
+      if (loseResponse) {
+        loseResponse = false;
+        throw new TransferOutcomeUnknownError("fixture_lost_open_reply");
+      }
+    };
+    await request("retry-move", "page-2");
+    const uncertain = await execute("retry-move");
+    expect(uncertain.result.retryable).toBe(true);
+    const countBeforeRetry = (await pages("destination")).length;
+    const retried = await execute("retry-move");
+    expect(retried.phase).toBe(atomicCloseAvailable ? "completed" : "failed");
+    expect(retried.destinationTabId).toBe(uncertain.destinationTabId);
+    expect(await pages("destination")).toHaveLength(countBeforeRetry);
+    if (!atomicCloseAvailable) {
+      expect(retried.result).toMatchObject({ outcome: "partial", destinationReady: true,
+        sourceRetained: true, sourceClosed: false });
+    }
+    destination.openTransferTab = originalOpen;
+
+    // Navigate the source after service-level reads, immediately before runtime close validation.
+    await goto("source", "page-3", "/page");
+    await manager.apply(command("source", "pages.create", undefined, { url: "about:blank" }));
+    const originalClose = source.closeTransferSource.bind(source);
+    source.closeTransferSource = async (transfer, fence) => {
+      await source.apply(command("source", "page.goto", transfer.sourcePageId, { url: transfer.url }));
+      return originalClose(transfer, fence);
+    };
+    await request("navigated-move", "page-3");
+    const navigated = await execute("navigated-move");
+    expect(navigated.failureReason).toBe("REF_STALE");
+    expect(navigated.result.destinationReady).toBe(true);
+    expect((await pages("source")).some((page) => page.pageId === "page-3")).toBe(true);
+    source.closeTransferSource = originalClose;
+
+    // A source lease takeover during final close preparation must stop the
+    // browser effect, even though the destination tab is already ready.
+    await goto("source", "page-4", "/page");
+    await manager.apply(command("source", "pages.create", undefined, { url: "about:blank" }));
+    const originalCloseAfterTakeover = source.closeTransferSource.bind(source);
+    source.closeTransferSource = async (transfer, fence) => {
+      leases.grant({ spaceId: "source", principalId: actor.subjectId, holder: "human",
+        runtimeGeneration: 1, nowMs: Date.now(), ttlMs: 120_000 }, actor);
+      return originalCloseAfterTakeover(transfer, fence);
+    };
+    await request("taken-over-move", "page-4");
+    const takenOver = await execute("taken-over-move");
+    expect(takenOver.phase).toBe("failed");
+    expect(takenOver.failureReason).toBe("LEASE_STALE");
+    expect(takenOver.result.destinationReady).toBe(true);
+    expect(takenOver.result.sourceClosed).toBe(false);
+    expect((await pages("source")).some((page) => page.pageId === "page-4")).toBe(true);
+    source.closeTransferSource = originalCloseAfterTakeover;
+    console.log(`WP08 real Chromium: atomic source close ${atomicCloseAvailable ? "available" : "unavailable; source retained"}; delayed readiness, Account A/B isolation, retry, navigation and takeover fences passed`);
+  } finally {
+    releaseDestination();
+    await manager.stop();
+    await server.stop(true);
+    await rm(root, { recursive: true, force: true });
+  }
+}, 90_000);

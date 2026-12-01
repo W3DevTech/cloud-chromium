@@ -1,0 +1,25 @@
+name: macOS build host
+on:
+  push:
+    branches:
+      - feat/mac-arm64-check-20261201
+    paths:
+      - ".github/workflows/macos-host.yml"
+permissions: {}
+jobs:
+  host:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Record Apple Silicon build capacity
+        run: |
+          set -eu
+          echo "Repository: $GITHUB_REPOSITORY at $GITHUB_SHA"
+          uname -sm
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          sysctl hw.ncpu hw.memsize
+          df -k "$RUNNER_TEMP"
+          ls -d /Applications/Xcode*.app
+          test "$(uname -m)" = arm64

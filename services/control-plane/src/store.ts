@@ -1,23 +1,9 @@
-import type { Lease } from "@cloud-chrome/contracts";
-
-export interface TransferRecord {
-  transferId: string;
-  sourceSpaceId: string;
-  destinationSpaceId: string;
-  url: string;
-  phase:
-    | "requested"
-    | "destination_allocating"
-    | "opening"
-    | "ready"
-    | "source_close_requested"
-    | "completed"
-    | "failed"
-    | "cancelled";
-  destinationTabId?: string;
-}
+import type { Lease, Task, TransferRecord } from "@cloud-chrome/contracts";
+import type { RuntimeAllocation } from "./runtimes";
 
 export class InMemoryStore {
   readonly leases = new Map<string, Lease>();
   readonly transfers = new Map<string, TransferRecord>();
+  readonly runtimes = new Map<string, RuntimeAllocation>();
+  readonly tasks = new Map<string, Task>();
 }

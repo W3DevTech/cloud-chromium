@@ -1,0 +1,504 @@
+import { describe, expect, test } from "bun:test";
+import { chmod, chown, mkdir, mkdtemp, rename, rm, stat, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { CommandEnvelope } from "@cloud-chrome/contracts";
+import type { ChromiumRuntimeConfig } from "../src/chromium-runtime";
+import {
+  ChromiumSpaceRuntimeManager,
+  type ManagedChromiumRuntime
+} from "../src/space-runtime-manager";
+import { SpaceRegistry } from "../src/spaces";
+import { InMemoryStore } from "../src/store";
+import { SpaceAuthorizationService } from "../src/authorization";
+import { LeaseService } from "../src/leases";
+import { LocalCommandTransport } from "../src/local-command-transport";
+
+function createSpace(id: string, profileRef = "profile-" + id) {
+  return new SpaceRegistry().create({
+    id,
+    teamId: "team-runtime-manager",
+    ownerId: "owner-runtime-manager",
+    profileRef,
+    location: "local"
+  });
+}
+
+function fakeRuntime(config: ChromiumRuntimeConfig): ManagedChromiumRuntime {
+  return {
+    userDataDir: config.userDataDir,
+    cdpPort: config.cdpPort,
+    apply: async () => ({}),
+    stop: async () => {}
+  };
+}
+
+function managerConfig(userDataRoot: string) {
+  return {
+    runtime: {
+      executablePath: "/unused/chrome",
+      headless: true,
+      noSandbox: true,
+      viewportWidth: 1280,
+      viewportHeight: 800,
+      startupTimeoutMs: 1000
+    },
+    userDataRoot,
+    defaultProfileRef: "profile-default"
+  };
+}
+
+describe("per-Space Chromium runtime manager", () => {
+  test.skipIf(!process.env.CLOUD_CHROME_TEST_CHROME_BINARY)(
+    "swapped fork profile directories fail before either replacement runtime starts", async () => {
+      const root = await mkdtemp(join(tmpdir(), "cloud-chrome-volume-swap-"));
+      const config = managerConfig(root);
+      config.runtime.executablePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY!;
+      config.runtime.startupTimeoutMs = 30_000;
+      const spaces = [createSpace("vol-a"), createSpace("vol-b")];
+      const first = new ChromiumSpaceRuntimeManager(config);
+      const replacement = new ChromiumSpaceRuntimeManager(config);
+      try {
+        await Promise.all(spaces.map((space) => first.open(space)));
+        await first.stop();
+        const a = join(root, spaces[0]!.profileRef);
+        const b = join(root, spaces[1]!.profileRef);
+        const temp = join(root, "unmounted");
+        await rename(a, temp);
+        await rename(b, a);
+        await rename(temp, b);
+        for (const space of spaces) {
+          await expect(replacement.open(space)).rejects.toThrow("volume binding");
+        }
+      } finally {
+        await Promise.all([first.stop(), replacement.stop()]);
+        await rm(root, { recursive: true, force: true });
+      }
+    }, 90_000
+  );
+
+  test("reused volumes retain their Space binding across worker replacement", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-profile-binding-"));
+    const config = managerConfig(root);
+    let launches = 0;
+    const manager = () => new ChromiumSpaceRuntimeManager(config, async (runtime) => {
+      launches++;
+      return fakeRuntime(runtime);
+    });
+    const space = createSpace("original");
+    const first = manager();
+    const replacement = manager();
+    try {
+      await first.open(space);
+      await first.stop();
+      for (const mismatch of [{ id: "another" }, { teamId: "another" }, { ownerId: "another" }]) {
+        await expect(replacement.open({ ...space, ...mismatch })).rejects.toThrow("volume binding");
+      }
+      expect(launches).toBe(1);
+      await replacement.open({ ...space, runtimeGeneration: 2 });
+      expect(launches).toBe(2);
+    } finally {
+      await first.stop();
+      await replacement.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("reports OUTCOME_UNKNOWN when an effect applies but its tab checkpoint cannot be saved", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-checkpoint-write-failure-"));
+    const space = createSpace("checkpoint-failure");
+    const config = {
+      ...managerConfig(root),
+      onTabCheckpointChanged: async () => { throw new Error("fixture write failure"); }
+    };
+    const manager = new ChromiumSpaceRuntimeManager(config, async (runtime) => ({
+      ...fakeRuntime(runtime),
+      captureTabCheckpoint: async (spaceId, runtimeGeneration, profileRef) => ({
+        spaceId, runtimeGeneration, profileRef, pages: [], activePageId: null, nextPageNumber: 1
+      })
+    }));
+    try {
+      await manager.open(space);
+      await expect(manager.apply({
+        protocolVersion: "v1", requestId: "checkpoint-effect", spaceId: space.id,
+        pageId: "page-1", method: "page.goto", params: { url: "https://example.test/" },
+        expectedEpoch: 1, expectedRuntimeGeneration: space.runtimeGeneration,
+        deadlineMs: Date.now() + 5_000
+      })).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    } finally {
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the final transfer operation holds both Space queues from readiness through close", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-two-space-fence-"));
+    let release!: () => void;
+    let markReady!: () => void;
+    const resume = new Promise<void>((resolve) => { release = resolve; });
+    const ready = new Promise<void>((resolve) => { markReady = resolve; });
+    const effects: string[] = [];
+    const manager = new ChromiumSpaceRuntimeManager(managerConfig(root), async (config) => ({
+      ...fakeRuntime(config),
+      allocateTransferTab: async () => "destination-page",
+      openTransferTab: async () => {},
+      transferSourceTab: async () => undefined,
+      closeTransferSource: async () => {},
+      apply: async (command: CommandEnvelope) => {
+        effects.push(command.method);
+        return {};
+      }
+    }));
+    try {
+      const source = createSpace("fixture-b");
+      const destination = createSpace("fixture-a");
+      await Promise.all([manager.open(source), manager.open(destination)]);
+      const transfer = manager.withTransferRuntimes(
+        { spaceId: source.id, generation: source.runtimeGeneration },
+        { spaceId: destination.id, generation: destination.runtimeGeneration },
+        async () => {
+          effects.push("ready");
+          markReady();
+          await resume;
+          effects.push("close-source");
+        }
+      );
+      await ready;
+      const navigate = manager.apply({
+        protocolVersion: "v1", requestId: "navigate-destination", spaceId: destination.id,
+        pageId: "destination-page", method: "page.goto", params: {},
+        expectedEpoch: 1, expectedRuntimeGeneration: destination.runtimeGeneration,
+        deadlineMs: Date.now() + 5_000
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(effects).toEqual(["ready"]);
+      release();
+      await Promise.all([transfer, navigate]);
+      expect(effects).toEqual(["ready", "close-source", "page.goto"]);
+    } finally {
+      release();
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a queued command loses authority after takeover while another Space keeps running", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-queue-fence-"));
+    const actor = { subjectId: "fixture-owner", teamId: "fixture-team" };
+    const registry = new SpaceRegistry();
+    const authorization = new SpaceAuthorizationService(registry);
+    const leases = new LeaseService(new InMemoryStore(), authorization);
+    const nowMs = Date.now();
+    const applied: string[] = [];
+    let release!: () => void;
+    let started!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const entered = new Promise<void>((resolve) => { started = resolve; });
+    const manager = new ChromiumSpaceRuntimeManager(managerConfig(root), async (config) => ({
+      ...fakeRuntime(config),
+      apply: async (command) => {
+        applied.push(command.requestId);
+        if (command.requestId === "holding-b") {
+          started();
+          await blocked;
+        }
+        return {};
+      }
+    }));
+    const command = (spaceId: string, requestId: string): CommandEnvelope => ({
+      protocolVersion: "v1", requestId, spaceId, pageId: "page-1",
+      method: "page.goto", params: { url: "https://fixture.invalid/" },
+      expectedEpoch: 1, expectedRuntimeGeneration: 1, deadlineMs: nowMs + 5_000
+    });
+    const grant = (spaceId: string) => leases.grant({
+      spaceId, principalId: actor.subjectId, holder: "human", runtimeGeneration: 1,
+      ttlMs: 10_000, nowMs
+    }, actor);
+    try {
+      for (const id of ["fixture-a", "fixture-b"]) {
+        const space = registry.create({ id, location: "local", profileRef: id,
+          ownerId: actor.subjectId, teamId: actor.teamId });
+        authorization.grantOwner(space, nowMs);
+        grant(id);
+        await manager.open(space);
+      }
+      const transport = new LocalCommandTransport(leases, actor, { nativeRuntime: manager });
+      const first = transport.send(command("fixture-b", "holding-b"));
+      await entered;
+      const pending = transport.send(command("fixture-b", "queued-b"));
+      grant("fixture-b");
+      expect((await transport.send(command("fixture-a", "independent-a"))).status).toBe("applied");
+      release();
+      expect((await first).status).toBe("applied");
+      expect(await pending).toMatchObject({ status: "failed", errorCode: "LEASE_STALE" });
+      expect(applied).toEqual(["holding-b", "independent-a"]);
+    } finally {
+      release();
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("deduplicates opens and assigns each Space a separate persistent profile", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-runtime-manager-"));
+    const launches: ChromiumRuntimeConfig[] = [];
+    const manager = new ChromiumSpaceRuntimeManager(
+      managerConfig(root),
+      async (config) => {
+        launches.push(config);
+        return fakeRuntime(config);
+      }
+    );
+    const firstSpace = createSpace("space-first");
+    const secondSpace = createSpace("space-second");
+
+    try {
+      const [first, repeatedFirst] = await Promise.all([
+        manager.open(firstSpace),
+        manager.open(firstSpace)
+      ]);
+      const second = await manager.open(secondSpace);
+
+      expect(first).toBe(repeatedFirst);
+      expect(launches).toHaveLength(2);
+      expect(first.userDataDir).not.toBe(second.userDataDir);
+      expect(first.userDataDir).toBe(join(root, firstSpace.profileRef));
+      expect(second.userDataDir).toBe(join(root, secondSpace.profileRef));
+      expect(launches.map(({ cdpPort }) => cdpPort)).toEqual([0, 0]);
+      expect((await stat(root)).mode & 0o777).toBe(0o700);
+      expect((await stat(first.userDataDir)).mode & 0o777).toBe(0o700);
+      expect(manager.status(firstSpace)).toMatchObject({
+        state: "running",
+        profileRef: firstSpace.profileRef
+      });
+
+      await manager.stopSpace(firstSpace.id);
+      expect(manager.status(firstSpace).state).toBe("stopped");
+      const reopenedFirst = await manager.open(firstSpace);
+      expect(reopenedFirst.userDataDir).toBe(first.userDataDir);
+      expect(launches).toHaveLength(3);
+      expect(launches[2]?.cdpPort).toBe(0);
+      await manager.stop();
+    } finally {
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects unsafe profile references and symlinked profile directories", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-runtime-manager-"));
+    const outside = await mkdtemp(join(tmpdir(), "cloud-chrome-outside-profile-"));
+    const manager = new ChromiumSpaceRuntimeManager(
+      managerConfig(root),
+      async (config) => fakeRuntime(config)
+    );
+
+    try {
+      await expect(manager.open(createSpace("bad-space", "../outside")))
+        .rejects.toThrow("Space profile reference is invalid");
+      await symlink(outside, join(root, "profile-link"));
+      await expect(manager.open(createSpace("linked-space", "profile-link")))
+        .rejects.toThrow("Space profile path must be a real directory");
+    } finally {
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects a shared profile root without changing its permissions", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-shared-root-"));
+    await chmod(root, 0o755);
+    const manager = new ChromiumSpaceRuntimeManager(
+      managerConfig(root),
+      async (config) => fakeRuntime(config)
+    );
+    try {
+      await expect(manager.open(createSpace("space-shared-root")))
+        .rejects.toThrow("CLOUD_CHROME_USER_DATA_ROOT must not be accessible by other users");
+      expect((await stat(root)).mode & 0o777).toBe(0o755);
+    } finally {
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(typeof process.getuid !== "function" || process.getuid() !== 0)(
+    "rejects a profile directory owned by a different user",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "cloud-chrome-foreign-profile-"));
+      const space = createSpace("space-foreign-profile");
+      await mkdir(join(root, space.profileRef));
+      await chown(join(root, space.profileRef), 65534, 65534);
+      const manager = new ChromiumSpaceRuntimeManager(
+        managerConfig(root),
+        async (config) => fakeRuntime(config)
+      );
+
+      try {
+        await expect(manager.open(space))
+          .rejects.toThrow("Space profile directory must belong to the server user");
+      } finally {
+        await manager.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  );
+
+  test("rejects ambiguous profile root and direct-directory configuration", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-runtime-manager-"));
+    expect(() => new ChromiumSpaceRuntimeManager({
+      ...managerConfig(root),
+      singleUserDataDir: join(root, "direct")
+    })).toThrow("chromium_user_data_root_and_dir_are_mutually_exclusive");
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("fences queued commands before tearing down a runtime", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-runtime-manager-"));
+    const space = createSpace("space-stop-fence");
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    let finishApply!: () => void;
+    const applyGate = new Promise<void>((resolve) => {
+      finishApply = resolve;
+    });
+    const manager = new ChromiumSpaceRuntimeManager(
+      managerConfig(root),
+      async (config) => ({
+        ...fakeRuntime(config),
+        apply: async () => {
+          markEntered();
+          await applyGate;
+          return {};
+        }
+      })
+    );
+    const command: CommandEnvelope = {
+      protocolVersion: "v1",
+      requestId: "during-stop",
+      spaceId: space.id,
+      expectedEpoch: 1,
+      expectedRuntimeGeneration: space.runtimeGeneration,
+      method: "page.goto",
+      params: { url: "https://example.test" },
+      deadlineMs: Date.now() + 10_000
+    };
+
+    try {
+      await manager.open(space);
+      const activeApply = manager.apply(command);
+      await entered;
+      const stopping = manager.stopSpace(space.id);
+      const queuedApply = manager.apply({ ...command, requestId: "after-stop-started" });
+      finishApply();
+
+      await activeApply;
+      await stopping;
+      await expect(queuedApply).rejects.toThrow("The Space runtime is stopping");
+      expect(manager.get(space.id)).toBeUndefined();
+    } finally {
+      finishApply();
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("shutdown waits for an in-flight launch and stops the resulting child", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-runtime-manager-"));
+    const space = createSpace("space-starting-at-shutdown");
+    let signalFactoryCalled!: () => void;
+    const factoryCalled = new Promise<void>((resolve) => {
+      signalFactoryCalled = resolve;
+    });
+    let resolveLaunch!: (runtime: ManagedChromiumRuntime) => void;
+    const launchGate = new Promise<ManagedChromiumRuntime>((resolve) => {
+      resolveLaunch = resolve;
+    });
+    let runtimeConfig: ChromiumRuntimeConfig | undefined;
+    let stopCount = 0;
+    const manager = new ChromiumSpaceRuntimeManager(
+      managerConfig(root),
+      async (config) => {
+        runtimeConfig = config;
+        signalFactoryCalled();
+        return launchGate;
+      }
+    );
+
+    try {
+      const opening = manager.open(space);
+      await factoryCalled;
+      const shutdown = manager.stop();
+      await expect(manager.open(createSpace("late-space")))
+        .rejects.toThrow("The runtime manager is stopping");
+      resolveLaunch({
+        ...fakeRuntime(runtimeConfig!),
+        stop: async () => {
+          stopCount += 1;
+        }
+      });
+      await shutdown;
+      await opening;
+      expect(stopCount).toBe(1);
+      expect(manager.get(space.id)).toBeUndefined();
+    } finally {
+      if (runtimeConfig !== undefined && stopCount === 0) {
+        resolveLaunch({
+          ...fakeRuntime(runtimeConfig),
+          stop: async () => {
+            stopCount += 1;
+          }
+        });
+      }
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("reconciles unexpected child exit and retains the profile-to-Space assignment", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-runtime-manager-"));
+    const space = createSpace("space-unexpected-exit", "profile-retained");
+    let resolveExit!: (code: number) => void;
+    const exited = new Promise<number>((resolve) => {
+      resolveExit = resolve;
+    });
+    const exits: Array<{ spaceId: string; generation: number; code: number }> = [];
+    let stopCount = 0;
+    const manager = new ChromiumSpaceRuntimeManager(
+      managerConfig(root),
+      async (config) => ({
+        ...fakeRuntime(config),
+        stop: async () => {
+          stopCount += 1;
+        },
+        exited
+      })
+    );
+    manager.setUnexpectedExitHandler((spaceId, generation, code) => {
+      exits.push({ spaceId, generation, code });
+    });
+
+    try {
+      await manager.open(space);
+      resolveExit(17);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(manager.get(space.id)).toBeUndefined();
+      expect(manager.status(space).state).toBe("stopped");
+      expect(exits).toEqual([{
+        spaceId: space.id,
+        generation: space.runtimeGeneration,
+        code: 17
+      }]);
+      expect(stopCount).toBe(1);
+      await expect(manager.open(createSpace("different-space", space.profileRef)))
+        .rejects.toThrow("A profile directory is already assigned to another Space");
+    } finally {
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

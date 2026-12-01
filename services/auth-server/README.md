@@ -1,0 +1,118 @@
+# Local product identity
+
+Cloud Chromium uses Dex for the Linux integration issuer. Dex is a Go binary,
+with one container and a public OIDC client. This local configuration uses
+memory storage and two generated fixture accounts. It requires Docker,
+OpenSSL and Bun. It never starts a Java process.
+
+Start from the repository root with a new private directory. The optional
+`CLOUD_CHROME_AUTH_PORT` overrides the default port.
+
+```sh
+test_root="$(mktemp -d)"
+bash services/auth-server/start-local.sh "$test_root/dex"
+```
+
+The issuer is `https://127.0.0.1:19443/dex`. Its public client ID is
+`cloud-chromium`. The only registered redirect is
+`http://127.0.0.1:49152/callback`. Dex enforces S256 PKCE and serves
+discovery, authorization, token exchange and signing keys over HTTPS. The
+generated certificate and fixture passwords are under the private directory
+from the start command. Add the certificate to Bun's trust for this process
+with `NODE_EXTRA_CA_CERTS="$test_root/dex/issuer.crt"`.
+
+Enable product authentication on the standalone loopback control plane by
+setting `CLOUD_CHROME_CONTROL_HOST=127.0.0.1`,
+`CLOUD_CHROME_OIDC_ISSUER`, `CLOUD_CHROME_OIDC_CLIENT_ID` and
+`CLOUD_CHROME_OIDC_REDIRECT_URI`. The existing fixed bearer remains a
+development operator credential. To dispatch as a product user, provision
+the Space owner or membership using the issuer-qualified subject
+(`<issuer>#<encoded-sub>`) returned by product login. For the first
+standalone Space, set `CLOUD_CHROME_PRINCIPAL_ID` to that value.
+The launcher resolves the first fixture account's subject through a real
+PKCE login and writes it to `owner-subject`. For local development, use
+`CLOUD_CHROME_PRINCIPAL_ID="$(cat "$test_root/dex/owner-subject")"`.
+
+| Request | Result |
+| --- | --- |
+| `POST /product/login/start`, with `redirectUri` | Returns the authorization URL, state and flow ID |
+| `POST /product/login/complete`, with flow ID, exact redirect URI, code and callback state | Exchanges the callback and returns an opaque product session |
+| `GET /product/spaces` with the product session as a bearer | Lists the session subject's Spaces |
+| `POST /product/spaces/create` and `POST /product/runtime` | The configured owner can provision Spaces and explicitly open or stop a runtime |
+| `POST /product/membership` with `spaceId`, `subjectId`, and `operation` | A manager can explicitly grant or revoke agent access to that Space |
+| `POST /product/control` with `spaceId`, `expectedEpoch`, `expectedRuntimeGeneration`, and `operation` | Delegates to a registered agent by `subjectId`, or takes human control back. The old lease expires and active Tasks in that Space become interrupted |
+| `POST /product/commands` with the product session and a command envelope | Checks membership and the Space lease before dispatch |
+| `POST /viewer/session`, `POST /viewer/command` and `POST /transfers` with the product session | Use the same identity and Space scope for viewing, control and URL moves |
+| `POST /product/worker-tokens` with Space ID, runtime generation and operation | Issues a local worker credential for one operation and runtime |
+| `POST /product/worker-command` with the worker credential and a command envelope | Checks the credential scope, session, live membership and lease |
+| `POST /product/logout` with the product session | Revokes local commands, worker credentials and viewer grants derived from the session |
+
+The product gateway and worker credentials are scoped to one standalone
+process. Its sessions expire after at most 15 minutes. Worker credentials
+expire after at most 60 seconds. A restart discards both. Website sessions
+stay in their Chromium profiles.
+
+The [loopback client](loopback-login.ts) receives the native callback at the
+registered address. It validates the callback state, exchanges the code and
+returns the opaque session to its caller. The callback page displays only
+the sign-in result. For an authenticated CLI session, run the following
+while the control plane is available. The first command prints a URL to
+open in your browser and saves the result in a new private file.
+
+```sh
+control=http://127.0.0.1:8787
+bun services/auth-server/sign-in.ts "$control" "$test_root/product-session.json"
+export CLOUD_CHROME_PRODUCT_SESSION_PATH="$test_root/product-session.json"
+export CLOUD_CHROME_COMMAND_URL="$control/product/commands"
+unset CLOUD_CHROME_AUTH_TOKEN
+```
+
+For the OS credential manager, pass `--system-store` as the second
+argument to `sign-in.ts`, export `CLOUD_CHROME_PRODUCT_SESSION_STORE=system`,
+and unset `CLOUD_CHROME_PRODUCT_SESSION_PATH` and `CLOUD_CHROME_AUTH_TOKEN`.
+The same user must be able to access the credential manager at sign-in
+and when running the CLI.
+
+For a remote HTTPS gateway, set `control` to its origin. Trust its CA
+on the CLI machine. The registered callback still uses client loopback.
+
+Run the issuer flow and Chromium membership test:
+
+```sh
+NODE_EXTRA_CA_CERTS="$test_root/dex/issuer.crt" \
+CLOUD_CHROME_TEST_DEX_ISSUER=https://127.0.0.1:19443/dex \
+CLOUD_CHROME_TEST_DEX_CREDENTIALS="$test_root/dex/credentials.json" \
+CLOUD_CHROME_TEST_CHROME_BINARY=/absolute/path/to/chrome \
+bun test ./tests/integration/dex-product-identity.test.ts
+```
+
+Stop the test issuer with `docker stop "$(cat "$test_root/dex/container-id")"`.
+Keep this configuration on loopback for development. A shared issuer needs
+managed TLS, persistent storage and an approved account directory.
+
+## Native viewer sign-in
+
+The registered `chrome://cloud-chrome-remote/` viewer can run the same product
+provider flow without a pasted bearer. Launch the development Chromium build
+with the viewer feature and pinned HTTPS worker origin, plus the same product
+origin and issuer used by the local Dex setup:
+
+```sh
+--enable-features=CloudChromeRemoteViewer \
+--cloud-chrome-remote-worker-origin=https://product-gateway.example:8443 \
+--cloud-chrome-product-origin=https://product-gateway.example:8443 \
+--cloud-chrome-product-issuer=https://127.0.0.1:19443/dex
+```
+
+Replace the example with the actual private HTTPS gateway origin; the default
+control-plane listener at port 8787 is plain HTTP. The product origin must
+match the pinned worker origin. The local Dex issuer
+certificate must be trusted by Chromium's OS/profile trust store for the
+authorization tab. Sign-in opens Dex in another browser tab and receives the
+registered `http://127.0.0.1:49152/callback` on an IPv4 loopback listener.
+The native viewer checks state and issuer, exchanges the code only with the
+configured product origin, and keeps the returned product session in memory.
+That session is sent only to the same pinned origin, without cookies or
+redirects. Sign-out revokes it; leaving or closing the viewer also attempts
+revocation. The server's existing 15-minute session expiry is the fallback if
+the browser process ends before that request completes.
