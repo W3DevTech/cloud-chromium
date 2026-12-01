@@ -42,31 +42,22 @@ distribution have separate requirements. The prototype is under development.
 
 ## Mac-to-Linux acceptance
 
-The [acceptance workflow](.github/workflows/mac-linux-acceptance.yml) builds
-both fork binaries from the same native patch. Its final job runs the arm64
-Mac app on a GitHub-hosted Mac and the x86-64 worker in a Debian VM on
-that runner. The Mac reaches the guest's Dex issuer, TLS control gateway
-and synthetic test page through loopback SSH forwards. The guest creates
-its own test accounts for each run. The workflow saves guest memory and process
-measurements in `mac-linux-guest-resources`. After the Mac job finishes,
-`mac-linux-host-location` records its provider, region, revision and job URL
-from GitHub’s setup log.
+The acceptance workflow builds both fork binaries from the same native patch. By default the packaged arm64 app runs on a GitHub-hosted Mac and its x86-64 worker runs on a separate Ubuntu Actions runner. Both runners connect outbound through a time-limited WireGuard relay on the approved Linux host. The Mac reaches the worker’s test issuer, product service and website through pinned SSH and loopback forwards. [Acceptance workflow](.github/workflows/mac-linux-acceptance.yml) · [Relay setup and cleanup](infra/ci/README.md#native-actions-worker-over-wireguard).
 
-To start a complete run from the default branch:
+For a cold build, start the package and verification jobs first.
 
 ```sh
-gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main
+gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main -f build_only=true
 ```
 
-A successful macOS build from either the standalone build workflow or a
-completed full acceptance workflow on this repository's main branch can be supplied
-with `-f mac_build_run_id=RUN_ID` while its artifact is available. The job
-checks the native gitlink and patch before using the binary. Supply a prior
-full workflow's successful Linux job with `-f linux_build_run_id=RUN_ID`
-to reuse its worker binary when the native source, build recipe and packaging
-recipe match. Ubuntu verifies the artifact checksums and runs the current
-Linux suite with a fresh Dex issuer before the Mac connects. The separate [connectivity check](.github/workflows/mac-linux-connectivity.yml)
-tests the route with a response generated in the Linux guest.
+Once both build jobs succeed, start a fresh relay using the setup above. Set `BUILD_RUN_ID` to that successful run and start the full product test while its artifacts are available.
+
+```sh
+gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main \
+  -f worker_network=native-wireguard -f mac_build_run_id="$BUILD_RUN_ID" -f linux_build_run_id="$BUILD_RUN_ID"
+```
+
+The workflow checks artifact provenance against the selected native source and build recipes, runs the Linux suite with a fresh Dex issuer, then connects the Mac. It records process and memory samples in `mac-linux-guest-resources` and both hosts’ provider, region, revision and job URL in `mac-linux-host-location`. A standalone network probe verifies Dex discovery before the packaged client is available. The optional `runner-vm` route boots a Debian guest on the Mac. Software-emulated Linux timed out during fresh browser startup in preflight. [Native connectivity probe](.github/workflows/native-worker-network.yml) · [Guest preflight](.agents/tasks/2026-09-11/01-prototype/evidence/WP-06-private-worker-preflight-2026-12-01.md).
 
 ## Updating Chromium
 

@@ -9,10 +9,10 @@ on:
       worker_network:
         description: Linux worker used for the Mac product journey
         type: choice
-        default: runner-vm
+        default: native-wireguard
         options:
-          - runner-vm
           - native-wireguard
+          - runner-vm
       mac_build_run_id:
         description: Optional macOS fork build run on main with the same native source patch
         required: false
