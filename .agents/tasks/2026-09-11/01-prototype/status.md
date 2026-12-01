@@ -24,6 +24,11 @@ and verified its private HTTP response through the SSH forward. The Apple
 Silicon browser and full authenticated client journey still require their
 own passing run. [Hosted connectivity evidence](https://github.com/W3DevTech/cloud-chromium/actions/runs/46726709949).
 
+The hosted Intel Mac also completed a PKCE sign-in against the private Debian
+Dex issuer. Both operating systems independently obtained the same fixture
+account identity. The native browser UI journey remains pending.
+[Mac PKCE evidence](https://github.com/W3DevTech/cloud-chromium/actions/runs/46730151437).
+
 [Mac build](https://github.com/W3DevTech/cloud-chromium/actions/workflows/macos-fork-build.yml) ·
 [Mac and Linux acceptance](https://github.com/W3DevTech/cloud-chromium/actions/workflows/mac-linux-acceptance.yml) ·
 [Worker and CLI setup](../../../../README.md).
