@@ -107,6 +107,15 @@ if [[ -n ${CLOUD_CHROME_NATIVE_OUTPUT:-} ]]; then
     --test-launcher-summary-output="$evidence/sidebar-results.json"
   run_check sidebar-results "Sidebar activation, presentation restore and local Space creation cases ran and passed" \
     python3 "$root/scripts/verify-sidebar-results.py" "$evidence/sidebar-results.json"
+  close_case=DevToolsProtocolTest.CloseTargetIfUnchangedUsesBrowserDocumentIdentity
+  run_check atomic-close "The native browser rejects mismatched documents and closes the matching target" \
+    timeout 240s testing/xvfb.py "$native_output/content_browsertests" --no-sandbox \
+    "--gtest_filter=$close_case" --test-launcher-jobs=1 --test-launcher-retry-limit=0 \
+    --test-launcher-summary-output="$evidence/atomic-close-results.json"
+  run_check atomic-close-result "The conditional-close test executed and passed every iteration" \
+    jq -e --arg name "$close_case" \
+    '.per_iteration_data | length > 0 and all(.[]; .[$name][-1].status == "SUCCESS")' \
+    "$evidence/atomic-close-results.json"
   run_check capture "Coherent native screencast cadence and backpressure tests pass" \
     timeout 240s testing/xvfb.py "$native_output/content_browsertests" --no-sandbox \
     '--gtest_filter=CaptureScreenshotTest.ScreencastRepeatsUnchangedSurface:CaptureScreenshotTest.ScreencastPacedBackpressure:CaptureScreenshotTest.ScreencastWithoutFrameRateIsIdle:CaptureScreenshotTest.ScreencastSendsLastRepaint' \

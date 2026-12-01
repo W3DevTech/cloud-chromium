@@ -31,3 +31,5 @@ The first run against the newly linked binary failed at the final close because 
 ## Evidence limits
 
 This verifies the browser-side `Target.getDocumentIdentity` and `Target.closeTargetIfUnchanged` protocol primitive on Linux. It does not verify the TypeScript coordinator's end-to-end close against a patched Chrome, nor the macOS native input or hosted Mac flow.
+
+An independent rerun used the same binary and filter with `--test-launcher-retry-limit=0` and `--test-launcher-summary-output`. One case passed, exit 0. The Linux native verification script now requires that exact case to appear and succeed in each iteration. A check using an absent case failed as expected, exit 1. [Redacted launcher result](native-atomic-close-result.json).

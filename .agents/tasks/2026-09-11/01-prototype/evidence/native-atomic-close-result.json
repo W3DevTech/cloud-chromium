@@ -1,0 +1,12 @@
+{
+  "per_iteration_data": [
+    {
+      "DevToolsProtocolTest.CloseTargetIfUnchangedUsesBrowserDocumentIdentity": [
+        {
+          "status": "SUCCESS",
+          "elapsed_time_ms": 4997
+        }
+      ]
+    }
+  ]
+}
