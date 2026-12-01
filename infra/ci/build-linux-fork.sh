@@ -3,7 +3,7 @@
 set -euo pipefail
 repo="$GITHUB_WORKSPACE"
 workspace="$RUNNER_TEMP/worker-build"
-base=f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1
+base="$(git -C "$repo" rev-parse HEAD:deps/chromium)"
 depot=55a39e603bee1ad299545508bc96e2a5d29d3cc4
 mkdir -p "$workspace"
 cd "$workspace"

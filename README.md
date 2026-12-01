@@ -59,6 +59,27 @@ compares that build's native source patch with the current patch before
 using the binary. The separate [connectivity check](.github/workflows/mac-linux-connectivity.yml)
 tests the route with a response generated in the Linux guest.
 
+## Updating Chromium
+
+Use a fresh checkout for a native upgrade. Commit the new public fork revision
+as the `deps/chromium` gitlink and regenerate the native patch against that
+revision. Resolve any changed Chromium APIs in the fork before generating the
+patch. Include the project's new native files in the patch. From a separate
+clean checkout of the candidate revision, run the two native setup commands
+above, then run `git -C deps/chromium diff --check` and the outer tests.
+The checkout helper and both native builds read the gitlink from the outer
+commit. When reporting an acceptance result, identify both source inputs:
+
+```sh
+git rev-parse HEAD HEAD:deps/chromium
+shasum -a 256 scripts/chromium/macos-source.patch
+```
+
+Run the full Actions workflow for the candidate, including the sidebar
+browser tests and the Mac client journey. Keep failed runs with the upgrade
+record. A successful build produces an unsigned development app for internal
+testing. Signing and notarization for public binary distribution are pending.
+
 ## License
 
 The project’s own code is licensed under the [BSD 3-Clause License](LICENSE).

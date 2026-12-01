@@ -83,6 +83,8 @@ jobs:
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
             jq -e '.head_branch == "main" and .path == ".github/workflows/macos-fork-build.yml" and .conclusion == "success"' <<<"$run" >/dev/null
             rev=$(jq -r '.head_sha' <<<"$run")
+            prior_base=$(gh api "repos/$GITHUB_REPOSITORY/contents/deps/chromium?ref=$rev" --jq .sha)
+            test "$prior_base" = "$(git rev-parse HEAD:deps/chromium)"
             gh api "repos/$GITHUB_REPOSITORY/contents/scripts/chromium/macos-source.patch?ref=$rev" -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/mac-source.patch"
             cmp scripts/chromium/macos-source.patch "$RUNNER_TEMP/mac-source.patch"
           fi

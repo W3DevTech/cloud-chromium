@@ -59,10 +59,9 @@ jobs:
           echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
 
       - name: Checkout pinned W3Dev fork and apply CI source patch
-        env:
-          FORK_REVISION: f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1
         run: |
           set -euxo pipefail
+          FORK_REVISION="$(git rev-parse HEAD:deps/chromium)"
           mkdir -p "$RUNNER_TEMP/chromium-workspace"
           cd "$RUNNER_TEMP/chromium-workspace"
           git init -q chromium
