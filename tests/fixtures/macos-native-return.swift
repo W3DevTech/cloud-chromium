@@ -15,9 +15,11 @@ guard app.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier =
     fputs("The acceptance browser is not the foreground application.\n", stderr)
     exit(4)
 }
-guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true),
-      let up = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: false) else {
+guard let source = CGEventSource(stateID: .combinedSessionState),
+      let down = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true),
+      let up = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false) else {
     exit(5)
 }
-down.postToPid(pid)
-up.postToPid(pid)
+down.post(tap: .cgSessionEventTap)
+Thread.sleep(forTimeInterval: 0.05)
+up.post(tap: .cgSessionEventTap)
