@@ -6,6 +6,8 @@ a local Space brings its own profile window to the front. Website sign-ins
 stay inside that profile. A tab transfer reopens a URL in the destination
 Space using the destination's session.
 
+The [prototype support matrix](.agents/tasks/2026-09-11/01-prototype/evidence/prototype-support.md) records tested platforms and remaining acceptance checks.
+
 ## Try the SDK and control plane
 
 Install Bun, then run these commands from the repository root.
