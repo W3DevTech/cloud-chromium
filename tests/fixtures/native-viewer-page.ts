@@ -1,4 +1,4 @@
-/** Synthetic worker page for the registered viewer's input-to-pixel acceptance test. */
+/** Worker page for the registered viewer's trusted input and frame acceptance test. */
 export const nativeViewerFixtureHtml = `<!doctype html>
 <meta charset="utf-8">
 <title>Native login fixture</title>
@@ -7,31 +7,70 @@ export const nativeViewerFixtureHtml = `<!doctype html>
   body::after { content: ""; position: absolute; top: 180vh; width: 1px; height: 1px; }
   body.edited { background: rgb(32, 180, 54); }
   input { box-sizing: border-box; width: 65vw; height: 32vh; padding: 10px; }
+  #copy-source { position: fixed; top: 72px; left: 32px; box-sizing: border-box; width: 180px; height: 36px;
+    padding: 0; border: 0; background: transparent; color: black; font: 28px/36px monospace; user-select: text; }
+  #paste-field { position: fixed; left: 16px; bottom: 16px; box-sizing: border-box; width: 240px; height: 36px; }
   #remote-upload, #download { position: absolute; left: 20px; display: block; width: 240px; height: 40px; }
   #remote-upload { top: 24px; }
   #download { top: 122px; }
 </style>
 <input aria-label="Fixture text" autocomplete="off">
+<input id="copy-source" aria-label="Remote text for copy" value="COPYME" readonly>
+<input id="paste-field" aria-label="Fresh paste target" autocomplete="off">
 <input id="remote-upload" aria-label="Remote file upload" type="file">
 <a id="download" href="/download" download="fixture.bin">Download file</a>
 <script>
   let scrolled = false;
-  addEventListener("scroll", () => {
-    scrolled = true;
-    document.title = scrollY > 0 ? "Scrolled fixture" : "Native login fixture";
+  window.nativeClickCount = 0;
+  window.pageClipboardEvents = {copy: 0, paste: 0};
+  document.addEventListener("click", event => {
+    if (event.isTrusted) window.nativeClickCount++;
   });
-  addEventListener("resize", () => {
+  document.addEventListener("copy", () => {
+    window.pageClipboardEvents.copy++;
+    fetch("/clipboard-events", {method: "POST", body: "copy"});
+  });
+  document.addEventListener("paste", () => {
+    window.pageClipboardEvents.paste++;
+    fetch("/clipboard-events", {method: "POST", body: "paste"});
+  });
+  const copySource = document.querySelector("#copy-source");
+  const reportRemoteSelection = selection => {
+    if (!selection) return;
+    document.title = "Selected " + selection;
+    fetch("/clipboard-events", {method: "POST", body: "selection:" + encodeURIComponent(selection)});
+  };
+  copySource.addEventListener("select", () => {
+    reportRemoteSelection(copySource.value.slice(copySource.selectionStart, copySource.selectionEnd));
+  });
+  document.addEventListener("selectionchange", () => reportRemoteSelection(getSelection()?.toString()));
+  addEventListener("load", () => fetch("/clipboard-events", {method: "POST", body: "ready"}));
+  addEventListener("scroll", event => {
+    scrolled = true;
+    document.title = scrollY > 0 ? "Scrolled fixture [trusted " + event.isTrusted + "]" : "Native login fixture";
+  });
+  addEventListener("resize", event => {
     if (scrolled) document.title = "Resized " + innerWidth + " × " + innerHeight +
+      " [trusted " + event.isTrusted + "]" +
       " content " + document.documentElement.clientWidth + " × " + document.documentElement.clientHeight;
   });
   addEventListener("pageshow", event => {
     if (event.persisted) document.title = "Native login fixture";
   });
   const field = document.querySelector("input");
-  field.onfocus = () => { document.title = "Fixture field focused"; };
-  field.oninput = () => {
-    document.title = "Typed " + field.value;
-    document.body.classList.add("edited");
+  copySource.addEventListener("click", event => {
+    document.title = "Copy source clicked [trusted " + event.isTrusted + "]";
+  });
+  field.onfocus = event => { document.title = "Fixture field focused [trusted " + event.isTrusted + "]"; };
+  field.oninput = event => {
+    document.title = "Typed " + field.value + " [trusted " + event.isTrusted + "]";
+    const sample = /v(\\d+)x\\d{3}z{1,2}$/.exec(field.value);
+    document.body.classList.toggle("edited", sample ? Number(sample[1]) % 2 === 0 : true);
+  };
+  const pasteField = document.querySelector("#paste-field");
+  pasteField.onfocus = event => { document.title = "Paste field focused [trusted " + event.isTrusted + "]"; };
+  pasteField.oninput = event => {
+    document.title = "Pasted " + pasteField.value + " [trusted " + event.isTrusted + "]";
   };
   document.querySelector("#remote-upload").onchange = async (event) => {
     await fetch("/received", {method: "POST", body: event.target.files[0]});
@@ -39,9 +78,22 @@ export const nativeViewerFixtureHtml = `<!doctype html>
   };
 </script>`;
 
-export async function exerciseNativeViewerPage(
-  evaluateViewer: (expression: string) => Promise<unknown>,
-): Promise<void> {
+export interface NativeViewerDriver {
+  evaluate<T>(expression: string): Promise<T>;
+  workerTitle?(): Promise<string>;
+  armWorkerTitleProbe?(suffix: string): Promise<void>;
+  workerTitleProbe?(): Promise<number | null>;
+  clickElement(selector: string): Promise<void>;
+  typeText(text: string): Promise<void>;
+  selectAll(): Promise<void>;
+  clearSelectedText(): Promise<void>;
+  clickRemotePoint(x: number, y: number): Promise<void>;
+  dragRemote(fromX: number, fromY: number, toX: number, toY: number): Promise<void>;
+  scrollRemote(deltaX: number, deltaY: number): Promise<void>;
+}
+
+export async function exerciseNativeViewerPage(driver: NativeViewerDriver): Promise<void> {
+  const evaluateViewer = driver.evaluate;
   const title = "document.querySelector('#remote-title').textContent";
   const ready = "!document.querySelector('#go').disabled";
   const pixel = "document.querySelector('#surface').getContext('2d').getImageData(4, 4, 1, 1).data";
@@ -53,78 +105,209 @@ export async function exerciseNativeViewerPage(
     } while (Date.now() < deadline);
     throw new Error("Timed out waiting for " + description);
   }
+  async function waitForValue<T>(read: () => Promise<T | null>, description: string): Promise<T> {
+    const deadline = Date.now() + 30_000;
+    do {
+      const value = await read();
+      if (value !== null) return value;
+      await Bun.sleep(125);
+    } while (Date.now() < deadline);
+    throw new Error("Timed out waiting for " + description);
+  }
 
   await waitFor(`${ready} && ${pixel}[2] > 140 && ${pixel}[1] < 95`, "blue fixture frame");
-  await evaluateViewer(`(() => {
-    const canvas = document.querySelector('#surface');
-    const rect = canvas.getBoundingClientRect();
-    canvas.dispatchEvent(new MouseEvent('click', {
-      clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2
-    }));
-  })()`);
-  await waitFor(`${ready} && ${title} === "Fixture field focused"`, "worker input focus");
-  // A fresh value ties the metadata and repaint to this viewer command.
-  const text = "viewer-" + crypto.randomUUID().slice(0, 8);
-  const latency = await evaluateViewer(`new Promise((resolve, reject) => {
-    const canvas = document.querySelector('#surface');
-    const context = canvas.getContext('2d');
-    let frame;
-    const timer = setTimeout(() => {
-      cancelAnimationFrame(frame);
-      reject(new Error('missing worker repaint'));
-    }, 30000);
-    document.querySelector('#remote-text').value = ${JSON.stringify(text)};
-    const start = performance.now();
-    document.querySelector('#send-text').requestSubmit();
-    function observeFrame() {
-      const color = context.getImageData(4, 4, 1, 1).data;
-      if (color[1] > 140 && color[2] < 95) {
-        clearTimeout(timer);
-        resolve(performance.now() - start);
-      } else {
-        frame = requestAnimationFrame(observeFrame);
-      }
+  const viewportText = await evaluateViewer<string>("document.querySelector('#remote-viewport').textContent");
+  const [remoteWidth, remoteHeight] = viewportText.split(" × ").map(Number);
+  if (!remoteWidth || !remoteHeight) throw new Error("Missing remote viewport size");
+  await driver.clickRemotePoint(remoteWidth / 2, remoteHeight / 2);
+  await waitFor(`${ready} && ${title} === "Fixture field focused [trusted true]"`,
+    "trusted click focused the remote input");
+
+  // Measure routed keyboard text through visible worker pixel changes, not the
+  // immediate DevTools response. Each input toggles the fixture color.
+  const dispatchLatencies: number[] = [];
+  const rendererTitleLatencies: number[] = [];
+  const viewerTitleLatencies: number[] = [];
+  const visibleFrameLatencies: number[] = [];
+  const p95Limit = Number(Bun.env.CLOUD_CHROME_TEST_INPUT_P95_LIMIT_MS ?? "1000");
+  if (!Number.isFinite(p95Limit) || p95Limit <= 0) throw new Error("Invalid input p95 limit");
+  for (let sample = 0; sample < 7; sample++) {
+    const text = `v${sample}x${Date.now().toString().slice(-3)}${sample % 2 === 0 ? "z" : "zz"}`;
+    await driver.clickElement("#remote-text");
+    await driver.selectAll();
+    await driver.typeText(text);
+    const suffix = `${text} [trusted true]`;
+    const viewerTitleBefore = await evaluateViewer<string>(title);
+    const workerTitleBefore = driver.workerTitle ? await driver.workerTitle() : undefined;
+    const priorPixel = await evaluateViewer<number[]>(
+      "Array.from(document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data)");
+    const expectGreen = sample % 2 === 0;
+    const baselineIsBlue = priorPixel[2]! > 140 && priorPixel[1]! < 95;
+    const baselineIsGreen = priorPixel[1]! > 140 && priorPixel[2]! < 95;
+    if ((expectGreen ? !baselineIsBlue : !baselineIsGreen) || viewerTitleBefore.endsWith(suffix) ||
+        workerTitleBefore?.endsWith(suffix)) {
+      throw new Error("Text/pixel latency probe was already in its target state before dispatch");
     }
-    frame = requestAnimationFrame(observeFrame);
-  })`);
-  if (typeof latency !== "number" || !Number.isFinite(latency) || latency < 0) {
-    throw new Error("Missing input-to-pixel measurement");
+    // Arm observers inside the renderers before dispatch. This avoids repeated
+    // DevTools polling competing with the input command or missing a fast frame.
+    await evaluateViewer(`(() => {
+      const state = window.__nativeViewerLatency = {titleAt: null, frameAt: null};
+      const matchesTitle = () => document.querySelector('#remote-title').textContent.endsWith(${JSON.stringify(suffix)});
+      const titleObserver = new MutationObserver(() => {
+        if (matchesTitle()) {
+          state.titleAt = Date.now();
+          titleObserver.disconnect();
+        }
+      });
+      titleObserver.observe(document.querySelector('#remote-title'), {childList:true, characterData:true, subtree:true});
+      const expectedGreen = ${expectGreen};
+      const sample = () => {
+        if (state.frameAt === null) {
+          const color = document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data;
+          if (expectedGreen ? color[1] > 140 && color[2] < 95 : color[2] > 140 && color[1] < 95) {
+            state.frameAt = Date.now();
+          }
+        }
+        if (state.frameAt === null) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      return true;
+    })()`);
+    await driver.armWorkerTitleProbe?.(suffix);
+    const started = Date.now();
+    await driver.clickElement("#insert-text");
+    dispatchLatencies.push(Date.now() - started);
+    const viewerTitleAt = await waitForValue(async () => evaluateViewer<number | null>(
+      "window.__nativeViewerLatency.titleAt"), "viewer title observation");
+    const frameAt = await waitForValue(async () => evaluateViewer<number | null>(
+      "window.__nativeViewerLatency.frameAt"), "visible frame observation");
+    const workerTitleAt = driver.workerTitleProbe
+      ? await waitForValue(() => driver.workerTitleProbe!(), "worker title observation")
+      : undefined;
+    if (frameAt < started || viewerTitleAt < started ||
+        (typeof workerTitleAt === "number" && workerTitleAt < started)) {
+      throw new Error("A latency probe recorded its target before the input was dispatched");
+    }
+    viewerTitleLatencies.push(viewerTitleAt - started);
+    visibleFrameLatencies.push(frameAt - started);
+    if (typeof workerTitleAt === "number") rendererTitleLatencies.push(workerTitleAt - started);
   }
-  await waitFor(`${title} === ${JSON.stringify("Typed " + text)}`, "typed worker value");
-  console.log("Viewer text submission to visible worker repaint (ms): " + latency.toFixed(1));
+  const percentile = (values: number[], fraction: number) => {
+    const ordered = [...values].sort((a, b) => a - b);
+    return ordered[Math.ceil(ordered.length * fraction) - 1]!;
+  };
+  const p50 = percentile(visibleFrameLatencies, 0.5);
+  const p95 = percentile(visibleFrameLatencies, 0.95);
+  console.log(`Input latency ms (p50/p95, n=${visibleFrameLatencies.length}): ` +
+    `dispatch ${percentile(dispatchLatencies, 0.5).toFixed(1)}/${percentile(dispatchLatencies, 0.95).toFixed(1)}, ` +
+    (rendererTitleLatencies.length > 0
+      ? `renderer-title ${percentile(rendererTitleLatencies, 0.5).toFixed(1)}/${percentile(rendererTitleLatencies, 0.95).toFixed(1)}, `
+      : "") +
+    `viewer-title ${percentile(viewerTitleLatencies, 0.5).toFixed(1)}/${percentile(viewerTitleLatencies, 0.95).toFixed(1)}, ` +
+    `visible-frame ${p50.toFixed(1)}/${p95.toFixed(1)} ms`);
+  if (p95 > p95Limit) {
+    throw new Error(`Input-to-visible-update p95 ${p95.toFixed(1)} ms exceeded ${p95Limit} ms`);
+  }
   await waitFor(ready, "clipboard controls");
-  await evaluateViewer(`(() => {
-    document.querySelector('#clipboard-controls').open = true;
-    const canvas = document.querySelector('#surface');
-    const rect = canvas.getBoundingClientRect();
-    const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
-    const width = canvas.width * scale;
-    const left = rect.left + (rect.width - width) / 2;
-    const y = rect.top + rect.height / 2;
-    for (const [type, x] of [['pointerdown', 0.18], ['pointerup', 0.82]]) {
-      canvas.dispatchEvent(new PointerEvent(type, {button: 0, clientX: left + x * width, clientY: y}));
+  await driver.clickElement("#clipboard-controls summary");
+  const firstUrlForClipboard = await evaluateViewer<string>("document.querySelector('#remote-url').value");
+  const clipboardEventsUrl = new URL("/clipboard-events", firstUrlForClipboard);
+  let probeReady = false;
+  const probeReadyDeadline = Date.now() + 10_000;
+  while (Date.now() < probeReadyDeadline && !probeReady) {
+    const probe = await (await fetch(clipboardEventsUrl)).json() as {
+      ready: boolean; copy: number; paste: number;
+    };
+    probeReady = probe.ready;
+    if (!probeReady) await Bun.sleep(75);
+  }
+  if (!probeReady) throw new Error("Worker clipboard event probe never received its ready marker");
+  const clipboardSentinel = `native-viewer-sentinel-${Date.now()}`;
+  const readDeviceClipboard = () => evaluateViewer<string>("navigator.clipboard.readText()");
+  try {
+    await driver.clickElement("#clipboard-text");
+    await driver.typeText(clipboardSentinel);
+    await driver.clickElement("#clipboard-copy-local");
+    await waitFor("document.querySelector('#clipboard-status').textContent === 'Copied to this device.'",
+      "synthetic clipboard sentinel copied by the native viewer control");
+    if (await readDeviceClipboard() !== clipboardSentinel) {
+      throw new Error("Could not seed the isolated device clipboard sentinel through the viewer copy control");
     }
-  })()`);
-  await waitFor("!document.querySelector('#clipboard-read').disabled", "remote selection");
-  await evaluateViewer("document.querySelector('#clipboard-read').click()");
-  await waitFor(`document.querySelector('#clipboard-text').value === ${JSON.stringify(text)}`,
-    "Space clipboard selection");
-  const pasted = "paste-" + crypto.randomUUID().slice(0, 8);
-  await evaluateViewer(`document.querySelector('#clipboard-text').value = ${JSON.stringify(pasted)};
-    document.querySelector('#clipboard-paste').click()`);
-  await waitFor(`${title} === ${JSON.stringify("Typed " + pasted)} && document.querySelector('#clipboard-text').value === ""`,
-    "explicit paste and cleared local buffer");
+    await driver.clickElement("#clipboard-text");
+    await driver.selectAll();
+    await driver.clearSelectedText();
+    await driver.clickRemotePoint(50, 88);
+    await waitFor(`${title} === "Copy source clicked [trusted true]"`, "native click on remote copy text");
+    await driver.dragRemote(33, 88, 140, 88);
+    const selectionDeadline = Date.now() + 10_000;
+    let remoteSelection = "";
+    while (Date.now() < selectionDeadline && remoteSelection !== "COPYME") {
+      const probe = await (await fetch(clipboardEventsUrl)).json() as {
+        ready: boolean; copy: number; paste: number; selection: string;
+      };
+      remoteSelection = probe.selection;
+      if (remoteSelection !== "COPYME") await Bun.sleep(75);
+    }
+    if (remoteSelection !== "COPYME") {
+      const surfacePng = await evaluateViewer<string>("document.querySelector('#surface').toDataURL('image/png')");
+      await Bun.write("/tmp/native-viewer-surface-debug.png", Buffer.from(surfacePng.split(",")[1]!, "base64"));
+      console.error("Remote selection diagnostics", {
+        title: await evaluateViewer(title), status: await evaluateViewer("document.querySelector('#clipboard-status').textContent"),
+        clipboardValue: await evaluateViewer("document.querySelector('#clipboard-text').value"),
+        remoteViewport: await evaluateViewer("document.querySelector('#remote-viewport').textContent"),
+        canvas: await evaluateViewer("(() => {const e=document.querySelector('#surface'); const r=e.getBoundingClientRect();return {width:e.width,height:e.height,rect:{x:r.x,y:r.y,width:r.width,height:r.height}}})()"),
+      });
+      throw new Error("Trusted remote drag did not select COPYME in the worker page");
+    }
+    await waitFor("!document.querySelector('#clipboard-read').disabled", "remote selection");
+    await driver.clickElement("#clipboard-read");
+    await waitFor("document.querySelector('#clipboard-text').value === 'COPYME'", "remote text selection copy");
+    if (await readDeviceClipboard() !== clipboardSentinel) {
+      throw new Error("Selecting and reading remote text overwrote the device clipboard before copy");
+    }
+    await driver.clickElement("#clipboard-copy-local");
+    await waitFor("document.querySelector('#clipboard-status').textContent === 'Copied to this device.'",
+      "explicit text copied to the device clipboard");
+    if (await readDeviceClipboard() !== "COPYME") {
+      throw new Error("Explicit copy did not place the selected bytes on the device clipboard");
+    }
+    const pasted = `p${Date.now().toString().slice(-5)}`;
+    await driver.clickElement("#clipboard-text");
+    await driver.selectAll();
+    await driver.typeText(pasted);
+    const pasteViewport = await evaluateViewer<string>("document.querySelector('#remote-viewport').textContent");
+    const [, pasteHeight] = pasteViewport.split(" × ").map(Number);
+    await driver.clickRemotePoint(136, pasteHeight - 34);
+    await waitFor(`${title} === "Paste field focused [trusted true]"`, "fresh editable remote paste field");
+    await driver.clickElement("#clipboard-paste");
+    await waitFor(`${title} === ${JSON.stringify(`Pasted ${pasted} [trusted true]`)} && ` +
+      "document.querySelector('#clipboard-text').value === ''", "explicit paste and cleared local buffer");
+    if (await readDeviceClipboard() !== "COPYME") {
+      throw new Error("Typing and pasting into the remote page changed the device clipboard");
+    }
+    let workerClipboardEvents = { copy: 0, paste: 0 };
+    const quietUntil = Date.now() + 750;
+    while (Date.now() < quietUntil) {
+      const eventProbe = await (await fetch(clipboardEventsUrl)).json() as typeof workerClipboardEvents & {ready: boolean};
+      if (!eventProbe.ready) throw new Error("Worker clipboard event probe lost its ready marker");
+      workerClipboardEvents = eventProbe;
+      if (workerClipboardEvents.copy !== 0 || workerClipboardEvents.paste !== 0) break;
+      await Bun.sleep(75);
+    }
+    if (workerClipboardEvents.copy !== 0 || workerClipboardEvents.paste !== 0) {
+      throw new Error("Viewer clipboard flow leaked copy/paste events to the worker page");
+    }
+  } finally {
+    await evaluateViewer("navigator.clipboard.writeText('')");
+  }
   await waitFor(ready, "reload control");
-  await evaluateViewer("document.querySelector('#reload').click()");
+  await driver.clickElement("#reload");
   await waitFor(`${ready} && ${title} === "Native login fixture" && ${pixel}[2] > 140 && ${pixel}[1] < 95`,
     "original fixture after remote reload");
-  for (const [delta, expectedTitle] of [[420, "Scrolled fixture"], [-1100, "Native login fixture"]] as const) {
-    await evaluateViewer(`(() => {
-      const canvas = document.querySelector('#surface');
-      const rect = canvas.getBoundingClientRect();
-      canvas.dispatchEvent(new WheelEvent('wheel', {clientX: rect.left + rect.width / 2,
-        clientY: rect.top + rect.height / 2, deltaY: ${delta}}));
-    })()`);
+  for (const [delta, expectedTitle] of [
+    [420, "Scrolled fixture [trusted true]"], [-1100, "Native login fixture"],
+  ] as const) {
+    await driver.scrollRemote(0, delta);
     await waitFor(`${ready} && ${title} === ${JSON.stringify(expectedTitle)}`, "worker scroll position");
   }
   const viewport = "document.querySelector('#remote-viewport').textContent";
@@ -135,30 +318,36 @@ export async function exerciseNativeViewerPage(
       Math.min(1080, Math.max(160, Math.round(stage.clientHeight)));
   })()`);
   if (typeof desired !== "string" || before === desired) throw new Error("Missing distinct resize target");
-  await evaluateViewer("document.querySelector('#resize').click()");
-  await waitFor(`${ready} && ${title} === ${JSON.stringify("Resized " + desired + " content ")} + ${viewport}`,
+  await driver.clickElement("#resize");
+  await waitFor(`${ready} && ${title} === ${JSON.stringify("Resized " + desired + " [trusted true] content ")} + ${viewport}`,
     "requested window size and synchronized content viewport").catch(async error => {
     console.error("Resize observations", { before, desired, reported: await evaluateViewer(viewport),
-      fixtureSize: await evaluateViewer(`${title}.match(/^Resized [0-9 ×]+ content [0-9 ×]+$/)?.[0]`) });
+      fixtureSize: await evaluateViewer(`${title}.match(/^Resized [0-9 ×]+ \[trusted true\] content [0-9 ×]+$/)?.[0]`) });
     throw error;
   });
   const url = "document.querySelector('#remote-url').value";
   const firstUrl = await evaluateViewer(url);
   if (typeof firstUrl !== "string") throw new Error("Missing initial worker page URL");
   const secondUrl = new URL("/second", firstUrl).href;
-  await evaluateViewer(`${url} = ${JSON.stringify(secondUrl)}; document.querySelector('#navigate').requestSubmit()`);
+  await driver.clickElement("#remote-url");
+  await driver.selectAll();
+  await driver.typeText(secondUrl);
+  await driver.clickElement("#go");
   await waitFor(`${ready} && ${title} === "Second document" && !document.querySelector('#back').disabled`, "new history entry");
   for (const [button, href, pageTitle] of [
     ["back", firstUrl, "Native login fixture"], ["forward", secondUrl, "Second document"],
     ["back", firstUrl, "Native login fixture"],
   ] as const) {
     await waitFor(`!document.querySelector('#${button}').disabled`, "history control");
-    await evaluateViewer(`document.querySelector('#${button}').click()`);
+    await driver.clickElement(`#${button}`);
     await waitFor(`${ready} && ${url} === ${JSON.stringify(href)} && ${title} === ${JSON.stringify(pageTitle)}`,
       "worker URL and title after " + button);
   }
   const loadingUrl = new URL("/loading", firstUrl).href;
-  await evaluateViewer(`${url} = ${JSON.stringify(loadingUrl)}; document.querySelector('#navigate').requestSubmit()`);
+  await driver.clickElement("#remote-url");
+  await driver.selectAll();
+  await driver.typeText(loadingUrl);
+  await driver.clickElement("#go");
   try {
     await waitFor(`${url} === ${JSON.stringify(loadingUrl)} && document.querySelector('#remote-status').textContent ===
       'Loading remote page' && document.querySelector('#go').disabled`, "loading indicator and input fence");
@@ -167,10 +356,11 @@ export async function exerciseNativeViewerPage(
     if (!released.ok) throw new Error("Worker fixture did not hold the loading resource");
   }
   await waitFor(`${ready} && ${title} === "Loading fixture"`, "worker load completed");
-  await evaluateViewer("document.querySelector('#back').click()");
+  await driver.clickElement("#back");
   await waitFor(`${ready} && ${url} === ${JSON.stringify(firstUrl)} && ${title} === "Native login fixture"`,
     "restored fixture after loading check");
   console.log("PASS in-flight worker loading state disables viewer commands until the resource completes");
-  console.log("PASS worker scrolling, viewport resize, and back/forward history synchronized with the viewer");
-  console.log("PASS viewer canvas click, text insertion, worker repaint, scoped clipboard copy/paste and reload");
+  console.log("PASS trusted canvas click, keyboard typing, scroll, resize, and synchronized history");
+  console.log("PASS explicit copy wrote the selected bytes to the device clipboard; typed paste left it unchanged");
+  console.log("PASS worker page received no host clipboard copy/paste events");
 }

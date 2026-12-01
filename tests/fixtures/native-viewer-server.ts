@@ -3,6 +3,7 @@ import { nativeViewerFixtureHtml } from "./native-viewer-page";
 /** Loopback page, file endpoints and controlled subresource for the native viewer journey. */
 export function serveNativeViewerFixture(port: number) {
   let uploaded: ArrayBuffer | undefined;
+  const clipboardEvents = { ready: false, copy: 0, paste: 0, selection: "" };
   let releaseResource: (() => void) | undefined;
   const html = (body: string) => new Response(body, {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
@@ -14,6 +15,15 @@ export function serveNativeViewerFixture(port: number) {
       const { pathname } = new URL(request.url);
       if (pathname === "/received" && request.method === "POST") {
         uploaded = await request.arrayBuffer();
+        return new Response(null, { status: 204 });
+      }
+      if (pathname === "/clipboard-events" && request.method === "POST") {
+        const event = await request.text();
+        if (event === "ready") clipboardEvents.ready = true;
+        else if (event === "copy" || event === "paste") clipboardEvents[event]++;
+        else if (event.startsWith("selection:")) {
+          clipboardEvents.selection = decodeURIComponent(event.slice("selection:".length));
+        }
         return new Response(null, { status: 204 });
       }
       if (pathname === "/release-resource" && request.method === "POST") {
@@ -31,6 +41,9 @@ export function serveNativeViewerFixture(port: number) {
         return response;
       }
       switch (pathname) {
+        case "/clipboard-events": return Response.json(clipboardEvents, {
+          headers: { "cache-control": "no-store" },
+        });
         case "/": return html(nativeViewerFixtureHtml);
         case "/second": return html("<!doctype html><title>Second document</title>");
         case "/loading": return html('<!doctype html><title>Loading fixture</title><link rel="stylesheet" href="/held.css">');
