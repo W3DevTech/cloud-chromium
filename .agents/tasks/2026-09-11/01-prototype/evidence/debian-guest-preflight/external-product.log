@@ -1,0 +1,8 @@
+PASS Dex TLS PKCE and replay protection, owner/guest Space ACL, scoped worker command
+PASS same SDK/CLI Task script over product HTTPS; preserved human pages and kept Task tab
+PASS membership removal closed the active stream and readmission did not restore the unexpired worker token
+PASS owner takeover closed the agent viewer and fenced stale navigation while the other worker Space kept its account
+PASS two Linux worker Spaces isolated same-origin accounts; runtime replacement preserved cookies and rejected the old worker token
+PASS worker credential expired while the same product session and runtime authorized a fresh credential
+PASS reconnect opened a fresh live stream for the same Space, page and runtime generation
+PASS product WSS viewer (5683 JPEG bytes), live logout, revoked worker and unused viewer ticket

@@ -13,7 +13,8 @@ const issuer = process.env.CLOUD_CHROME_TEST_DEX_ISSUER;
 const credentialsPath = process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS;
 const workerOrigin = process.env.CLOUD_CHROME_TEST_PRODUCT_ORIGIN;
 const fixtureUrl = process.env.CLOUD_CHROME_TEST_REMOTE_URL;
-assert(chrome && issuer && credentialsPath && workerOrigin && fixtureUrl,
+const destinationId = process.env.CLOUD_CHROME_TEST_SPACE_ID;
+assert(chrome && issuer && credentialsPath && workerOrigin && fixtureUrl && destinationId,
   "Hosted move smoke requires the pinned worker, Dex owner fixture, and SSH-forwarded site");
 const worker = new URL(workerOrigin);
 assert.equal(worker.protocol, "https:");
@@ -45,13 +46,16 @@ try {
     owner, new URL(issuer), process.env.NODE_EXTRA_CA_CERTS!);
   const productSession = await readProductCredential(worker, { kind: "file", path: productSessionFile });
   destinationSession = productSession;
+  // A restored worker can list its persisted Spaces before the browser process is open.
+  const opened = await request("/product/runtime", productSession, { spaceId: destinationId, action: "open" });
+  assert.equal(opened.status, 200, "Fixture owner could not open the configured destination");
   const spacesResponse = await request("/product/spaces", productSession);
   assert.equal(spacesResponse.status, 200, "Fixture owner could not read destination Spaces");
   const spaces = await spacesResponse.json() as Array<{
     id: string; lease: { epoch: number; runtimeGeneration: number };
   }>;
-  assert.equal(spaces.length, 1, "Expected one owner destination Space");
-  const destination = spaces[0]!;
+  const destination = spaces.find((space) => space.id === destinationId);
+  assert.ok(destination, "Fixture owner could not see the configured destination Space");
   assert(Number.isSafeInteger(destination.lease.epoch) && Number.isSafeInteger(destination.lease.runtimeGeneration),
     "Destination product API did not return current lease scope");
 
@@ -84,14 +88,14 @@ try {
   const sourceUrl = new URL("/account/c", fixtureUrl).href;
   await localCommand("page.goto", { url: sourceUrl }, local.pageId);
   await localCommand("page.goto", { url: new URL("/account", fixtureUrl).href }, local.pageId);
-  await localCommand("pages.create", { url: new URL("/second", fixtureUrl).href });
+  const createdSpare = await localCommand("pages.create", { url: new URL("/second", fixtureUrl).href });
   let sourcePages = (await localCommand("pages.list")).pages as Array<{
     pageId: string; url: string; title: string; active: boolean; lifecycleState: string; transferGeneration: number;
   }>;
-  const sourceTab = sourcePages.find((page) => page.pageId === local!.pageId && page.active && page.lifecycleState === "open");
-  assert(sourceTab, "The existing local source tab is not selected and open");
+  const sourceTab = sourcePages.find((page) => page.pageId === local!.pageId && page.lifecycleState === "open");
+  assert(sourceTab, "The original local source tab is no longer open");
   assert.match(sourceTab.title, /account c/i, "The local profile did not retain the distinct C account");
-  const spareTab = sourcePages.find((page) => page.pageId !== sourceTab.pageId && page.lifecycleState === "open");
+  const spareTab = sourcePages.find((page) => page.pageId === createdSpare.page.pageId && page.active && page.lifecycleState === "open");
   assert(spareTab, "Expected a spare human tab to keep the source browser window open");
   await localCommand("page.activate", {}, sourceTab.pageId);
   sourcePages = (await localCommand("pages.list")).pages;
@@ -105,8 +109,8 @@ try {
     method: "pages.list", params: {}, expectedEpoch: destination.lease.epoch,
     expectedRuntimeGeneration: destination.lease.runtimeGeneration, deadlineMs: Date.now() + 20_000
   });
-  const remotePagesReceipt = await remotePagesResponse.json() as { status: string; result: { pages: Array<{ pageId: string; active: boolean }> } };
-  assert.equal(remotePagesReceipt.status, "applied");
+  const remotePagesReceipt = await remotePagesResponse.json() as { status: string; errorCode?: string; result: { pages: Array<{ pageId: string; active: boolean }> } };
+  assert.equal(remotePagesReceipt.status, "applied", "Destination page observation failed: " + remotePagesReceipt.errorCode);
   const remoteTab = remotePagesReceipt.result.pages.find((page) => page.active);
   assert(remoteTab, "Remote destination has no selected tab");
   for (const suffix of ["/account/d", "/account"]) {
@@ -151,7 +155,8 @@ try {
     return { exitCode, stdout, stderr };
   };
 
-  const stale = await runMove(destination.lease.epoch + 1, transferId + "-stale");
+  assert.ok(destination.lease.epoch >= 1, "Destination has no previous epoch");
+  const stale = await runMove(destination.lease.epoch - 1, transferId + "-stale");
   assert.equal(stale.exitCode, 2, "A stale destination epoch unexpectedly moved the source");
   sourcePages = (await localCommand("pages.list")).pages;
   assert(sourcePages.some((page) => page.pageId === sourceTab.pageId),

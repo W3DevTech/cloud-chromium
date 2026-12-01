@@ -6,6 +6,7 @@ import {
   OpenIdLoginProvider, type LoginStart, type ProductSession
 } from "../../packages/identity/src";
 
+const fixturePageId = process.env.CLOUD_CHROME_TEST_PAGE_ID ?? "page-1";
 const issuer = new URL(process.env.CLOUD_CHROME_TEST_DEX_ISSUER ?? "https://dex.test:5556/dex");
 const worker = new URL(process.env.CLOUD_CHROME_TEST_PRODUCT_ORIGIN ?? "https://worker.test");
 assert(issuer.protocol === "https:" && worker.protocol === "https:", "The acceptance fixture requires TLS");
@@ -28,13 +29,15 @@ if (mode === "owner") {
   const spaces = await request("/product/spaces", 200, undefined, owner.sessionId) as {
     id: string; location: string; lease: { epoch: number; runtimeGeneration: number };
   }[];
-  assert.equal(spaces.length, 1);
+  const expectedSpace = process.env.CLOUD_CHROME_TEST_SPACE_ID;
+  if (expectedSpace === undefined) assert.equal(spaces.length, 1);
+  const space = expectedSpace === undefined ? spaces[0] : spaces.find((entry) => entry.id === expectedSpace);
+  assert.ok(space, "Signed-in owner could not see the configured worker Space");
   assert.deepEqual(await request("/product/spaces", 200, undefined, guest.sessionId), []);
-  const space = spaces[0]!;
   const scope = {
     protocolVersion: "v1",
     spaceId: space.id,
-    pageId: "page-1",
+    pageId: fixturePageId,
     expectedRuntimeGeneration: space.lease.runtimeGeneration,
     expectedEpoch: space.lease.epoch
   };
@@ -273,7 +276,7 @@ async function verifyTaskCli(
     const pages = await request("/product/commands", 200, command("pages.list"), session.sessionId);
     assert.equal(pages.status, "applied");
     const summaries = pages.result.pages as { pageId: string; title: string }[];
-    assert.ok(summaries.some((page) => page.pageId === "page-1"), "worker lost its original page");
+    assert.ok(summaries.some((page) => page.pageId === fixturePageId), "worker lost its original page");
     assert.ok(summaries.some((page) => page.pageId === human.result.page.pageId), "worker lost its human page");
     assert.ok(summaries.some((page) => page.pageId === result.kept && page.title === "shared-action"),
       "worker did not retain the Task tab or its action result");
