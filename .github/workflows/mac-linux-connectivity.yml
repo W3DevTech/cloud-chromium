@@ -45,8 +45,9 @@ jobs:
           set -euo pipefail
           config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
           ssh -F "$config" linux-worker 'bash -se' < infra/ci/install-guest-tools.sh
-          scp -F "$config" services/auth-server/start-local.sh linux-worker:start-dex.sh
-          ssh -F "$config" linux-worker 'bash start-dex.sh "$HOME/issuer"'
+          tar -czf - services/auth-server packages/identity/package.json packages/identity/src tests/fixtures/dex-login.ts | \
+            ssh -F "$config" linux-worker 'mkdir issuer-project && tar -xzf - -C issuer-project'
+          ssh -F "$config" linux-worker 'cd issuer-project/packages/identity && bun install --ignore-scripts && cd ../.. && bash services/auth-server/start-local.sh "$HOME/issuer"'
           scp -F "$config" linux-worker:issuer/issuer.crt "$RUNNER_TEMP/issuer.crt"
           ssh -F "$config" -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:19443:127.0.0.1:19443 linux-worker
           curl --silent --show-error --fail --retry 5 --retry-all-errors --cacert "$RUNNER_TEMP/issuer.crt" \
