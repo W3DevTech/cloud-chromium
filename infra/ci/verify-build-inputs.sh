@@ -17,7 +17,11 @@ esac
 gh api "$api/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' | grep -Fx "$job"
 git fetch --depth 1 --no-tags origin "$revision"
 git diff --exit-code --quiet "$revision" HEAD -- .gitmodules deps/chromium scripts/chromium/macos-source.patch
-if [[ "$platform" == linux ]]; then
+if [[ "$platform" == mac ]]; then
+  # The source job packaged the app and ran native tests with these exact inputs.
+  git diff --exit-code --quiet "$revision" HEAD -- \
+    .github/workflows/macos-fork-build.yml scripts/verify-sidebar-results.py
+else
   git diff --exit-code --quiet "$revision" HEAD -- infra/worker-image/stage-fork-browser.py
 
   # Older successful builds pinned the same gitlink as a literal. Accept that
