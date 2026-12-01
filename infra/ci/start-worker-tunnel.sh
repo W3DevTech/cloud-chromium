@@ -44,7 +44,7 @@ if role=="linux":
     (state/"sshd_config").write_text(
         f"Port 2222\nListenAddress {addr}\nHostKey {state}/host-key\n"
         f"AuthorizedKeysFile {state}/authorized_keys\nPidFile {state}/sshd.pid\n"
-        "AllowUsers runner\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+        "AllowUsers runner\nUsePAM yes\nAuthenticationMethods publickey\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n"
         "PermitRootLogin no\nX11Forwarding no\nAllowAgentForwarding no\nAllowTcpForwarding local\n"
         "PermitOpen 127.0.0.1:19443 127.0.0.1:18443 127.0.0.1:18888\n"
         "Subsystem sftp internal-sftp\n"
@@ -67,12 +67,20 @@ sudo "$(command -v wg-quick)" up "$state/ccworker.conf" >"$state/wg-start.log" 2
 if [[ "$role" == linux ]]; then
   sudo install -d -m 755 /run/sshd
   sudo /usr/sbin/sshd -t -f "$state/sshd_config"
-  sudo /usr/sbin/sshd -f "$state/sshd_config"
+  sudo /usr/sbin/sshd -E "$state/sshd.log" -f "$state/sshd_config"
 else
   for _ in {1..120}; do
-    if ssh -F "$state/ssh-config" linux-worker 'test "$(uname -s)" = Linux && test "$(uname -m)" = x86_64' 2>/dev/null; then
+    if ssh -F "$state/ssh-config" linux-worker 'test "$(uname -s)" = Linux && test "$(uname -m)" = x86_64' 2>"$state/ssh-last-error"; then
       echo "PASS pinned SSH connection to the native Linux runner over WireGuard"
       exit 0
+    fi
+    if grep -Fq 'Permission denied (publickey' "$state/ssh-last-error"; then
+      echo "Pinned SSH host reached, but Ubuntu rejected the runner public key" >&2
+      exit 1
+    fi
+    if grep -Eq 'Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED' "$state/ssh-last-error"; then
+      echo "Pinned SSH host key verification failed" >&2
+      exit 1
     fi
     sleep 3
   done
