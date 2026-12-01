@@ -1,9 +1,10 @@
-bun test v1.4.2 (744846f84)
+bun test v1.4.2
 
 services/control-plane/test/r3-active-tab-real.test.ts:
-(pass) default CLI move uses the Chromium-selected tab after an external browser tab switch [19887.54ms]
+AUTHORITATIVE_ACTIVE_READ_MS 69
+(pass) default CLI move uses the Chromium-selected tab after an external browser tab switch
 
- 1 pass
- 0 fail
- 8 expect() calls
-Ran 1 test across 1 file. [19.95s]
+1 pass
+0 fail
+9 expect() calls
+Exit status: 0

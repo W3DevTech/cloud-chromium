@@ -105,6 +105,9 @@ test.skipIf(executablePath === undefined)("real Linux Chromium URL transfer: rea
     releaseDestination();
     const moved = await moving;
     expect(moved.phase).toBe(atomicCloseAvailable ? "completed" : "failed");
+    if (process.env.CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE === "1") {
+      expect(atomicCloseAvailable).toBe(true);
+    }
     expect((await pages("source")).some((page) => page.pageId === "page-1")).toBe(!atomicCloseAvailable);
     if (!atomicCloseAvailable) {
       expect(moved.result).toMatchObject({ outcome: "partial", destinationReady: true,

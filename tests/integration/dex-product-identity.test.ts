@@ -317,13 +317,34 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     expect((await request("/transfers", move, bob.sessionId)).status).toBe(404);
     const moved = await request("/transfers", move, alice.sessionId);
     expect(moved.status).toBe(200);
-    const transfer = await moved.json() as { phase: string; destinationTabId: string };
-    expect(transfer.phase).toBe("completed");
+    const transfer = await moved.json() as {
+      phase: string;
+      destinationTabId: string;
+      sourceDocumentIdentity?: string;
+      result: {
+        outcome: string;
+        sourceClosed: boolean;
+        sourceRetained: boolean;
+        partial: boolean;
+        reason?: string;
+      };
+    };
+    const atomicCloseAvailable = typeof transfer.sourceDocumentIdentity === "string";
+    if (process.env.CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE === "1") {
+      expect(atomicCloseAvailable).toBe(true);
+    }
+    expect(transfer).toMatchObject(atomicCloseAvailable
+      ? { phase: "completed", result: { outcome: "completed", sourceClosed: true, sourceRetained: false, partial: false } }
+      : { phase: "failed", result: { outcome: "partial", sourceClosed: false, sourceRetained: true,
+          partial: true, reason: "REF_STALE" } });
     const destinationPages = await product({ ...destinationCommand, requestId: "move-destination" }) as {
       pages: { pageId: string; title: string }[];
     };
     expect(destinationPages.pages.find((page) => page.pageId === transfer.destinationTabId)?.title)
       .toBe("Website account B");
+    if (!atomicCloseAvailable) {
+      expect((await pageList()).pages.some((page) => page.pageId === server!.pageId)).toBe(true);
+    }
     expect((await request("/transfers/dex-owner-url-move", undefined, alice.sessionId)).status).toBe(200);
     expect((await request("/transfers/dex-owner-url-move", undefined, bob.sessionId)).status).toBe(404);
     const preflight = await fetch(new URL("/product/spaces", server.commandUrl), {

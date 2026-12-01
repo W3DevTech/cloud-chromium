@@ -1,0 +1,4 @@
+Real Linux fork on the latest public-main patch, synthetic two-tab profile, browser selection changed outside SDK:
+Authoritative `pages.list` latency: 69 ms
+Acceptance bound: less than 1,500 ms
+The runtime scans each tab once in parallel; default CLI move makes an independent second list request.

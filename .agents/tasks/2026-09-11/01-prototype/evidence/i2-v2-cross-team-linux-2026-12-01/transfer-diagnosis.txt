@@ -1,0 +1,9 @@
+Transfer diagnosis on approved fork:
+phase: failed (terminal state enum)
+result outcome: partial
+destinationReady: true
+sourceCloseRequested: true
+sourceClosed: false
+sourceRetained: true
+result reason: REF_STALE
+sourceDocumentIdentity was unavailable. Destination was ready and the source page remained open. The non-strict Dex test now asserts this safe partial result; strict hosted mode rejects this binary.

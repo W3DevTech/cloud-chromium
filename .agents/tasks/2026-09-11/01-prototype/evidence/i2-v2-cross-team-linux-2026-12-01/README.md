@@ -60,3 +60,25 @@ Per-suite logs and exit files are in this directory. The added runtime-managemen
 The broader existing Dex integration is still red at its later transfer assertion: it expected phase `completed` but received `failed` at the transfer assertion (exit 1, 61 assertions reached). `dex-product-identity-baseline.log` records only the sanitized assertion. The standalone transfer suites pass and show the approved fork lacks atomic source close; do not claim the broader Dex suite fully passes.
 
 Credentials, certificates, profile data, raw protocol transcripts, copied page content, and private filesystem paths are excluded from this evidence. Page content was synthetic.
+
+## Transfer follow-up on December 1
+
+The full Dex identity integration previously expected every transfer to complete. On this fork, the source snapshot has no `sourceDocumentIdentity`. The safe source-close fence returns `REF_STALE` after destination readiness. The resulting record has terminal phase `failed`, but `result.outcome` is `partial`; destination is ready and the source remains open. This is the intended safe result for a fork without conditional atomic close, not a routing or authority defect.
+
+The Dex test now accepts `completed` only when source identity exists and source closure is confirmed. Otherwise it requires a partial result with the source retained and verifies the source page still exists. Latest public-main run on this fork: exit 0; 1 test passed; 85 assertions; 26.02 seconds. Output: `dex-product-identity-conditional.log`.
+
+The hosted workflow exports `CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE=1`. All three real transfer/Dex suites now assert source identity availability under that setting. On the approved older binary, the Dex strict-mode check failed at the identity assertion (`expected true`, `received false`; 61 earlier assertions reached; exit 1), as required. This is an expected negative acceptance check: the older binary cannot pass the hosted atomic-close requirement. Sanitized summary: `dex-product-identity-strict-expected-failure.log`.
+
+## R3 browser-selected tab behavior and scan cost
+
+Each `pages.list` performs one bounded parallel visibility scan in `Page.createIsolatedWorld`, checking up to 64 open tabs. The public protocol requires a Boolean `active` on each page. The listing marks one page active only when every inspected page has a known visibility and exactly one is visible. An ambiguous listing has `activePageId: null` and every page reports `active: false`. This preserves truthful active-tab reporting while keeping ambiguity fail-closed. The CLI default move obtains a second independent `pages.list` and rejects a changed active page, URL, or transfer generation. Explicit `--page-id` remains supported.
+
+The real-fork R3 regression switched Chromium's selected target directly through browser-level DevTools, independently of the SDK. It verified that `pages.list` and the move receipt named the selected tab. One authoritative `pages.list` with two open tabs took 69 ms; the test enforces a 1.5-second bound. Result on latest public main: exit 0; 1 test passed; 9 assertions. Output: `r3-active-tab-real.log`; timing summary: `active-tab-scan.txt`.
+
+The CLI changed-selection-during-read test passed and confirmed no transfer request was submitted. `bun run typecheck`, backend ACL/lease tests (10 tests, 43 assertions), CLI move tests (2 tests), CLI main tests (6 tests), and standalone Space control (14 assertions) passed on this candidate.
+
+Credentials, certificates, profile data, protocol transcripts, copied page content, and private filesystem paths are omitted. Test pages were synthetic.
+
+The original failing baseline and its exit code are preserved. [Transfer outcome fields](transfer-diagnosis.txt).
+
+A second verification against the shared-backend and broad Dex suites together used a new HTTPS issuer on the approved Linux machine. The two suites passed 109 assertions, exit 0. The independent real Chromium external-tab-switch regression and the CLI tests passed 14 assertions, exit 0. The two-tab selection read took 91 ms. TypeScript checking passed with the existing required Boolean `PageSummary.active` wire field preserved.

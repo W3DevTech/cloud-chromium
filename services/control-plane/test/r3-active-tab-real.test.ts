@@ -94,7 +94,11 @@ test.skipIf(executablePath === undefined)(
         socket.close();
       }
 
+      const activeReadStarted = performance.now();
       const selectedPages = await command(source!, "pages.list") as { pages: PageSummary[] };
+      const activeReadMs = performance.now() - activeReadStarted;
+      expect(activeReadMs).toBeLessThan(1_500);
+      console.log("AUTHORITATIVE_ACTIVE_READ_MS", Math.round(activeReadMs));
       expect(selectedPages.pages.filter((page) => page.active && page.lifecycleState === "open"))
         .toMatchObject([{ pageId: created.pageId, url: selectedUrl }]);
 

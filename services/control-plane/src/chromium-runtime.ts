@@ -1005,19 +1005,12 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     const openPages = [...this.pages.values()].filter((page) => page.lifecycleState === "open");
     this.activePageId = undefined;
     if (openPages.length > 0 && openPages.length <= MAX_ACTIVE_TAB_SCAN) {
-      const readVisibility = () => Promise.all(openPages.map(async (page) => ({
+      const states = await Promise.all(openPages.map(async (page) => ({
         page, visible: await this.isBrowserSelectedPage(page)
       })));
-      const initialStates = await readVisibility();
-      const initiallySelected = initialStates.filter((entry) => entry.visible === true);
-      if (initialStates.every((entry) => entry.visible !== undefined) && initiallySelected.length === 1) {
-        const confirmedStates = await readVisibility();
-        const confirmedSelected = confirmedStates.filter((entry) => entry.visible === true);
-        if (confirmedStates.every((entry) => entry.visible !== undefined) &&
-            confirmedSelected.length === 1 &&
-            confirmedSelected[0]!.page.pageId === initiallySelected[0]!.page.pageId) {
-          this.activePageId = confirmedSelected[0]!.page.pageId;
-        }
+      const selected = states.filter((entry) => entry.visible === true);
+      if (states.every((entry) => entry.visible !== undefined) && selected.length === 1) {
+        this.activePageId = selected[0]!.page.pageId;
       }
     }
 

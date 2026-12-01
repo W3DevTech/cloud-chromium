@@ -80,6 +80,9 @@ test.skipIf(executablePath === undefined)("standalone URL move uses both leases 
     const [first, second] = await Promise.all(results.map(async (response) =>
       await response.json() as TransferRecord));
     const atomicCloseAvailable = first.sourceDocumentIdentity !== undefined;
+    if (process.env.CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE === "1") {
+      expect(atomicCloseAvailable).toBe(true);
+    }
     expect(first).toMatchObject(atomicCloseAvailable
       ? { phase: "completed", result: { destinationReady: true, sourceClosed: true } }
       : { phase: "failed", result: { outcome: "partial", destinationReady: true,

@@ -1,0 +1,9 @@
+bun test v1.4.2
+
+tests/integration/dex-product-identity.test.ts:
+(pass) real Dex PKCE sessions enforce product Space membership and logout independently of Chromium site state
+
+1 pass
+0 fail
+85 expect() calls
+Exit status: 0

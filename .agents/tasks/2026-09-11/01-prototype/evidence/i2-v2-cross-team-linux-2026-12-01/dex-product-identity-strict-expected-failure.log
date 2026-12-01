@@ -1,0 +1,7 @@
+Strict hosted atomic-move requirement negative check on the approved older fork, latest public-main source:
+The Dex suite failed at the explicit atomic identity assertion.
+Expected identity availability: true
+Observed identity availability: false
+Assertions reached before the guard: 61
+Exit status: 1 (expected; this binary must not pass strict hosted acceptance).
+No profile path, credential, or page content included.
