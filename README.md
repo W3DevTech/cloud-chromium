@@ -38,4 +38,7 @@ the depot_tools revision, dependency sync, SDK selection, GN arguments,
 headless launch and sidebar browser tests. Native tests and signed
 distribution have separate requirements. The prototype is under development.
 
-Chromium and its third-party dependencies retain their respective licenses.
+## License
+
+The project’s own code is licensed under the [BSD 3-Clause License](LICENSE).
+Chromium and third-party components retain their respective licenses.
