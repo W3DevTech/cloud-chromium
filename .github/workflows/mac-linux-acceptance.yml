@@ -181,3 +181,21 @@ jobs:
         run: |
           pid="$RUNNER_TEMP/cloud-chromium-guest/qemu.pid"
           if test -f "$pid"; then kill "$(cat "$pid")" || true; fi
+
+  placement:
+    needs: acceptance
+    if: always() && (needs.acceptance.result == 'success' || needs.acceptance.result == 'failure')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record the region and provider of the Mac that hosted the worker VM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infra/ci/record-hosted-location.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/worker-location.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-linux-host-location
+          path: ${{ runner.temp }}/worker-location.json
+          retention-days: 7

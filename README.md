@@ -47,7 +47,10 @@ both fork binaries from the same native patch. Its final job runs the arm64
 Mac app on a GitHub-hosted Mac and the x86-64 worker in a Debian VM on
 that runner. The Mac reaches the guest's Dex issuer, TLS control gateway
 and synthetic test page through loopback SSH forwards. The guest creates
-its own test accounts for each run.
+its own test accounts for each run. The workflow saves guest memory and process
+measurements in `mac-linux-guest-resources`. After the Mac job finishes,
+`mac-linux-host-location` records its provider, region, revision and job URL
+from GitHub’s setup log.
 
 To start a complete run from the default branch:
 
