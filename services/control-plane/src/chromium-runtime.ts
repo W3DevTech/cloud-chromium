@@ -14,7 +14,7 @@ import {
 import { chmod, mkdir, mkdtemp, open, readFile, rmdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launchGuardedChromium } from "./linux-chromium-launcher";
+import { launchGuardedChromium } from "./posix-chromium-launcher";
 import {
   documentJpegSize, encodeDocumentJpeg, ViewerFrameSamplers, type ViewerCaptureScheduler
 } from "./viewer-frame-scope";
@@ -196,7 +196,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     validateConfig(config);
     const userDataDir = config.userDataDir;
     await mkdir(userDataDir, { recursive: true, mode: 0o700 });
-    if (process.platform !== "linux" && config.cdpPort === 0) {
+    const guarded = process.platform === "linux" || process.platform === "darwin";
+    if (!guarded && config.cdpPort === 0) {
       await unlink(join(userDataDir, "DevToolsActivePort")).catch((error: unknown) => {
         if (!isNodeError(error, "ENOENT")) {
           throw error;
@@ -205,7 +206,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     }
 
     const command = chromiumArguments({ ...config, userDataDir });
-    const browserProcess = process.platform === "linux"
+    const browserProcess = guarded
       ? await launchGuardedChromium(userDataDir, config.cdpPort === 0, command, config.startupTimeoutMs)
       : bunRuntime().spawn(command, {
         stdin: "ignore",

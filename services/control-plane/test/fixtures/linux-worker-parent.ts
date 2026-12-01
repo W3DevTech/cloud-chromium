@@ -2,7 +2,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { ChromiumRuntime } from "../../src/chromium-runtime";
-import { launchGuardedChromium } from "../../src/linux-chromium-launcher";
+import { launchGuardedChromium } from "../../src/posix-chromium-launcher";
 
 const [profilePath, executablePath] = process.argv.slice(2);
 if (!profilePath) {
@@ -17,7 +17,7 @@ if (executablePath) {
     noSandbox: true,
     viewportWidth: 800,
     viewportHeight: 600,
-    startupTimeoutMs: 8_000
+    startupTimeoutMs: 30_000
   });
   process.stdout.write(runtime.cdpPort + "\n");
   process.exitCode = await runtime.exited;

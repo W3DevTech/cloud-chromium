@@ -7,13 +7,14 @@ import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { ChromiumRuntime } from "../src/chromium-runtime";
-import { launchGuardedChromium } from "../src/linux-chromium-launcher";
+import { launchGuardedChromium } from "../src/posix-chromium-launcher";
 
 const parentFixture = fileURLToPath(new URL("./fixtures/linux-worker-parent.ts", import.meta.url));
 const workerFixture = fileURLToPath(new URL("./fixtures/linux-worker-fixture.ts", import.meta.url));
+const guardedPlatform = process.platform === "linux" || process.platform === "darwin";
 const executablePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 
-test.skipIf(process.platform !== "linux")(
+test.skipIf(!guardedPlatform)(
   "profile writer refuses concurrent launch and recovers after control-plane SIGKILL",
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "cloud-chromium-guard-test-"));
@@ -83,7 +84,7 @@ test.skipIf(process.platform !== "linux")(
   15_000
 );
 
-test.skipIf(process.platform !== "linux" || executablePath === undefined)(
+test.skipIf(!guardedPlatform || executablePath === undefined)(
   "real Chromium startup replaces the profile writer after the launcher is killed",
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "cloud-chromium-guard-real-"));
@@ -95,7 +96,7 @@ test.skipIf(process.platform !== "linux" || executablePath === undefined)(
       noSandbox: true,
       viewportWidth: 800,
       viewportHeight: 600,
-      startupTimeoutMs: 8_000
+      startupTimeoutMs: 30_000
     };
     const parent = spawn(process.execPath, [parentFixture, directory, config.executablePath], {
       stdio: ["ignore", "pipe", "pipe"]
@@ -135,7 +136,7 @@ test.skipIf(process.platform !== "linux" || executablePath === undefined)(
       await rm(directory, { recursive: true, force: true });
     }
   },
-  20_000
+  90_000
 );
 
 async function readStartup(
@@ -169,6 +170,10 @@ async function readProcessManifest(path: string): Promise<{
 }
 
 async function running(pid: number): Promise<boolean> {
+  if (process.platform === "darwin") {
+    const probe = Bun.spawnSync(["/bin/ps", "-p", String(pid), "-o", "stat="]);
+    return probe.success && !probe.stdout.toString().trim().startsWith("Z");
+  }
   const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => undefined);
   return stat !== undefined && stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
 }

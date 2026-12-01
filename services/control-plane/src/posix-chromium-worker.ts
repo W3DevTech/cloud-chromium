@@ -1,4 +1,4 @@
-// Executed by flock while it owns the profile lock. EOF on stdin means the
+// Executed while the launcher owns the profile lock. EOF on stdin means the
 // control-plane process stopped or disappeared without running cleanup.
 import { spawn } from "node:child_process";
 import { readdir, readFile, unlink } from "node:fs/promises";
@@ -79,6 +79,14 @@ async function terminateGroup(group: number, exit: Promise<number>): Promise<voi
 async function groupHasLiveProcesses(group: number): Promise<boolean> {
   if (!signalGroup(-group, 0)) {
     return false;
+  }
+  if (process.platform === "darwin") {
+    const probe = Bun.spawnSync(["/bin/ps", "-axo", "pgid=,stat="]);
+    if (!probe.success) throw new Error("chromium_process_group_probe_failed");
+    return probe.stdout.toString().trim().split("\n").some((line) => {
+      const [pgid, state] = line.trim().split(/\s+/);
+      return Number(pgid) === group && state !== undefined && !state.startsWith("Z");
+    });
   }
   for (const entry of await readdir("/proc")) {
     if (!/^[0-9]+$/.test(entry)) {

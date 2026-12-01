@@ -58,7 +58,7 @@ authenticated `GET /spaces` response, then explicitly open each needed runtime
 with `POST /spaces/:spaceId/runtime` and `{"action":"open"}`. That ensures
 clients refresh their lease/generation values before sending commands.
 Graceful server shutdown stops open runtimes and persists the stopped state.
-On Linux, the profile guardian also stops the Chromium process group if the
+On Linux and macOS, the CLI profile guardian stops the Chromium process group if the
 control plane is killed. A replacement waits until the old profile writer
 releases its lock. Recovered profiles retain browser data already flushed to
 disk. Live tab handles are replaced, and recent writes can be lost.
@@ -76,7 +76,9 @@ unverifiable markers still stop startup.
 Linux recovery requires glibc (`libc.so.6`) for the state lock, util-linux
 `flock` at `/usr/bin/flock` or `/bin/flock` for the profile guardian, and
 readable `/proc`. Use a private local filesystem that supports advisory locks
-and hard links. Hosted and cross-host recovery still require separate validation.
+and hard links. On macOS, the profile guardian uses the developer tools Python
+at `/usr/bin/python3` for the kernel file lock and `/bin/ps` to wait for the
+browser process group to exit.
 
 Example from another machine, replacing the host and values from startup:
 

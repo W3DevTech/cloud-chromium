@@ -13,7 +13,7 @@ export interface GuardedChromiumProcess {
 const lockFileName = ".cloud-chromium-writer.lock";
 const conflictExit = 75;
 const readyMessage = "chromium_worker_spawned\n";
-const guardianPath = fileURLToPath(new URL("./linux-chromium-worker.ts", import.meta.url));
+const guardianPath = fileURLToPath(new URL("./posix-chromium-worker.ts", import.meta.url));
 
 /** Acquire the profile lock before deleting discovery metadata or starting Chrome. */
 export async function launchGuardedChromium(
@@ -22,10 +22,9 @@ export async function launchGuardedChromium(
   command: readonly string[],
   startupTimeoutMs: number
 ): Promise<GuardedChromiumProcess> {
-  if (process.platform !== "linux") {
-    throw new Error("chromium_profile_guard_linux_required");
+  if (process.platform !== "linux" && process.platform !== "darwin") {
+    throw new Error("chromium_profile_guard_posix_required");
   }
-  const executable = await findFlock();
   const lockPath = join(profilePath, lockFileName);
   const directory = await lstat(profilePath);
   if (!directory.isDirectory() || directory.uid !== process.getuid?.() ||
@@ -49,9 +48,13 @@ export async function launchGuardedChromium(
     await handle.close();
   }
 
+  const mac = process.platform === "darwin";
+  const executable = mac ? "/usr/bin/python3" : await findFlock();
+  const lockArgs = mac
+    ? ["-I", fileURLToPath(new URL("./macos-profile-lock.py", import.meta.url))]
+    : ["--nonblock", "--conflict-exit-code", String(conflictExit)];
   const child = spawn(executable, [
-    "--nonblock", "--conflict-exit-code", String(conflictExit),
-    lockPath, process.execPath, guardianPath, profilePath,
+    ...lockArgs, lockPath, process.execPath, guardianPath, profilePath,
     useEphemeralPort ? "ephemeral" : "fixed", ...command
   ], { stdio: ["pipe", "pipe", "ignore"] });
   child.stdin.on("error", () => undefined);

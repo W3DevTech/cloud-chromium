@@ -1,17 +1,27 @@
 name: macOS build host
 on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Hosted Mac for the process and installed-browser profile lock test
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
   push:
     branches:
       - feat/mac-arm64-check-20261201
     paths:
       - ".github/workflows/macos-host.yml"
-permissions: {}
+permissions:
+  contents: read
 jobs:
   host:
-    runs-on: macos-26
-    timeout-minutes: 5
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 10
     steps:
-      - name: Record Apple Silicon build capacity
+      - name: Record Mac build capacity
         run: |
           set -eu
           echo "Repository: $GITHUB_REPOSITORY at $GITHUB_SHA"
@@ -22,4 +32,18 @@ jobs:
           sysctl hw.ncpu hw.memsize
           df -k "$RUNNER_TEMP"
           ls -d /Applications/Xcode*.app
-          test "$(uname -m)" = arm64
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Verify the Mac profile lock with the installed browser
+        env:
+          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        run: |
+          set -euo pipefail
+          test -x "$CLOUD_CHROME_TEST_CHROME_BINARY"
+          "$CLOUD_CHROME_TEST_CHROME_BINARY" --version
+          bun install --ignore-scripts
+          bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
