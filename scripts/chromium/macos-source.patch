@@ -7900,10 +7900,10 @@ index 0000000000000000000000000000000000000000..b68ef63f647d5120145bc6b3efc8b58d
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d76733c68e067b735c51c1f69050b9556bfd8e3
+index 0000000000000000000000000000000000000000..a6f5a55075f66a9da1ec16012a977afd906a946c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,320 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -7917,7 +7917,6 @@ index 0000000000000000000000000000000000000000..3d76733c68e067b735c51c1f69050b95
 +#include "chrome/browser/ui/views/cloud_chrome/space_control_indicator.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_selector_view.h"
-+
 +
 +#include "base/time/time.h"
 +#include "base/test/run_until.h"
@@ -7946,7 +7945,67 @@ index 0000000000000000000000000000000000000000..3d76733c68e067b735c51c1f69050b95
 +
 +namespace cloud_chrome::spaces {
 +
-+class SpaceSidebarBrowserTest : public InProcessBrowserTest {};
++class SpaceSidebarBrowserTest : public InProcessBrowserTest {
++ protected:
++  void CheckSpacePresentation(const char* space_id,
++                              int expected_width,
++                              bool expected_collapsed,
++                              bool configure) {
++    SpaceProfileManager manager(g_browser_process->profile_manager());
++    base::test::TestFuture<Profile*> profile_future;
++    manager.EnsureProfile(space_id, profile_future.GetCallback());
++    Profile* profile = profile_future.Get();
++    ASSERT_NE(profile, nullptr);
++    auto* service = g_browser_process->GetFeatures()->space_browser_service();
++    base::test::TestFuture<BrowserWindowInterface*> window_future;
++    service->browser_controller()->CreateWindowForSpace(
++        space_id, profile, window_future.GetCallback());
++    auto* window = window_future.Get();
++    ASSERT_NE(window, nullptr);
++    window->GetWindow()->Show();
++    ASSERT_TRUE(base::test::RunUntil([&] { return window->GetWindow()->IsActive(); }));
++    auto* tabs = tabs::VerticalTabStripStateController::From(window);
++    ASSERT_NE(tabs, nullptr);
++    ASSERT_TRUE(tabs->ShouldDisplayVerticalTabs());
++    if (configure) {
++      tabs->SetUncollapsedWidth(expected_width);
++      tabs->RequestCollapse(expected_collapsed);
++    }
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      return tabs->IsCollapsed() == expected_collapsed &&
++             tabs->GetUncollapsedWidth() == expected_width;
++    }));
++    RunScheduledLayouts();
++    auto* view = BrowserView::GetBrowserViewForBrowser(window);
++    ASSERT_NE(view, nullptr);
++    auto* region = view->vertical_tab_strip_region_view_for_testing();
++    ASSERT_NE(region, nullptr);
++    auto* sidebar = static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
++        region->product_sidebar_view_for_testing());
++    ASSERT_NE(sidebar, nullptr);
++    EXPECT_EQ(expected_collapsed, sidebar->compact_mode_for_testing());
++    EXPECT_NE(nullptr, sidebar->selector_for_testing()->space_button_for_testing(space_id));
++    if (configure) {
++      base::test::TestFuture<void> saved;
++      profile->GetPrefs()->CommitPendingWrite(saved.GetCallback());
++      ASSERT_TRUE(saved.Wait());
++    }
++    CloseBrowserSynchronously(window);
++    service->registry()->RemoveSpace(space_id);
++  }
++};
++
++IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
++                       PRE_RestoresPerSpaceSidebarPresentation) {
++  CheckSpacePresentation("sidebar-restore-a", 254, true, true);
++  CheckSpacePresentation("sidebar-restore-b", 310, false, true);
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
++                       RestoresPerSpaceSidebarPresentation) {
++  CheckSpacePresentation("sidebar-restore-b", 310, false, false);
++  CheckSpacePresentation("sidebar-restore-a", 254, true, false);
++}
 +
 +IN_PROC_BROWSER_TEST_F(
 +    SpaceSidebarBrowserTest,
@@ -8139,6 +8198,25 @@ index 0000000000000000000000000000000000000000..3d76733c68e067b735c51c1f69050b95
 +  EXPECT_EQ(horizontal_contents,
 +            horizontal_window->GetTabStripModel()->GetActiveWebContents());
 +
++  // Selecting a visible Space must still bring its existing window forward.
++  vertical_window->GetWindow()->Show();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return vertical_window->GetWindow()->IsActive() &&
++           !horizontal_window->GetWindow()->IsActive() &&
++           horizontal_window->GetWindow()->IsVisible();
++  }));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return production_sidebar->control_indicator_for_testing()->state() ==
++           ::cloud_chrome::views::SpaceControlIndicator::State::kExpiredOrUnowned;
++  }));
++  horizontal_button->button_controller()->NotifyClick();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return horizontal_window->GetWindow()->IsActive(); }));
++  EXPECT_EQ(horizontal_window,
++            space_service->registry()->GetBrowserWindow("space-horizontal-tabs"));
++  EXPECT_EQ(horizontal_contents,
++            horizontal_window->GetTabStripModel()->GetActiveWebContents());
++
 +  CloseBrowserSynchronously(horizontal_window);
 +  CloseBrowserSynchronously(vertical_window);
 +  space_service->registry()->RemoveSpace("space-horizontal-tabs");
@@ -8148,10 +8226,10 @@ index 0000000000000000000000000000000000000000..3d76733c68e067b735c51c1f69050b95
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d45b92943de4cda8dd1da658c2c22436e6aca99
+index 0000000000000000000000000000000000000000..e463d204b6a148b55d43ce06c02f76a1b898177c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.cc
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,186 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8248,6 +8326,15 @@ index 0000000000000000000000000000000000000000..3d45b92943de4cda8dd1da658c2c2243
 +  return SelectionResult::kSelected;
 +}
 +
++void SpaceSidebarController::SelectActivatedWindow(
++    BrowserWindowInterface* window) {
++  if (registry_ && window) {
++    if (auto id = registry_->GetSpaceForBrowserWindow(window)) {
++      SelectSpace(*id);
++    }
++  }
++}
++
 +void SpaceSidebarController::ClearSelection() {
 +  if (!selected_space_id_) {
 +    return;
@@ -8331,10 +8418,10 @@ index 0000000000000000000000000000000000000000..3d45b92943de4cda8dd1da658c2c2243
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h b/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5bbe5a1ba310f9283d93d305a3bfd3d623275f15
+index 0000000000000000000000000000000000000000..18d2025638f5d0ae4c2ed2382ace76b3ba34f8d9
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,90 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8397,6 +8484,8 @@ index 0000000000000000000000000000000000000000..5bbe5a1ba310f9283d93d305a3bfd3d6
 +  std::vector<SpaceEntry> GetSnapshot() const;
 +
 +  SelectionResult SelectSpace(std::string_view space_id);
++  // Synchronizes the indicator when the user returns via the OS window switcher.
++  void SelectActivatedWindow(BrowserWindowInterface* window);
 +  void ClearSelection();
 +
 +  std::optional<std::string> GetSelectedSpaceId() const;
@@ -11149,7 +11238,7 @@ index 0000000000000000000000000000000000000000..046fdded65e83640f2e39f94ff2f277a
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..547c52fd98bb0aa23d78dd44c401be3fb69a504c 100644
+index b0638c8e9df147e651c7e335a151834fcb652782..9dd9cf00b8c545127d78dacd3f448e043149fb62 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -42,6 +42,10 @@
@@ -11214,6 +11303,18 @@ index b0638c8e9df147e651c7e335a151834fcb652782..547c52fd98bb0aa23d78dd44c401be3f
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
+@@ -4148,6 +4182,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+                                             bool active) {
+   if (browser_->GetWindow()) {
+     if (active) {
++#if !BUILDFLAG(IS_ANDROID)
++      if (space_sidebar_controller_) {
++        space_sidebar_controller_->SelectActivatedWindow(browser_.get());
++      }
++#endif
+       if (restore_focus_on_activation_.has_value() &&
+           restore_focus_on_activation_.value()) {
+         restore_focus_on_activation_ = false;
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
 index 9bee7422f6811cd80a6c70c469704b8e5061feb3..4f323ee3229fc37c6d1c8755dbc80723b6676582 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h

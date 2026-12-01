@@ -36,6 +36,15 @@ jobs:
           xcrun --sdk macosx --show-sdk-version
           xcrun --sdk macosx --show-sdk-path
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Verify the CLI credential store across processes
+        env:
+          CLOUD_CHROME_TEST_SYSTEM_STORE: "1"
+        run: bun test ./apps/cli/test/system-session.test.ts
+
       - name: Install depot_tools
         run: |
           set -euxo pipefail
@@ -106,8 +115,9 @@ jobs:
           TEST=SpaceSidebarBrowserTest.SpaceWindowsUseVerticalTabNavigationByDefault
           BIN=out/CloudChrome/browser_tests
           "$BIN" --gtest_list_tests --gtest_filter="$TEST" | grep -F 'SpaceWindowsUseVerticalTabNavigationByDefault'
-          "$BIN" --gtest_filter="$TEST" --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
-          python3 -c 'import json,sys; runs=json.load(open(sys.argv[1]))["per_iteration_data"]; assert runs and all(r[sys.argv[2]][-1]["status"] == "SUCCESS" for r in runs)' "$RUNNER_TEMP/sidebar-results.json" "$TEST"
+          FILTER="$TEST:SpaceSidebarBrowserTest.*RestoresPerSpaceSidebarPresentation"
+          "$BIN" --gtest_filter="$FILTER" --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
+          python3 -c 'import json,sys; runs=json.load(open(sys.argv[1]))["per_iteration_data"]; names=[sys.argv[2], "SpaceSidebarBrowserTest.RestoresPerSpaceSidebarPresentation"]; assert runs and all(any(r.get(n, [{}])[-1].get("status") == "SUCCESS" for r in runs) for n in names)' "$RUNNER_TEMP/sidebar-results.json" "$TEST"
 
       - name: Upload build smoke result
         if: always()
