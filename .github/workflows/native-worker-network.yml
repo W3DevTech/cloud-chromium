@@ -11,6 +11,7 @@ on:
           - macos-26-intel
 permissions:
   contents: read
+  actions: read
 concurrency: cloud-chromium-private-worker-network
 jobs:
   worker:
@@ -31,13 +32,9 @@ jobs:
           CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.LINUX_TUNNEL }}
         run: bash infra/ci/start-worker-tunnel.sh linux
       - name: Wait for the Mac to verify this worker
-        run: |
-          set -eu
-          for _ in {1..270}; do
-            if [[ -f "$HOME/mac-network-verified" ]]; then exit 0; fi
-            sleep 5
-          done
-          exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infra/ci/wait-for-mac.sh mac "$HOME/mac-network-verified" 1350
   mac:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30

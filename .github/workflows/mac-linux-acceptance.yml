@@ -162,13 +162,9 @@ jobs:
           CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.LINUX_TUNNEL }}
         run: bash infra/ci/start-worker-tunnel.sh linux
       - name: Keep the worker alive for the Mac test
-        run: |
-          for _ in {1..990}; do
-            if [[ -f "$HOME/mac-acceptance-finished" ]]; then exit 0; fi
-            sleep 10
-          done
-          exit 1
-
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infra/ci/wait-for-mac.sh acceptance "$HOME/mac-acceptance-finished" 9900
   acceptance:
     needs: [mac, linux]
     if: >-
