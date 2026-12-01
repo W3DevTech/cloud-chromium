@@ -1,10 +1,19 @@
 name: Mac to Linux worker connectivity
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Hosted Mac for the private guest connectivity check
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
 permissions:
   contents: read
 jobs:
   verify:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/cloud-chromium-guest"
-          ssh -F ssh-config linux-worker 'mkdir -p probe && cd probe && cat /proc/sys/kernel/random/boot_id > boot-id && nohup python3 -m http.server 18787 --bind 127.0.0.1 </dev/null >/tmp/probe.log 2>&1 &'
+          ssh -F ssh-config linux-worker 'mkdir -p probe && cat /proc/sys/kernel/random/boot_id > probe/boot-id && sudo systemd-run --collect --unit=guest-route-probe --uid="$(id -u)" /usr/bin/python3 -m http.server 18787 --bind 127.0.0.1 --directory "$HOME/probe"'
           ssh -F ssh-config -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:18787:127.0.0.1:18787 linux-worker
           received=$(curl --fail --retry 5 --retry-connrefused --silent http://127.0.0.1:18787/boot-id)
           test "$received" = "$(ssh -F ssh-config linux-worker cat /proc/sys/kernel/random/boot_id)"
