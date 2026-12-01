@@ -2208,7 +2208,6 @@ function chromiumArguments(config: ChromiumRuntimeConfig): readonly string[] {
     `--user-data-dir=${config.userDataDir}`,
     `--remote-debugging-port=${config.cdpPort}`,
     "--remote-debugging-address=127.0.0.1",
-    "--remote-allow-origins=*",
     "--no-first-run",
     "--no-default-browser-check",
     `--window-size=${config.viewportWidth},${config.viewportHeight}`
