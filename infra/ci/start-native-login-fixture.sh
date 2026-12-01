@@ -58,7 +58,7 @@ docker run --rm --detach --name cloud-chromium-native-login-gateway \
   --mount "type=bind,src=$state/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
   --mount "type=bind,src=$state/worker.crt,dst=/run/fixture/worker.crt,readonly" \
   --mount "type=bind,src=$state/worker.key,dst=/run/fixture/worker.key,readonly" \
-  "$caddy_image" run --config /etc/caddy/Caddyfile \
+  "$caddy_image" caddy run --config /etc/caddy/Caddyfile \
   > "$state/logs/gateway-start.log" 2>&1
 
 auth_token="$(openssl rand -hex 32)"
