@@ -114,8 +114,21 @@ if (mode === "owner") {
   const viewing = await request("/viewer/session", 201, command("page.stream"), owner.sessionId);
   assert.ok(viewing.grant.subjectId === owner.subjectId);
   assert.deepEqual(viewing.grant.capabilities, ["observe", "view"]);
-  const used = openViewer(viewing.ticket);
+  const connected = openViewer(viewing.ticket);
+  try {
+    await connected.firstFrame;
+  } finally {
+    connected.socket.close(1000);
+  }
+  assert.equal(await Promise.race([connected.closed, Bun.sleep(6_000).then(() => 0)]), 1000);
+  const resumed = await request("/viewer/session", 201, command("page.stream"), owner.sessionId);
+  assert.equal(resumed.grant.spaceId, viewing.grant.spaceId);
+  assert.equal(resumed.grant.pageId, viewing.grant.pageId);
+  assert.equal(resumed.grant.runtimeGeneration, viewing.grant.runtimeGeneration);
+  assert.ok(resumed.grant.streamGeneration > viewing.grant.streamGeneration);
+  const used = openViewer(resumed.ticket);
   const jpegBytes = await used.firstFrame;
+  console.log("PASS reconnect opened a fresh live stream for the same Space, page and runtime generation");
   const unused = await request("/viewer/session", 201, command("page.stream"), owner.sessionId);
   // Recheck the new token at the logout boundary to distinguish revocation from expiry.
   assert.equal((await request("/product/worker-command", 200, command("pages.list"), fresh.token)).status, "applied");
@@ -333,6 +346,9 @@ async function verifyWorkerSpaces(owner: string, guest: ProductSession,
           expectedRuntimeGeneration: second.lease.runtimeGeneration
         }, owner);
         assert.equal(lease.epoch, delegate.epoch + 1);
+        const obsolete = await request("/product/commands", 200,
+          envelope(second, "page.goto", { url: new URL("/account/c", site).href }, two), owner);
+        assert.equal(obsolete.errorCode, "LEASE_STALE");
         second = { ...second, lease };
         assert.equal(await Promise.race([activeViewer.closed, Bun.sleep(6_000).then(() => 0)]), 1012);
         const denied = await request("/product/commands", 200,
@@ -344,6 +360,36 @@ async function verifyWorkerSpaces(owner: string, guest: ProductSession,
         await visit(first, one, "/account", "c");
       } finally {
         activeViewer.socket.close();
+      }
+      const delegatedAgain = await request("/product/control", 200, {
+        ...member, operation: "delegate", expectedEpoch: second.lease.epoch,
+        expectedRuntimeGeneration: second.lease.runtimeGeneration
+      }, owner);
+      const agentAgain = { spaceId: second.spaceId, lease: delegatedAgain };
+      const beforeIssue = performance.now();
+      const workerToken = await request("/product/worker-tokens", 201, {
+        spaceId: second.spaceId, runtimeGeneration: second.lease.runtimeGeneration, operation: "pages.list"
+      }, guest.sessionId);
+      assert.equal((await request("/product/worker-command", 200,
+        envelope(agentAgain, "pages.list"), workerToken.token)).status, "applied");
+      const grant = await request("/viewer/session", 201, envelope(agentAgain, "page.stream", {}, two), guest.sessionId);
+      const observer = openViewer(grant.ticket);
+      try {
+        await observer.firstFrame;
+        await request("/product/membership", 200, { ...member, operation: "revoke" }, owner);
+        assert.equal(await Promise.race([observer.closed, Bun.sleep(6_000).then(() => 0)]), 1012);
+        assert.deepEqual(await request("/product/spaces", 200, undefined, guest.sessionId), []);
+        await request("/product/membership", 200, { ...member, operation: "grant-agent" }, owner);
+        await request("/product/worker-command", 403, envelope(agentAgain, "pages.list"), workerToken.token);
+        assert.ok(performance.now() - beforeIssue < workerToken.claims.expiresAtMs - workerToken.claims.issuedAtMs);
+        const reclaim = await request("/product/control", 200, {
+          spaceId: second.spaceId, operation: "takeover", expectedEpoch: delegatedAgain.epoch,
+          expectedRuntimeGeneration: second.lease.runtimeGeneration
+        }, owner);
+        second = { ...second, lease: reclaim };
+        console.log("PASS membership removal closed the active stream and readmission did not restore the unexpired worker token");
+      } finally {
+        observer.socket.close();
       }
     } finally {
       await request("/product/membership", 200, { ...member, operation: "revoke" }, owner);

@@ -1,7 +1,7 @@
 # Implementation status
 
 Updated December 1, 2026. The prototype is in progress. The most recent
-assessment on the approved Linux machine was 20.98 out of 25 (83.92%).
+assessment on the approved Linux machine was 21.35 out of 25 (85.4%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
@@ -34,3 +34,5 @@ The Linux verification used two separate profiles and a real sandboxed OCI worke
 [Mac build](https://github.com/W3DevTech/cloud-chromium/actions/workflows/macos-fork-build.yml) ·
 [Mac and Linux acceptance](https://github.com/W3DevTech/cloud-chromium/actions/workflows/mac-linux-acceptance.yml) ·
 [Worker and CLI setup](../../../../README.md).
+
+The partial-credit increase covers I3 and C3 on the approved Linux worker. Both hosted Mac architectures also passed profile writer recovery with runner-installed Chrome. The packaged fork is still building. [Worker acceptance](evidence/WP-05-WP-06-worker-reattach-2026-12-01.md) · [Hosted Mac profile recovery](evidence/WP-02-macos-profile-guard-2026-12-01.md).
