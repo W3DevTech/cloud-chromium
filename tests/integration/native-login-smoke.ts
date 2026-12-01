@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -77,28 +77,63 @@ interface CdpConnection {
   onEvent(callback: (method: string, params: Record<string, any>) => void): void;
 }
 
+class CdpProtocolError extends Error {
+  constructor(readonly method: string, readonly code: number | undefined) {
+    super(`CDP protocol error for ${method} (${code ?? "unknown"})`);
+  }
+}
+
 async function connectCdp(url: string): Promise<CdpConnection> {
   const socket = new WebSocket(url);
   let nextId = 0;
-  const pending = new Map<number, (value: Record<string, any>) => void>();
+  const pending = new Map<number, {
+    method: string;
+    resolve(value: Record<string, any>): void;
+    reject(error: Error): void;
+  }>();
   const listeners: Array<(method: string, params: Record<string, any>) => void> = [];
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data as string) as Record<string, any>;
     if (typeof message.id === "number") {
-      pending.get(message.id)?.(message.result ?? {});
+      const completion = pending.get(message.id);
+      if (message.error) {
+        completion?.reject(new CdpProtocolError(
+          completion.method,
+          typeof (message.error as Record<string, unknown>).code === "number"
+            ? (message.error as Record<string, number>).code
+            : undefined,
+        ));
+      } else {
+        completion?.resolve(message.result ?? {});
+      }
     } else if (typeof message.method === "string") {
       for (const listener of listeners) listener(message.method, message.params ?? {});
     }
   });
+  const rejectPending = () => {
+    for (const completion of pending.values()) {
+      completion.reject(new Error("CDP socket closed"));
+    }
+    pending.clear();
+  };
+  socket.addEventListener("close", rejectPending);
+  socket.addEventListener("error", rejectPending);
   await waitFor(async () => socket.readyState === WebSocket.OPEN, "CDP socket");
   return {
     socket,
     call(method, params = {}) {
       const id = ++nextId;
       const completion = Promise.withResolvers<Record<string, any>>();
-      pending.set(id, completion.resolve);
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        completion.reject(new Error(`CDP timeout for ${method}`));
+      }, 12_000);
+      pending.set(id, { method, resolve: completion.resolve, reject: completion.reject });
       socket.send(JSON.stringify({ id, method, params }));
-      return completion.promise.finally(() => pending.delete(id));
+      return completion.promise.finally(() => {
+        clearTimeout(timer);
+        pending.delete(id);
+      });
     },
     onEvent(callback) { listeners.push(callback); },
   };
@@ -116,9 +151,54 @@ async function click(cdp: CdpConnection, id: string): Promise<void> {
   await evaluate(cdp, `(document.querySelector('#${id}').click(), true)`);
 }
 
+async function trustedClick(cdp: CdpConnection, point: { x: number; y: number }): Promise<void> {
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await cdp.call("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+  }
+}
+
+async function selectLocalFile(cdp: CdpConnection, path: string): Promise<void> {
+  chooserBackendNodeId = undefined;
+  const point = await evaluate<{ x: number; y: number }>(cdp, `(() => {
+    const input = document.querySelector('#local-file');
+    input.scrollIntoView({block:'center'});
+    const rect = input.getBoundingClientRect();
+    return {x:rect.left + 25, y:(rect.top + rect.bottom) / 2};
+  })()`);
+  await trustedClick(cdp, point);
+  const backendNodeId = await waitFor(async () => chooserBackendNodeId, "native file chooser");
+  assert(backendNodeId);
+  await cdp.call("DOM.setFileInputFiles", { backendNodeId, files: [path] });
+}
+
+async function clickRemotePoint(
+  cdp: CdpConnection,
+  remoteX: number,
+  remoteY: number,
+): Promise<void> {
+  const point = await evaluate<{ x: number; y: number }>(cdp, `(() => {
+    const canvas = document.querySelector('#surface');
+    const rect = canvas.getBoundingClientRect();
+    const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+    const width = canvas.width * scale, height = canvas.height * scale;
+    const [viewportWidth, viewportHeight] = document.querySelector('#remote-viewport')
+      .textContent.split(' × ').map(Number);
+    return {x: rect.left + (rect.width - width) / 2 + ${remoteX} / viewportWidth * width,
+      y: rect.top + (rect.height - height) / 2 + ${remoteY} / viewportHeight * height};
+  })()`);
+  await trustedClick(cdp, point);
+}
+
 const sockets: WebSocket[] = [];
 const webSocketHandshakes: number[] = [];
 const authorizationHeaders: Array<{ origin: string; token: string }> = [];
+const localDownloadEvents: string[] = [];
+const uploadBytes = new Uint8Array([128, 0, 1, 3, 255]);
+const downloadBytes = new Uint8Array([0, 33, 255, 64, 128]);
+let fixtureUploadedBytes: Uint8Array | undefined;
+let chooserBackendNodeId: number | undefined;
+let viewerExecutionContextsCleared = false;
+let viewerTopLevelNavigationUrl: string | undefined;
 let server: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>> | undefined;
 let browser: ReturnType<typeof Bun.spawn> | undefined;
 let caddyStarted = false;
@@ -165,6 +245,31 @@ https://worker.test:${caddyPort} {
       fetch(request) {
         assert.equal(request.headers.has("authorization"), false,
           "An arbitrary fixture page received an Authorization header");
+        const path = new URL(request.url).pathname;
+        if (request.method === "POST" && path === "/received") {
+          return request.arrayBuffer().then(body => {
+            fixtureUploadedBytes = new Uint8Array(body);
+            return new Response("received");
+          });
+        }
+        if (request.method === "GET" && path === "/received") {
+          return fixtureUploadedBytes === undefined
+            ? new Response(null, { status: 404 })
+            : new Response(Buffer.from(fixtureUploadedBytes), {
+              headers: { "content-type": "application/octet-stream", "cache-control": "no-store" },
+            });
+        }
+        if (path === "/download") {
+          return new Response(Buffer.from(downloadBytes), { headers: {
+            "content-type": "application/octet-stream",
+            "content-disposition": 'attachment; filename="fixture.bin"',
+          } });
+        }
+        if (path === "/second") {
+          return new Response("<!doctype html><title>Second document</title>", {
+            headers: { "content-type": "text/html", "cache-control": "no-store" },
+          });
+        }
         return new Response(nativeViewerFixtureHtml, {
           headers: { "content-type": "text/html", "cache-control": "no-store" },
         });
@@ -231,9 +336,17 @@ https://worker.test:${caddyPort} {
   sockets.push(viewer.socket);
   await viewer.call("Network.enable");
   await viewer.call("Log.enable");
+  await viewer.call("Page.enable");
+  await viewer.call("Runtime.enable");
   const requestUrls = new Map<string, string>();
   const extraHeaders = new Map<string, Record<string, string>>();
   const viewerSessionStatuses: number[] = [];
+  const downloadDirectory = join(scratch, "downloads");
+  const uploadPath = join(scratch, "viewer-upload.bin");
+  const oversizedPath = join(scratch, "viewer-upload-oversized.bin");
+  await mkdir(downloadDirectory);
+  await writeFile(uploadPath, uploadBytes);
+  await writeFile(oversizedPath, new Uint8Array(256 * 1024 + 1));
   const recordAuthorization = (requestId: string) => {
     const url = requestUrls.get(requestId);
     const headers = extraHeaders.get(requestId);
@@ -262,7 +375,21 @@ https://worker.test:${caddyPort} {
     } else if (method === "Network.responseReceived" &&
                new URL(params.response.url).pathname === "/viewer/session") {
       viewerSessionStatuses.push(params.response.status);
+    } else if (method === "Page.fileChooserOpened") {
+      chooserBackendNodeId = params.backendNodeId;
+    } else if (method === "Page.downloadWillBegin" || method === "Browser.downloadWillBegin" ||
+               method === "Page.downloadProgress" || method === "Browser.downloadProgress") {
+      localDownloadEvents.push(method + ":" + (params.state ?? "started"));
+    } else if (method === "Runtime.executionContextsCleared") {
+      viewerExecutionContextsCleared = true;
+    } else if (method === "Page.frameNavigated" && !params.frame.parentId) {
+      viewerTopLevelNavigationUrl = params.frame.url;
     }
+  });
+  await viewer.call("Page.enable");
+  await viewer.call("Page.setInterceptFileChooserDialog", { enabled: true });
+  await viewer.call("Browser.setDownloadBehavior", {
+    behavior: "allow", downloadPath: downloadDirectory, eventsEnabled: true,
   });
 
   await waitFor(() => evaluate<boolean>(viewer,
@@ -335,6 +462,79 @@ https://worker.test:${caddyPort} {
     `document.querySelector('#remote-title').textContent === 'Native login fixture'`),
   "remote page after product sign-in", 15_000);
   await exerciseNativeViewerPage(expression => evaluate(viewer, expression));
+
+  const remoteFixtureUrl = clientOnly
+    ? process.env.CLOUD_CHROME_TEST_REMOTE_URL!
+    : fixture!.url.href;
+  await evaluate(viewer, `(document.querySelector('#file-controls').open = true, true)`);
+  await selectLocalFile(viewer, oversizedPath);
+  await waitFor(() => evaluate<boolean>(viewer,
+    `document.querySelector('#file-status').textContent.includes('256 KiB')`),
+  "oversized file chooser rejection");
+  assert.equal(await evaluate<boolean>(viewer,
+    `document.querySelector('#local-file').files.length === 0`), true);
+  await selectLocalFile(viewer, uploadPath);
+  await click(viewer, "file-upload");
+  await clickRemotePoint(viewer, 60, 38);
+  await waitFor(() => evaluate<boolean>(viewer,
+    `document.querySelector('#file-status').textContent === 'File selected in the remote tab.'`),
+  "remote file field upload");
+  const receivedBytes = await waitFor(async () => readFixtureUpload(remoteFixtureUrl),
+    "uploaded fixture bytes", 15_000);
+  assert.deepEqual(receivedBytes, uploadBytes);
+  console.log("PASS native file chooser selected a local file and uploaded exact bytes to the remote page");
+
+  await selectLocalFile(viewer, uploadPath);
+  await click(viewer, "file-download");
+  await clickRemotePoint(viewer, 60, 134);
+  const blobUrl = await waitFor(() => evaluate<string>(viewer,
+    `!document.querySelector('#file-save').hidden && document.querySelector('#file-save').href`),
+  "remote download prepared on the client");
+  assert(blobUrl.startsWith("blob:"));
+  const downloadDestination = join(downloadDirectory, "fixture.bin");
+  assert.equal(await Bun.file(downloadDestination).exists(), false);
+  const savePoint = await evaluate<{ x: number; y: number }>(viewer, `(() => {
+    const link = document.querySelector('#file-save');
+    link.scrollIntoView({block:'center'});
+    const rect = link.getBoundingClientRect();
+    return {x:(rect.left + rect.right) / 2, y:(rect.top + rect.bottom) / 2};
+  })()`);
+  assert.equal(await evaluate<string>(viewer,
+    `document.elementFromPoint(${savePoint.x}, ${savePoint.y})?.id`), "file-save");
+  await trustedClick(viewer, savePoint);
+  const downloadedBytes = await waitFor(async () =>
+    readFile(downloadDestination).catch(() => undefined), "saved local download", 15_000)
+    .catch(error => {
+      console.log(JSON.stringify({ downloadEvents: localDownloadEvents }));
+      throw error;
+    });
+  assert(downloadedBytes);
+  assert.deepEqual(new Uint8Array(downloadedBytes), downloadBytes);
+  console.log("PASS selected remote download was saved by explicit user click with exact bytes");
+
+  const secondDocumentUrl = new URL("/second", remoteFixtureUrl).href;
+  await evaluate(viewer, `(() => {
+    document.querySelector('#remote-url').value = ${JSON.stringify(secondDocumentUrl)};
+    document.querySelector('#navigate').requestSubmit();
+    return true;
+  })()`);
+  await waitFor(() => evaluate<boolean>(viewer,
+    `document.querySelector('#remote-title').textContent === 'Second document' &&
+      document.querySelector('#file-save').hidden && document.querySelector('#local-file').files.length === 0`),
+  "document change clears native file state");
+  assert.equal(await evaluate<boolean>(viewer,
+    `fetch(${JSON.stringify(blobUrl)}).then(() => true, () => false)`), false,
+  "Prepared download URL survived the remote document change");
+  await evaluate(viewer, `(() => {
+    document.querySelector('#remote-url').value = ${JSON.stringify(remoteFixtureUrl)};
+    document.querySelector('#navigate').requestSubmit();
+    return true;
+  })()`);
+  await waitFor(() => evaluate<boolean>(viewer,
+    `document.querySelector('#remote-title').textContent === 'Native login fixture'`),
+  "original file fixture restored");
+  console.log("PASS document change cleared file chooser state and revoked prepared download URL");
+
   await waitFor(async () => authorizationHeaders.length > 0, "session bearer sent to pinned origin");
   const nativeSessionId = authorizationHeaders[0]!.token;
   assert(await isSessionActive(nativeSessionId, productProvider, gatewayOrigin),
@@ -483,12 +683,25 @@ https://worker.test:${caddyPort} {
     assert(await isSessionActive(freshSessionId, undefined, gatewayOrigin));
     console.log("PASS native viewer reopens on the restarted runtime after fresh sign-in");
   }
-  await viewer.call("Page.navigate", { url: clientOnly
+  const teardownNavigationUrl = clientOnly
     ? process.env.CLOUD_CHROME_TEST_REMOTE_URL!
-    : fixture!.url.href });
+    : fixture!.url.href;
+  let teardownNavigationError: unknown;
+  try {
+    await viewer.call("Page.navigate", { url: teardownNavigationUrl });
+  } catch (error) {
+    teardownNavigationError = error;
+  }
+  await waitFor(async () => viewerExecutionContextsCleared &&
+    viewerTopLevelNavigationUrl === teardownNavigationUrl,
+  "trusted WebUI execution-context destruction and loopback navigation", 10_000);
+  if (teardownNavigationError !== undefined) {
+    assert(teardownNavigationError instanceof CdpProtocolError &&
+      teardownNavigationError.method === "Page.navigate" && teardownNavigationError.code === -32000,
+    "Loopback teardown navigation failed before the expected context destruction");
+  }
   await waitFor(async () => !await isSessionActive(finalSessionId, productProvider, gatewayOrigin),
     "native session revocation on WebUI navigation", 10_000);
-  assert.equal(await evaluate<boolean>(viewer, `window.productSession === undefined`), true);
   console.log("PASS leaving the trusted viewer revokes its in-memory product session");
 
   console.log(JSON.stringify({
@@ -535,6 +748,15 @@ async function isSessionActive(
     signal: AbortSignal.timeout(8_000),
   });
   return response.ok;
+}
+
+async function readFixtureUpload(baseUrl: string): Promise<Uint8Array | undefined> {
+  const response = await fetch(new URL("/received", baseUrl), {
+    cache: "no-store", credentials: "omit", redirect: "error",
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!response.ok) return undefined;
+  return new Uint8Array(await response.arrayBuffer());
 }
 
 async function getProductSpaces(

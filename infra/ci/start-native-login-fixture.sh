@@ -29,12 +29,39 @@ chmod 0444 "$state/worker.crt"
 
 cat > "$state/fixture.ts" <<TS
 import { nativeViewerFixtureHtml } from "$repo/tests/fixtures/native-viewer-page.ts";
+let uploaded: Uint8Array | undefined;
+const download = new Uint8Array([0, 33, 255, 64, 128]);
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 18888,
   fetch(request) {
     if (request.headers.has("authorization")) {
       return new Response("authorization header rejected", { status: 400 });
+    }
+    const path = new URL(request.url).pathname;
+    if (request.method === "POST" && path === "/received") {
+      return request.arrayBuffer().then(bytes => {
+        uploaded = new Uint8Array(bytes);
+        return new Response("received");
+      });
+    }
+    if (request.method === "GET" && path === "/received") {
+      return uploaded === undefined
+        ? new Response(null, { status: 404 })
+        : new Response(uploaded, { headers: {
+          "content-type": "application/octet-stream", "cache-control": "no-store"
+        } });
+    }
+    if (path === "/download") {
+      return new Response(download, { headers: {
+        "content-type": "application/octet-stream",
+        "content-disposition": 'attachment; filename="fixture.bin"'
+      } });
+    }
+    if (path === "/second") {
+      return new Response("<!doctype html><title>Second document</title>", {
+        headers: { "content-type": "text/html", "cache-control": "no-store" }
+      });
     }
     return new Response(nativeViewerFixtureHtml, {
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
