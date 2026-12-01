@@ -1,12 +1,14 @@
 name: macOS build host
 on:
   push:
-    branches: [feat/mac-arm64-check-20261201]
-    paths: [.github/workflows/macos-host.yml]
+    branches:
+      - feat/mac-arm64-check-20261201
+    paths:
+      - ".github/workflows/macos-host.yml"
 permissions: {}
 jobs:
   host:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 5
     steps:
       - name: Record Apple Silicon build capacity
