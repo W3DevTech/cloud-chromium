@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The rebuilt Linux fork passed all 34 browser integration tests and both Go Dex suites. [Linux verification results](evidence/linux-fork-verification-2026-12-01.md).
+
 | Module | Verified | Remaining acceptance |
 | --- | --- | --- |
 | Foundation | Pinned public Chromium source and Linux fork launch. A hosted Apple Silicon runner passed the capacity and Keychain checks. | Build the Mac fork, launch the packaged app, and pass native sidebar tests. |
