@@ -45,3 +45,11 @@ and WebSocket revocation against the same Linux worker.
 For an already-running HTTPS control origin without the guest restart check,
 `tests/integration/native-login-smoke.ts --client-only` can run with the
 `CLOUD_CHROME_TEST_*` environment described in `services/auth-server/README.md`.
+
+### Native Actions worker over WireGuard
+
+Select `worker_network=native-wireguard` in **Mac and Linux fork acceptance** to run the Mac client on Apple Silicon and the packaged Linux worker on a separate Ubuntu Actions runner. Both jobs make outbound WireGuard connections to a temporary relay on the approved Linux host. The relay forwards TCP 2222 between those peers. SSH pins the Ubuntu host key and forwards the issuer, product service and website fixture on loopback. Each runner records its own placement in the resulting artifacts.
+
+On the relay host, create the GitHub environment `cloud-chromium-private-worker` with a custom deployment branch policy limited to the exact branch `main`. Authenticate the GitHub CLI with environment-secret access. Supply `GH_REPO` and `RELAY_IPV4` (the host's externally reachable local IPv4 address, with inbound Docker-published UDP allowed). Run `bash infra/ci/relay/serve.sh` shortly before the acceptance jobs start. Keep the process running through the test. The default lifetime is three hours and `RELAY_SECONDS` sets a shorter or longer lease up to twelve hours. Use one operator host and one active relay per repository.
+
+First dispatch **Native Mac and Linux private network** to verify pinned SSH and TLS discovery of the Go Dex issuer. Then dispatch **Mac and Linux fork acceptance**, selecting successful matching build runs where available. Stop the operator process after the jobs finish. Its exit handler removes the relay and both temporary GitHub environment secrets. Following an unclean host shutdown, remove any expired `MAC_TUNNEL` and `LINUX_TUNNEL` secrets before starting a fresh lease.
