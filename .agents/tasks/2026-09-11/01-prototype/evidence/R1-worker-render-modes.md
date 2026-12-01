@@ -16,3 +16,7 @@ The check requires successful source navigation and resize, the negotiated docum
 | Headful under Xvfb | 7,827 ms | 375 ms | 12 / 12 | 4.07 | 375.01 |
 
 Rates cover the eleven intervals following the first packet. Payload size includes the twelve-byte document tag and excludes WebSocket, TLS, and IP headers. First-packet time includes viewer grant issuance. These measurements cover the existing worker capture path on loopback. Mac display latency, hosted bandwidth, loss, text clarity and video behavior require separate checks. The hosted Ubuntu job repeats the comparison after the Mac journey and saves its own measurements.
+
+### Native capture pacing
+
+On December 1, 2026 UTC, the Linux machine ran the four Chromium `CaptureScreenshotTest` cases selected by `scripts/verify-linux.sh` under Xvfb with `--test-launcher-jobs=1 --test-launcher-retry-limit=0`. The `content_browsertests` executable SHA-256 was `1ff4acceeb8f23dbe907bf5c0bbd106be0b4ed22f5c7b696f41987fe44a0e789`. The no-sandbox option was required for the local root process. All four passed, exit 0. They exercised repeating an unchanged surface, paced backpressure, idle behavior without an explicit frame rate, and sending the last repaint. [Observed native outcomes](native-capture-results.json).

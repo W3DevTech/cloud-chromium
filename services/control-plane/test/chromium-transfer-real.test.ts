@@ -120,19 +120,30 @@ test.skipIf(executablePath === undefined)("real Linux Chromium URL transfer: rea
     expect((await execute("delayed-move")).destinationTabId).toBe(moved.destinationTabId);
     expect(await pages("destination")).toHaveLength(2);
 
-    // Source has only its remaining tab: close is refused without undoing destination browsing.
+    // A patched browser keeps the Space alive when the final source tab moves.
     await goto("source", "page-2", "/page");
-    expect((await pages("source"))[0]?.title).toBe("fixture-account-A");
-    await request("partial-move", "page-2");
-    const partial = await execute("partial-move");
-    expect(partial.result).toMatchObject({ outcome: "partial", destinationReady: true,
-      sourceRetained: true, sourceClosed: false, sourceState: "open" });
-    expect(await pages("source")).toHaveLength(atomicCloseAvailable ? 1 : 2);
-    expect((await pages("destination")).find((page) => page.pageId === partial.destinationTabId)?.title)
+    await request("remaining-move", "page-2");
+    const remaining = await execute("remaining-move");
+    expect(remaining.result).toMatchObject(atomicCloseAvailable
+      ? { outcome: "completed", destinationReady: true, sourceClosed: true, sourceRetained: false }
+      : { outcome: "partial", destinationReady: true, sourceClosed: false, sourceRetained: true });
+    const afterRemaining = await pages("source");
+    expect(afterRemaining).toHaveLength(atomicCloseAvailable ? 1 : 2);
+    if (atomicCloseAvailable) {
+      expect(afterRemaining[0]?.url).toBe("about:blank");
+      expect(afterRemaining[0]?.pageId).not.toBe("page-2");
+    }
+    expect((await pages("destination")).find((page) => page.pageId === remaining.destinationTabId)?.title)
       .toBe("fixture-account-B");
 
     // Lose the successful destination-open response. Retry must use its exact target.
-    await manager.apply(command("source", "pages.create", undefined, { url: "about:blank" }));
+    const retryTab = atomicCloseAvailable ? afterRemaining[0]!.pageId : "page-2";
+    await goto("source", retryTab, "/page");
+    const createSpare = async () => {
+      const created = await manager.apply(command("source", "pages.create", undefined, { url: "about:blank" }));
+      return (created.result as { page: PageSummary }).page.pageId;
+    };
+    const navigationTab = await createSpare();
     const originalOpen = destination.openTransferTab.bind(destination);
     let loseResponse = true;
     destination.openTransferTab = async (transfer, fence) => {
@@ -142,7 +153,7 @@ test.skipIf(executablePath === undefined)("real Linux Chromium URL transfer: rea
         throw new TransferOutcomeUnknownError("fixture_lost_open_reply");
       }
     };
-    await request("retry-move", "page-2");
+    await request("retry-move", retryTab);
     const uncertain = await execute("retry-move");
     expect(uncertain.result.retryable).toBe(true);
     const countBeforeRetry = (await pages("destination")).length;
@@ -157,37 +168,37 @@ test.skipIf(executablePath === undefined)("real Linux Chromium URL transfer: rea
     destination.openTransferTab = originalOpen;
 
     // Navigate the source after service-level reads, immediately before runtime close validation.
-    await goto("source", "page-3", "/page");
-    await manager.apply(command("source", "pages.create", undefined, { url: "about:blank" }));
+    await goto("source", navigationTab, "/page");
+    const takeoverTab = await createSpare();
     const originalClose = source.closeTransferSource.bind(source);
     source.closeTransferSource = async (transfer, fence) => {
       await source.apply(command("source", "page.goto", transfer.sourcePageId, { url: transfer.url }));
       return originalClose(transfer, fence);
     };
-    await request("navigated-move", "page-3");
+    await request("navigated-move", navigationTab);
     const navigated = await execute("navigated-move");
     expect(navigated.failureReason).toBe("REF_STALE");
     expect(navigated.result.destinationReady).toBe(true);
-    expect((await pages("source")).some((page) => page.pageId === "page-3")).toBe(true);
+    expect((await pages("source")).some((page) => page.pageId === navigationTab)).toBe(true);
     source.closeTransferSource = originalClose;
 
     // A source lease takeover during final close preparation must stop the
     // browser effect, even though the destination tab is already ready.
-    await goto("source", "page-4", "/page");
-    await manager.apply(command("source", "pages.create", undefined, { url: "about:blank" }));
+    await goto("source", takeoverTab, "/page");
+    await createSpare();
     const originalCloseAfterTakeover = source.closeTransferSource.bind(source);
     source.closeTransferSource = async (transfer, fence) => {
       leases.grant({ spaceId: "source", principalId: actor.subjectId, holder: "human",
         runtimeGeneration: 1, nowMs: Date.now(), ttlMs: 120_000 }, actor);
       return originalCloseAfterTakeover(transfer, fence);
     };
-    await request("taken-over-move", "page-4");
+    await request("taken-over-move", takeoverTab);
     const takenOver = await execute("taken-over-move");
     expect(takenOver.phase).toBe("failed");
     expect(takenOver.failureReason).toBe("LEASE_STALE");
     expect(takenOver.result.destinationReady).toBe(true);
     expect(takenOver.result.sourceClosed).toBe(false);
-    expect((await pages("source")).some((page) => page.pageId === "page-4")).toBe(true);
+    expect((await pages("source")).some((page) => page.pageId === takeoverTab)).toBe(true);
     source.closeTransferSource = originalCloseAfterTakeover;
     console.log(`WP08 real Chromium: atomic source close ${atomicCloseAvailable ? "available" : "unavailable; source retained"}; delayed readiness, Account A/B isolation, retry, navigation and takeover fences passed`);
   } finally {

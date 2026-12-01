@@ -12,7 +12,7 @@ the Linux fork worker is still required.
 | SDK | Separate CLI processes resume Tasks. The same script passes against the local fork and a Linux worker. Nested iframe refs detect stale documents. | Complete native authorization and end-to-end control coverage. |
 | Identity | Go Dex with public-client PKCE, product membership, scoped worker tokens and session revocation passed Linux integration. | Verify browser-initiated sign-in and logout on the packaged Mac client. |
 | Cloud | Linux fork profiles preserve state across replacement. Taking over one Space closed its agent viewer and stopped a queued browser navigation before the fixture received it. A human navigated the other Space throughout. | Run the Mac client against the Linux worker and verify reconnect and restart. |
-| Remote tabs | The Linux fork renders a remote surface and routes scoped input and file operations. | Verify the Mac interaction and file journey and the fork's conditional source-tab closure. |
+| Remote tabs | The Linux fork renders a remote surface and routes scoped input and file operations. | Verify the packaged Mac interaction, file and transfer journeys against the hosted worker. |
 | Acceptance | Public checkout passes the outer checks. The public workflow provisions GitHub-hosted runners. | Complete and record the full Mac/Linux acceptance run. |
 
 Selecting a Space activates its own profile-bound window. A background lease
@@ -80,3 +80,5 @@ The Linux outer verification at `6575174` passed typechecking and 204 tests with
 A separate CLI process cancelled a move while the Linux destination was still opening its page. The source retained its original tab, and the same cancellation receipt survived replay and a service restart. The hosted Mac journey now exercises this timing across the private connection as well. Its result remains pending the packaged run. [Linux cancellation evidence](evidence/WP-08-transfer-cancel-linux.md).
 
 The Linux fork delivered twelve changing 800 × 600 frames in both headless and Xvfb modes at approximately four packets per second on loopback. Hosted measurements and Mac presentation remain pending. [Worker rendering measurements](evidence/R1-worker-render-modes.md).
+
+The rebuilt Linux fork passed the strict atomic transfer suites, including the last source tab moving to a separate browser over pinned HTTPS. The older compatibility fork retained the source as expected. [Two-browser transfer evidence](evidence/WP-08-native-atomic-close-linux-2026-12-01.md#two-browser-product-transfer-on-the-rebuilt-linux-fork).

@@ -1,0 +1,26 @@
+[
+  {
+    "case": "CaptureScreenshotTest.ScreencastPacedBackpressure",
+    "outcomes": [
+      "SUCCESS"
+    ]
+  },
+  {
+    "case": "CaptureScreenshotTest.ScreencastRepeatsUnchangedSurface",
+    "outcomes": [
+      "SUCCESS"
+    ]
+  },
+  {
+    "case": "CaptureScreenshotTest.ScreencastSendsLastRepaint",
+    "outcomes": [
+      "SUCCESS"
+    ]
+  },
+  {
+    "case": "CaptureScreenshotTest.ScreencastWithoutFrameRateIsIdle",
+    "outcomes": [
+      "SUCCESS"
+    ]
+  }
+]

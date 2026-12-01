@@ -124,6 +124,9 @@ terminal with `--cancel` and the original transfer ID. A `cancelled` receipt
 confirms the source stayed open. Once source closure starts, the CLI returns
 a nonzero exit status for a cancellation request.
 
+When moving the last tab, the patched browser opens a blank background tab so
+the source Space stays open after the move.
+
 The destination is rechecked immediately before the local source close. A
 navigation or lease change detected during that check keeps the source open.
 Because destination verification and local close happen on different hosts,

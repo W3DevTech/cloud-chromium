@@ -85,14 +85,16 @@ test.skipIf(chrome === undefined)("CLI moves the existing local tab to a separat
     const cliResult = JSON.parse(stdout) as {
       status: string;
       transferId: string;
-      result: { transferId: string; phase: string; result?: { outcome?: string; sourceRetained?: boolean } };
+      result: { transferId: string; phase: string; sourceDocumentIdentity?: string;
+        result?: { outcome?: string; reason?: string; sourceRetained?: boolean } };
     };
     expect({ exitCode, stderr }).toEqual({
       exitCode: cliResult.result.phase === "completed" ? 0 : 1, stderr: ""
     });
     expect(cliResult).toMatchObject({
       status: cliResult.result.phase === "completed" ? "completed" : "failed", transferId,
-      result: { transferId, phase: expect.any(String) } });
+      result: { transferId } });
+    expect(typeof cliResult.result.phase).toBe("string");
     const sourcePages = await (await fetch(local.commandUrl, {
       method: "POST", headers: { authorization: "Bearer " + local.authToken, "content-type": "application/json" },
       body: JSON.stringify({ protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: local.spaceId,
@@ -106,10 +108,16 @@ test.skipIf(chrome === undefined)("CLI moves the existing local tab to a separat
         expectedRuntimeGeneration: remote.runtimeGeneration, deadlineMs: Date.now() + 10_000 })
     })).json() as { result: { pages: Array<{ pageId: string; url: string; title: string }> } };
     if (process.env.CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE === "1") {
-      expect(cliResult.result.phase).toBe("completed");
+      const receipt = cliResult.result;
+      expect(receipt.phase, JSON.stringify({
+        phase: receipt.phase, outcome: receipt.result?.outcome, reason: receipt.result?.reason,
+        hasSourceIdentity: receipt.sourceDocumentIdentity !== undefined
+      })).toBe("completed");
     }
     if (cliResult.result.phase === "completed") {
-      expect(sourcePages.result.pages.some((page) => page.pageId === local!.pageId)).toBe(false);
+      expect(sourcePages.result.pages).toHaveLength(1);
+      expect(sourcePages.result.pages[0]?.url).toBe("about:blank");
+      expect(sourcePages.result.pages[0]?.pageId).not.toBe(local.pageId);
     } else {
       expect(sourcePages.result.pages).toContainEqual(expect.objectContaining({ pageId: local.pageId }));
       expect(cliResult.result.result).toMatchObject({ outcome: "partial", sourceRetained: true });

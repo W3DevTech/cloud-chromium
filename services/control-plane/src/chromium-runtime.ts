@@ -494,8 +494,14 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     }
     const page = this.requireOpenPage(source.pageId);
     if ([...this.pages.values()].filter((candidate) => candidate.lifecycleState === "open").length <= 1) {
-      throw new Error("transfer_source_last_tab_retained");
+      // Keep the Space browser alive when moving its only tab. Opening in the
+      // background preserves source selection until the conditional close.
+      fence();
+      const spare = await this.connection.send("Target.createTarget", { url: "about:blank", background: true });
+      const spareId = requireString(spare.result?.targetId, "source window placeholder");
+      await this.attachPageTarget({ targetId: spareId, type: "page", url: "about:blank" });
     }
+    fence();
     await this.closePageStreams(page);
     // All async preparation precedes this final document/authority fence.
     fence();
