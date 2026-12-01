@@ -7,7 +7,8 @@ import { createServer } from "node:net";
 import { createStandaloneControlPlaneAsync } from "../../services/control-plane/src/standalone-server";
 import { OpenIdLoginProvider } from "../../packages/identity/src";
 import { authorizeDex, dexCallback, redirectUri, type FixtureLogin } from "../fixtures/dex-login";
-import { exerciseNativeViewerPage, nativeViewerFixtureHtml } from "../fixtures/native-viewer-page";
+import { serveNativeViewerFixture } from "../fixtures/native-viewer-server";
+import { exerciseNativeViewerPage } from "../fixtures/native-viewer-page";
 
 const browserBinary = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 const workerBinary = process.env.CLOUD_CHROME_TEST_WORKER_BINARY ?? browserBinary;
@@ -129,7 +130,13 @@ async function connectCdp(url: string): Promise<CdpConnection> {
         completion.reject(new Error(`CDP timeout for ${method}`));
       }, 12_000);
       pending.set(id, { method, resolve: completion.resolve, reject: completion.reject });
-      socket.send(JSON.stringify({ id, method, params }));
+      try {
+        socket.send(JSON.stringify({ id, method, params }));
+      } catch {
+        clearTimeout(timer);
+        pending.delete(id);
+        completion.reject(new Error("CDP socket send failed"));
+      }
       return completion.promise.finally(() => {
         clearTimeout(timer);
         pending.delete(id);
@@ -195,7 +202,6 @@ const authorizationHeaders: Array<{ origin: string; token: string }> = [];
 const localDownloadEvents: string[] = [];
 const uploadBytes = new Uint8Array([128, 0, 1, 3, 255]);
 const downloadBytes = new Uint8Array([0, 33, 255, 64, 128]);
-let fixtureUploadedBytes: Uint8Array | undefined;
 let chooserBackendNodeId: number | undefined;
 let viewerExecutionContextsCleared = false;
 let viewerTopLevelNavigationUrl: string | undefined;
@@ -240,41 +246,7 @@ https://worker.test:${caddyPort} {
     const ownerSession = await productProvider.completeLogin(dexCallback(
       preflight, await authorizeDex(preflight, credentials[0], issuer)));
 
-    fixture = Bun.serve({
-      hostname: "127.0.0.1", port: 0,
-      fetch(request) {
-        assert.equal(request.headers.has("authorization"), false,
-          "An arbitrary fixture page received an Authorization header");
-        const path = new URL(request.url).pathname;
-        if (request.method === "POST" && path === "/received") {
-          return request.arrayBuffer().then(body => {
-            fixtureUploadedBytes = new Uint8Array(body);
-            return new Response("received");
-          });
-        }
-        if (request.method === "GET" && path === "/received") {
-          return fixtureUploadedBytes === undefined
-            ? new Response(null, { status: 404 })
-            : new Response(Buffer.from(fixtureUploadedBytes), {
-              headers: { "content-type": "application/octet-stream", "cache-control": "no-store" },
-            });
-        }
-        if (path === "/download") {
-          return new Response(Buffer.from(downloadBytes), { headers: {
-            "content-type": "application/octet-stream",
-            "content-disposition": 'attachment; filename="fixture.bin"',
-          } });
-        }
-        if (path === "/second") {
-          return new Response("<!doctype html><title>Second document</title>", {
-            headers: { "content-type": "text/html", "cache-control": "no-store" },
-          });
-        }
-        return new Response(nativeViewerFixtureHtml, {
-          headers: { "content-type": "text/html", "cache-control": "no-store" },
-        });
-      },
-    });
+    fixture = serveNativeViewerFixture(0);
 
     server = await createStandaloneControlPlaneAsync({
       runtime: "chromium", hostname: "127.0.0.1", port: 0,
@@ -687,6 +659,9 @@ https://worker.test:${caddyPort} {
     ? process.env.CLOUD_CHROME_TEST_REMOTE_URL!
     : fixture!.url.href;
   let teardownNavigationError: unknown;
+  // The trusted WebUI context is expected to be destroyed as this top-level
+  // navigation commits. Only tolerate a CDP -32000 if both teardown events
+  // confirm the fixture page actually replaced it.
   try {
     await viewer.call("Page.navigate", { url: teardownNavigationUrl });
   } catch (error) {

@@ -1,0 +1,53 @@
+import { nativeViewerFixtureHtml } from "./native-viewer-page";
+
+/** Loopback page, file endpoints and controlled subresource for the native viewer journey. */
+export function serveNativeViewerFixture(port: number) {
+  let uploaded: ArrayBuffer | undefined;
+  let releaseResource: (() => void) | undefined;
+  const html = (body: string) => new Response(body, {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+  return Bun.serve({
+    hostname: "127.0.0.1", port, idleTimeout: 60, maxRequestBodySize: 256 * 1024,
+    async fetch(request) {
+      if (request.headers.has("authorization")) return new Response(null, { status: 400 });
+      const { pathname } = new URL(request.url);
+      if (pathname === "/received" && request.method === "POST") {
+        uploaded = await request.arrayBuffer();
+        return new Response(null, { status: 204 });
+      }
+      if (pathname === "/release-resource" && request.method === "POST") {
+        if (!releaseResource) return new Response(null, { status: 409 });
+        releaseResource();
+        return new Response(null, { status: 204 });
+      }
+      if (request.method !== "GET") return new Response(null, { status: 405 });
+      switch (pathname) {
+        case "/": return html(nativeViewerFixtureHtml);
+        case "/second": return html("<!doctype html><title>Second document</title>");
+        case "/loading": return html('<!doctype html><title>Loading fixture</title><link rel="stylesheet" href="/held.css">');
+        case "/held.css": {
+          if (releaseResource) return new Response(null, { status: 409 });
+          const release = Promise.withResolvers<void>();
+          releaseResource = release.resolve;
+          const timer = setTimeout(release.resolve, 45_000);
+          try {
+            await release.promise;
+            return new Response("body { color: navy }", { headers: { "content-type": "text/css" } });
+          } finally {
+            clearTimeout(timer);
+            releaseResource = undefined;
+          }
+        }
+        case "/received":
+          return uploaded ? new Response(uploaded, { headers: { "cache-control": "no-store" } })
+            : new Response(null, { status: 404 });
+        case "/download":
+          return new Response(new Uint8Array([0, 33, 255, 64, 128]), { headers: {
+            "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="fixture.bin"',
+          } });
+        default: return new Response(null, { status: 404 });
+      }
+    },
+  });
+}

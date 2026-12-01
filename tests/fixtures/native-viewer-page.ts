@@ -157,6 +157,20 @@ export async function exerciseNativeViewerPage(
     await waitFor(`${ready} && ${url} === ${JSON.stringify(href)} && ${title} === ${JSON.stringify(pageTitle)}`,
       "worker URL and title after " + button);
   }
+  const loadingUrl = new URL("/loading", firstUrl).href;
+  await evaluateViewer(`${url} = ${JSON.stringify(loadingUrl)}; document.querySelector('#navigate').requestSubmit()`);
+  try {
+    await waitFor(`${url} === ${JSON.stringify(loadingUrl)} && document.querySelector('#remote-status').textContent ===
+      'Loading remote page' && document.querySelector('#go').disabled`, "loading indicator and input fence");
+  } finally {
+    const released = await fetch(new URL("/release-resource", firstUrl), { method: "POST" });
+    if (!released.ok) throw new Error("Worker fixture did not hold the loading resource");
+  }
+  await waitFor(`${ready} && ${title} === "Loading fixture"`, "worker load completed");
+  await evaluateViewer("document.querySelector('#back').click()");
+  await waitFor(`${ready} && ${url} === ${JSON.stringify(firstUrl)} && ${title} === "Native login fixture"`,
+    "restored fixture after loading check");
+  console.log("PASS in-flight worker loading state disables viewer commands until the resource completes");
   console.log("PASS worker scrolling, viewport resize, and back/forward history synchronized with the viewer");
   console.log("PASS viewer canvas click, text insertion, worker repaint, scoped clipboard copy/paste and reload");
 }

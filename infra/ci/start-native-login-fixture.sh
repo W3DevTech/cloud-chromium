@@ -11,6 +11,7 @@ if [[ ! -f "$repo/services/auth-server/start-local.sh" || ! -x /opt/cloud-chromi
   exit 2
 fi
 mkdir -m 700 -p "$root"
+chmod 0700 "$root"
 for port in 19443 18443 18888 8787; do
   if ss -H -ltn "sport = :$port" | grep -q .; then
     echo "Required fixture port $port is already in use" >&2
@@ -18,6 +19,7 @@ for port in 19443 18443 18888 8787; do
   fi
 done
 mkdir -m 700 "$state"
+chmod 0700 "$state"
 mkdir -m 700 "$state/logs" "$state/profiles"
 
 cd "$repo"
@@ -28,46 +30,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
 chmod 0444 "$state/worker.crt"
 
 cat > "$state/fixture.ts" <<TS
-import { nativeViewerFixtureHtml } from "$repo/tests/fixtures/native-viewer-page.ts";
-let uploaded: Uint8Array | undefined;
-const download = new Uint8Array([0, 33, 255, 64, 128]);
-const server = Bun.serve({
-  hostname: "127.0.0.1",
-  port: 18888,
-  fetch(request) {
-    if (request.headers.has("authorization")) {
-      return new Response("authorization header rejected", { status: 400 });
-    }
-    const path = new URL(request.url).pathname;
-    if (request.method === "POST" && path === "/received") {
-      return request.arrayBuffer().then(bytes => {
-        uploaded = new Uint8Array(bytes);
-        return new Response("received");
-      });
-    }
-    if (request.method === "GET" && path === "/received") {
-      return uploaded === undefined
-        ? new Response(null, { status: 404 })
-        : new Response(uploaded, { headers: {
-          "content-type": "application/octet-stream", "cache-control": "no-store"
-        } });
-    }
-    if (path === "/download") {
-      return new Response(download, { headers: {
-        "content-type": "application/octet-stream",
-        "content-disposition": 'attachment; filename="fixture.bin"'
-      } });
-    }
-    if (path === "/second") {
-      return new Response("<!doctype html><title>Second document</title>", {
-        headers: { "content-type": "text/html", "cache-control": "no-store" }
-      });
-    }
-    return new Response(nativeViewerFixtureHtml, {
-      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
-    });
-  }
-});
+import { serveNativeViewerFixture } from "$repo/tests/fixtures/native-viewer-server.ts";
+const server = serveNativeViewerFixture(18888);
 console.log(JSON.stringify({ service: "native-login-fixture", port: server.port }));
 TS
 nohup bun "$state/fixture.ts" > "$state/logs/fixture.log" 2>&1 < /dev/null &
