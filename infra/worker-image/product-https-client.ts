@@ -6,13 +6,14 @@ import {
   OpenIdLoginProvider, type LoginStart, type ProductSession
 } from "../../packages/identity/src";
 
-const issuer = new URL("https://dex.test:5556/dex");
-const worker = new URL("https://worker.test");
+const issuer = new URL(process.env.CLOUD_CHROME_TEST_DEX_ISSUER ?? "https://dex.test:5556/dex");
+const worker = new URL(process.env.CLOUD_CHROME_TEST_PRODUCT_ORIGIN ?? "https://worker.test");
+assert(issuer.protocol === "https:" && worker.protocol === "https:", "The acceptance fixture requires TLS");
 const redirectUri = "http://127.0.0.1:49152/callback";
 const redirect = new URL(redirectUri);
-const tls = { ca: Bun.file("/run/fixture/client-cas.pem"), rejectUnauthorized: true };
+const tls = { ca: Bun.file(process.env.NODE_EXTRA_CA_CERTS ?? "/run/fixture/client-cas.pem"), rejectUnauthorized: true };
 interface User { email: string; password: string }
-const users = await Bun.file("/run/fixture/credentials.json").json() as User[];
+const users = await Bun.file(process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS ?? "/run/fixture/credentials.json").json() as User[];
 const mode = process.argv[2];
 if (mode === "owner") {
   const provider = await OpenIdLoginProvider.discover({ issuer, clientId: "cloud-chromium", redirectUri: redirect });
@@ -158,17 +159,17 @@ async function verifyTaskCli(
   const scriptPath = join(tmpdir(), "cloud-chromium-task-cli-" + crypto.randomUUID() + ".ts");
   const sessionPath = join(tmpdir(), "cloud-chromium-product-session-" + crypto.randomUUID() + ".json");
   await writeFile(sessionPath, JSON.stringify({ controlOrigin: worker.origin, session }), { mode: 0o600 });
-  await writeFile(scriptPath, await readFile("/app/tests/fixtures/a4-task.ts"));
+  await writeFile(scriptPath, await readFile(new URL("../../tests/fixtures/a4-task.ts", import.meta.url)));
   try {
     const child = Bun.spawn([
-      "bun", "/app/apps/cli/src/entry.ts", "run", "--space", space.id, "--task", taskId,
+      "bun", join(import.meta.dir, "../../apps/cli/src/entry.ts"), "run", "--space", space.id, "--task", taskId,
       "--epoch", String(space.lease.epoch), "--runtime-generation", String(space.lease.runtimeGeneration), scriptPath
     ], {
       stdout: "pipe", stderr: "pipe",
       env: {
         PATH: process.env.PATH,
         NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS,
-        CLOUD_CHROME_COMMAND_URL: "https://worker.test/product/commands",
+        CLOUD_CHROME_COMMAND_URL: new URL("/product/commands", worker).href,
         CLOUD_CHROME_PRODUCT_SESSION_PATH: sessionPath,
         FIXTURE_PAGE_URL: fixtureUrl
       }
@@ -244,7 +245,9 @@ async function request(path: string, status: number, body?: unknown, bearer?: st
 }
 
 function viewerSocket(ticket: string) {
-  return new WebSocket("wss://worker.test/viewer/ws", {
+  const url = new URL("/viewer/ws", worker);
+  url.protocol = "wss:";
+  return new WebSocket(url.href, {
     protocols: ["cloud-chrome.viewer." + ticket], tls
   });
 }
