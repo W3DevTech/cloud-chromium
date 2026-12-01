@@ -1,0 +1,13 @@
+{
+  "selected": [
+    "StorageServiceSandboxBrowserTest.DomStorage",
+    "StorageServiceSandboxBrowserTest.PRE_DomStorage"
+  ],
+  "iteration_statuses": [
+    {
+      "StorageServiceSandboxBrowserTest.DomStorage": [
+        "SUCCESS"
+      ]
+    }
+  ]
+}

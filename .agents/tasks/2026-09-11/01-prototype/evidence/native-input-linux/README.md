@@ -11,3 +11,17 @@ CLOUD_CHROME_XTEST_HELPER="$helper" timeout 360s testing/xvfb.py --use-xvfb "$ou
 ```
 
 All five available cases crashed, exit 1. Chromium reported a missing localization placeholder during startup while the build directory's resources were being regenerated. The result cannot establish Space behavior. The verification script now requires all five cases expected in the current source, including the OS-dispatched case. A missing, crashed, or skipped result fails verification. A matching rebuilt binary and resources are required for the rerun. [Redacted launcher summary](prior-binary-results.json).
+
+### Chromium restart result format
+
+December 1, 2026 UTC, Linux x86_64. The approved machine ran a real two-process restart test with the local content browser test executable (SHA-256 `1ff4acceeb8f23dbe907bf5c0bbd106be0b4ed22f5c7b696f41987fe44a0e789`).
+
+```sh
+xvfb-run -a ./out/WP07-R1-Coherent/content_browsertests --no-sandbox \
+  --gtest_filter='StorageServiceSandboxBrowserTest.*DomStorage' --test-launcher-jobs=1 \
+  --test-launcher-retry-limit=0 --test-launcher-summary-output=/tmp/restart-summary.json
+```
+
+The first process wrote local storage. The next process read it back. Both cases passed, exit 0. Chromium listed both in `test_locations` and wrote one success for the main case in `per_iteration_data`. The pinned `base/test/launcher/test_results_tracker.cc` propagates a failed setup into the main case. [Selected cases and observed statuses](restart-launcher-summary.json).
+
+The sidebar verifier now requires selection of each restart setup and success of its corresponding main case on every attempt. Verifier regression checks also rejected a missing setup, a failed combined result, failure followed by a retry, and a missing main case. These checks validate report interpretation. The macOS sidebar and profile tests still require a packaged run.

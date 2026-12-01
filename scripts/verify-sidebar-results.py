@@ -28,7 +28,6 @@ if args.platform == "mac":
         "SpaceProfileManagerBrowserTest.AdoptsProfileWindowsWithoutChangingCanonicalSelection",
         "SpaceProfileManagerBrowserTest.RejectsInvalidSpaceIdsBeforeProfileCreation",
         "SpaceProfileManagerBrowserTest.ActualProfileDestructionRebindsSpaceAndAppliesNewLeaseEpoch",
-        "SpaceProfileManagerBrowserTest.PRE_PreservesIndependentOriginStorageAcrossBrowserRestart",
         "SpaceProfileManagerBrowserTest.PreservesIndependentOriginStorageAcrossBrowserRestart",
         "SpaceProfileManagerBrowserTest.PreservesIndependentOriginStorageAcrossProfileUnloadAndReopen",
         "DevToolsActionExecutorBrowserTest.NavigatesCapturesScreenshotAndEvaluates",
@@ -36,11 +35,23 @@ if args.platform == "mac":
         "SnapshotRefsBrowserTest.InvalidatesRefsAcrossDocumentAndSameDocumentNavigation",
     ])
 
-runs = json.loads(args.summary.read_text())["per_iteration_data"]
+summary = json.loads(args.summary.read_text())
+# Chromium records the selected PRE_ cases in test_locations. Its launcher folds
+# each setup failure into the corresponding main case in per_iteration_data.
+restart_setups = ["SpaceSidebarBrowserTest.PRE_RestoresPerSpaceSidebarPresentation"]
+if args.platform == "mac":
+    restart_setups.append(
+        "SpaceProfileManagerBrowserTest.PRE_PreservesIndependentOriginStorageAcrossBrowserRestart"
+    )
+for name in restart_setups:
+    if name not in summary.get("test_locations", {}):
+        sys.exit("Missing native restart setup: " + name)
+
+runs = summary["per_iteration_data"]
 if not runs:
     sys.exit("No native acceptance test iterations")
 for name in cases:
     for run in runs:
         outcomes = run.get(name)
-        if not outcomes or outcomes[-1].get("status") != "SUCCESS":
+        if not outcomes or any(outcome.get("status") != "SUCCESS" for outcome in outcomes):
             sys.exit("Missing or unsuccessful native acceptance test: " + name)
