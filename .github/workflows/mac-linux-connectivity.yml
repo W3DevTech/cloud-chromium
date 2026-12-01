@@ -53,6 +53,26 @@ jobs:
           curl --silent --show-error --fail --retry 5 --retry-all-errors --cacert "$RUNNER_TEMP/issuer.crt" \
             https://127.0.0.1:19443/dex/.well-known/openid-configuration | \
             jq -e '.issuer == "https://127.0.0.1:19443/dex" and (.code_challenge_methods_supported | index("S256") != null)'
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.verify_issuer
+        with:
+          bun-version: 1.4.2
+      - name: Authenticate the Mac PKCE client against the guest issuer
+        if: inputs.verify_issuer
+        run: |
+          set -euo pipefail
+          umask 077
+          bundle=$(mktemp -d "$RUNNER_TEMP/issuer-client.XXXXXX")
+          trap 'rm -rf "$bundle"' EXIT
+          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
+          scp -F "$config" linux-worker:issuer/credentials.json "$bundle/credentials.json"
+          bun install --ignore-scripts
+          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/issuer.crt" bun services/auth-server/fixture-owner.ts \
+            https://127.0.0.1:19443/dex "$bundle/credentials.json" > "$bundle/mac-subject"
+          ssh -F "$config" linux-worker 'cat "$HOME/issuer/owner-subject"' > "$bundle/guest-subject"
+          test -s "$bundle/mac-subject"
+          cmp "$bundle/mac-subject" "$bundle/guest-subject"
+          echo "Mac and Linux PKCE clients authenticated the same fixture account"
       - name: Stop the guest
         if: always()
         run: |
