@@ -38,6 +38,8 @@ export interface TransferDestinationAllocation {
 export interface TransferDestinationOpen {
   destinationTabId: string;
   destinationRuntimeGeneration?: number;
+  destinationTabGeneration?: number;
+  destinationUrl?: string;
 }
 
 /**
@@ -359,7 +361,11 @@ export class TransferService {
           destinationTabId: opened.destinationTabId,
           ...(opened.destinationRuntimeGeneration === undefined
             ? {}
-            : { destinationRuntimeGeneration: opened.destinationRuntimeGeneration })
+            : { destinationRuntimeGeneration: opened.destinationRuntimeGeneration }),
+          ...(opened.destinationTabGeneration === undefined
+            ? {}
+            : { destinationTabGeneration: opened.destinationTabGeneration }),
+          ...(opened.destinationUrl === undefined ? {} : { destinationUrl: opened.destinationUrl })
         });
       }
 

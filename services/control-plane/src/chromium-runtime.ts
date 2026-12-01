@@ -443,6 +443,24 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     throw new TransferOutcomeUnknownError("transfer_destination_readiness_timeout");
   }
 
+  async transferDestinationReadiness(
+    transfer: TransferRecord,
+    fence: TransferEffectFence
+  ): Promise<{ destinationTabGeneration: number; destinationUrl: string }> {
+    fence();
+    const navigation = this.transferNavigations.get(transfer.transferId);
+    if (navigation === undefined || navigation.pageId !== transfer.destinationTabId ||
+        navigation.readyGeneration === undefined) {
+      throw new ContractErrorException("REF_STALE", "Transfer destination has no readiness snapshot");
+    }
+    const page = this.requireOpenPage(navigation.pageId);
+    const generation = page.documentGeneration + (page.transferNavigationGeneration ?? 0);
+    if (navigation.readyGeneration !== generation || page.loaderId !== navigation.loaderId) {
+      throw new ContractErrorException("REF_STALE", "Transfer destination changed after readiness");
+    }
+    return { destinationTabGeneration: generation, destinationUrl: page.url };
+  }
+
   async transferSourceTab(transfer: Pick<TransferRecord,
     "sourceSpaceId" | "sourceRuntimeGeneration" | "sourcePageId">): Promise<TransferSourceTab | undefined> {
     await this.listPages(transfer.sourceSpaceId, transfer.sourceRuntimeGeneration);

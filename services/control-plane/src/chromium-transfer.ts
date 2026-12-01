@@ -17,8 +17,18 @@ import {
 export type TransferEffectFence = () => void;
 
 export interface ChromiumTransferTabs {
-  allocateTransferTab(transferId: string, fence: TransferEffectFence): Promise<string>;
+  allocateTransferTab(
+    transferId: string,
+    fence: TransferEffectFence,
+    transfer?: TransferRecord
+  ): Promise<string>;
   openTransferTab(transfer: TransferRecord, fence: TransferEffectFence): Promise<void>;
+  /** Rechecks destination readiness and authority immediately before source close. */
+  verifyTransferReady?(transfer: TransferRecord, fence: TransferEffectFence): Promise<void>;
+  transferDestinationReadiness?(transfer: TransferRecord, fence: TransferEffectFence): Promise<{
+    destinationTabGeneration: number;
+    destinationUrl: string;
+  }>;
   transferSourceTab(transfer: Pick<TransferRecord,
     "sourceSpaceId" | "sourceRuntimeGeneration" | "sourcePageId">): Promise<TransferSourceTab | undefined>;
   closeTransferSource(transfer: TransferRecord, fence: TransferEffectFence): Promise<void>;
@@ -164,7 +174,7 @@ export class ChromiumTransferCoordinator {
       await this.checkpointBeforeEffect();
       return {
         destinationRuntimeGeneration: authority.destinationRuntimeGeneration,
-        destinationTabId: await destination((tabs) => tabs.allocateTransferTab(transferId, fence))
+        destinationTabId: await destination((tabs) => tabs.allocateTransferTab(transferId, fence, transfer))
       };
     };
     const operation = this.transfers.executeAsync(transferId, {
@@ -174,9 +184,15 @@ export class ChromiumTransferCoordinator {
         await this.checkpointBeforeEffect();
         await destination((tabs) => tabs.openTransferTab(current, fence));
         fence();
+        const readiness = await destination(async (tabs) =>
+          tabs.transferDestinationReadiness === undefined
+            ? undefined
+            : tabs.transferDestinationReadiness(current, fence));
+        fence();
         return {
           destinationTabId: current.destinationTabId!,
-          destinationRuntimeGeneration: authority.destinationRuntimeGeneration
+          destinationRuntimeGeneration: authority.destinationRuntimeGeneration,
+          ...(readiness ?? {})
         };
       },
       sourceTab: ({ transfer: current }) => source((tabs) => tabs.transferSourceTab(current)),
@@ -189,6 +205,8 @@ export class ChromiumTransferCoordinator {
           async (sourceTabs, destinationTabs) => {
             fence();
             await destinationTabs.openTransferTab(current, fence);
+            fence();
+            await destinationTabs.verifyTransferReady?.(current, fence);
             fence();
             await sourceTabs.closeTransferSource(current, fence);
           }

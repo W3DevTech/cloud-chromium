@@ -79,6 +79,8 @@ export const protocolSchemaV1 = {
       "sourceTabGeneration",
       "sourceDocumentIdentity",
       "destinationTabId",
+      "destinationTabGeneration",
+      "destinationUrl",
       "url",
       "sourceRuntimeGeneration",
       "destinationRuntimeGeneration",

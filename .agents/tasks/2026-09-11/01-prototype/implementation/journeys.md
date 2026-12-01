@@ -21,6 +21,39 @@ Opening the destination calls its native navigation adapter (`NavigationControll
 
 Source-close failure after remote readiness leaves both tabs and reports partial completion, rather than rolling back successful remote browsing or claiming the original is gone. Source disappearance while allocating cancels or completes according to explicitly recorded transfer state; never act on a recycled ID.
 
+The Chromium adapter captures an opaque primary-document identity before any
+destination effects. The fork exposes target-scoped `Target.getDocumentIdentity`
+and `Target.closeTargetIfUnchanged` commands; the latter compares the live
+document token and committed URL, rejects a pending browser navigation, and
+starts closing on the same browser UI task. The adapter waits until the target
+disappears before recording source closure. A browser without these commands
+keeps the source open and reports a partial move.
+
+An HTTP destination adapter now provides a transport seam for a local source
+runtime and a separately addressed remote destination command endpoint. It
+allocates by a transfer-stable command ID, opens through the remote authenticated
+command API, records the remote page URL and transfer generation from the
+navigation receipt, then makes a fresh unique `pages.list` request immediately
+before local source close. A remote lease/session rejection, replaced page,
+lost reply or changed ready document retains the source. The remote URL must use
+HTTPS outside loopback, and bearer requests reject redirects. A standalone
+source runtime can register the remote endpoint through
+`CLOUD_CHROME_REMOTE_DESTINATION_*`; the `cloud-chrome move` CLI enumerates the
+existing local Space tabs and uses its selected active tab by default. It does
+not start a browser. A pinned-HTTPS Linux integration test uses separate real
+source and destination Chromium profiles and confirms URL reopening through
+the CLI. The hosted Mac acceptance now starts a temporary headful local source
+runtime, applies account C through the SSH-forwarded fixture, obtains fresh
+destination lease scope with the fixture owner session, and requires native
+atomic completion into the guest's account D profile. That hosted path remains
+unverified until the Mac/Linux acceptance workflow runs with the rebuilt fork.
+
+A remote check and a local native close cannot be atomic across hosts; a remote
+destination can change in the interval between the final check and source
+close. The source close itself remains atomically fenced to its captured
+browser document. This transfers the URL and checks fresh destination state;
+it does not migrate live JavaScript or the source login session.
+
 ## Scope / visible limitations
 
 The user accepted loss of unsaved page state. Re-login, remote latency and unsupported device bridges remain possible. Restoring a cloud profile is not restoring active JavaScript. A Space is never simultaneously writable in local and cloud runtimes.

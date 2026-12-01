@@ -15,6 +15,18 @@ export interface CliEnvironment {
   loadScript(specifier: string): Promise<RunnerScript>;
   writeStdout(line: string): void;
   writeStderr(line: string): void;
+  moveTab?(args: CliMoveArguments): Promise<unknown>;
+}
+
+export interface CliMoveArguments {
+  sourceSpaceId: string;
+  sourceEpoch: number;
+  sourceRuntimeGeneration: number;
+  destinationSpaceId: string;
+  destinationEpoch: number;
+  destinationRuntimeGeneration: number;
+  pageId?: string;
+  transferId: string;
 }
 
 export class CliArgumentError extends Error {
@@ -61,11 +73,45 @@ export function parseCliArguments(argv: readonly string[]): CliRunArguments {
   return { spaceId, taskId, epoch, runtimeGeneration, scriptSpecifier };
 }
 
+export function parseMoveArguments(argv: readonly string[]): CliMoveArguments {
+  if (argv[0] !== "move") throw new CliArgumentError("usage: move --source-space <id> --source-epoch <n> --source-runtime-generation <n> --destination-space <id> --destination-epoch <n> --destination-runtime-generation <n> [--page <id>] [--transfer-id <id>]");
+  const values = new Map<string, string>();
+  for (let index = 1; index < argv.length; index += 1) {
+    const key = argv[index];
+    const value = argv[index + 1];
+    if (!key?.startsWith("--") || value === undefined || value.startsWith("--")) throw new CliArgumentError("Invalid move arguments");
+    values.set(key.slice(2), value);
+    index += 1;
+  }
+  const transferId = values.get("transfer-id") ?? crypto.randomUUID();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(transferId)) throw new CliArgumentError("Invalid --transfer-id");
+  return {
+    sourceSpaceId: required(values, "source-space"),
+    sourceEpoch: nonNegativeInteger(values.get("source-epoch"), "source-epoch"),
+    sourceRuntimeGeneration: nonNegativeInteger(values.get("source-runtime-generation"), "source-runtime-generation"),
+    destinationSpaceId: required(values, "destination-space"),
+    destinationEpoch: nonNegativeInteger(values.get("destination-epoch"), "destination-epoch"),
+    destinationRuntimeGeneration: nonNegativeInteger(values.get("destination-runtime-generation"), "destination-runtime-generation"),
+    ...(values.has("page") ? { pageId: required(values, "page") } : {}),
+    transferId
+  };
+}
+
 export async function main(
   argv: readonly string[],
   environment: CliEnvironment
 ): Promise<number> {
   try {
+    if (argv[0] === "move") {
+      const args = parseMoveArguments(argv);
+      if (environment.moveTab === undefined) throw new CliArgumentError("Move is unavailable in this CLI environment");
+      const result = await environment.moveTab(args);
+      const phase = result !== null && typeof result === "object" && "phase" in result
+        ? (result as { phase?: unknown }).phase : undefined;
+      const status = phase === "completed" ? "completed" : phase === "failed" ? "failed" : "submitted";
+      environment.writeStdout(JSON.stringify({ status, transferId: args.transferId, result }) + "\n");
+      return phase === "failed" ? 1 : 0;
+    }
     const args = parseCliArguments(argv);
     const task = await environment.createTask(args);
     const script = await environment.loadScript(args.scriptSpecifier);

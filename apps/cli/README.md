@@ -99,3 +99,30 @@ Trusted scripts run with the permissions of the Bun process, including its
 environment. The CLI writes a JSON result to stdout for a script run and
 reports setup errors on stderr. Exit codes are 0 for completion, 1 for a script
 failure, and 2 for a setup error.
+
+## Move an existing source tab to a configured remote Space
+
+Start the local control plane with its actual profile and configure
+`CLOUD_CHROME_REMOTE_DESTINATION_ENDPOINT`, `CLOUD_CHROME_REMOTE_DESTINATION_BEARER_TOKEN`,
+`CLOUD_CHROME_REMOTE_DESTINATION_SPACE_ID`, `CLOUD_CHROME_REMOTE_DESTINATION_EPOCH`,
+and `CLOUD_CHROME_REMOTE_DESTINATION_RUNTIME_GENERATION`. The endpoint must be
+HTTPS except for an explicit loopback IP. The remote control plane authenticates
+the bearer and checks its current lease and runtime when each command runs.
+
+Then run `move` against the already-running local Space. Omitting `--page`
+selects its active existing tab; it does not launch a new browser. Supply
+`--transfer-id` to retry an uncertain request with the same idempotency key.
+
+```sh
+bun apps/cli/src/entry.ts move --source-space local-space --source-epoch 4 \
+  --source-runtime-generation 9 --destination-space cloud-space \
+  --destination-epoch 2 --destination-runtime-generation 6
+```
+
+The destination is rechecked immediately before the local source close. A
+navigation or lease change detected during that check keeps the source open.
+Because destination verification and local close happen on different hosts,
+there remains a small check-to-close race; this is not a distributed atomic
+transaction. The fork's conditional source close compares browser document
+identity atomically when its native extension is available. On an unpatched
+browser the source is preserved and the transfer reports partial completion.

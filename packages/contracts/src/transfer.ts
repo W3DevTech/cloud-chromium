@@ -55,6 +55,8 @@ export interface TransferRecord {
   /** Browser-owned primary document identity captured before destination work. */
   sourceDocumentIdentity?: string;
   destinationTabId?: string;
+  destinationTabGeneration?: number;
+  destinationUrl?: string;
   url: string;
   sourceRuntimeGeneration: number;
   destinationRuntimeGeneration?: number;
@@ -83,6 +85,8 @@ export interface TransferTransitionOptions {
   nowMs?: number;
   destinationRuntimeGeneration?: number;
   destinationTabId?: string;
+  destinationTabGeneration?: number;
+  destinationUrl?: string;
   /** Generation revalidated immediately before asking the source to close. */
   sourceTabGeneration?: number;
   sourceClosed?: boolean;
@@ -278,6 +282,15 @@ export function transitionTransfer(
   if (options.destinationTabId !== undefined) {
     assertNonEmpty(options.destinationTabId, "destination_tab_id");
   }
+  if (options.destinationTabGeneration !== undefined) {
+    assertTabGeneration(options.destinationTabGeneration);
+  }
+  if (options.destinationUrl !== undefined) {
+    assertNonEmpty(options.destinationUrl, "destination_url");
+    if (options.destinationUrl.length > 4_096) {
+      throw new RangeError("invalid_destination_url");
+    }
+  }
 
   const destinationTabId = options.destinationTabId ?? record.destinationTabId;
   if (nextPhase === "ready" && destinationTabId === undefined) {
@@ -399,6 +412,10 @@ export function transitionTransfer(
       ? {}
       : { destinationRuntimeGeneration: options.destinationRuntimeGeneration }),
     ...(destinationTabId === undefined ? {} : { destinationTabId }),
+    ...(options.destinationTabGeneration === undefined
+      ? {}
+      : { destinationTabGeneration: options.destinationTabGeneration }),
+    ...(options.destinationUrl === undefined ? {} : { destinationUrl: options.destinationUrl }),
     result,
     ...(nextPhase === "failed"
       ? { failureReason: options.reason }

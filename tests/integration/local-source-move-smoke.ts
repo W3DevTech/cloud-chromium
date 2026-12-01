@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createStandaloneControlPlaneAsync } from "../../services/control-plane/src/standalone-server";
+import { readProductCredential } from "../../apps/cli/src/product-session";
+import { signInThroughFixture } from "../fixtures/cli-sign-in";
+import type { FixtureLogin } from "../fixtures/dex-login";
+
+const chrome = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
+const issuer = process.env.CLOUD_CHROME_TEST_DEX_ISSUER;
+const credentialsPath = process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS;
+const workerOrigin = process.env.CLOUD_CHROME_TEST_PRODUCT_ORIGIN;
+const fixtureUrl = process.env.CLOUD_CHROME_TEST_REMOTE_URL;
+assert(chrome && issuer && credentialsPath && workerOrigin && fixtureUrl,
+  "Hosted move smoke requires the pinned worker, Dex owner fixture, and SSH-forwarded site");
+const worker = new URL(workerOrigin);
+assert.equal(worker.protocol, "https:");
+const owner = (await Bun.file(credentialsPath).json() as FixtureLogin[])[0];
+assert(owner, "Fixture owner credential is missing");
+const root = await mkdtemp(join(tmpdir(), "cloud-chrome-local-source-move-"));
+const productSessionFile = join(root, "worker-session.json");
+let local: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>> | undefined;
+let destinationSession: string | undefined;
+const cli = fileURLToPath(new URL("../../apps/cli/src/entry.ts", import.meta.url));
+
+async function request(path: string, token: string, body?: unknown): Promise<Response> {
+  return fetch(new URL(path, worker), {
+    method: body === undefined ? "GET" : "POST",
+    redirect: "error",
+    headers: {
+      authorization: "Bearer " + token,
+      ...(body === undefined ? {} : { "content-type": "application/json" })
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000)
+  });
+}
+
+try {
+  // Obtain the fixture owner session specifically for the destination product
+  // API; the source CLI uses its own loopback operator credential.
+  await signInThroughFixture(new URL("/product/commands", worker), productSessionFile,
+    owner, new URL(issuer), process.env.NODE_EXTRA_CA_CERTS!);
+  const productSession = await readProductCredential(worker, { kind: "file", path: productSessionFile });
+  destinationSession = productSession;
+  const spacesResponse = await request("/product/spaces", productSession);
+  assert.equal(spacesResponse.status, 200, "Fixture owner could not read destination Spaces");
+  const spaces = await spacesResponse.json() as Array<{
+    id: string; lease: { epoch: number; runtimeGeneration: number };
+  }>;
+  assert.equal(spaces.length, 1, "Expected one owner destination Space");
+  const destination = spaces[0]!;
+  assert(Number.isSafeInteger(destination.lease.epoch) && Number.isSafeInteger(destination.lease.runtimeGeneration),
+    "Destination product API did not return current lease scope");
+
+  local = await createStandaloneControlPlaneAsync({
+    authToken: crypto.randomUUID(), runtime: "chromium", hostname: "127.0.0.1", port: 0,
+    chromeBinary: chrome, userDataDir: join(root, "source-profile"), noSandbox: false,
+    headless: false, principalId: "fixture-local-source-owner", teamId: "fixture-local-source-team",
+    spaceId: "fixture-local-source-space", fixtureUrl: new URL("/", fixtureUrl).href,
+    remoteDestination: {
+      endpoint: new URL("/product/commands", worker).href,
+      bearerToken: productSession,
+      spaceId: destination.id,
+      leaseEpoch: destination.lease.epoch,
+      runtimeGeneration: destination.lease.runtimeGeneration
+    }
+  });
+  const localCommand = async (method: string, params: unknown = {}, pageId?: string) => {
+    const response = await fetch(local!.commandUrl, {
+      method: "POST", redirect: "error",
+      headers: { authorization: "Bearer " + local!.authToken, "content-type": "application/json" },
+      body: JSON.stringify({ protocolVersion: "v1", requestId: crypto.randomUUID(),
+        spaceId: local!.spaceId, ...(pageId === undefined ? {} : { pageId }), method, params,
+        expectedEpoch: local!.epoch, expectedRuntimeGeneration: local!.runtimeGeneration,
+        deadlineMs: Date.now() + 30_000 })
+    });
+    const receipt = await response.json() as { status: string; result?: any; errorCode?: string };
+    assert.equal(receipt.status, "applied", `${method} failed: ${receipt.errorCode ?? response.status}`);
+    return receipt.result;
+  };
+  const sourceUrl = new URL("/account/c", fixtureUrl).href;
+  await localCommand("page.goto", { url: sourceUrl }, local.pageId);
+  await localCommand("page.goto", { url: new URL("/account", fixtureUrl).href }, local.pageId);
+  await localCommand("pages.create", { url: new URL("/second", fixtureUrl).href });
+  let sourcePages = (await localCommand("pages.list")).pages as Array<{
+    pageId: string; url: string; title: string; active: boolean; lifecycleState: string; transferGeneration: number;
+  }>;
+  const sourceTab = sourcePages.find((page) => page.pageId === local!.pageId && page.active && page.lifecycleState === "open");
+  assert(sourceTab, "The existing local source tab is not selected and open");
+  assert.match(sourceTab.title, /account c/i, "The local profile did not retain the distinct C account");
+  const spareTab = sourcePages.find((page) => page.pageId !== sourceTab.pageId && page.lifecycleState === "open");
+  assert(spareTab, "Expected a spare human tab to keep the source browser window open");
+  await localCommand("page.activate", {}, sourceTab.pageId);
+  sourcePages = (await localCommand("pages.list")).pages;
+  assert(sourcePages.some((page) => page.pageId === sourceTab.pageId && page.active),
+    "Could not reselect the intended source tab before CLI dispatch");
+
+  // Seed the destination profile with account D and verify it through its
+  // owner session before moving the source URL into that separate profile.
+  const remotePagesResponse = await request("/product/commands", productSession, {
+    protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: destination.id,
+    method: "pages.list", params: {}, expectedEpoch: destination.lease.epoch,
+    expectedRuntimeGeneration: destination.lease.runtimeGeneration, deadlineMs: Date.now() + 20_000
+  });
+  const remotePagesReceipt = await remotePagesResponse.json() as { status: string; result: { pages: Array<{ pageId: string; active: boolean }> } };
+  assert.equal(remotePagesReceipt.status, "applied");
+  const remoteTab = remotePagesReceipt.result.pages.find((page) => page.active);
+  assert(remoteTab, "Remote destination has no selected tab");
+  for (const suffix of ["/account/d", "/account"]) {
+    const response = await request("/product/commands", productSession, {
+      protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: destination.id,
+      pageId: remoteTab.pageId, method: "page.goto", params: { url: new URL(suffix, fixtureUrl).href },
+      expectedEpoch: destination.lease.epoch, expectedRuntimeGeneration: destination.lease.runtimeGeneration,
+      deadlineMs: Date.now() + 20_000
+    });
+    assert.equal((await response.json() as { status: string }).status, "applied");
+  }
+  const verifyRemoteAccount = async () => {
+    const response = await request("/product/commands", productSession, {
+      protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: destination.id,
+      method: "pages.list", params: {},
+      expectedEpoch: destination.lease.epoch, expectedRuntimeGeneration: destination.lease.runtimeGeneration,
+      deadlineMs: Date.now() + 20_000
+    });
+    const receipt = await response.json() as { status: string; result: { pages: Array<{ pageId: string; title: string }> } };
+    assert.equal(receipt.status, "applied");
+    const retained = receipt.result.pages.find((page) => page.pageId === remoteTab.pageId);
+    assert(retained);
+    assert.match(retained.title, /account d/i, "Destination profile lost its independent D account");
+  };
+  await verifyRemoteAccount();
+
+  const transferId = "hosted-move-" + crypto.randomUUID();
+  const runMove = async (destinationEpoch: number, id: string) => {
+    const child = Bun.spawn([
+      process.execPath, "--no-env-file", cli, "move",
+      "--source-space", local!.spaceId, "--source-epoch", String(local!.epoch),
+      "--source-runtime-generation", String(local!.runtimeGeneration),
+      "--destination-space", destination.id, "--destination-epoch", String(destinationEpoch),
+      "--destination-runtime-generation", String(destination.lease.runtimeGeneration),
+      "--transfer-id", id
+    ], { env: { ...process.env, CLOUD_CHROME_COMMAND_URL: local!.commandUrl.href,
+      CLOUD_CHROME_AUTH_TOKEN: local!.authToken, CLOUD_CHROME_PRODUCT_SESSION_PATH: undefined,
+      CLOUD_CHROME_PRODUCT_SESSION_STORE: undefined }, stdout: "pipe", stderr: "pipe" });
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()
+    ]);
+    return { exitCode, stdout, stderr };
+  };
+
+  const stale = await runMove(destination.lease.epoch + 1, transferId + "-stale");
+  assert.equal(stale.exitCode, 2, "A stale destination epoch unexpectedly moved the source");
+  sourcePages = (await localCommand("pages.list")).pages;
+  assert(sourcePages.some((page) => page.pageId === sourceTab.pageId),
+    "The source tab was closed after destination authority rejection");
+
+  const moved = await runMove(destination.lease.epoch, transferId);
+  assert.equal(moved.exitCode, 0, `CLI move failed: ${moved.stderr}`);
+  const output = JSON.parse(moved.stdout) as {
+    result: { phase: string; destinationTabId?: string; result?: { outcome?: string } };
+  };
+  assert.equal(output.result.phase, "completed", "Hosted move did not reach native atomic completion");
+  assert(output.result.destinationTabId, "Completed transfer omitted its remote tab identity");
+  sourcePages = (await localCommand("pages.list")).pages;
+  assert(!sourcePages.some((page) => page.pageId === sourceTab.pageId),
+    "Completed move left its selected source tab open");
+  assert(sourcePages.some((page) => page.pageId === spareTab.pageId),
+    "Completed move closed the unrelated source tab");
+  await verifyRemoteAccount();
+  const movedPage = ((await request("/product/commands", productSession, {
+    protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: destination.id,
+    method: "pages.list", params: {}, expectedEpoch: destination.lease.epoch,
+    expectedRuntimeGeneration: destination.lease.runtimeGeneration, deadlineMs: Date.now() + 20_000
+  })).json() as Promise<{ result: { pages: Array<{ pageId: string; url: string; title: string }> } }>);
+  const movedPages = (await movedPage).result.pages;
+  assert(movedPages.some((page) => page.pageId === output.result.destinationTabId &&
+    page.url === new URL("/account", fixtureUrl).href && /account d/i.test(page.title)),
+  "Destination did not open the URL in its independent D account");
+  const retried = await runMove(destination.lease.epoch, transferId);
+  assert.equal(retried.exitCode, 0, "Retry after source close did not return the completed receipt");
+  const retryOutput = JSON.parse(retried.stdout) as {
+    result: { transferId: string; phase: string; destinationTabId?: string };
+  };
+  assert.equal(retryOutput.result.transferId, transferId);
+  assert.equal(retryOutput.result.phase, "completed");
+  assert.equal(retryOutput.result.destinationTabId, output.result.destinationTabId,
+    "Retry after source close changed the destination tab identity");
+  sourcePages = (await localCommand("pages.list")).pages;
+  assert(sourcePages.some((page) => page.pageId === spareTab.pageId && page.active),
+    "Idempotent retry acted on the different active source tab");
+  console.log("PASS owner-authenticated Mac source tab moved to the HTTPS guest with independent destination account and native atomic close");
+} finally {
+  try {
+    if (destinationSession !== undefined) {
+      const loggedOut = await request("/product/logout", destinationSession, {});
+      assert.equal(loggedOut.status, 200, "Could not revoke the fixture destination session");
+    }
+  } finally {
+    await local?.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+}

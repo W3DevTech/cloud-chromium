@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   BunCommandServer,
   HttpCommandEndpoint,
@@ -12,16 +13,21 @@ import {
 } from "./space-runtime-manager";
 import { StandaloneSpaceControl } from "./standalone-space-control";
 import { LocalControlPlaneStateFile } from "./local-state-file";
+import type { ControlPlaneState } from "./persistence";
 import {
   LocalCommandTransport,
   type NativeCommandRuntime
 } from "./local-command-transport";
 import { LocalNativeFixture } from "./local-native-fixture";
 import { InMemoryStore } from "./store";
-import { SpaceRegistry } from "./spaces";
+import { SpaceRegistry, type SpaceRecord } from "./spaces";
 import { TaskRegistry } from "./tasks";
-import { ChromiumTransferCoordinator } from "./chromium-transfer";
+import { ChromiumTransferCoordinator, type TransferRuntimeCoordinator } from "./chromium-transfer";
 import { createStandaloneTransferControl } from "./standalone-transfer-control";
+import {
+  HttpRemoteTransferTabs,
+  LocalSourceRemoteDestinationCoordinator,
+} from "./remote-transfer-runtime";
 import { TransferService } from "./transfers";
 import type { LoginProvider } from "@cloud-chrome/identity";
 import type { SpaceLocation } from "@cloud-chrome/contracts";
@@ -56,6 +62,15 @@ export interface StandaloneControlPlaneConfig {
   startupTimeoutMs?: number;
   statePath?: string;
   runtimeFactory?: ChromiumRuntimeFactory;
+  remoteDestination?: {
+    endpoint: string;
+    bearerToken: string;
+    spaceId: string;
+    leaseEpoch: number;
+    runtimeGeneration: number;
+    /** Optional transport override for embedding and verified custom trust roots. */
+    fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  };
   spacesPath?: string;
   skillPath?: string;
   skillDocument?: string;
@@ -120,12 +135,18 @@ export function createStandaloneControlPlane(
   if (config.runtime === "chromium") {
     throw new Error("real_chromium_runtime_requires_async_factory");
   }
+  if (config.remoteDestination !== undefined) {
+    throw new Error("remote_destination_requires_chromium_runtime");
+  }
   return createStandaloneControlPlaneWithRuntime(createStandaloneServices(config), config);
 }
 
 export async function createStandaloneControlPlaneAsync(
   config: StandaloneControlPlaneConfig
 ): Promise<StandaloneControlPlane> {
+  if (config.remoteDestination !== undefined && config.runtime !== "chromium") {
+    throw new Error("remote_destination_requires_chromium_runtime");
+  }
   if (config.statePath !== undefined && config.runtime !== "chromium") {
     throw new Error("persistent_state_requires_chromium_runtime");
   }
@@ -137,6 +158,10 @@ export async function createStandaloneControlPlaneAsync(
 
   let runtimeManager: ChromiumSpaceRuntimeManager | undefined;
   try {
+    if (config.remoteDestination !== undefined) {
+      registerRemoteDestination(services, config.remoteDestination);
+      delete state.tabCheckpoints.spaces[config.remoteDestination.spaceId];
+    }
     runtimeManager = new ChromiumSpaceRuntimeManager(chromiumRuntimeManagerConfig(
       config,
       services.space.profileRef,
@@ -172,12 +197,20 @@ export async function createStandaloneControlPlaneAsync(
     if (state.file !== undefined) {
       await saveStandaloneState(services, state.file);
     }
+    const transferRuntimes: TransferRuntimeCoordinator | undefined = config.remoteDestination === undefined
+      ? undefined
+      : new LocalSourceRemoteDestinationCoordinator(manager, {
+        spaceId: config.remoteDestination.spaceId,
+        runtimeGeneration: config.remoteDestination.runtimeGeneration,
+        tabs: new HttpRemoteTransferTabs(config.remoteDestination)
+      });
     return createStandaloneControlPlaneWithRuntime(services, config, {
       nativeRuntime: runtimeManager,
       runtime,
       runtimeManager: manager,
       spaceControl,
-      stateFile: state.file
+      stateFile: state.file,
+      ...(transferRuntimes === undefined ? {} : { transferRuntimes })
     });
   } catch (error) {
     await runtimeManager?.stop().catch(() => undefined);
@@ -211,6 +244,7 @@ interface StandaloneRuntimeServices {
   runtimeManager?: ChromiumSpaceRuntimeManager;
   spaceControl?: StandaloneSpaceControl;
   stateFile?: LocalControlPlaneStateFile;
+  transferRuntimes?: TransferRuntimeCoordinator;
 }
 
 function createStandaloneServices(config: StandaloneControlPlaneConfig): StandaloneServices {
@@ -296,17 +330,18 @@ function createStandaloneControlPlaneWithRuntime(
     principal,
     nowMs
   } = services;
-  const { nativeRuntime, runtime, runtimeManager, spaceControl, stateFile } = runtimeServices;
+  const { nativeRuntime, runtime, runtimeManager, spaceControl, stateFile, transferRuntimes } = runtimeServices;
   const persistState = stateFile === undefined
     ? undefined
     : () => saveStandaloneState(services, stateFile);
-  const transferControl = runtimeManager === undefined ? undefined
+  const transferRuntime = transferRuntimes ?? runtimeManager;
+  const transferControl = transferRuntime === undefined ? undefined
     : createStandaloneTransferControl(new ChromiumTransferCoordinator(
       new TransferService(services.store, services.spaces, services.authorization),
       services.spaces,
       services.authorization,
       leases,
-      runtimeManager,
+      transferRuntime,
       nowMs,
       persistState
     ), principal, nowMs);
@@ -336,17 +371,22 @@ function createStandaloneControlPlaneWithRuntime(
           ...(spaceControl === undefined ? {} : {
             createSpace: () => spaceControl.create(),
             setRuntime: (id: string, action: "open" | "stop", assertAuthority: () => void) =>
-              spaceControl.setRuntime(id, action, assertAuthority)
+              id === config.remoteDestination?.spaceId
+                ? Promise.reject(new Error("remote_destination_runtime_is_managed_by_its_host"))
+                : spaceControl.setRuntime(id, action, assertAuthority)
           })
         }),
     ...(spaceControl === undefined
       ? {}
       : {
         spaceControl: {
-          list: () => spaceControl.list(),
+          list: () => spaceControl.list().filter((space) =>
+            space.spaceId !== config.remoteDestination?.spaceId),
           create: () => spaceControl.create(),
           setRuntime: (id: string, action: "open" | "stop") =>
-            spaceControl.setRuntime(id, action),
+            id === config.remoteDestination?.spaceId
+              ? Promise.reject(new Error("remote_destination_runtime_is_managed_by_its_host"))
+              : spaceControl.setRuntime(id, action),
           onStateChanged: persistState
         }
       })
@@ -440,6 +480,9 @@ async function prepareLocalState(
   try {
     const state = await file.persistence.load();
     const tabCheckpoints = await file.loadTabCheckpoints();
+    if (config.remoteDestination !== undefined) {
+      assertRemoteDestinationState(services, config.remoteDestination, state);
+    }
     if (state.spaces.length === 0) {
       await saveStandaloneState(services, file);
       return { file, restored: false, tabCheckpoints };
@@ -509,6 +552,117 @@ async function saveStandaloneState(
   await file.saveFrom(services.spaces, services.authorization, services.store);
 }
 
+function registerRemoteDestination(
+  services: StandaloneServices,
+  destination: NonNullable<StandaloneControlPlaneConfig["remoteDestination"]>
+): void {
+  if (destination.spaceId === services.spaceId || !destination.spaceId.trim() ||
+      !Number.isSafeInteger(destination.leaseEpoch) || destination.leaseEpoch < 1 ||
+      !Number.isSafeInteger(destination.runtimeGeneration) || destination.runtimeGeneration < 1) {
+    throw new Error("standalone_remote_destination_authority_invalid");
+  }
+  // Validate endpoint origin and credential hygiene before publishing the
+  // remote Space in local product APIs.
+  new HttpRemoteTransferTabs(destination);
+  const profileRef = remoteDestinationProfileRef(destination.endpoint, destination.spaceId);
+  const existing = services.spaces.get(destination.spaceId);
+  if (existing !== undefined && (
+      existing.profileRef !== profileRef || existing.location !== "cloud" ||
+      existing.teamId !== services.teamId || existing.ownerId !== services.principalId)) {
+    throw new Error("standalone_remote_destination_space_binding_conflict");
+  }
+  if (services.store.runtimes.has(destination.spaceId)) {
+    throw new Error("standalone_remote_destination_runtime_collision");
+  }
+  const existingLease = services.store.leases.get(destination.spaceId);
+  const existingMembership = services.authorization.get(destination.spaceId, services.principalId);
+  if (existing !== undefined && (
+      existingLease === undefined || existingMembership === undefined ||
+      existingLease.spaceId !== destination.spaceId ||
+      existingLease.principalId !== services.principalId ||
+      existingMembership.teamId !== services.teamId ||
+      !existingMembership.capabilities.includes("control"))) {
+    throw new Error("standalone_remote_destination_binding_state_invalid");
+  }
+
+  if (existing === undefined) {
+    const remoteSpace: SpaceRecord = {
+      id: destination.spaceId,
+      teamId: services.teamId,
+      ownerId: services.principalId,
+      profileRef,
+      location: "cloud",
+      runtimeGeneration: destination.runtimeGeneration,
+      lifecycleState: "active",
+      deletionState: "active"
+    };
+    services.spaces.restore([...services.spaces.snapshot(), remoteSpace]);
+    services.authorization.grantOwner(remoteSpace, services.nowMs());
+    services.store.leases.set(destination.spaceId, {
+      spaceId: destination.spaceId,
+      principalId: services.principalId,
+      holder: "human",
+      epoch: destination.leaseEpoch,
+      expiresAtMs: services.nowMs() + services.leaseTtlMs,
+      runtimeGeneration: destination.runtimeGeneration
+    });
+  } else {
+    // Rebind only an exact previously registered endpoint/Space pair. Keep
+    // existing ACL and identity metadata intact while refreshing the remote
+    // runtime and lease fence supplied by the host.
+    services.spaces.restore(services.spaces.snapshot().map((space) =>
+      space.id === destination.spaceId
+        ? { ...space, runtimeGeneration: destination.runtimeGeneration,
+          lifecycleState: "active", deletionState: "active" }
+        : space));
+    services.store.leases.set(destination.spaceId, {
+      ...existingLease!,
+      epoch: destination.leaseEpoch,
+      expiresAtMs: services.nowMs() + services.leaseTtlMs,
+      runtimeGeneration: destination.runtimeGeneration
+    });
+  }
+  services.store.runtimes.delete(destination.spaceId);
+}
+
+function remoteDestinationProfileRef(endpoint: string, spaceId: string): string {
+  const bindingId = createHash("sha256")
+    .update(new URL(endpoint).href + "\0" + spaceId)
+    .digest("hex");
+  return "remote-destination:" + bindingId;
+}
+
+function assertRemoteDestinationState(
+  services: StandaloneServices,
+  destination: NonNullable<StandaloneControlPlaneConfig["remoteDestination"]>,
+  state: ControlPlaneState
+): void {
+  if (destination.spaceId === services.spaceId) {
+    throw new Error("standalone_remote_destination_space_binding_conflict");
+  }
+  const existing = state.spaces.find((space) => space.id === destination.spaceId);
+  const profileRef = remoteDestinationProfileRef(destination.endpoint, destination.spaceId);
+  if (existing !== undefined) {
+    const ownerControl = state.memberships.some((membership) =>
+      membership.spaceId === destination.spaceId && membership.subjectId === services.principalId &&
+      membership.teamId === services.teamId && membership.capabilities.includes("control"));
+    const hasLease = state.leases.some((lease) => lease.spaceId === destination.spaceId &&
+      lease.principalId === services.principalId);
+    if (existing.profileRef !== profileRef || existing.location !== "cloud" ||
+        existing.teamId !== services.teamId || existing.ownerId !== services.principalId ||
+        !ownerControl || !hasLease ||
+        state.runtimes.some((runtime) => runtime.spaceId === destination.spaceId)) {
+      throw new Error("standalone_remote_destination_space_binding_conflict");
+    }
+    return;
+  }
+  if (state.memberships.some((membership) => membership.spaceId === destination.spaceId) ||
+      state.leases.some((lease) => lease.spaceId === destination.spaceId) ||
+      state.runtimes.some((runtime) => runtime.spaceId === destination.spaceId)) {
+    throw new Error("standalone_remote_destination_space_binding_conflict");
+  }
+}
+
 export interface StandaloneEnvironment {
   [key: string]: string | undefined;
 }
@@ -525,6 +679,7 @@ export function standaloneConfigFromEnvironment(
   if (authToken === undefined || authToken.trim().length === 0) {
     throw new Error("CLOUD_CHROME_AUTH_TOKEN is required");
   }
+  const remoteDestination = remoteDestinationFromEnvironment(environment);
   return {
     authToken,
     workerLocation: parseWorkerLocation(environment.CLOUD_CHROME_WORKER_LOCATION),
@@ -553,8 +708,31 @@ export function standaloneConfigFromEnvironment(
     viewportHeight: optionalInteger(environment.CLOUD_CHROME_VIEWPORT_HEIGHT, "CLOUD_CHROME_VIEWPORT_HEIGHT"),
     startupTimeoutMs: optionalInteger(environment.CLOUD_CHROME_STARTUP_TIMEOUT_MS, "CLOUD_CHROME_STARTUP_TIMEOUT_MS"),
     statePath: environment.CLOUD_CHROME_STATE_PATH,
-    spacesPath: environment.CLOUD_CHROME_SPACES_PATH
+    spacesPath: environment.CLOUD_CHROME_SPACES_PATH,
+    ...(remoteDestination === undefined ? {} : { remoteDestination })
   };
+}
+
+function remoteDestinationFromEnvironment(
+  environment: StandaloneEnvironment
+): StandaloneControlPlaneConfig["remoteDestination"] {
+  const endpoint = environment.CLOUD_CHROME_REMOTE_DESTINATION_ENDPOINT;
+  const bearerToken = environment.CLOUD_CHROME_REMOTE_DESTINATION_BEARER_TOKEN;
+  const spaceId = environment.CLOUD_CHROME_REMOTE_DESTINATION_SPACE_ID;
+  const leaseEpoch = optionalInteger(environment.CLOUD_CHROME_REMOTE_DESTINATION_EPOCH,
+    "CLOUD_CHROME_REMOTE_DESTINATION_EPOCH");
+  const runtimeGeneration = optionalInteger(environment.CLOUD_CHROME_REMOTE_DESTINATION_RUNTIME_GENERATION,
+    "CLOUD_CHROME_REMOTE_DESTINATION_RUNTIME_GENERATION");
+  const fields = [endpoint, bearerToken, spaceId];
+  if (fields.every((value) => value === undefined) && leaseEpoch === undefined && runtimeGeneration === undefined) {
+    return undefined;
+  }
+  if (endpoint === undefined || !endpoint.trim() || bearerToken === undefined || !bearerToken.trim() ||
+      spaceId === undefined || !spaceId.trim() || leaseEpoch === undefined || leaseEpoch < 1 ||
+      runtimeGeneration === undefined || runtimeGeneration < 1) {
+    throw new Error("all remote destination endpoint, credential, Space, epoch, and generation settings are required");
+  }
+  return { endpoint, bearerToken, spaceId, leaseEpoch, runtimeGeneration };
 }
 
 function chromiumRuntimeManagerConfig(

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CloudChromeClient, TaskHandle } from "../../../packages/sdk/src";
-import { main, parseCliArguments } from "../src/main";
+import { main, parseCliArguments, parseMoveArguments } from "../src/main";
 
 class RecordingTransport {
   readonly methods: string[] = [];
@@ -20,6 +20,55 @@ class RecordingTransport {
 }
 
 describe("CLI runner", () => {
+  test("parses move against an existing selected source Space tab", () => {
+    expect(parseMoveArguments([
+      "move", "--source-space", "local", "--source-epoch", "3",
+      "--source-runtime-generation", "8", "--destination-space", "cloud",
+      "--destination-epoch", "5", "--destination-runtime-generation", "12",
+      "--page", "existing-tab", "--transfer-id", "move-123"
+    ])).toEqual({
+      sourceSpaceId: "local", sourceEpoch: 3, sourceRuntimeGeneration: 8,
+      destinationSpaceId: "cloud", destinationEpoch: 5, destinationRuntimeGeneration: 12,
+      pageId: "existing-tab", transferId: "move-123"
+    });
+  });
+
+  test("submits move with retryable transfer id and does not launch a browser", async () => {
+    const stdout: string[] = [];
+    const exitCode = await main([
+      "move", "--source-space", "local", "--source-epoch", "3",
+      "--source-runtime-generation", "8", "--destination-space", "cloud",
+      "--destination-epoch", "5", "--destination-runtime-generation", "12",
+      "--transfer-id", "move-123"
+    ], {
+      createTask: () => { throw new Error("must_not_create_task"); },
+      loadScript: async () => async () => undefined,
+      moveTab: async () => ({ status: "completed" }),
+      writeStdout: (line) => stdout.push(line),
+      writeStderr: () => undefined
+    });
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout[0] ?? "{}")).toMatchObject({ status: "submitted", transferId: "move-123" });
+  });
+
+  test("reports a retained-source partial move as a failed CLI result", async () => {
+    const stdout: string[] = [];
+    const exitCode = await main([
+      "move", "--source-space", "local", "--source-epoch", "3",
+      "--source-runtime-generation", "8", "--destination-space", "cloud",
+      "--destination-epoch", "5", "--destination-runtime-generation", "12",
+      "--transfer-id", "move-partial"
+    ], {
+      createTask: () => { throw new Error("must_not_create_task"); },
+      loadScript: async () => async () => undefined,
+      moveTab: async () => ({ phase: "failed", result: { outcome: "partial", sourceRetained: true } }),
+      writeStdout: (line) => stdout.push(line),
+      writeStderr: () => undefined
+    });
+    expect(exitCode).toBe(1);
+    expect(JSON.parse(stdout[0] ?? "{}")).toMatchObject({ status: "failed", transferId: "move-partial" });
+  });
+
   test("parses a resumable Space/Task invocation", () => {
     expect(parseCliArguments([
       "run",

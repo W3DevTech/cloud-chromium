@@ -356,6 +356,11 @@ function validateTransfer(transfer: TransferRecord): void {
         transfer.sourceDocumentIdentity.length > 256)) ||
     (transfer.destinationRuntimeGeneration !== undefined &&
       (!Number.isInteger(transfer.destinationRuntimeGeneration) || transfer.destinationRuntimeGeneration <= 0)) ||
+    (transfer.destinationTabGeneration !== undefined &&
+      (!Number.isInteger(transfer.destinationTabGeneration) || transfer.destinationTabGeneration < 0)) ||
+    (transfer.destinationUrl !== undefined &&
+      (typeof transfer.destinationUrl !== "string" || transfer.destinationUrl.length === 0 ||
+        transfer.destinationUrl.length > 4_096)) ||
     !isTransferResult(transfer.result) ||
     !Number.isFinite(transfer.createdAtMs) ||
     !Number.isFinite(transfer.updatedAtMs) ||
