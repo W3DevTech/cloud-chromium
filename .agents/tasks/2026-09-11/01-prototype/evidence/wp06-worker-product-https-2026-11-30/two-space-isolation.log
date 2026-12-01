@@ -1,0 +1,5 @@
+PASS Dex TLS PKCE and replay protection, owner/guest Space ACL, scoped worker command
+PASS same SDK/CLI Task script over product HTTPS; preserved human pages and kept Task tab
+PASS two Linux worker Spaces isolated same-origin accounts; runtime replacement preserved cookies and rejected the old worker token
+PASS product WSS viewer (5683 JPEG bytes), live logout, revoked worker and unused viewer ticket
+PASS worker listener remains IPv4 loopback inside the proxy namespace

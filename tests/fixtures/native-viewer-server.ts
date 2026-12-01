@@ -22,6 +22,14 @@ export function serveNativeViewerFixture(port: number) {
         return new Response(null, { status: 204 });
       }
       if (request.method !== "GET") return new Response(null, { status: 405 });
+      if (pathname === "/account/c" || pathname === "/account/d" || pathname === "/account") {
+        const selected = pathname === "/account" ? undefined : pathname.at(-1);
+        const stored = /(?:^|; )fixture_account=([cd])(?:;|$)/.exec(request.headers.get("cookie") ?? "");
+        const account = selected ?? stored?.[1] ?? "none";
+        const response = html("<!doctype html><title>Fixture account " + account + "</title>");
+        if (selected) response.headers.set("set-cookie", "fixture_account=" + selected + "; Path=/; Max-Age=600; HttpOnly; SameSite=Lax");
+        return response;
+      }
       switch (pathname) {
         case "/": return html(nativeViewerFixtureHtml);
         case "/second": return html("<!doctype html><title>Second document</title>");

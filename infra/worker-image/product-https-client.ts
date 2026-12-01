@@ -85,6 +85,10 @@ if (mode === "owner") {
     await verifyTaskCli(owner, space, command);
   }
 
+  if (process.env.CLOUD_CHROME_TEST_REMOTE_URL) {
+    await verifyWorkerSpaces(owner.sessionId, guest.sessionId, space, new URL(process.env.CLOUD_CHROME_TEST_REMOTE_URL));
+  }
+
   await request("/viewer/session", 403, command("page.stream"), guest.sessionId);
   const viewing = await request("/viewer/session", 201, command("page.stream"), owner.sessionId);
   assert.ok(viewing.grant.subjectId === owner.subjectId);
@@ -244,6 +248,61 @@ async function verifyTaskCli(
   }
 }
 
+interface WorkerSpace {
+  spaceId: string;
+  lease: { epoch: number; runtimeGeneration: number };
+}
+
+async function verifyWorkerSpaces(owner: string, guest: string,
+  initial: { id: string; lease: WorkerSpace["lease"] }, site: URL): Promise<void> {
+  const first: WorkerSpace = { spaceId: initial.id, lease: initial.lease };
+  const runtime = (spaceId: string, action: "open" | "stop"): Promise<WorkerSpace> =>
+    request("/product/runtime", 200, { spaceId, action }, owner);
+  const created: WorkerSpace = await request("/product/spaces/create", 201, {}, owner);
+  assert.notEqual(created.spaceId, first.spaceId);
+  const second = await runtime(created.spaceId, "open");
+  const envelope = (space: WorkerSpace, method: string, params = {}, pageId?: string) => ({
+    protocolVersion: "v1", spaceId: space.spaceId, expectedEpoch: space.lease.epoch,
+    expectedRuntimeGeneration: space.lease.runtimeGeneration, requestId: crypto.randomUUID(),
+    deadlineMs: Date.now() + 30_000, method, params, pageId,
+  });
+  const call = async (space: WorkerSpace, method: string, params = {}, pageId?: string) => {
+    const receipt = await request("/product/commands", 200, envelope(space, method, params, pageId), owner);
+    assert.equal(receipt.status, "applied", method + " failed: " + receipt.errorCode);
+    return receipt.result;
+  };
+  const tab = async (space: WorkerSpace): Promise<string> => (await call(space, "pages.create")).page.pageId;
+  const visit = async (space: WorkerSpace, pageId: string, path: string, account: string) => {
+    await call(space, "page.goto", { url: new URL(path, site).href }, pageId);
+    const { pages } = await call(space, "pages.list");
+    assert.equal(pages.find((page: { pageId: string }) => page.pageId === pageId)?.title, "Fixture account " + account);
+  };
+  try {
+    const one = await tab(first);
+    const two = await tab(second);
+    await visit(first, one, "/account/c", "c");
+    await visit(second, two, "/account", "none");
+    await visit(second, two, "/account/d", "d");
+    await visit(first, one, "/account", "c");
+    await request("/product/runtime", 403, { spaceId: second.spaceId, action: "stop" }, guest);
+    const token = await request("/product/worker-tokens", 201, {
+      spaceId: second.spaceId, runtimeGeneration: second.lease.runtimeGeneration, operation: "pages.list"
+    }, owner);
+    assert.equal((await request("/product/worker-command", 200,
+      envelope(second, "pages.list"), token.token)).status, "applied");
+    await runtime(second.spaceId, "stop");
+    const reopened = await runtime(second.spaceId, "open");
+    assert.ok(reopened.lease.runtimeGeneration > second.lease.runtimeGeneration);
+    const stale = await request("/product/worker-command", 409, envelope(reopened, "pages.list"), token.token);
+    assert.equal(stale.errorCode, "RUNTIME_REPLACED");
+    await visit(reopened, await tab(reopened), "/account", "d");
+    await visit(first, one, "/account", "c");
+    console.log("PASS two Linux worker Spaces isolated same-origin accounts; runtime replacement preserved cookies and rejected the old worker token");
+  } finally {
+    await runtime(second.spaceId, "stop");
+  }
+}
+
 async function ready(): Promise<void> {
   const until = Date.now() + 30_000;
   while (Date.now() < until) {
@@ -264,7 +323,9 @@ async function request(path: string, status: number, body?: unknown, bearer?: st
       ...(bearer === undefined ? {} : { authorization: "Bearer " + bearer })
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    tls, signal: AbortSignal.timeout(10_000)
+    tls, signal: AbortSignal.timeout(path === "/product/runtime" ? 90_000 : 30_000)
+  }).catch((error: unknown) => {
+    throw new Error(path + " request failed: " + (error instanceof Error ? error.name : "transport error"));
   });
   assert.equal(response.status, status, path + " returned an unexpected status");
   return response.json();

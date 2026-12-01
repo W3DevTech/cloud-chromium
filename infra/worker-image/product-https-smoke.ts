@@ -94,6 +94,7 @@ https://worker.test {
     ...mount("credentials.json", "/run/fixture/credentials.json"),
     ...mount("client-cas.pem", "/run/fixture/client-cas.pem"),
     "--env", "NODE_EXTRA_CA_CERTS=/run/fixture/client-cas.pem",
+    "--env", "CLOUD_CHROME_TEST_REMOTE_URL=http://127.0.0.1:18888/",
     "--entrypoint", "bun", workerImage, "-e", "setInterval(() => {}, 3_600_000)");
   docker("start", client);
 
@@ -109,9 +110,12 @@ https://worker.test {
     "--env", "CLOUD_CHROME_OIDC_REDIRECT_URI=" + redirectUri,
     "--env", "CLOUD_CHROME_PRINCIPAL_ID=" + owner,
     "--mount", "type=volume,src=" + volume + ",dst=/var/lib/cloud-chromium",
+    ...sourceMount("tests/fixtures", "/opt/test-fixtures"),
     ...mount("operator-token", "/run/secrets/cloud_chrome_auth_token"),
     ...mount("dex.pem", "/run/fixture/dex.pem"), workerImage);
   docker("start", worker);
+  docker("exec", "--detach", worker, "bun", "-e",
+    'import {serveNativeViewerFixture} from "/opt/test-fixtures/native-viewer-server.ts"; serveNativeViewerFixture(18888);');
   console.log(clientRun("verify"));
   const binds = docker("exec", worker, "bun", "-e", `
     const lines = (await Bun.file("/proc/net/tcp").text()).split("\\n")
