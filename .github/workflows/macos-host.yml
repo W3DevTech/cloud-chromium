@@ -47,3 +47,7 @@ jobs:
           "$CLOUD_CHROME_TEST_CHROME_BINARY" --version
           bun install --ignore-scripts
           bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
+      - name: Verify foreground OS input in the hosted Mac session
+        env:
+          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        run: bun tests/integration/macos-native-input-smoke.ts
