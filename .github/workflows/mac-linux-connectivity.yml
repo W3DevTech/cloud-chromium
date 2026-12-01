@@ -9,6 +9,10 @@ on:
         options:
           - macos-26
           - macos-26-intel
+      verify_issuer:
+        description: Provision the worker dependencies and verify guest Dex discovery over HTTPS
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -35,6 +39,19 @@ jobs:
           received=$(curl --fail --retry 5 --retry-all-errors --max-time 10 --silent --show-error http://127.0.0.1:18787/boot-id)
           test "$received" = "$(ssh -F ssh-config linux-worker cat /proc/sys/kernel/random/boot_id)"
           echo "Darwin client reached the private Linux guest listener"
+      - name: Verify the Mac TLS client can discover the guest issuer
+        if: inputs.verify_issuer
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
+          ssh -F "$config" linux-worker 'bash -se' < infra/ci/install-guest-tools.sh
+          scp -F "$config" services/auth-server/start-local.sh linux-worker:start-dex.sh
+          ssh -F "$config" linux-worker 'bash start-dex.sh "$HOME/issuer"'
+          scp -F "$config" linux-worker:issuer/issuer.crt "$RUNNER_TEMP/issuer.crt"
+          ssh -F "$config" -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:19443:127.0.0.1:19443 linux-worker
+          curl --silent --show-error --fail --retry 5 --retry-all-errors --cacert "$RUNNER_TEMP/issuer.crt" \
+            https://127.0.0.1:19443/dex/.well-known/openid-configuration | \
+            jq -e '.issuer == "https://127.0.0.1:19443/dex" and (.code_challenge_methods_supported | index("S256") != null)'
       - name: Stop the guest
         if: always()
         run: |
