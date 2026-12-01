@@ -59,8 +59,9 @@ A completed macOS build from this repository's main branch can be supplied
 with `-f mac_build_run_id=RUN_ID` while its artifact is available. The job
 checks the native gitlink and patch before using the binary. Supply a prior
 full workflow's successful Linux job with `-f linux_build_run_id=RUN_ID`
-to reuse its worker and verification results when the native source,
-production code and Linux checks still match. The separate [connectivity check](.github/workflows/mac-linux-connectivity.yml)
+to reuse its worker binary when the native source, build recipe and packaging
+recipe match. Ubuntu verifies the artifact checksums and runs the current
+Linux suite with a fresh Dex issuer before the Mac connects. The separate [connectivity check](.github/workflows/mac-linux-connectivity.yml)
 tests the route with a response generated in the Linux guest.
 
 ## Updating Chromium

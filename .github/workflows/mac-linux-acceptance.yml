@@ -18,7 +18,6 @@ jobs:
     if: inputs.mac_build_run_id == ''
     uses: ./.github/workflows/macos-fork-build.yml
   linux:
-    if: inputs.linux_build_run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -37,16 +36,43 @@ jobs:
             sudo rm -rf /usr/local/lib/android/sdk
           fi
           df -h /
-      - name: Build and verify the Linux fork package
-        run: bash infra/ci/build-linux-fork.sh
-      - uses: actions/upload-artifact@v4
+      - name: Verify the previous Linux build inputs
+        if: inputs.linux_build_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_LINUX: ${{ inputs.linux_build_run_id }}
+        run: bash infra/ci/verify-build-inputs.sh linux "$PRIOR_LINUX"
+      - name: Download the previously built Linux fork package
+        if: inputs.linux_build_run_id != ''
+        uses: actions/download-artifact@v4
         with:
           name: linux-fork-worker
-          path: |
-            ${{ runner.temp }}/linux-worker.tar.gz
-            ${{ runner.temp }}/linux-worker-source.sha256
-          retention-days: 1
-          compression-level: 0
+          path: ${{ runner.temp }}/reused-linux-worker
+          run-id: ${{ inputs.linux_build_run_id }}
+          github-token: ${{ github.token }}
+      - name: Validate the reused package patch fingerprint
+        if: inputs.linux_build_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_LINUX: ${{ inputs.linux_build_run_id }}
+        run: |
+          set -euo pipefail
+          prior_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_LINUX" --jq .head_sha)"
+          expected_patch="$(git show "$prior_sha:scripts/chromium/macos-source.patch" | sha256sum | cut -d' ' -f1)"
+          expected_gitlink="$(git rev-parse "$prior_sha:deps/chromium")"
+          test "$(cat "$RUNNER_TEMP/reused-linux-worker/linux-worker-source.sha256")" = "$expected_patch"
+          provenance="$(tar -xOf "$RUNNER_TEMP/reused-linux-worker/linux-worker.tar.gz" ./build-provenance.json)"
+          jq -e --arg outer "$prior_sha" --arg fork "$expected_gitlink" \
+            '.outer.head == $outer and .fork.head == $fork' <<<"$provenance" >/dev/null
+          cp "$RUNNER_TEMP/reused-linux-worker/linux-worker.tar.gz" "$RUNNER_TEMP/linux-worker.tar.gz"
+          cp "$RUNNER_TEMP/reused-linux-worker/linux-worker-source.sha256" "$RUNNER_TEMP/linux-worker-source.sha256"
+          mkdir -p "$RUNNER_TEMP/worker-build/bundle"
+          tar -xzf "$RUNNER_TEMP/linux-worker.tar.gz" -C "$RUNNER_TEMP/worker-build/bundle"
+          (cd "$RUNNER_TEMP/worker-build/bundle" && sha256sum -c SHA256SUMS)
+          "$RUNNER_TEMP/worker-build/bundle/chrome" --version
+      - name: Build the Linux fork package
+        if: inputs.linux_build_run_id == ''
+        run: bash infra/ci/build-linux-fork.sh
       - name: Exercise fork recovery, SDK, transfer and Go Dex on Linux
         run: |
           set -euo pipefail
@@ -59,11 +85,31 @@ jobs:
           export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
           export NODE_EXTRA_CA_CERTS="$dex/issuer.crt"
           bash scripts/verify-linux.sh "$RUNNER_TEMP/verified-linux"
+      - name: Upload the current Linux verification summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-verification-summary
+          path: |
+            ${{ runner.temp }}/verified-linux/summary.tsv
+            ${{ runner.temp }}/verified-linux/revisions.txt
+            ${{ runner.temp }}/verified-linux/browser.txt
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: inputs.linux_build_run_id == ''
+        with:
+          name: linux-fork-worker
+          path: |
+            ${{ runner.temp }}/linux-worker.tar.gz
+            ${{ runner.temp }}/linux-worker-source.sha256
+          retention-days: 1
+          compression-level: 0
   acceptance:
     needs: [mac, linux]
     if: >-
       always() && !cancelled() &&
-      (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && inputs.linux_build_run_id != '')) &&
+      needs.linux.result == 'success' &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
     runs-on: macos-26
     timeout-minutes: 160
@@ -78,11 +124,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PRIOR_MAC: ${{ inputs.mac_build_run_id }}
-          PRIOR_LINUX: ${{ inputs.linux_build_run_id }}
         run: |
           set -euo pipefail
           if [[ -n "$PRIOR_MAC" ]]; then bash infra/ci/verify-build-inputs.sh mac "$PRIOR_MAC"; fi
-          if [[ -n "$PRIOR_LINUX" ]]; then bash infra/ci/verify-build-inputs.sh linux "$PRIOR_LINUX"; fi
       - uses: actions/download-artifact@v4
         with:
           name: chromium-arm64-development

@@ -11,13 +11,22 @@ case "$platform" in
   *) exit 2 ;;
 esac
 run=$(gh api "$api")
-revision=$(jq -er --arg path "$workflow" 'select(.head_branch == "main" and .path == $path and .event == "workflow_dispatch") | .head_sha' <<<"$run")
+revision=$(jq -er --arg path "$workflow" 'select(.head_branch == "main" and .path == $path and .event == "workflow_dispatch" and .status == "completed") | .head_sha' <<<"$run")
 gh api "$api/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' | grep -Fx "$job"
 git fetch --depth 1 --no-tags origin "$revision"
 git diff --exit-code --quiet "$revision" HEAD -- .gitmodules deps/chromium scripts/chromium/macos-source.patch
 if [[ "$platform" == linux ]]; then
-  # The Linux job also verifies production code and the Linux test suite.
-  git diff --exit-code --quiet "$revision" HEAD -- apps packages services package.json \
-    tsconfig.json tsconfig.base.json scripts/verify-linux.sh infra/worker-image/stage-fork-browser.py \
-    tests/fixtures/a4-task.ts tests/fixtures/dex-login.ts ':(glob)tests/**/*.test.ts'
+  git diff --exit-code --quiet "$revision" HEAD -- infra/worker-image/stage-fork-browser.py
+
+  # Older successful builds pinned the same gitlink as a literal. Accept that
+  # exact equivalent while requiring the current recipe to resolve the gitlink.
+  old_gitlink=$(git rev-parse "$revision:deps/chromium")
+  expected_dynamic='"$(git -C "$repo" rev-parse HEAD:deps/chromium)"'
+  old_base=$(git show "$revision:infra/ci/build-linux-fork.sh" | sed -n 's/^base=//p')
+  current_base=$(sed -n 's/^base=//p' infra/ci/build-linux-fork.sh)
+  [[ "$old_base" == "$old_gitlink" || "$old_base" == "$expected_dynamic" ]]
+  [[ "$current_base" == "$expected_dynamic" ]]
+  diff -u \
+    <(git show "$revision:infra/ci/build-linux-fork.sh" | sed 's/^base=.*/base=<resolved-gitlink>/') \
+    <(sed 's/^base=.*/base=<resolved-gitlink>/' infra/ci/build-linux-fork.sh)
 fi
