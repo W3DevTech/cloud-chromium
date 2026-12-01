@@ -168,12 +168,22 @@ jobs:
           bash infra/ci/run-macos-native-login.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$ssh_config" linux-worker
           ssh -F "$ssh_config" linux-worker "$sample" >> "$samples"
           awk 'NR > 1 && $2 > 0 { found=1 } END { exit !found }' "$samples"
+      - name: Collect redacted guest diagnostics after a failure
+        if: failure()
+        run: |
+          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
+          if [[ -f "$config" ]]; then
+            ssh -o ConnectTimeout=10 -F "$config" linux-worker 'bash -s' \
+              < infra/ci/guest-startup-diagnostics.sh > "$RUNNER_TEMP/guest-diagnostics.txt"
+          fi
       - name: Save guest resource measurements
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: mac-linux-guest-resources
-          path: ${{ runner.temp }}/guest-resources.tsv
+          path: |
+            ${{ runner.temp }}/guest-resources.tsv
+            ${{ runner.temp }}/guest-diagnostics.txt
           if-no-files-found: ignore
           retention-days: 7
       - name: Stop the guest and its worker
