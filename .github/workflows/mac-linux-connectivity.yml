@@ -30,8 +30,9 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/cloud-chromium-guest"
           ssh -F ssh-config linux-worker 'mkdir -p probe && cat /proc/sys/kernel/random/boot_id > probe/boot-id && sudo systemd-run --collect --unit=guest-route-probe --uid="$(id -u)" /usr/bin/python3 -m http.server 18787 --bind 127.0.0.1 --directory "$HOME/probe"'
+          ssh -F ssh-config linux-worker 'for i in $(seq 1 30); do if python3 -c "from urllib.request import urlopen; from pathlib import Path; assert urlopen(\"http://127.0.0.1:18787/boot-id\", timeout=2).read() == Path(\"/proc/sys/kernel/random/boot_id\").read_bytes()" 2>/dev/null; then exit 0; fi; sleep 1; done; sudo journalctl -u guest-route-probe.service --no-pager -n 10; exit 1'
           ssh -F ssh-config -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:18787:127.0.0.1:18787 linux-worker
-          received=$(curl --fail --retry 5 --retry-connrefused --silent http://127.0.0.1:18787/boot-id)
+          received=$(curl --fail --retry 5 --retry-all-errors --max-time 10 --silent --show-error http://127.0.0.1:18787/boot-id)
           test "$received" = "$(ssh -F ssh-config linux-worker cat /proc/sys/kernel/random/boot_id)"
           echo "Darwin client reached the private Linux guest listener"
       - name: Stop the guest
