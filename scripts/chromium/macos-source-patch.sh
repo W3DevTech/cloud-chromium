@@ -15,7 +15,7 @@ git -C "$fork" add -u -- chrome content third_party/blink/public/devtools_protoc
 product_sources=()
 while IFS= read -r -d '' path; do
   case "$path" in
-    */BUILD.gn|*.cc|*.h|*.mm|*.ts|*.css|*.html) product_sources+=("$path") ;;
+    */BUILD.gn|*.cc|*.h|*.mm|*.mojom|*.ts|*.css|*.html) product_sources+=("$path") ;;
   esac
 done < <(git -C "$fork" ls-files --others --exclude-standard -z -- \
   chrome/browser/cloud_chrome chrome/browser/resources/cloud_chrome_remote \
