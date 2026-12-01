@@ -5,13 +5,15 @@ platform="$1"
 run_id="$2"
 [[ "$run_id" =~ ^[0-9]+$ ]]
 api="repos/$GITHUB_REPOSITORY/actions/runs/$run_id"
-case "$platform" in
-  mac) workflow=".github/workflows/macos-fork-build.yml"; job=build ;;
-  linux) workflow=".github/workflows/mac-linux-acceptance.yml"; job=linux ;;
-  *) exit 2 ;;
-esac
 run=$(gh api "$api")
-revision=$(jq -er --arg path "$workflow" 'select(.head_branch == "main" and .path == $path and .event == "workflow_dispatch" and .status == "completed") | .head_sha' <<<"$run")
+revision=$(jq -er 'select(.head_branch == "main" and .event == "workflow_dispatch" and .status == "completed") | .head_sha' <<<"$run")
+path=$(jq -er .path <<<"$run")
+case "$platform/$path" in
+  mac/.github/workflows/macos-fork-build.yml) job=build ;;
+  mac/.github/workflows/mac-linux-acceptance.yml) job='mac / build' ;;
+  linux/.github/workflows/mac-linux-acceptance.yml) job=linux ;;
+  *) echo "Unexpected source workflow for $platform" >&2; exit 2 ;;
+esac
 gh api "$api/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' | grep -Fx "$job"
 git fetch --depth 1 --no-tags origin "$revision"
 git diff --exit-code --quiet "$revision" HEAD -- .gitmodules deps/chromium scripts/chromium/macos-source.patch

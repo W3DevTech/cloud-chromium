@@ -55,7 +55,8 @@ To start a complete run from the default branch:
 gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main
 ```
 
-A completed macOS build from this repository's main branch can be supplied
+A successful macOS build from either the standalone build workflow or a
+completed full acceptance workflow on this repository's main branch can be supplied
 with `-f mac_build_run_id=RUN_ID` while its artifact is available. The job
 checks the native gitlink and patch before using the binary. Supply a prior
 full workflow's successful Linux job with `-f linux_build_run_id=RUN_ID`
