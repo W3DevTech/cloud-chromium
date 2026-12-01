@@ -33,6 +33,30 @@ describe("CLI runner", () => {
     });
   });
 
+  test("cancels only an identified transfer and reports whether cancellation succeeded", async () => {
+    const argv = [
+      "move", "--source-space", "local", "--source-epoch", "3",
+      "--source-runtime-generation", "8", "--destination-space", "cloud",
+      "--destination-epoch", "5", "--destination-runtime-generation", "12", "--cancel"
+    ];
+    expect(() => parseMoveArguments(argv)).toThrow();
+    for (const phase of ["cancelled", "completed"]) {
+      const stdout: string[] = [];
+      const exit = await main([...argv, "--transfer-id", "move-123"], {
+        createTask: () => { throw new Error("unexpected_task"); },
+        loadScript: async () => async () => undefined,
+        moveTab: async (request) => {
+          expect(request).toMatchObject({ cancel: true, transferId: "move-123" });
+          return { phase };
+        },
+        writeStdout: (line) => stdout.push(line),
+        writeStderr: () => undefined
+      });
+      expect(exit).toBe(phase === "cancelled" ? 0 : 1);
+      expect(JSON.parse(stdout[0]!)).toMatchObject({ status: phase });
+    }
+  });
+
   test("submits move with retryable transfer id and does not launch a browser", async () => {
     const stdout: string[] = [];
     const exitCode = await main([

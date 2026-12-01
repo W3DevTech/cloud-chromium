@@ -211,6 +211,16 @@ test("cancellation while destination opens retains the source", async () => {
   expect(f.tabs.closed).toBe(false);
 });
 
+test("cancellation cannot acknowledge source retention after atomic close starts", async () => {
+  const f = fixture();
+  f.tabs.beforeClose = () => {
+    expect(() => f.transfers.cancel("move", "user_cancelled", actor, 101))
+      .toThrow("Source close has started");
+  };
+  expect((await f.execute()).phase).toBe("completed");
+  expect(f.tabs.closed).toBe(true);
+});
+
 test("destination replacement after readiness prevents source close", async () => {
   const f = fixture();
   f.tabs.afterOpen = () => { f.generations.set("destination", 2); };

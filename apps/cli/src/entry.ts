@@ -125,6 +125,7 @@ if (import.meta.main) {
         throw new Error("transfer_lookup_failed:" + previousResponse.status + ":" + JSON.stringify(body));
       }
 
+      if (args.cancel && replay === undefined) throw new Error("transfer_not_found");
       const source = new SpaceHandle(
         new CloudChromeClient(new HttpCommandTransport({
           endpoint: endpoint.href,
@@ -181,6 +182,7 @@ if (import.meta.main) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           transferId: args.transferId,
+          ...(args.cancel ? { operation: "cancel" } : {}),
           sourceSpaceId: args.sourceSpaceId,
           sourceEpoch: args.sourceEpoch,
           sourceRuntimeGeneration: args.sourceRuntimeGeneration,

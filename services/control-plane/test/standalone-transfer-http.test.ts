@@ -9,12 +9,18 @@ const executablePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 
 test.skipIf(executablePath === undefined)("standalone URL move uses both leases and persists the completed transfer", async () => {
   const root = await mkdtemp(join(tmpdir(), "cloud-chrome-http-move-"));
+  const destinationStarted = Promise.withResolvers<void>();
+  const releaseDestination = Promise.withResolvers<void>();
   const site = Bun.serve({
     hostname: "127.0.0.1", port: 0,
-    fetch(request) {
+    async fetch(request) {
       const url = new URL(request.url);
       const account = url.searchParams.get("account");
       const session = account ?? (request.headers.get("cookie")?.includes("account=B") ? "B" : "A");
+      if (url.pathname === "/cancel" && session === "B") {
+        destinationStarted.resolve();
+        await releaseDestination.promise;
+      }
       const headers = new Headers({ "content-type": "text/html" });
       if (account !== null) {
         headers.set("set-cookie", "account=" + account + "; Path=/; HttpOnly; SameSite=Lax");
@@ -97,6 +103,38 @@ test.skipIf(executablePath === undefined)("standalone URL move uses both leases 
       .toBe(!atomicCloseAvailable);
     const durable = JSON.parse(await readFile(statePath, "utf8")) as { transfers: TransferRecord[] };
     expect(durable.transfers).toEqual([first!]);
+    const cancelUrl = new URL("/cancel", site.url).href;
+    const created = await command(source!, "pages.create", { url: cancelUrl }) as { page: PageSummary };
+    const cancelPage = (await pages(source!)).find(entry => entry.pageId === created.page.pageId)!;
+    const cancelBody = { ...body, transferId: "cancel-with-cli", sourcePageId: cancelPage.pageId,
+      sourceTabGeneration: cancelPage.transferGeneration, url: cancelUrl, deadlineMs: Date.now() + 30_000 };
+    const moving = submit(cancelBody);
+    let cancelReceipt: TransferRecord;
+    try {
+      await Promise.race([destinationStarted.promise, Bun.sleep(15_000).then(() => {
+        throw new Error("Destination did not start its held navigation");
+      })]);
+      expect((await submit({ ...cancelBody, operation: "cancel", sourceEpoch: body.sourceEpoch - 1 })).status).toBe(409);
+      const child = Bun.spawn([process.execPath, "--no-env-file", "apps/cli/src/entry.ts", "move", "--cancel",
+        "--transfer-id", cancelBody.transferId, "--source-space", source!.spaceId,
+        "--source-epoch", String(body.sourceEpoch), "--source-runtime-generation", String(source!.runtimeGeneration),
+        "--destination-space", destination.spaceId, "--destination-epoch", String(body.destinationEpoch),
+        "--destination-runtime-generation", String(destination.runtimeGeneration)], {
+        env: { ...process.env, CLOUD_CHROME_COMMAND_URL: plane.commandUrl.href, CLOUD_CHROME_AUTH_TOKEN: authToken },
+        stdout: "pipe", stderr: "pipe"
+      });
+      const [exit, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+      expect(exit).toBe(0);
+      const cli = JSON.parse(output) as { status: string; result: TransferRecord };
+      expect(cli.status).toBe("cancelled");
+      cancelReceipt = cli.result;
+      expect(cancelReceipt).toMatchObject({ phase: "cancelled", result: { sourceRetained: true, sourceClosed: false } });
+    } finally {
+      releaseDestination.resolve();
+    }
+    expect(await (await moving).json()).toEqual(cancelReceipt);
+    expect(await (await submit(cancelBody)).json()).toEqual(cancelReceipt);
+    expect((await pages(source!)).some(entry => entry.pageId === cancelPage.pageId && entry.url === cancelUrl)).toBe(true);
     await plane.stop();
     plane = await createStandaloneControlPlaneAsync(config);
     const statusUrl = new URL("/transfers/http-move", plane.transfersUrl!);
@@ -104,10 +142,13 @@ test.skipIf(executablePath === undefined)("standalone URL move uses both leases 
     const status = await fetch(statusUrl, { headers });
     expect(status.status).toBe(200);
     expect(await status.json()).toEqual(first);
+    expect(await (await fetch(new URL("/transfers/" + cancelBody.transferId, plane.transfersUrl!), { headers })).json())
+      .toEqual(cancelReceipt);
     expect((await submit(body)).status).toBe(409);
   } finally {
+    releaseDestination.resolve();
     await plane?.stop();
     site.stop(true);
     await rm(root, { recursive: true, force: true });
   }
-}, 75_000);
+}, 100_000);

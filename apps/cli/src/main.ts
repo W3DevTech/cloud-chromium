@@ -26,6 +26,7 @@ export interface CliMoveArguments {
   destinationEpoch: number;
   destinationRuntimeGeneration: number;
   pageId?: string;
+  cancel?: true;
   transferId: string;
 }
 
@@ -74,16 +75,23 @@ export function parseCliArguments(argv: readonly string[]): CliRunArguments {
 }
 
 export function parseMoveArguments(argv: readonly string[]): CliMoveArguments {
-  if (argv[0] !== "move") throw new CliArgumentError("usage: move --source-space <id> --source-epoch <n> --source-runtime-generation <n> --destination-space <id> --destination-epoch <n> --destination-runtime-generation <n> [--page <id>] [--transfer-id <id>]");
+  if (argv[0] !== "move") throw new CliArgumentError("usage: move --source-space <id> --source-epoch <n> --source-runtime-generation <n> --destination-space <id> --destination-epoch <n> --destination-runtime-generation <n> [--page <id>] [--transfer-id <id>] [--cancel]");
   const values = new Map<string, string>();
+  const options = new Set(["--source-space", "--source-epoch", "--source-runtime-generation",
+    "--destination-space", "--destination-epoch", "--destination-runtime-generation", "--page", "--transfer-id"]);
+  let cancel = false;
   for (let index = 1; index < argv.length; index += 1) {
     const key = argv[index];
+    if (key === "--cancel") {
+      cancel = true;
+      continue;
+    }
     const value = argv[index + 1];
-    if (!key?.startsWith("--") || value === undefined || value.startsWith("--")) throw new CliArgumentError("Invalid move arguments");
+    if (!key || !options.has(key) || value === undefined || value.startsWith("--")) throw new CliArgumentError("Invalid move arguments");
     values.set(key.slice(2), value);
     index += 1;
   }
-  const transferId = values.get("transfer-id") ?? crypto.randomUUID();
+  const transferId = cancel ? required(values, "transfer-id") : values.get("transfer-id") ?? crypto.randomUUID();
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(transferId)) throw new CliArgumentError("Invalid --transfer-id");
   return {
     sourceSpaceId: required(values, "source-space"),
@@ -93,6 +101,7 @@ export function parseMoveArguments(argv: readonly string[]): CliMoveArguments {
     destinationEpoch: nonNegativeInteger(values.get("destination-epoch"), "destination-epoch"),
     destinationRuntimeGeneration: nonNegativeInteger(values.get("destination-runtime-generation"), "destination-runtime-generation"),
     ...(values.has("page") ? { pageId: required(values, "page") } : {}),
+    ...(cancel ? { cancel: true as const } : {}),
     transferId
   };
 }
@@ -108,9 +117,9 @@ export async function main(
       const result = await environment.moveTab(args);
       const phase = result !== null && typeof result === "object" && "phase" in result
         ? (result as { phase?: unknown }).phase : undefined;
-      const status = phase === "completed" ? "completed" : phase === "failed" ? "failed" : "submitted";
+      const status = phase === "completed" ? "completed" : phase === "failed" ? "failed" : phase === "cancelled" ? "cancelled" : "submitted";
       environment.writeStdout(JSON.stringify({ status, transferId: args.transferId, result }) + "\n");
-      return phase === "failed" ? 1 : 0;
+      return phase === "failed" || (args.cancel && phase !== "cancelled") ? 1 : 0;
     }
     const args = parseCliArguments(argv);
     const task = await environment.createTask(args);

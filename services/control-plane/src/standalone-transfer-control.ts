@@ -50,7 +50,7 @@ export function createStandaloneTransferControl(
           sourceDocumentIdentity.length === 0 || sourceDocumentIdentity.length > 256)) {
       throw new ContractErrorException("INVALID_ARGUMENT", "Invalid sourceDocumentIdentity");
     }
-    return coordinator.requestAndExecute({
+    const request = {
       transferId,
       sourceSpaceId,
       destinationSpaceId,
@@ -59,13 +59,19 @@ export function createStandaloneTransferControl(
       sourceTabGeneration: integer("sourceTabGeneration", 0),
       ...(sourceDocumentIdentity === undefined ? {} : { sourceDocumentIdentity }),
       url: string("url", 4_096)
-    }, {
+    };
+    const scope = {
       ...authority,
       sourceEpoch: integer("sourceEpoch", 0),
       destinationEpoch: integer("destinationEpoch", 0),
       destinationRuntimeGeneration: integer("destinationRuntimeGeneration", 1),
       deadlineMs
-    });
+    };
+    if (fields.operation === "cancel") return coordinator.cancel(request, scope);
+    if (fields.operation !== undefined) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Unknown transfer operation");
+    }
+    return coordinator.requestAndExecute(request, scope);
   }
 
   async function read(id: string, resolveAuthority?: ResolveAuthority) {

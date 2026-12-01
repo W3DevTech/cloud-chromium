@@ -116,8 +116,13 @@ selects its active existing tab; it does not launch a new browser. Supply
 ```sh
 bun apps/cli/src/entry.ts move --source-space local-space --source-epoch 4 \
   --source-runtime-generation 9 --destination-space cloud-space \
-  --destination-epoch 2 --destination-runtime-generation 6
+  --destination-epoch 2 --destination-runtime-generation 6 --transfer-id move-123
 ```
+
+To cancel while the destination is opening, run the same command in another
+terminal with `--cancel` and the original transfer ID. A `cancelled` receipt
+confirms the source stayed open. Once source closure starts, the CLI returns
+a nonzero exit status for a cancellation request.
 
 The destination is rechecked immediately before the local source close. A
 navigation or lease change detected during that check keeps the source open.

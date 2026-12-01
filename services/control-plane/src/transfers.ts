@@ -274,6 +274,9 @@ export class TransferService {
     if (isTerminalTransferPhase(current.phase)) {
       return cloneTransfer(current);
     }
+    if (current.phase === "source_close_requested") {
+      throw new ContractErrorException("OUTCOME_UNKNOWN", "Source close has started; check the transfer receipt");
+    }
     return this.transition(transferId, "cancelled", { reason, nowMs, actor });
   }
 
@@ -420,6 +423,7 @@ export class TransferService {
       return cloneTransfer(current);
     } catch (error) {
       const latest = this.require(transferId);
+      if (latest.phase === "cancelled") return cloneTransfer(latest);
       if (isUnknownOutcome(error)) {
         const uncertain = markTransferUncertain(
           latest,
@@ -504,6 +508,7 @@ export class TransferService {
       });
     } catch (error) {
       const latest = this.require(transferId);
+      if (latest.phase === "cancelled") return cloneTransfer(latest);
       if (isUnknownOutcome(error)) {
         const uncertain = markTransferUncertain(latest, errorMessage(error), nowMs);
         this.store.transfers.set(transferId, uncertain);

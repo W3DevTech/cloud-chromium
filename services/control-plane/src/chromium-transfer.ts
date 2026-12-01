@@ -102,6 +102,7 @@ export class ChromiumTransferCoordinator {
       }
       sourceDocumentIdentity = snapshot.documentIdentity;
     }
+    this.assertAuthority(request, authority);
     const transfer = this.transfers.request({
       ...request,
       actor: authority.actor,
@@ -111,6 +112,26 @@ export class ChromiumTransferCoordinator {
         : { sourceDocumentIdentity })
     });
     const result = await this.execute(transfer.transferId, authority);
+    await this.checkpoint?.();
+    return result;
+  }
+
+  async cancel(
+    request: ChromiumTransferRequest, authority: ChromiumTransferAuthority
+  ): Promise<TransferRecord | undefined> {
+    const current = this.read(request.transferId, authority.actor);
+    if (current === undefined) return undefined;
+    this.assertAuthority(current, authority);
+    if (current.destinationRuntimeGeneration !== undefined &&
+        current.destinationRuntimeGeneration !== authority.destinationRuntimeGeneration) {
+      throw new ContractErrorException("RUNTIME_REPLACED", "Transfer destination was replaced");
+    }
+    // Reuse the normal idempotency checks before mutating this exact transfer.
+    this.transfers.request({
+      ...request, actor: authority.actor,
+      sourceDocumentIdentity: request.sourceDocumentIdentity ?? current.sourceDocumentIdentity
+    });
+    const result = this.transfers.cancel(current.transferId, "user_cancelled", authority.actor, this.nowMs());
     await this.checkpoint?.();
     return result;
   }
@@ -134,6 +155,10 @@ export class ChromiumTransferCoordinator {
     const transfer = this.transfers.get(transferId);
     if (transfer === undefined) {
       return Promise.reject(new Error("transfer_not_found"));
+    }
+    if (transfer.phase === "cancelled") {
+      this.assertAuthority(transfer, authority);
+      return Promise.resolve(transfer);
     }
     const fence = (): void => {
       if (this.transfers.get(transferId)?.phase === "cancelled") {
