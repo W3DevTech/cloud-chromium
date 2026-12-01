@@ -112,6 +112,8 @@ jobs:
           mkdir -p out/CloudChrome
           printf '%s\n' 'is_debug = false' 'is_component_build = false' 'symbol_level = 0' 'blink_symbol_level = 0' 'v8_symbol_level = 0' > out/CloudChrome/args.gn
           gn gen out/CloudChrome
+          # Compile the product WebUI before pulling in the full browser graph.
+          autoninja -C out/CloudChrome chrome/browser/resources/cloud_chrome_remote:resources
           # Catch Mac-only compiler errors before the full app build.
           autoninja -C out/CloudChrome \
             obj/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.o \

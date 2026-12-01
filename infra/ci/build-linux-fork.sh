@@ -28,6 +28,7 @@ gclient runhooks
 cd chromium
 output="$PWD/out/CloudWorker"
 gn gen "$output" --args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0'
+autoninja -C "$output" chrome/browser/resources/cloud_chrome_remote:resources
 autoninja -C "$output" chrome
 echo 0 > "$workspace/build.exit"
 "$output/chrome" --version
