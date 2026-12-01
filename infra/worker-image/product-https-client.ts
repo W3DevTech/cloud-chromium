@@ -26,7 +26,7 @@ if (mode === "owner") {
   const guest = await login(users[1]!);
   assert.ok(owner.subjectId !== guest.subjectId);
   const spaces = await request("/product/spaces", 200, undefined, owner.sessionId) as {
-    id: string; lease: { epoch: number; runtimeGeneration: number };
+    id: string; location: string; lease: { epoch: number; runtimeGeneration: number };
   }[];
   assert.equal(spaces.length, 1);
   assert.deepEqual(await request("/product/spaces", 200, undefined, guest.sessionId), []);
@@ -86,6 +86,7 @@ if (mode === "owner") {
   }
 
   if (process.env.CLOUD_CHROME_TEST_REMOTE_URL) {
+    assert.equal(space.location, "cloud", "The initial hosted Space must be advertised as cloud");
     await verifyWorkerSpaces(owner.sessionId, guest, space, new URL(process.env.CLOUD_CHROME_TEST_REMOTE_URL));
   }
 
@@ -256,9 +257,10 @@ interface WorkerSpace {
 async function verifyWorkerSpaces(owner: string, guest: ProductSession,
   initial: { id: string; lease: WorkerSpace["lease"] }, site: URL): Promise<void> {
   const first: WorkerSpace = { spaceId: initial.id, lease: initial.lease };
-  const runtime = (spaceId: string, action: "open" | "stop"): Promise<WorkerSpace> =>
+  const runtime = (spaceId: string, action: "open" | "stop"): Promise<WorkerSpace & { location: string }> =>
     request("/product/runtime", 200, { spaceId, action }, owner);
-  const created: WorkerSpace = await request("/product/spaces/create", 201, {}, owner);
+  const created: WorkerSpace & { location: string } = await request("/product/spaces/create", 201, {}, owner);
+  assert.equal(created.location, "cloud", "Product-created hosted Spaces must be advertised as cloud");
   assert.notEqual(created.spaceId, first.spaceId);
   let second = await runtime(created.spaceId, "open");
   const envelope = (space: WorkerSpace, method: string, params = {}, pageId?: string) => ({
@@ -308,7 +310,7 @@ async function verifyWorkerSpaces(owner: string, guest: ProductSession,
           expectedRuntimeGeneration: second.lease.runtimeGeneration
         }, owner);
         assert.equal(lease.epoch, delegate.epoch + 1);
-        second = { spaceId: second.spaceId, lease };
+        second = { ...second, lease };
         assert.equal(await Promise.race([activeViewer.closed, Bun.sleep(6_000).then(() => 0)]), 1012);
         const denied = await request("/product/commands", 200,
           envelope(agentScope, "page.goto", { url: new URL("/account/c", site).href }, two), guest.sessionId);
@@ -331,6 +333,7 @@ async function verifyWorkerSpaces(owner: string, guest: ProductSession,
       envelope(second, "pages.list"), token.token)).status, "applied");
     await runtime(second.spaceId, "stop");
     const reopened = await runtime(second.spaceId, "open");
+    assert.equal(reopened.location, "cloud");
     assert.ok(reopened.lease.runtimeGeneration > second.lease.runtimeGeneration);
     const stale = await request("/product/worker-command", 409, envelope(reopened, "pages.list"), token.token);
     assert.equal(stale.errorCode, "RUNTIME_REPLACED");

@@ -26,3 +26,24 @@ The first development attempt exceeded a ten-second request timeout. The
 next attempt expected 403 for a replaced generation and observed 409.
 The final test checks the documented error code and a bounded runtime
 startup deadline. Both client and worker ran on Linux for this result.
+
+## Worker location labels
+
+With the deployment changes at public revision 334d8f3, the approved host
+built `cloud-chromium-worker:cloud-location-dec01` from the public Dockerfile
+and the already staged Linux fork bundle. The image ID was
+`sha256:b571a0ae6bfca78009998fc03671d76ae54804435b5a8bac2922fe12a96f145f`.
+The build verified its browser manifest and reported Chromium 155.0.8052.0.
+
+```sh
+docker --host=unix:///var/run/docker.sock buildx build --load \
+  --build-context browser=/tmp/cloud-chromium-fork-worker-20261201 \
+  -f infra/worker-image/Dockerfile -t cloud-chromium-worker:cloud-location-dec01 .
+```
+
+Using this image and the client checks in the accompanying commit,
+`bun infra/worker-image/product-https-smoke.ts cloud-chromium-worker:cloud-location-dec01 /tmp/cloud-chromium-oci-seccomp-v1.64.1.json`
+exited 0. The signed-in owner received `location: cloud` for the initial
+Space, for a second Space created via the product API, and after reopening
+the second worker runtime. Cookies, lease takeover, WSS closure, old
+worker-token rejection and HTTPS SDK actions all passed. [Run output](wp06-worker-product-https-2026-11-30/cloud-location.log).

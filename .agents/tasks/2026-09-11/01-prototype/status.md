@@ -11,7 +11,7 @@ the Linux fork worker is still required.
 | Spaces | Separate profiles preserve same-origin account state. Linux browser tests cover keyboard selection and activation of the existing Space window. | Genuine OS input and authenticated native agent concurrency, restart presentation and macOS coverage. |
 | SDK | Separate CLI processes resume Tasks. The same script passes against the local fork and a Linux worker. Nested iframe refs detect stale documents. | Complete native authorization and end-to-end control coverage. |
 | Identity | Go Dex with public-client PKCE, product membership, scoped worker tokens and session revocation passed Linux integration. | Verify browser-initiated sign-in and logout on the packaged Mac client. |
-| Cloud | Linux fork profiles preserve state across replacement. The worker rejects exchanged volumes and stale generations. | Run the Mac client against the Linux worker and verify reconnect and restart. |
+| Cloud | Linux fork profiles preserve state across replacement. Taking over one Space closed its agent viewer and stopped a queued browser navigation before the fixture received it. A human navigated the other Space throughout. | Run the Mac client against the Linux worker and verify reconnect and restart. |
 | Remote tabs | The Linux fork renders a remote surface and routes scoped input and file operations. | Verify the Mac interaction and file journey and the fork's conditional source-tab closure. |
 | Acceptance | Public checkout passes the outer checks. The public workflow provisions GitHub-hosted runners. | Complete and record the full Mac/Linux acceptance run. |
 
@@ -28,6 +28,8 @@ The hosted Intel Mac also completed a PKCE sign-in against the private Debian
 Dex issuer. Both operating systems independently obtained the same fixture
 account identity. The native browser UI journey remains pending.
 [Mac PKCE evidence](https://github.com/W3DevTech/cloud-chromium/actions/runs/46730151437).
+
+The Linux verification used two separate profiles and a real sandboxed OCI worker. [Queue and live viewer results](evidence/WP-02-WP-06-queued-navigation-linux-2026-12-01.md). The full Mac/Linux acceptance run started at native candidate 6187c8e. [Hosted run](https://github.com/W3DevTech/cloud-chromium/actions/runs/46737562740).
 
 [Mac build](https://github.com/W3DevTech/cloud-chromium/actions/workflows/macos-fork-build.yml) ·
 [Mac and Linux acceptance](https://github.com/W3DevTech/cloud-chromium/actions/workflows/mac-linux-acceptance.yml) ·
