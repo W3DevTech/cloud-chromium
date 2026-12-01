@@ -83,8 +83,8 @@ runtime replacement.
 Use `page.snapshotFrame("css:#frame")` to observe an exact iframe owned by the
 top document. To cross a nested boundary, pass one selector per iframe, for
 example `page.snapshotFrame("css:#outer >>> #inner")`. Paths support at most
-three iframe selectors, and each intermediate iframe must have its own
-Chromium target. The result includes opaque node refs for supported controls.
+three iframe selectors and can cross same-process and out-of-process frames.
+The result includes opaque node refs for supported controls.
 Pass one to `page.fillFrameRef(ref, value)` or `page.clickFrameRef(ref)`.
 Take a new snapshot after any ancestor or target iframe navigation, element
 replacement, or another snapshot of the same frame. The bridge supports HTTP(S)

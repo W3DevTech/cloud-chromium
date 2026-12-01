@@ -168,6 +168,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   private readonly pages = new Map<string, ChromiumPageTarget>();
   private readonly pageIdsByTarget = new Map<string, string>();
   private readonly pageIdsBySession = new Map<string, string>();
+  private atomicTransferCloseSupported: boolean | undefined;
   private readonly eventUnsubscribe: () => void;
   private nextRecordingId = 1;
   private nextPageNumber = 1;
@@ -448,18 +449,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     if (page === undefined) {
       return undefined;
     }
-    let documentIdentity: string | undefined;
-    try {
-      const identity = await this.connection.send("Target.getDocumentIdentity", {
-        targetId: page.targetId
-      });
-      documentIdentity = typeof identity.result?.documentIdentity === "string"
-        ? identity.result.documentIdentity
-        : undefined;
-    } catch {
-      // Older browsers do not implement the atomic transfer extension. They
-      // remain usable, but source tabs are retained after destination readiness.
-    }
+    const documentIdentity = await this.browserDocumentIdentity(page.targetId);
     return {
       spaceId: transfer.sourceSpaceId,
       pageId: page.pageId,
@@ -1213,10 +1203,11 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   ): Promise<unknown> {
     requireViewerAuthority(page, assertAuthority);
     const revision = viewerSurfaceRevision(page);
-    const [history, viewport] = await Promise.all([
+    const [history, viewport, , documentIdentity] = await Promise.all([
       this.viewerHistory(command, page),
       this.viewerViewport(command, page),
-      this.refreshPageInfo(page)
+      this.refreshPageInfo(page),
+      this.browserDocumentIdentity(page.targetId)
     ]);
     requireViewerAuthority(page, assertAuthority);
     if (revision !== viewerSurfaceRevision(page)) {
@@ -1231,9 +1222,30 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       documentGeneration: page.documentGeneration,
       surfaceRevision: revision,
       transferGeneration: page.documentGeneration + (page.transferNavigationGeneration ?? 0),
+      ...(documentIdentity === undefined ? {} : { documentIdentity }),
       viewportWidth: viewport.width,
       viewportHeight: viewport.height
     };
+  }
+
+  private async browserDocumentIdentity(targetId: string): Promise<string | undefined> {
+    if (this.atomicTransferCloseSupported === false) {
+      return undefined;
+    }
+    try {
+      const response = await this.connection.send("Target.getDocumentIdentity", { targetId });
+      const identity = response.result?.documentIdentity;
+      if (typeof identity !== "string" || identity.length === 0 || identity.length > 256) {
+        return undefined;
+      }
+      this.atomicTransferCloseSupported = true;
+      return identity;
+    } catch {
+      // Older browsers do not implement the atomic transfer extension. They
+      // remain usable, but source tabs are retained after destination readiness.
+      this.atomicTransferCloseSupported = false;
+      return undefined;
+    }
   }
 
   private async viewerNavigate(

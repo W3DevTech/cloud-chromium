@@ -44,21 +44,6 @@ test.skipIf(browserBinary === undefined)(
     });
     const nestedChildOrigin = new URL(nestedChild.url);
     nestedChildOrigin.hostname = "localhost";
-    const nestedOuter = Bun.serve({
-      hostname: "127.0.0.1", port: 0,
-      fetch() {
-        return new Response(`<title>Nested outer</title>
-<iframe id="inner" src="${nestedChildOrigin.href}"></iframe>
-<script>window.addEventListener("message", (event) => {
-  if (event.data === "navigate-inner") document.querySelector("#inner").src = "${new URL("/next", nestedChildOrigin).href}";
-});
-document.querySelector("#inner").addEventListener("load", () => {
-  if (document.querySelector("#inner").src.endsWith("/next")) parent.postMessage("Nested next loaded", "*");
-});</script>`, { headers: { "content-type": "text/html" } });
-      }
-    });
-    const nestedOuterOrigin = new URL(nestedOuter.url);
-    nestedOuterOrigin.hostname = "localhost";
     const top = Bun.serve({
       hostname: "127.0.0.1", port: 0,
       async fetch(request) {
@@ -70,13 +55,25 @@ document.querySelector("#inner").addEventListener("load", () => {
         if (path === "/frame" || path === "/next") {
           return frameDocument(path === "/next" ? "Local next" : "Local");
         }
+        if (path === "/outer") {
+          return new Response(`<title>Nested outer</title>
+<iframe id="inner" src="${nestedChildOrigin.href}"></iframe>
+<script>window.addEventListener("message", (event) => {
+  if (event.data === "navigate-inner") document.querySelector("#inner").src = "${new URL("/next", nestedChildOrigin).href}";
+});
+window.addEventListener("load", () => parent.postMessage("Nested outer loaded", "*"));
+document.querySelector("#inner").addEventListener("load", () => {
+  if (document.querySelector("#inner").src.endsWith("/next")) parent.postMessage("Nested next loaded", "*");
+});</script>`, { headers: { "content-type": "text/html" } });
+        }
         return new Response(`<title>Top fixture</title>
-<iframe id="outer" src="${nestedOuterOrigin.href}"></iframe>
+<iframe id="outer" src="/outer"></iframe>
 <iframe id="same" src="/frame"></iframe>
 <iframe id="remote" src="${crossOrigin.href}"></iframe>
 <script>
 window.addEventListener("message", (event) => {
   if (event.data === "Nested next loaded") document.title = event.data;
+  if (event.data === "Nested outer loaded") document.title = event.data;
   if (event.source === document.querySelector("#same").contentWindow ||
       event.source === document.querySelector("#remote").contentWindow) {
     document.title = event.data;
@@ -109,6 +106,8 @@ window.addEventListener("message", (event) => {
       });
       expect(() => page.snapshotFrame("css:#a >>> #b >>> #c >>> #d"))
         .toThrow("Frame paths support at most three iframe selectors");
+      expect(await hasSeparateFrameTarget(server.runtime!.cdpPort, new URL(top.url).origin)).toBe(false);
+      expect(await hasSeparateFrameTarget(server.runtime!.cdpPort, nestedChildOrigin.origin)).toBe(true);
       const nested = await snapshot(page, "#outer >>> #inner", "Nested child input");
       const nestedText = find(nested, "Nested child input");
       expect((await page.fillFrameRef(nestedText, "nested-value")).status).toBe("applied");
@@ -122,7 +121,13 @@ window.addEventListener("message", (event) => {
       expect(await page.fillFrameRef(nestedText, "stale-nested"))
         .toMatchObject({ status: "failed", errorCode: "REF_STALE" });
       const nestedNext = await snapshot(page, "#outer >>> #inner", "Nested next input");
-      expect(find(nestedNext, "Nested next input")).not.toBe(nestedText);
+      const nestedNextText = find(nestedNext, "Nested next input");
+      expect(nestedNextText).not.toBe(nestedText);
+      expect((await page.evaluate("document.querySelector('#outer').src = " +
+        JSON.stringify(new URL("/outer?replacement=1", top.url).href))).status).toBe("applied");
+      await waitForFrameTitle(scope, "Nested outer loaded");
+      expect(await page.fillFrameRef(nestedNextText, "stale-parent-navigation"))
+        .toMatchObject({ status: "failed", errorCode: "REF_STALE" });
       const same = await snapshot(page, "#same", "Local input");
       const remote = await snapshot(page, "#remote", "Remote input");
       expect(await hasSeparateFrameTarget(server.runtime!.cdpPort, crossOrigin.origin)).toBe(true);
@@ -188,7 +193,6 @@ input.replaceWith(input.cloneNode());`)).status).toBe("applied");
       await server?.stop();
       await top.stop(true);
       await cross.stop(true);
-      await nestedOuter.stop(true);
       await nestedChild.stop(true);
       await rm(root, { recursive: true, force: true });
     }

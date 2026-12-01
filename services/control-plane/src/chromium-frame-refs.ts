@@ -42,9 +42,13 @@ interface FrameStep {
   selector: string;
   parentSessionId: string;
   parentFrameId: string;
+  parentContextId?: number;
+  parentLoaderId: string;
+  parentUrl: string;
   ownerId: number;
   frameId: string;
   frameSessionId: string;
+  contextId?: number;
   loaderId: string;
   url: string;
 }
@@ -52,7 +56,7 @@ interface FrameStep {
 const MAX_NODES = 32;
 const MAX_REFS = 256;
 
-/** Resolves bounded iframe paths, including out-of-process nested frames. */
+/** Resolves bounded iframe paths across same-process and out-of-process frames. */
 export class ChromiumFrameRefs {
   private readonly refs = new Map<string, RefBinding>();
 
@@ -146,22 +150,52 @@ export class ChromiumFrameRefs {
       throw invalid("Frame paths support at most three iframe selectors");
     }
     const attachedSessions: string[] = [];
-    const resolveOwner = async (sessionId: string, frameSelector: string): Promise<FrameStep> => {
+    const resolveOwner = async (
+      sessionId: string,
+      parentFrameId: string | undefined,
+      parentContextId: number | undefined,
+      frameSelector: string,
+      createContext = true
+    ): Promise<FrameStep> => {
       fence();
       const tree = record((await send("Page.getFrameTree", {}, sessionId)).result?.frameTree);
-      const parentFrame = record(tree?.frame);
-      const parentFrameId = parentFrame?.id;
-      if (typeof parentFrameId !== "string" || !isWebDocument(parentFrame?.url)) {
+      const rootFrame = record(tree?.frame);
+      const parent = parentFrameId === undefined ? rootFrame : findFrameInTree(tree, parentFrameId);
+      const actualParentFrameId = parent?.id;
+      if (typeof actualParentFrameId !== "string" || !isWebDocument(parent?.url) ||
+        typeof parent.loaderId !== "string" || !parent.loaderId) {
         throw missing();
       }
-      const root = record((await send("DOM.getDocument", { depth: 0 }, sessionId)).result?.root);
-      const matches = (await send("DOM.querySelectorAll", {
-        nodeId: root?.nodeId, selector: frameSelector
-      }, sessionId)).result?.nodeIds;
-      if (!Array.isArray(matches) || matches.length !== 1) {
+      if (parentFrameId !== undefined && parentFrameId !== actualParentFrameId) {
         throw missing();
       }
-      const owner = record((await send("DOM.describeNode", { nodeId: matches[0] }, sessionId)).result?.node);
+      let owner: Record<string, unknown> | undefined;
+      if (parentContextId === undefined) {
+        const root = record((await send("DOM.getDocument", { depth: 0 }, sessionId)).result?.root);
+        const matches = (await send("DOM.querySelectorAll", {
+          nodeId: root?.nodeId, selector: frameSelector
+        }, sessionId)).result?.nodeIds;
+        if (!Array.isArray(matches) || matches.length !== 1) {
+          throw missing();
+        }
+        owner = record((await send("DOM.describeNode", { nodeId: matches[0] }, sessionId)).result?.node);
+      } else {
+        const evaluated = record((await send("Runtime.evaluate", {
+          expression: "(() => { const matches = document.querySelectorAll(" +
+            JSON.stringify(frameSelector) + "); return matches.length === 1 ? matches[0] : null; })()",
+          contextId: parentContextId,
+          returnByValue: false
+        }, sessionId)).result?.result);
+        const objectId = evaluated?.objectId;
+        if (typeof objectId !== "string") {
+          throw missing();
+        }
+        try {
+          owner = record((await send("DOM.describeNode", { objectId }, sessionId)).result?.node);
+        } finally {
+          await send("Runtime.releaseObject", { objectId }, sessionId).catch(() => undefined);
+        }
+      }
       if (owner?.nodeName !== "IFRAME" || typeof owner.frameId !== "string" ||
         typeof owner.backendNodeId !== "number") {
         throw missing();
@@ -175,7 +209,7 @@ export class ChromiumFrameRefs {
       let frameSessionId = sessionId;
       let frame: Record<string, unknown> | undefined;
       if (child !== undefined) {
-        if (child.parentFrameId !== undefined && child.parentFrameId !== parentFrameId) {
+        if (child.parentFrameId !== undefined && child.parentFrameId !== actualParentFrameId) {
           throw missing();
         }
         fence();
@@ -189,18 +223,34 @@ export class ChromiumFrameRefs {
         const childTree = record((await send("Page.getFrameTree", {}, frameSessionId)).result?.frameTree);
         frame = record(childTree?.frame);
       } else {
-        const children = Array.isArray(tree?.childFrames)
-          ? tree.childFrames.map(record).map((item) => record(item?.frame)) : [];
-        frame = children.find((candidate) => candidate?.id === owner.frameId);
+        frame = findDirectChildFrame(tree, actualParentFrameId, owner.frameId);
       }
       if (frame?.id !== owner.frameId ||
-        (frame.parentId !== undefined && frame.parentId !== parentFrameId) ||
+        (frame.parentId !== undefined && frame.parentId !== actualParentFrameId) ||
         typeof frame.loaderId !== "string" || !frame.loaderId || !isWebDocument(frame.url)) {
         throw missing();
       }
+      let contextId: number | undefined;
+      if (createContext) {
+        const isolated = await send("Page.createIsolatedWorld", {
+          frameId: owner.frameId, worldName: "cloud-chromium-frame-refs", grantUniveralAccess: false
+        }, frameSessionId);
+        if (typeof isolated.result?.executionContextId !== "number") {
+          throw missing();
+        }
+        contextId = isolated.result.executionContextId;
+      }
       return {
-        selector: frameSelector, parentSessionId: sessionId, parentFrameId,
-        ownerId: owner.backendNodeId, frameId: owner.frameId, frameSessionId,
+        selector: frameSelector,
+        parentSessionId: sessionId,
+        parentFrameId: actualParentFrameId,
+        ...(parentContextId === undefined ? {} : { parentContextId }),
+        parentLoaderId: parent.loaderId,
+        parentUrl: parent.url + (typeof parent.urlFragment === "string" ? parent.urlFragment : ""),
+        ownerId: owner.backendNodeId,
+        frameId: owner.frameId,
+        frameSessionId,
+        ...(contextId === undefined ? {} : { contextId }),
         loaderId: frame.loaderId,
         url: frame.url + (typeof frame.urlFragment === "string" ? frame.urlFragment : "")
       };
@@ -208,36 +258,41 @@ export class ChromiumFrameRefs {
     try {
       const path: FrameStep[] = [];
       let parentSessionId = page.sessionId;
+      let parentFrameId: string | undefined;
+      let parentContextId: number | undefined;
       for (let index = 0; index < selectors.length; index += 1) {
-        const step = await resolveOwner(parentSessionId, selectors[index]);
+        const step = await resolveOwner(
+          parentSessionId, parentFrameId, parentContextId, selectors[index]
+        );
         if (expectedPath !== undefined && !sameStep(expectedPath[index], step)) {
           throw stale();
         }
         path.push(step);
-        if (index < selectors.length - 1) {
-          if (step.frameSessionId === parentSessionId) {
-            throw invalid("Nested frame paths require each intermediate iframe to have its own Chromium target");
-          }
-          parentSessionId = step.frameSessionId;
-        }
+        parentSessionId = step.frameSessionId;
+        parentFrameId = step.frameId;
+        parentContextId = step.contextId;
       }
       const final = path[path.length - 1];
       const frameId = final.frameId;
       const ownerId = final.ownerId;
       const sessionId = final.frameSessionId;
-      const isolated = await send("Page.createIsolatedWorld", {
-        frameId, worldName: "cloud-chromium-frame-refs", grantUniveralAccess: false
-      }, sessionId);
-      const contextId = isolated.result?.executionContextId;
-      if (typeof contextId !== "number") {
+      const contextId = final.contextId;
+      if (contextId === undefined) {
         throw missing();
       }
       return await operation({
         frameId, ownerId, loaderId: final.loaderId, url: final.url, path,
         evaluate: async (expression, beforeSend, mutation = false) => {
           for (let index = 0; index < path.length; index += 1) {
-            const current = await resolveOwner(path[index].parentSessionId, path[index].selector);
-            if (!sameStep(path[index], current)) {
+            const previous = path[index];
+            const current = await resolveOwner(
+              previous.parentSessionId,
+              previous.parentFrameId,
+              previous.parentContextId,
+              previous.selector,
+              index < path.length - 1
+            );
+            if (!sameStep(previous, current)) {
               throw missing();
             }
           }
@@ -287,9 +342,55 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function findFrameInTree(tree: Record<string, unknown> | undefined, frameId: string): Record<string, unknown> | undefined {
+  if (tree === undefined) {
+    return undefined;
+  }
+  const frame = record(tree.frame);
+  if (frame?.id === frameId) {
+    return frame;
+  }
+  if (!Array.isArray(tree.childFrames)) {
+    return undefined;
+  }
+  for (const childValue of tree.childFrames) {
+    const childTree = record(childValue);
+    const found = findFrameInTree(childTree, frameId);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
+function findDirectChildFrame(
+  tree: Record<string, unknown> | undefined, parentFrameId: string, childFrameId: string
+): Record<string, unknown> | undefined {
+  if (tree === undefined) {
+    return undefined;
+  }
+  const frame = record(tree.frame);
+  if (frame?.id === parentFrameId) {
+    const children = Array.isArray(tree.childFrames)
+      ? tree.childFrames.map(record).map((child) => record(child?.frame)) : [];
+    return children.find((child) => child?.id === childFrameId);
+  }
+  if (!Array.isArray(tree.childFrames)) {
+    return undefined;
+  }
+  for (const childValue of tree.childFrames) {
+    const found = findDirectChildFrame(record(childValue), parentFrameId, childFrameId);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
 function sameStep(left: FrameStep | undefined, right: FrameStep): boolean {
   return left !== undefined && left.selector === right.selector &&
-    left.parentFrameId === right.parentFrameId && left.ownerId === right.ownerId &&
+    left.parentFrameId === right.parentFrameId && left.parentLoaderId === right.parentLoaderId &&
+    left.parentUrl === right.parentUrl && left.ownerId === right.ownerId &&
     left.frameId === right.frameId && left.loaderId === right.loaderId && left.url === right.url;
 }
 

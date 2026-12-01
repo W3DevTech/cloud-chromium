@@ -52,7 +52,7 @@ async function request(path: string, body?: unknown, auth = "valid") {
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     tls: { ca: certificate, rejectUnauthorized: true },
-    signal: AbortSignal.timeout(10_000)
+    signal: AbortSignal.timeout(path.endsWith("/runtime") ? 35_000 : 10_000)
   });
   const value = response.headers.get("content-type")?.includes("application/json")
     ? await response.json()

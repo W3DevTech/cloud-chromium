@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import type { CommandEnvelope, PageSummary } from "../../packages/contracts/src";
+import type { CommandEnvelope, PageSummary, Receipt } from "../../packages/contracts/src";
+import { decodeInlineDownload } from "../../packages/sdk/src";
 import type { StandaloneSpaceSummary } from "../../services/control-plane/src/standalone-space-control";
 
 const [image, seccompProfile, gatewayImage] = process.argv.slice(2);
@@ -34,6 +35,12 @@ const fixtureServer = `
       const path = new URL(request.url).pathname;
       const account = path === "/a" ? "A" : path === "/b" ? "B" : undefined;
       const cookie = (request.headers.get("cookie") ?? "").match(/(?:^|; *)account=([AB])(?:;|$)/)?.[1];
+      if (path === "/file") {
+        if (!cookie) return new Response("no account", {status: 403});
+        return new Response(new Uint8Array([0, cookie.charCodeAt(0), 255]), {
+          headers: {"content-type": "application/octet-stream"}
+        });
+      }
       const headers = { "content-type": "text/html" };
       if (account) {
         headers["set-cookie"] = "account=" + account + "; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax";
@@ -42,7 +49,7 @@ const fixtureServer = `
         "<script>" +
         (account ? "localStorage.setItem('account','" + account + "');" : "") +
         "document.title='" + (cookie ?? "none") + ":'+(localStorage.getItem('account')??'none');" +
-        "</script>",
+        '</script><a id="file" href="/file" download="account.bin">Download</a>',
         { headers }
       );
     }
@@ -150,6 +157,24 @@ try {
       viewerSamples
     }));
   }
+  // Exchange only this smoke's two stopped profiles in its disposable volume.
+  await Promise.all(reopened.map((space) => runtime(second, space.spaceId, "stop")));
+  const profileRoot = "/var/lib/cloud-chromium/profiles";
+  docker("exec", replacement, "bun", "-e", `
+    import { rename } from "node:fs/promises";
+    import { join } from "node:path";
+    const [root, first, second] = process.argv.slice(1);
+    const a = join(root, first), b = join(root, second), temporary = join(root, ".swap");
+    await rename(a, temporary);
+    await rename(b, a);
+    await rename(temporary, b);
+  `, profileRoot, source.profileRef, target.profileRef);
+  for (const space of reopened) {
+    const response = await clientRequest(second, "/spaces/" + space.spaceId + "/runtime", { action: "open" });
+    assert.equal(response.status, 400);
+    assert.equal((response.value as { errorCode: string }).errorCode, "INVALID_ARGUMENT");
+  }
+  console.log("PASS both swapped profile volumes were rejected before browser launch");
   console.log("PASS worker authentication, sandbox-enabled launch, two profiles, exclusive volume, SIGKILL replacement, stale authority");
 } catch (error) {
   for (const name of [worker, replacement]) {
@@ -254,7 +279,8 @@ function remoteRequest(command: unknown): { status: number; value: unknown; ms?:
     stdin: Buffer.from(JSON.stringify(command)), stdout: "pipe", stderr: "pipe", timeout: 45_000
   });
   if (!result.success) {
-    throw new Error("HTTPS client check failed: " + result.stderr.toString().trim());
+    const route = typeof command === "object" && command !== null && "path" in command ? String(command.path) : "viewer";
+    throw new Error("HTTPS client check failed for " + route + ": " + result.stderr.toString().trim());
   }
   return JSON.parse(result.stdout.toString());
 }
@@ -334,7 +360,16 @@ async function verifyProfiles(origin: URL, [source, target]: StandaloneSpaceSumm
     const { result } = await request<{ result: { pages: PageSummary[] } }>(
       origin, "/commands", envelope(space, "pages.list", {})
     );
-    assert.equal(result.pages.find((page) => page.pageId === "page-1")?.title, title);
+    const page = result.pages.find((candidate) => candidate.pageId === "page-1");
+    assert.ok(page);
+    assert.equal(page.title, title);
+    const artifact = decodeInlineDownload(await request<Receipt>(origin, "/commands", {
+      ...envelope(space, "page.file_download", { selector: "#file" }),
+      expectedDocumentGeneration: page.documentGeneration
+    }));
+    assert.equal(artifact.fileName, "account.bin");
+    assert.deepEqual(artifact.bytes, new Uint8Array([0, title.charCodeAt(0), 255]));
+
   }
 }
 

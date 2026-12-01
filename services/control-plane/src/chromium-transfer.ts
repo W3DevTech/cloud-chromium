@@ -49,7 +49,8 @@ export interface ChromiumTransferAuthority {
 
 type ChromiumTransferRequest = Required<Pick<TransferRequestInput,
   "transferId" | "sourceSpaceId" | "destinationSpaceId" | "sourcePageId" |
-  "sourceRuntimeGeneration" | "sourceTabGeneration" | "url">>;
+  "sourceRuntimeGeneration" | "sourceTabGeneration" | "url">> &
+  Pick<TransferRequestInput, "sourceDocumentIdentity">;
 
 /** Local, process-lived URL moves between already-running isolated Spaces. */
 export class ChromiumTransferCoordinator {
@@ -72,6 +73,10 @@ export class ChromiumTransferCoordinator {
     this.assertAuthority(request, authority);
     const existing = this.transfers.get(request.transferId);
     let sourceDocumentIdentity = existing?.sourceDocumentIdentity;
+    if (existing !== undefined && request.sourceDocumentIdentity !== undefined &&
+        request.sourceDocumentIdentity !== existing.sourceDocumentIdentity) {
+      throw new ContractErrorException("REF_STALE", "Transfer source document changed");
+    }
     if (existing === undefined) {
       const snapshot = await this.runtimes.withTransferRuntime(
         request.sourceSpaceId,
@@ -80,6 +85,10 @@ export class ChromiumTransferCoordinator {
       );
       if (snapshot === undefined || snapshot.tabGeneration !== request.sourceTabGeneration) {
         throw new ContractErrorException("REF_STALE", "Transfer source changed before request");
+      }
+      if (request.sourceDocumentIdentity !== undefined &&
+          snapshot.documentIdentity !== request.sourceDocumentIdentity) {
+        throw new ContractErrorException("REF_STALE", "Transfer source document changed before request");
       }
       sourceDocumentIdentity = snapshot.documentIdentity;
     }

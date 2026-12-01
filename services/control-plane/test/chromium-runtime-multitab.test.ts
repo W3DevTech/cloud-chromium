@@ -8,6 +8,38 @@ import { ChromiumRuntime } from "../src/chromium-runtime";
 const executablePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 
 if (executablePath !== undefined) {
+  test("an empty tab checkpoint starts above its saved page-ID high-water mark", async () => {
+    const userDataDir = await mkdtemp(join(tmpdir(), "cloud-chrome-empty-tabs-test-"));
+    let runtime: ChromiumRuntime | undefined;
+    try {
+      runtime = await ChromiumRuntime.launch({
+        executablePath,
+        userDataDir,
+        cdpPort: 0,
+        headless: true,
+        noSandbox: true,
+        viewportWidth: 960,
+        viewportHeight: 720,
+        startupTimeoutMs: 15_000,
+        restoreTabs: {
+          spaceId: "empty-tabs-test",
+          profileRef: "empty-tabs-profile",
+          runtimeGeneration: 2,
+          pages: [],
+          activePageId: null,
+          nextPageNumber: 8
+        }
+      });
+      const restored = await runtime.apply(command("pages.list", undefined, {}, "list-empty-restore"));
+      expect(pageList(restored.result).pages.map(({ pageId }) => pageId)).toEqual(["page-8"]);
+      const created = await runtime.apply(command("pages.create", undefined, {}, "create-after-empty"));
+      expect((created.result as { page: PageSummary }).page.pageId).toBe("page-9");
+    } finally {
+      await runtime?.stop();
+      await rm(userDataDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("real Chromium multi-tab commands stay scoped to stable page IDs", async () => {
     const userDataDir = await mkdtemp(join(tmpdir(), "cloud-chrome-multitab-test-"));
     let runtime: ChromiumRuntime | undefined;

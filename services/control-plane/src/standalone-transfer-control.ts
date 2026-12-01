@@ -44,6 +44,12 @@ export function createStandaloneTransferControl(
       throw new ContractErrorException("INVALID_ARGUMENT", "Transfer deadline exceeds one minute");
     }
     const authority = resolveAuthority === undefined ? { actor } : await resolveAuthority(sourceSpaceId);
+    const sourceDocumentIdentity = fields.sourceDocumentIdentity;
+    if (sourceDocumentIdentity !== undefined &&
+        (typeof sourceDocumentIdentity !== "string" ||
+          sourceDocumentIdentity.length === 0 || sourceDocumentIdentity.length > 256)) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Invalid sourceDocumentIdentity");
+    }
     return coordinator.requestAndExecute({
       transferId,
       sourceSpaceId,
@@ -51,6 +57,7 @@ export function createStandaloneTransferControl(
       sourcePageId: string("sourcePageId"),
       sourceRuntimeGeneration: integer("sourceRuntimeGeneration", 1),
       sourceTabGeneration: integer("sourceTabGeneration", 0),
+      ...(sourceDocumentIdentity === undefined ? {} : { sourceDocumentIdentity }),
       url: string("url", 4_096)
     }, {
       ...authority,

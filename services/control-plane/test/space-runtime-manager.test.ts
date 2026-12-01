@@ -131,6 +131,41 @@ describe("per-Space Chromium runtime manager", () => {
     }
   });
 
+  test("rejects tab checkpoints for another profile or a future runtime generation", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-checkpoint-binding-"));
+    const space = createSpace("checkpoint-binding");
+    let launches = 0;
+    const base = managerConfig(root);
+    const checkpoint = {
+      spaceId: space.id,
+      profileRef: space.profileRef,
+      runtimeGeneration: space.runtimeGeneration,
+      pages: [],
+      activePageId: null,
+      nextPageNumber: 1
+    };
+    const mismatch = new ChromiumSpaceRuntimeManager({
+      ...base,
+      restoredTabCheckpoints: {
+        [space.id]: { ...checkpoint, profileRef: "another-profile" }
+      }
+    }, async (runtime) => { launches++; return fakeRuntime(runtime); });
+    const future = new ChromiumSpaceRuntimeManager({
+      ...base,
+      restoredTabCheckpoints: {
+        [space.id]: { ...checkpoint, runtimeGeneration: space.runtimeGeneration + 1 }
+      }
+    }, async (runtime) => { launches++; return fakeRuntime(runtime); });
+    try {
+      await expect(mismatch.open(space)).rejects.toThrow("another profile or future runtime");
+      await expect(future.open(space)).rejects.toThrow("another profile or future runtime");
+      expect(launches).toBe(0);
+    } finally {
+      await Promise.all([mismatch.stop(), future.stop()]);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("the final transfer operation holds both Space queues from readiness through close", async () => {
     const root = await mkdtemp(join(tmpdir(), "cloud-chrome-two-space-fence-"));
     let release!: () => void;
