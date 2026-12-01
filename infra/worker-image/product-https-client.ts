@@ -52,6 +52,14 @@ if (mode === "owner") {
   };
   await request("/product/worker-tokens", 403, workerScope, guest.sessionId);
   const issued = await request("/product/worker-tokens", 201, workerScope, owner.sessionId);
+  assert.ok(!JSON.stringify(issued).includes(owner.sessionId), "Worker credential contains its parent session");
+  assert.deepEqual(Object.keys(issued.claims).sort(), [
+    "audience", "expiresAtMs", "issuedAtMs", "operation", "runtimeGeneration", "spaceId", "subjectId", "tokenId"
+  ]);
+  const issuedReceivedAt = performance.now();
+  const workerLifetime = issued.claims.expiresAtMs - issued.claims.issuedAtMs;
+  assert.ok(Number.isSafeInteger(workerLifetime) && workerLifetime > 0 && workerLifetime <= 60_000);
+  assert.equal(issued.claims.audience, "cloud-chromium-local-worker");
   assert.ok(typeof issued.token === "string" && issued.token.length > 0 && issued.token !== owner.sessionId);
   const applied = await request("/product/worker-command", 200, command("pages.list"), issued.token);
   assert.equal(applied.status, "applied");
@@ -90,6 +98,18 @@ if (mode === "owner") {
     await verifyWorkerSpaces(owner.sessionId, guest, space, new URL(process.env.CLOUD_CHROME_TEST_REMOTE_URL));
   }
 
+  // Measure from receipt so a clock offset between the Mac and worker cannot shorten the wait.
+  const remaining = workerLifetime - (performance.now() - issuedReceivedAt);
+  if (remaining > 0) await Bun.sleep(Math.ceil(remaining) + 1);
+  const expired = await request("/product/worker-command", 403, command("pages.list"), issued.token);
+  assert.equal(expired.errorCode, "NOT_AUTHORIZED");
+  const beforeFreshIssue = performance.now();
+  const fresh = await request("/product/worker-tokens", 201, workerScope, owner.sessionId);
+  assert.notEqual(fresh.token, issued.token);
+  const authorized = await request("/product/worker-command", 200, command("pages.list"), fresh.token);
+  assert.equal(authorized.status, "applied");
+  console.log("PASS worker credential expired while the same product session and runtime authorized a fresh credential");
+
   await request("/viewer/session", 403, command("page.stream"), guest.sessionId);
   const viewing = await request("/viewer/session", 201, command("page.stream"), owner.sessionId);
   assert.ok(viewing.grant.subjectId === owner.subjectId);
@@ -97,9 +117,12 @@ if (mode === "owner") {
   const used = openViewer(viewing.ticket);
   const jpegBytes = await used.firstFrame;
   const unused = await request("/viewer/session", 201, command("page.stream"), owner.sessionId);
+  // Recheck the new token at the logout boundary to distinguish revocation from expiry.
+  assert.equal((await request("/product/worker-command", 200, command("pages.list"), fresh.token)).status, "applied");
   await request("/product/logout", 200, {}, owner.sessionId);
   await request("/product/commands", 403, command("pages.list"), owner.sessionId);
-  await request("/product/worker-command", 403, command("pages.list"), issued.token);
+  await request("/product/worker-command", 403, command("pages.list"), fresh.token);
+  assert.ok(performance.now() - beforeFreshIssue < fresh.claims.expiresAtMs - fresh.claims.issuedAtMs);
   assert.equal(await Promise.race([used.closed, Bun.sleep(6_000).then(() => 0)]), 1012);
   const revoked = viewerSocket(unused.ticket);
   const upgraded = await new Promise<boolean>((resolve, reject) => {

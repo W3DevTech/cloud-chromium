@@ -337,7 +337,10 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     expect((await request("/product/worker-tokens", scope, bob.sessionId)).status).toBe(403);
     const issued = await request("/product/worker-tokens", scope, alice.sessionId);
     expect(issued.status).toBe(201);
-    const { token } = await issued.json() as { token: string };
+    const workerCredential = await issued.json() as { token: string; claims: Record<string, unknown> };
+    expect(Object.hasOwn(workerCredential.claims, "sessionId")).toBe(false);
+    expect(JSON.stringify(workerCredential).includes(alice.sessionId)).toBe(false);
+    const { token } = workerCredential;
     expect(token).not.toBe(alice.sessionId);
     expect(await (await request("/product/worker-command", { ...command, requestId: "worker-1" }, token)).json())
       .toMatchObject({ status: "applied" });

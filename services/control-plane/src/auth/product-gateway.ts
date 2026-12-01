@@ -285,11 +285,15 @@ export class ProductGateway {
       this.runtime?.runtimeGenerationFor?.(spaceId) !== runtimeGeneration) {
       throw new ContractErrorException("NOT_AUTHORIZED", "The worker lease is unavailable");
     }
-    return json(this.workerTokens.issueForSubject(this.acl, session.session, {
+    const { token, claims } = this.workerTokens.issueForSubject(this.acl, session.session, {
       audience: WORKER_AUDIENCE,
       spaceId, runtimeGeneration, operation, nowMs, capability: "control",
       ttlMs: Math.min(60_000, session.session.expiresAtMs - nowMs, lease.expiresAtMs - nowMs)
-    }), 201);
+    });
+    // The issuing product session is a bearer credential. Keep that revocation link server-side.
+    const { tokenId, subjectId, audience, issuedAtMs, expiresAtMs } = claims;
+    return json({ token, claims: { tokenId, subjectId, audience, spaceId, runtimeGeneration,
+      operation, issuedAtMs, expiresAtMs } }, 201);
   }
 
   private async dispatchWorker(request: Request, command: CommandEnvelope): Promise<Response> {
