@@ -116,3 +116,34 @@ That session is sent only to the same pinned origin, without cookies or
 redirects. Sign-out revokes it; leaving or closing the viewer also attempts
 revocation. The server's existing 15-minute session expiry is the fallback if
 the browser process ends before that request completes.
+
+For acceptance against an already-running HTTPS control origin, use the
+reusable client-only smoke. It opens the native viewer, signs in through the
+configured Dex issuer, connects to the supplied Space, records only request
+origins and counts, then checks sign-out and navigation teardown by probing
+whether the opaque session is still accepted. Do not pass a bearer or session
+ID to the script.
+
+```sh
+NODE_EXTRA_CA_CERTS="$test_root/dex/issuer.crt" \
+CLOUD_CHROME_TEST_CHROME_BINARY=/absolute/path/to/chrome \
+CLOUD_CHROME_TEST_DEX_ISSUER=https://127.0.0.1:19443/dex \
+CLOUD_CHROME_TEST_DEX_CA="$test_root/dex/issuer.crt" \
+CLOUD_CHROME_TEST_DEX_CREDENTIALS="$test_root/dex/credentials.json" \
+CLOUD_CHROME_TEST_PRODUCT_ORIGIN=https://control.example:8443 \
+CLOUD_CHROME_TEST_SPACE_ID=example-space \
+CLOUD_CHROME_TEST_PAGE_ID=example-page \
+CLOUD_CHROME_TEST_EPOCH=1 \
+CLOUD_CHROME_TEST_RUNTIME_GENERATION=1 \
+CLOUD_CHROME_TEST_REMOTE_URL=https://fixture.example/ \
+bun tests/integration/native-login-smoke.ts --client-only
+```
+
+The product origin must be the same origin as the browser's pinned worker
+origin. Optional `CLOUD_CHROME_TEST_HOST_RESOLVER_RULES` sets Chromium's host
+resolver mapping; `CLOUD_CHROME_TEST_CERT_SPKI_PINS` accepts a comma-separated
+list of base64 SHA-256 SPKI pins for private test TLS endpoints. The script
+requires the remote URL to be reachable from the worker and never places the
+product session on that URL. Browser DevTools observations are checked so
+every request carrying Authorization stays on the configured product/worker
+origin.

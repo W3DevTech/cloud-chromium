@@ -38,6 +38,27 @@ the depot_tools revision, dependency sync, SDK selection, GN arguments,
 headless launch and sidebar browser tests. Native tests and signed
 distribution have separate requirements. The prototype is under development.
 
+## Mac-to-Linux acceptance
+
+The [acceptance workflow](.github/workflows/mac-linux-acceptance.yml) builds
+both fork binaries from the same native patch. Its final job runs the arm64
+Mac app on a GitHub-hosted Mac and the x86-64 worker in a Debian VM on
+that runner. The Mac reaches the guest's Dex issuer, TLS control gateway
+and synthetic test page through loopback SSH forwards. The guest creates
+its own test accounts for each run.
+
+To start a complete run from the default branch:
+
+```sh
+gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main
+```
+
+A completed macOS build from this repository's main branch can be supplied
+with `-f mac_build_run_id=RUN_ID` while its artifact is available. The job
+compares that build's native source patch with the current patch before
+using the binary. The separate [connectivity check](.github/workflows/mac-linux-connectivity.yml)
+tests the route with a response generated in the Linux guest.
+
 ## License
 
 The project’s own code is licensed under the [BSD 3-Clause License](LICENSE).

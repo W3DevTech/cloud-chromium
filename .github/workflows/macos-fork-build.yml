@@ -1,6 +1,7 @@
 name: macOS fork build and smoke
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches:

@@ -1,0 +1,122 @@
+name: Mac and Linux fork acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      mac_build_run_id:
+        description: Optional macOS fork build run on main with the same native source patch
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mac:
+    if: inputs.mac_build_run_id == ''
+    uses: ./.github/workflows/macos-fork-build.yml
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Record Linux capacity and release unused Android SDK on the hosted runner
+        run: |
+          set -euxo pipefail
+          uname -sm
+          df -h /
+          if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${ANDROID_HOME:-}" == /usr/local/lib/android/sdk ]]; then
+            sudo rm -rf /usr/local/lib/android/sdk
+          fi
+          df -h /
+      - name: Build and verify the Linux fork package
+        run: bash infra/ci/build-linux-fork.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-fork-worker
+          path: |
+            ${{ runner.temp }}/linux-worker.tar.gz
+            ${{ runner.temp }}/linux-worker-source.sha256
+          retention-days: 1
+          compression-level: 0
+      - name: Exercise fork recovery, SDK, transfer and Go Dex on Linux
+        run: |
+          set -euo pipefail
+          bun install --ignore-scripts
+          dex="$RUNNER_TEMP/fixture-dex"
+          bash services/auth-server/start-local.sh "$dex"
+          trap 'docker stop "$(cat "$dex/container-id")" >/dev/null' EXIT
+          export CLOUD_CHROME_TEST_CHROME_BINARY="$RUNNER_TEMP/worker-build/bundle/chrome"
+          export CLOUD_CHROME_TEST_DEX_ISSUER=https://127.0.0.1:19443/dex
+          export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
+          export NODE_EXTRA_CA_CERTS="$dex/issuer.crt"
+          bash scripts/verify-linux.sh "$RUNNER_TEMP/verified-linux"
+  acceptance:
+    needs: [mac, linux]
+    if: >-
+      always() && !cancelled() && needs.linux.result == 'success' &&
+      (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
+    runs-on: macos-26
+    timeout-minutes: 160
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Verify the selected Mac binary source before downloading
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_BUILD: ${{ inputs.mac_build_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PRIOR_BUILD" ]]; then
+            id="$GITHUB_RUN_ID"
+          else
+            [[ "$PRIOR_BUILD" =~ ^[0-9]+$ ]]
+            id="$PRIOR_BUILD"
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
+            jq -e '.head_branch == "main" and .path == ".github/workflows/macos-fork-build.yml" and .conclusion == "success"' <<<"$run" >/dev/null
+            rev=$(jq -r '.head_sha' <<<"$run")
+            gh api "repos/$GITHUB_REPOSITORY/contents/scripts/chromium/macos-source.patch?ref=$rev" -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/mac-source.patch"
+            cmp scripts/chromium/macos-source.patch "$RUNNER_TEMP/mac-source.patch"
+          fi
+          echo "run=$id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: chromium-arm64-development
+          path: ${{ runner.temp }}/mac
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-fork-worker
+          path: ${{ runner.temp }}/worker
+      - name: Unpack verified Mac app and start the private Linux guest
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/mac" && shasum -a 256 -c Chromium-macOS-arm64.sha256 && ditto -x -k Chromium-macOS-arm64.zip .)
+          command -v qemu-system-x86_64 >/dev/null || brew install qemu
+          bash infra/ci/start-linux-guest.sh
+          bash infra/ci/provision-linux-guest.sh
+      - name: Exercise the Mac client against the Linux worker
+        env:
+          CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/mac/Chromium.app/Contents/MacOS/Chromium
+        run: |
+          set -euo pipefail
+          bun install --ignore-scripts
+          ssh_config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
+          ssh -F "$ssh_config" linux-worker 'cd "$HOME/project" && bash infra/ci/start-native-login-fixture.sh'
+          bash infra/ci/run-macos-native-login.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$ssh_config" linux-worker
+      - name: Stop the guest and its worker
+        if: always()
+        run: |
+          pid="$RUNNER_TEMP/cloud-chromium-guest/qemu.pid"
+          if test -f "$pid"; then kill "$(cat "$pid")" || true; fi
