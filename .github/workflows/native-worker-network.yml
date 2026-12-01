@@ -1,0 +1,42 @@
+name: Native Mac and Linux private network
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: cloud-chromium-private-worker-network
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: cloud-chromium-private-worker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start the Linux peer
+        env:
+          CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.LINUX_TUNNEL }}
+        run: bash infra/ci/start-worker-tunnel.sh linux
+      - name: Wait for the Mac to verify this worker
+        run: |
+          set -eu
+          for _ in {1..270}; do
+            if [[ -f "$RUNNER_TEMP/mac-network-verified" || -f "$HOME/mac-network-verified" ]]; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    environment: cloud-chromium-private-worker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reach the native Ubuntu worker through the private tunnel
+        env:
+          CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.MAC_TUNNEL }}
+        run: |
+          set -eu
+          bash infra/ci/start-worker-tunnel.sh mac
+          ssh -F "$RUNNER_TEMP/cloud-chromium-guest/ssh-config" linux-worker \
+            'uname -sm && touch "$HOME/mac-network-verified"'
