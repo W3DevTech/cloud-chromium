@@ -131,10 +131,23 @@ test.skipIf(process.platform !== "linux" || executablePath === undefined)(
       expect(JSON.parse(await readFile(statePath, "utf8")).tasks)
         .toContainEqual(expect.objectContaining({ id: taskId, state: "interrupted" }));
 
+      const viewerEndpoint = new URL("/viewer/session", second.commandUrl);
+      const oldViewer = await json<Record<string, unknown>>(viewerEndpoint, {
+        ...command(second, recoveredSource, "page.stream", { frameProtocol: "document-jpeg-v1" }),
+        expectedRuntimeGeneration: source.runtimeGeneration
+      });
+      expect(oldViewer).toMatchObject({
+        status: "failed", errorCode: "RUNTIME_REPLACED", runtimeGeneration: recoveredSource.runtimeGeneration
+      });
+      expect(oldViewer).not.toHaveProperty("ticket");
       const [activeSource, activeDestination] = await Promise.all([
         openAfterProcessExit(second, source.spaceId),
         openAfterProcessExit(second, destination.spaceId)
       ]);
+      const freshViewer = await json<{ ticket: string; grant: { runtimeGeneration: number } }>(
+        viewerEndpoint, command(second, activeSource, "page.stream", { frameProtocol: "document-jpeg-v1" }));
+      expect(freshViewer.grant.runtimeGeneration).toBe(activeSource.runtimeGeneration);
+      expect(freshViewer.ticket.length).toBeGreaterThan(0);
       const restoredPages = await json<{ result: { pages: PageSummary[]; activePageId: string } }>(
         second.commandUrl, command(second, activeSource, "pages.list")
       );

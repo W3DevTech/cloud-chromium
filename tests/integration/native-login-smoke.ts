@@ -493,7 +493,8 @@ https://worker.test:${caddyPort} {
   await viewer.call("Runtime.enable");
   const requestUrls = new Map<string, string>();
   const extraHeaders = new Map<string, Record<string, string>>();
-  const viewerSessionStatuses: number[] = [];
+  let observeStaleSession = false;
+  let staleRequest: { method: string; expectedRuntimeGeneration: number; spaceId: string; pageId: string } | undefined;
   const downloadDirectory = join(scratch, "downloads");
   const uploadPath = join(scratch, "viewer-upload.bin");
   const oversizedPath = join(scratch, "viewer-upload-oversized.bin");
@@ -518,6 +519,10 @@ https://worker.test:${caddyPort} {
   };
   viewer.onEvent((method, params) => {
     if (method === "Network.requestWillBeSent") {
+      if (observeStaleSession && params.request.url === gatewayOrigin + "/viewer/session" &&
+          params.request.method === "POST") {
+        staleRequest = JSON.parse(params.request.postData);
+      }
       requestUrls.set(params.requestId, params.request.url);
       recordAuthorization(params.requestId);
     } else if (method === "Network.requestWillBeSentExtraInfo") {
@@ -525,9 +530,6 @@ https://worker.test:${caddyPort} {
       recordAuthorization(params.requestId);
     } else if (method === "Network.webSocketHandshakeResponseReceived") {
       webSocketHandshakes.push(params.response.status);
-    } else if (method === "Network.responseReceived" &&
-               new URL(params.response.url).pathname === "/viewer/session") {
-      viewerSessionStatuses.push(params.response.status);
     } else if (method === "Page.fileChooserOpened") {
       chooserBackendNodeId = params.backendNodeId;
     } else if (method === "Page.downloadWillBegin" || method === "Browser.downloadWillBegin" ||
@@ -846,7 +848,7 @@ https://worker.test:${caddyPort} {
     })) connectionValues[selector] = newScope[key]!;
     const freshGeneration = connectionValues["#runtime-generation"];
     connectionValues["#runtime-generation"] = String(oldGeneration);
-    const beforeStaleRequest = viewerSessionStatuses.length;
+    observeStaleSession = true;
     await evaluate(viewer, `(() => {
       for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
         document.querySelector(selector).value = value;
@@ -854,14 +856,36 @@ https://worker.test:${caddyPort} {
       document.querySelector('#connection').requestSubmit();
       return true;
     })()`);
-    await waitFor(async () => viewerSessionStatuses.slice(beforeStaleRequest).includes(409),
-      "old runtime generation rejection", 15_000);
+    await waitFor(() => evaluate<boolean>(viewer,
+      `document.querySelector('#surface').hidden &&
+        document.querySelector('#status').textContent === 'The worker declined this viewing session'`),
+    "viewer declined the stale runtime", 15_000);
+    observeStaleSession = false;
+    assert(staleRequest, "The viewer did not request a stream");
+    assert.equal(staleRequest.method, "page.stream");
+    assert.equal(staleRequest.expectedRuntimeGeneration, oldGeneration);
+    assert.equal(staleRequest.spaceId, connectionValues["#space-id"]);
+    assert.equal(staleRequest.pageId, connectionValues["#page-id"]);
     const foundFreshSessionId = await waitFor(async () => authorizationHeaders
       .slice(freshSessionRequestStart).map(header => header.token)
       .find(token => token !== teardownSessionId), "fresh session authorization", 15_000);
     assert(foundFreshSessionId);
     const freshSessionId = foundFreshSessionId;
     assert(await isSessionActive(freshSessionId, undefined, gatewayOrigin));
+    // The viewer discards the body of a declined session. Reissue its observed
+    // request with a fresh deadline to verify the server's precise rejection.
+    const probeId = crypto.randomUUID();
+    const rejectedResponse = await fetch(new URL("/viewer/session", gatewayOrigin), {
+      method: "POST", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(8_000),
+      headers: { authorization: "Bearer " + freshSessionId, "content-type": "application/json" },
+      body: JSON.stringify({ ...staleRequest, requestId: probeId, deadlineMs: Date.now() + 8_000 })
+    });
+    const rejected = await rejectedResponse.json();
+    assert.equal(rejected.requestId, probeId);
+    assert.equal(rejected.status, "failed");
+    assert.equal(rejected.errorCode, "RUNTIME_REPLACED");
+    assert.equal(rejected.runtimeGeneration, Number(freshGeneration));
+    assert(!Object.hasOwn(rejected, "ticket"), "A stale runtime received a viewer ticket");
     finalSessionId = freshSessionId;
     console.log("PASS product API rejects the prior runtime generation after restart");
     await postProduct(gatewayOrigin, "/product/runtime", freshSessionId, {

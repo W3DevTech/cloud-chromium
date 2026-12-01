@@ -72,6 +72,10 @@ export CLOUD_CHROME_TEST_SSH_TARGET="$ssh_target"
 export CLOUD_CHROME_TEST_FIXTURE_DIR="$scratch"
 
 bun "$repo/tests/integration/native-login-smoke.ts" --client-only --restart-checks
+# The native restart check retrieved the replacement worker scope over pinned SSH.
+set -a
+source "$scratch/restarted-client.env"
+set +a
 bun "$repo/tests/integration/local-source-move-smoke.ts"
 CLOUD_CHROME_TEST_SYSTEM_STORE=1 bun "$repo/infra/worker-image/product-https-client.ts" verify
 printf 'PASS macOS Chromium native browser sign-in, pinned origin, atomic local-to-guest tab move, sign-out, and navigation teardown\n'
