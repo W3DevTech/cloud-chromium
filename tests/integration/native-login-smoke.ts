@@ -735,6 +735,35 @@ https://worker.test:${caddyPort} {
     "Disconnect/reconnect unexpectedly revoked the product session");
   console.log("PASS viewer disconnect and reconnect reuse the same runtime and product session");
 
+  if (clientOnly && process.argv.includes("--restart-checks")) {
+    const sshConfig = process.env.CLOUD_CHROME_TEST_SSH_CONFIG;
+    const sshTarget = process.env.CLOUD_CHROME_TEST_SSH_TARGET;
+    assert(sshConfig && sshTarget, "Gateway interruption requires the private worker connection");
+    const handshakesBeforeLoss = webSocketHandshakes.filter(status => status === 101).length;
+    const gatewayRestart = Bun.spawn(["ssh", "-F", sshConfig, sshTarget,
+      "docker", "restart", "--time", "1", "cloud-chromium-native-login-gateway"], {
+      stdout: "ignore", stderr: "ignore", timeout: 30_000,
+    });
+    assert.equal(await gatewayRestart.exited, 0, "Could not interrupt the fixture TLS gateway");
+    await waitFor(() => evaluate<boolean>(viewer,
+      `document.querySelector('#surface').hidden && !document.querySelector('#reconnect').hidden &&
+        document.querySelector('#settings').disabled`), "viewer detected loss of the worker connection");
+    await waitFor(async () => isSessionActive(nativeSessionId, undefined, gatewayOrigin).catch(() => false),
+      "worker TLS gateway recovered with the original session");
+    const started = performance.now();
+    await click(viewer, "reconnect");
+    await waitFor(() => evaluate<boolean>(viewer,
+      `!document.querySelector('#surface').hidden && document.querySelector('#remote-title').textContent === 'Native login fixture'`),
+    "live pixels and restored title after worker network loss", 25_000);
+    const recoveryMs = Math.round(performance.now() - started);
+    assert(webSocketHandshakes.filter(status => status === 101).length > handshakesBeforeLoss,
+      "The reconnected surface did not establish a fresh WebSocket");
+    const restoredScope = await evaluate<string>(viewer, "document.querySelector('#scope').textContent");
+    assert(restoredScope.startsWith(connectionValues["#space-id"] + " / " + connectionValues["#page-id"] +
+      " · Runtime " + connectionValues["#runtime-generation"] + " · "), "Reconnect restored a different target");
+    console.log("PASS gateway interruption and warm reconnect restored the same Space, page and runtime in " + recoveryMs + " ms after reconnect");
+  }
+
   await click(viewer, "sign-out");
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#account-status').textContent === 'Not signed in'`), "explicit sign-out");
