@@ -138,14 +138,14 @@ try {
   await verifyRemoteAccount();
 
   const transferId = "hosted-move-" + crypto.randomUUID();
-  const runMove = async (destinationEpoch: number, id: string) => {
+  const runMove = async (destinationEpoch: number, id: string, cancel = false) => {
     const child = Bun.spawn([
       process.execPath, "--no-env-file", cli, "move",
       "--source-space", local!.spaceId, "--source-epoch", String(local!.epoch),
       "--source-runtime-generation", String(local!.runtimeGeneration),
       "--destination-space", destination.id, "--destination-epoch", String(destinationEpoch),
       "--destination-runtime-generation", String(destination.lease.runtimeGeneration),
-      "--transfer-id", id
+      "--transfer-id", id, ...(cancel ? ["--cancel"] : [])
     ], { env: { ...process.env, CLOUD_CHROME_COMMAND_URL: local!.commandUrl.href,
       CLOUD_CHROME_AUTH_TOKEN: local!.authToken, CLOUD_CHROME_PRODUCT_SESSION_PATH: undefined,
       CLOUD_CHROME_PRODUCT_SESSION_STORE: undefined }, stdout: "pipe", stderr: "pipe" });
@@ -196,6 +196,46 @@ try {
   sourcePages = (await localCommand("pages.list")).pages;
   assert(sourcePages.some((page) => page.pageId === spareTab.pageId && page.active),
     "Idempotent retry acted on the different active source tab");
+  const cancelId = crypto.randomUUID();
+  const gate = new URL("/move-cancel/" + cancelId + "/", fixtureUrl);
+  const cancelUrl = new URL("page", gate).href;
+  await localCommand("page.goto", { url: cancelUrl }, spareTab.pageId);
+  const pending = runMove(destination.lease.epoch, cancelId);
+  let acknowledged: { transferId: string; phase: string; result: { sourceRetained: boolean; sourceClosed: boolean } };
+  try {
+    const until = Date.now() + 15_000;
+    while (true) {
+      const status = await fetch(new URL("status", gate), { signal: AbortSignal.timeout(3_000) });
+      assert.equal(status.status, 200);
+      if ((await status.json() as { waiting: boolean }).waiting) break;
+      assert(Date.now() < until, "Linux destination never reached the held navigation");
+      await Bun.sleep(100);
+    }
+    const cancelled = await runMove(destination.lease.epoch, cancelId, true);
+    assert.equal(cancelled.exitCode, 0, "CLI cancellation across the private worker connection failed");
+    acknowledged = JSON.parse(cancelled.stdout).result;
+    assert.equal(acknowledged.transferId, cancelId);
+    assert.equal(acknowledged.phase, "cancelled");
+    assert.equal(acknowledged.result.sourceRetained, true);
+    assert.equal(acknowledged.result.sourceClosed, false);
+  } finally {
+    try {
+      const released = await fetch(new URL("release", gate), { method: "POST", signal: AbortSignal.timeout(3_000) });
+      assert.equal(released.status, 204);
+    } finally {
+      await pending;
+    }
+  }
+  const interrupted = await pending;
+  assert.equal(interrupted.exitCode, 0);
+  assert.deepEqual(JSON.parse(interrupted.stdout).result, acknowledged);
+  const replay = await runMove(destination.lease.epoch, cancelId);
+  assert.equal(replay.exitCode, 0);
+  assert.deepEqual(JSON.parse(replay.stdout).result, acknowledged);
+  sourcePages = (await localCommand("pages.list")).pages;
+  assert(sourcePages.some((page) => page.pageId === spareTab.pageId && page.url === cancelUrl &&
+    /account c/i.test(page.title)), "Cancelling the in-flight transfer lost the Mac source tab or account");
+  console.log("PASS cancellation during Linux destination navigation retained the Mac source and replayed the same receipt");
   console.log("PASS owner-authenticated Mac source tab moved to the HTTPS guest with independent destination account and native atomic close");
 } finally {
   try {

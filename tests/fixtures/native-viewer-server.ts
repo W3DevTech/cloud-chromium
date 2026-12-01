@@ -4,6 +4,7 @@ import { nativeViewerFixtureHtml } from "./native-viewer-page";
 export function serveNativeViewerFixture(port: number) {
   let uploaded: ArrayBuffer | undefined;
   const clipboardEvents = { ready: false, copy: 0, paste: 0, selection: "" };
+  const heldTransfers = new Map<string, () => void>();
   let releaseResource: (() => void) | undefined;
   const html = (body: string) => new Response(body, {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
@@ -13,6 +14,30 @@ export function serveNativeViewerFixture(port: number) {
     async fetch(request) {
       if (request.headers.has("authorization")) return new Response(null, { status: 400 });
       const { pathname } = new URL(request.url);
+      const move = /^\/move-cancel\/([0-9a-f-]{36})\/(page|status|release)$/.exec(pathname);
+      if (move) {
+        const [, id, action] = move;
+        if (action === "status" && request.method === "GET") {
+          return Response.json({ waiting: heldTransfers.has(id) }, { headers: { "cache-control": "no-store" } });
+        }
+        if (action === "release" && request.method === "POST") {
+          heldTransfers.get(id)?.();
+          return new Response(null, { status: 204 });
+        }
+        if (action !== "page" || request.method !== "GET") return new Response(null, { status: 405 });
+        const account = /(?:^|; )fixture_account=([cd])(?:;|$)/.exec(request.headers.get("cookie") ?? "")?.[1];
+        if (account === "d") {
+          if (heldTransfers.has(id)) return new Response(null, { status: 409 });
+          const release = Promise.withResolvers<void>();
+          heldTransfers.set(id, release.resolve);
+          const timer = setTimeout(release.resolve, 30_000);
+          try { await release.promise; } finally {
+            clearTimeout(timer);
+            heldTransfers.delete(id);
+          }
+        }
+        return html("<!doctype html><title>Fixture account " + (account ?? "none") + "</title>");
+      }
       if (pathname === "/received" && request.method === "POST") {
         uploaded = await request.arrayBuffer();
         return new Response(null, { status: 204 });
