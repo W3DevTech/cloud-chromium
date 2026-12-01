@@ -2230,7 +2230,9 @@ async function waitForDevTools(port: number, timeoutMs: number): Promise<CdpVers
   let lastError = "chromium_devtools_startup_timeout";
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+        redirect: "error", signal: AbortSignal.timeout(Math.max(1, deadline - Date.now()))
+      });
       if (response.ok) {
         return await response.json() as CdpVersion;
       }
@@ -2256,7 +2258,9 @@ async function waitForEphemeralDevTools(
       if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
         throw new Error("chromium_devtools_active_port_invalid");
       }
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+        redirect: "error", signal: AbortSignal.timeout(Math.max(1, deadline - Date.now()))
+      });
       if (response.ok) {
         return { port, version: await response.json() as CdpVersion };
       }
