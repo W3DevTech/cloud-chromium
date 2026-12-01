@@ -1,0 +1,32 @@
+name: Mac to Linux worker connectivity
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the guest emulator
+        run: command -v qemu-system-x86_64 >/dev/null || brew install qemu
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+      - name: Start the Linux worker VM
+        run: bash infra/ci/start-linux-guest.sh
+      - name: Verify the Mac can read a response generated in the Linux guest
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/cloud-chromium-guest"
+          ssh -F ssh-config linux-worker 'mkdir -p probe && cd probe && cat /proc/sys/kernel/random/boot_id > boot-id && nohup python3 -m http.server 18787 --bind 127.0.0.1 </dev/null >/tmp/probe.log 2>&1 &'
+          ssh -F ssh-config -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:18787:127.0.0.1:18787 linux-worker
+          received=$(curl --fail --retry 5 --retry-connrefused --silent http://127.0.0.1:18787/boot-id)
+          test "$received" = "$(ssh -F ssh-config linux-worker cat /proc/sys/kernel/random/boot_id)"
+          echo "Darwin client reached the private Linux guest listener"
+      - name: Stop the guest
+        if: always()
+        run: |
+          pid="$RUNNER_TEMP/cloud-chromium-guest/qemu.pid"
+          if test -f "$pid"; then kill "$(cat "$pid")" || true; fi
