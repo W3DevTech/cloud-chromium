@@ -1,5 +1,14 @@
 name: Native Mac and Linux private network
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Hosted Mac for the private network probe
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
 permissions:
   contents: read
 concurrency: cloud-chromium-private-worker-network
@@ -30,7 +39,7 @@ jobs:
           done
           exit 1
   mac:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     environment: cloud-chromium-private-worker
     steps:
