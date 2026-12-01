@@ -2,6 +2,10 @@ name: Mac and Linux fork acceptance
 on:
   workflow_dispatch:
     inputs:
+      build_only:
+        description: Build and verify both packages for a later acceptance run
+        type: boolean
+        default: false
       worker_network:
         description: Linux worker used for the Mac product journey
         type: choice
@@ -21,7 +25,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ${{ inputs.worker_network == 'native-wireguard' && 'cloud-chromium-private-worker-network' || format('mac-linux-{0}', github.run_id) }}
+  group: ${{ !inputs.build_only && inputs.worker_network == 'native-wireguard' && 'cloud-chromium-private-worker-network' || format('mac-linux-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
   mac:
@@ -119,7 +123,7 @@ jobs:
   hosted-worker:
     needs: [mac, linux]
     if: >-
-      always() && !cancelled() && inputs.worker_network == 'native-wireguard' &&
+      always() && !cancelled() && !inputs.build_only && inputs.worker_network == 'native-wireguard' &&
       needs.linux.result == 'success' &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
     runs-on: ubuntu-24.04
@@ -168,7 +172,7 @@ jobs:
   acceptance:
     needs: [mac, linux]
     if: >-
-      always() && !cancelled() &&
+      always() && !cancelled() && !inputs.build_only &&
       needs.linux.result == 'success' &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
     runs-on: macos-26
