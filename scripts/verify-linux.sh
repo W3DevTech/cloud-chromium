@@ -107,6 +107,23 @@ if [[ -n ${CLOUD_CHROME_NATIVE_OUTPUT:-} ]]; then
     --test-launcher-summary-output="$evidence/sidebar-results.json"
   run_check sidebar-results "Sidebar activation, presentation restore and local Space creation cases ran and passed" \
     python3 "$root/scripts/verify-sidebar-results.py" "$evidence/sidebar-results.json"
+  run_check x11-helper "Compile the XTest helper for input to an isolated X server" \
+    cc -Wall -Wextra -Werror "$root/scripts/chromium/xtest_input.c" -o "$evidence/xtest_input" -lX11 -lXtst
+  run_check input "OS-dispatched input is gated for the agent Space and remains available to the human Space" \
+    env CLOUD_CHROME_XTEST_HELPER="$evidence/xtest_input" timeout 360s testing/xvfb.py --use-xvfb \
+    "$native_output/browser_tests" --no-sandbox '--gtest_filter=SpaceInputEventHandlerBrowserTest.*' \
+    --test-launcher-jobs=1 --test-launcher-timeout=90 --test-launcher-retry-limit=0 \
+    --test-launcher-summary-output="$evidence/input-results.json"
+  run_check input-results "Each native input and isolation case executed successfully" \
+    jq -e '[
+      "OSDispatchedInputIsGatedPerSpace",
+      "BlocksPhysicalPageInputButLeavesBrowserChromeAvailable",
+      "KeepsHumanPageInputAvailableWhileFencingAgentSpace",
+      "ConcurrentSpacesKeepCapturePopupAndTeardownScoped",
+      "SidebarSnapshotSortsAndSelectsExistingSpaceWindow"
+    ] as $cases | .per_iteration_data | length > 0 and all(.[];
+      . as $iteration | all($cases[]; $iteration["SpaceInputEventHandlerBrowserTest." + .][-1].status == "SUCCESS"))' \
+    "$evidence/input-results.json"
   close_case=DevToolsProtocolTest.CloseTargetIfUnchangedUsesBrowserDocumentIdentity
   run_check atomic-close "The native browser rejects mismatched documents and closes the matching target" \
     timeout 240s testing/xvfb.py "$native_output/content_browsertests" --no-sandbox \

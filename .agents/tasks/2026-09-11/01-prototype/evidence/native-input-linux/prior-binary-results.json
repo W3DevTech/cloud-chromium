@@ -1,0 +1,36 @@
+{
+  "per_iteration_data": [
+    {
+      "SpaceInputEventHandlerBrowserTest.BlocksPhysicalPageInputButLeavesBrowserChromeAvailable": [
+        {
+          "status": "CRASH",
+          "elapsed_time_ms": 16283
+        }
+      ],
+      "SpaceInputEventHandlerBrowserTest.ConcurrentSpacesKeepCapturePopupAndTeardownScoped": [
+        {
+          "status": "CRASH",
+          "elapsed_time_ms": 12611
+        }
+      ],
+      "SpaceInputEventHandlerBrowserTest.KeepsHumanPageInputAvailableWhileFencingAgentSpace": [
+        {
+          "status": "CRASH",
+          "elapsed_time_ms": 12343
+        }
+      ],
+      "SpaceInputEventHandlerBrowserTest.SidebarSnapshotSortsAndSelectsExistingSpaceWindow": [
+        {
+          "status": "CRASH",
+          "elapsed_time_ms": 11817
+        }
+      ],
+      "SpaceInputEventHandlerBrowserTest.SpaceWindowsUseVerticalTabNavigationByDefault": [
+        {
+          "status": "CRASH",
+          "elapsed_time_ms": 12079
+        }
+      ]
+    }
+  ]
+}
