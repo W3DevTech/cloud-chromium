@@ -2,6 +2,13 @@ name: Mac and Linux fork acceptance
 on:
   workflow_dispatch:
     inputs:
+      worker_network:
+        description: Linux worker used for the Mac product journey
+        type: choice
+        default: runner-vm
+        options:
+          - runner-vm
+          - native-wireguard
       mac_build_run_id:
         description: Optional macOS fork build run on main with the same native source patch
         required: false
@@ -13,6 +20,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: ${{ inputs.worker_network == 'native-wireguard' && 'cloud-chromium-private-worker-network' || format('mac-linux-{0}', github.run_id) }}
+  cancel-in-progress: false
 jobs:
   mac:
     if: inputs.mac_build_run_id == ''
@@ -106,6 +116,55 @@ jobs:
             ${{ runner.temp }}/linux-worker-source.sha256
           retention-days: 1
           compression-level: 0
+  hosted-worker:
+    needs: [mac, linux]
+    if: >-
+      always() && !cancelled() && inputs.worker_network == 'native-wireguard' &&
+      needs.linux.result == 'success' &&
+      (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    environment: cloud-chromium-private-worker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-fork-worker
+          path: ${{ runner.temp }}/worker
+          run-id: ${{ inputs.linux_build_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Prepare the sandboxed Linux worker and its private fixture
+        run: |
+          set -euo pipefail
+          test "$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)" = "$(cat "$RUNNER_TEMP/worker/linux-worker-source.sha256")"
+          sudo install -d /opt/cloud-chromium
+          sudo tar -xzf "$RUNNER_TEMP/worker/linux-worker.tar.gz" -C /opt/cloud-chromium
+          (cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./chrome --version)
+          if command -v apparmor_parser >/dev/null && [[ -e /sys/module/apparmor ]]; then
+            sudo apparmor_parser -r infra/ci/hosted-worker.apparmor
+          fi
+          command -v ffmpeg >/dev/null || { sudo apt-get -qq update && sudo apt-get -y install ffmpeg; }
+          docker info >/dev/null
+          sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
+          ln -s "$GITHUB_WORKSPACE" "$HOME/project"
+          bun install --ignore-scripts
+      - name: Start the private Linux endpoint
+        env:
+          CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.LINUX_TUNNEL }}
+        run: bash infra/ci/start-worker-tunnel.sh linux
+      - name: Keep the worker alive for the Mac test
+        run: |
+          for _ in {1..990}; do
+            if [[ -f "$HOME/mac-acceptance-finished" ]]; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+
   acceptance:
     needs: [mac, linux]
     if: >-
@@ -113,6 +172,7 @@ jobs:
       needs.linux.result == 'success' &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
     runs-on: macos-26
+    environment: cloud-chromium-private-worker
     timeout-minutes: 160
     steps:
       - uses: actions/checkout@v4
@@ -135,22 +195,34 @@ jobs:
           run-id: ${{ inputs.mac_build_run_id || github.run_id }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
+        if: inputs.worker_network != 'native-wireguard'
         with:
           name: linux-fork-worker
           path: ${{ runner.temp }}/worker
           run-id: ${{ inputs.linux_build_run_id || github.run_id }}
           github-token: ${{ github.token }}
-      - name: Unpack verified Mac app and start the private Linux guest
+      - name: Unpack verified Mac app
+        run: |
+          cd "$RUNNER_TEMP/mac"
+          shasum -a 256 -c Chromium-macOS-arm64.sha256
+          ditto -x -k Chromium-macOS-arm64.zip .
+      - name: Connect to the native Linux Actions runner
+        if: inputs.worker_network == 'native-wireguard'
+        env:
+          CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.MAC_TUNNEL }}
+        run: bash infra/ci/start-worker-tunnel.sh mac
+      - name: Start the private Linux guest
+        if: inputs.worker_network != 'native-wireguard'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           set -euo pipefail
-          (cd "$RUNNER_TEMP/mac" && shasum -a 256 -c Chromium-macOS-arm64.sha256 && ditto -x -k Chromium-macOS-arm64.zip .)
           command -v qemu-system-x86_64 >/dev/null || brew install qemu
           bash infra/ci/start-linux-guest.sh
           bash infra/ci/provision-linux-guest.sh
       - name: Exercise the Mac client against the Linux worker
         env:
+          CLOUD_CHROME_TEST_EPHEMERAL_RUNNER: "1"
           CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/mac/Chromium.app/Contents/MacOS/Chromium
         run: |
           set -euo pipefail
@@ -186,6 +258,11 @@ jobs:
             ${{ runner.temp }}/guest-diagnostics.txt
           if-no-files-found: ignore
           retention-days: 7
+      - name: Release the native worker
+        if: always() && inputs.worker_network == 'native-wireguard'
+        run: |
+          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
+          if [[ -f "$config" ]]; then ssh -F "$config" linux-worker 'touch "$HOME/mac-acceptance-finished"'; fi
       - name: Stop the guest and its worker
         if: always()
         run: |
@@ -193,19 +270,28 @@ jobs:
           if test -f "$pid"; then kill "$(cat "$pid")" || true; fi
 
   placement:
-    needs: acceptance
+    needs: [acceptance, hosted-worker]
     if: always() && (needs.acceptance.result == 'success' || needs.acceptance.result == 'failure')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Record the region and provider of the Mac that hosted the worker VM
+      - name: Record the Mac and worker locations
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash infra/ci/record-hosted-location.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/worker-location.json"
+          WORKER_NETWORK: ${{ inputs.worker_network }}
+        run: |
+          bash infra/ci/record-hosted-location.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" acceptance > "$RUNNER_TEMP/mac-location.json"
+          if [[ "$WORKER_NETWORK" == native-wireguard ]]; then
+            bash infra/ci/record-hosted-location.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" hosted-worker > "$RUNNER_TEMP/worker-location.json"
+          else
+            cp "$RUNNER_TEMP/mac-location.json" "$RUNNER_TEMP/worker-location.json"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: mac-linux-host-location
-          path: ${{ runner.temp }}/worker-location.json
+          path: |
+            ${{ runner.temp }}/worker-location.json
+            ${{ runner.temp }}/mac-location.json
           retention-days: 7
