@@ -1,4 +1,4 @@
-import { ContractErrorException, type Space } from "@cloud-chrome/contracts";
+import { ContractErrorException, type Space, type SpaceLocation } from "@cloud-chrome/contracts";
 import type {
   AuthorizationActor,
   SpaceAuthorizationService
@@ -48,6 +48,7 @@ export class StandaloneSpaceControl {
       nowMs: () => number;
       leaseTtlMs: number;
       allowSpaceCreation: boolean;
+      workerLocation?: SpaceLocation;
       onStateChanged?: () => void | Promise<void>;
       onRuntimeInterrupted?: (spaceId: string) => void;
     }
@@ -77,7 +78,7 @@ export class StandaloneSpaceControl {
       teamId: this.principal.teamId,
       ownerId: this.principal.subjectId,
       profileRef: "profile-" + suffix,
-      location: "local"
+      location: this.options.workerLocation ?? "local"
     });
     this.spaces.transitionLifecycle(space.id, "stopped");
     this.authorization.grantOwner(space, nowMs);

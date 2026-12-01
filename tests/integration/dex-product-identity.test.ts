@@ -50,7 +50,7 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     server = await createStandaloneControlPlaneAsync({
       runtime: "chromium", hostname: "127.0.0.1", port: 0, authToken: authorization,
       principalId: owner.subjectId, chromeBinary: chrome, userDataRoot: root, noSandbox: true,
-      productIdentityProvider: provider
+      productIdentityProvider: provider, workerLocation: "cloud"
     });
     const request = (path: string, body?: unknown, session?: string) => fetch(new URL(path, server!.commandUrl), {
       method: body === undefined ? "GET" : "POST",
@@ -98,7 +98,7 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     expect(bob.subjectId).not.toBe(alice.subjectId);
     expect(await (await request("/product/spaces", undefined, bob.sessionId)).json()).toEqual([]);
     expect(await (await request("/product/spaces", undefined, alice.sessionId)).json())
-      .toMatchObject([{ id: server.spaceId }]);
+      .toMatchObject([{ id: server.spaceId, location: "cloud" }]);
     expect((await request("/product/spaces", undefined, authorization)).status).toBe(403);
     expect((await fetch(new URL("/product/spaces", server.commandUrl), {
       headers: { cookie: "session=" + alice.sessionId }
@@ -158,6 +158,11 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     const additional = await request("/product/spaces/create", {}, alice.sessionId);
     expect(additional.status).toBe(201);
     const { spaceId: workerSpace } = await additional.json() as { spaceId: string };
+    expect(await (await request("/product/spaces", undefined, alice.sessionId)).json())
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: server.spaceId, location: "cloud" }),
+        expect.objectContaining({ id: workerSpace, location: "cloud" })
+      ]));
     const openedSpace = await request("/product/runtime", { spaceId: workerSpace, action: "open" }, alice.sessionId);
     expect(openedSpace.status).toBe(200);
     const { runtimeGeneration, lease } = await openedSpace.json() as {

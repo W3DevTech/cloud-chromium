@@ -24,6 +24,7 @@ import { ChromiumTransferCoordinator } from "./chromium-transfer";
 import { createStandaloneTransferControl } from "./standalone-transfer-control";
 import { TransferService } from "./transfers";
 import type { LoginProvider } from "@cloud-chrome/identity";
+import type { SpaceLocation } from "@cloud-chrome/contracts";
 import { ProductGateway } from "./auth/product-gateway";
 import { SpaceAclService } from "./auth/space_acl";
 import { emptyTabCheckpointFile, type TabCheckpointFile } from "./tab-checkpoints";
@@ -47,6 +48,7 @@ export interface StandaloneControlPlaneConfig {
   userDataRoot?: string;
   profileRef?: string;
   profileDirectory?: string;
+  workerLocation?: SpaceLocation;
   headless?: boolean;
   noSandbox?: boolean;
   viewportWidth?: number;
@@ -154,6 +156,7 @@ export async function createStandaloneControlPlaneAsync(
       {
         nowMs: services.nowMs,
         leaseTtlMs: services.leaseTtlMs,
+        workerLocation: config.workerLocation ?? "local",
         allowSpaceCreation: config.userDataRoot !== undefined,
         onRuntimeInterrupted: (spaceId) => { services.tasks.interruptForRestart(spaceId); },
         ...(state.file === undefined
@@ -233,7 +236,7 @@ function createStandaloneServices(config: StandaloneControlPlaneConfig): Standal
     teamId,
     ownerId: principalId,
     profileRef: config.profileRef ?? "profile-" + spaceId,
-    location: "local"
+    location: config.workerLocation ?? "local"
   });
   const authorization = new SpaceAuthorizationService(spaces);
   const createdAtMs = nowMs();
@@ -524,6 +527,7 @@ export function standaloneConfigFromEnvironment(
   }
   return {
     authToken,
+    workerLocation: parseWorkerLocation(environment.CLOUD_CHROME_WORKER_LOCATION),
     ...(environment.CLOUD_CHROME_RUNTIME === undefined
       ? {}
       : { runtime: parseRuntime(environment.CLOUD_CHROME_RUNTIME) }),
@@ -627,4 +631,14 @@ function parseRuntime(value: string): "fixture" | "chromium" {
     return value;
   }
   throw new Error("CLOUD_CHROME_RUNTIME must be fixture or chromium");
+}
+
+function parseWorkerLocation(value: string | undefined): SpaceLocation {
+  if (value === undefined || value === "local") {
+    return "local";
+  }
+  if (value === "cloud") {
+    return "cloud";
+  }
+  throw new Error("CLOUD_CHROME_WORKER_LOCATION must be local or cloud");
 }

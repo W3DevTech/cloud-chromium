@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DeterministicTestProvider } from "@cloud-chrome/identity";
 import {
   createStandaloneControlPlane,
+  createStandaloneControlPlaneAsync,
   standaloneConfigFromEnvironment
 } from "../src";
+import type { ChromiumRuntimeConfig } from "../src/chromium-runtime";
 
 function command(instance: ReturnType<typeof createStandaloneControlPlane>) {
   return {
@@ -31,9 +37,11 @@ describe("standalone control-plane server", () => {
       CLOUD_CHROME_SPACE_ID: "space-a",
       CLOUD_CHROME_PAGE_ID: "page-a",
       CLOUD_CHROME_FIXTURE_URL: "https://fixture.test",
-      CLOUD_CHROME_LEASE_TTL_MS: "60000"
+      CLOUD_CHROME_LEASE_TTL_MS: "60000",
+      CLOUD_CHROME_WORKER_LOCATION: "cloud"
     })).toEqual({
       authToken: "fixture-token",
+      workerLocation: "cloud",
       hostname: "127.0.0.1",
       port: 9000,
       path: "/api/commands",
@@ -130,6 +138,72 @@ describe("standalone control-plane server", () => {
     expect(() => standaloneConfigFromEnvironment({})).toThrow(
       "CLOUD_CHROME_AUTH_TOKEN is required"
     );
+  });
+
+  test("defaults worker location to local and rejects unknown locations", () => {
+    expect(standaloneConfigFromEnvironment({ CLOUD_CHROME_AUTH_TOKEN: "fixture-token" }))
+      .toMatchObject({ workerLocation: "local" });
+    expect(() => standaloneConfigFromEnvironment({
+      CLOUD_CHROME_AUTH_TOKEN: "fixture-token",
+      CLOUD_CHROME_WORKER_LOCATION: "region-a"
+    })).toThrow("CLOUD_CHROME_WORKER_LOCATION must be local or cloud");
+  });
+
+  test("the product owner sees configured location on initial and created Spaces", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cloud-chrome-space-location-"));
+    const provider = new DeterministicTestProvider();
+    const flow = provider.beginLogin({ redirectUri: "cloud-chrome://location-test" });
+    const code = provider.approveLogin({ flowId: flow.flowId, subjectId: "space-owner" });
+    const session = await provider.completeLogin({
+      flowId: flow.flowId, redirectUri: "cloud-chrome://location-test", state: flow.state, code
+    });
+    let port = 24_000;
+    let instance: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>> | undefined;
+    try {
+      instance = await createStandaloneControlPlaneAsync({
+        authToken: "fixture-token",
+        runtime: "chromium",
+        hostname: "127.0.0.1",
+        port: 0,
+        principalId: "space-owner",
+        noSandbox: true,
+        userDataRoot: join(directory, "profiles"),
+        workerLocation: "cloud",
+        productIdentityProvider: provider,
+        runtimeFactory: async (config: ChromiumRuntimeConfig) => ({
+          userDataDir: config.userDataDir,
+          cdpPort: port++,
+          apply: async () => ({}),
+          stop: async () => {}
+        })
+      });
+      const request = (path: string, method: "GET" | "POST" = "GET") => fetch(
+        new URL(path, instance!.commandUrl),
+        {
+          method,
+          headers: {
+            authorization: "Bearer " + session.sessionId,
+            ...(method === "POST" ? { "content-type": "application/json" } : {})
+          },
+          ...(method === "POST" ? { body: "{}" } : {})
+        }
+      );
+      const initial = await request("/product/spaces");
+      expect(initial.status).toBe(200);
+      expect(await initial.json()).toMatchObject([{ id: instance.spaceId, location: "cloud" }]);
+
+      const created = await request("/product/spaces/create", "POST");
+      expect(created.status).toBe(201);
+      const { spaceId } = await created.json() as { spaceId: string; location: string };
+      const spaces = await request("/product/spaces");
+      expect(await spaces.json()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: instance.spaceId, location: "cloud" }),
+        expect.objectContaining({ id: spaceId, location: "cloud" })
+      ]));
+    } finally {
+      await instance?.stop();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   test("requires the asynchronous factory when durable state is configured", () => {

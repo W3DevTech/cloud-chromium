@@ -122,9 +122,11 @@ describe("standalone durable local Space registry", () => {
       });
       await persistence.save(snapshot);
 
-      restarted = await createStandaloneControlPlaneAsync(config);
+      restarted = await createStandaloneControlPlaneAsync({ ...config, workerLocation: "cloud" });
       const restoredSpaces = await requestJson(restarted.spacesUrl!, restarted.authToken, "GET");
       expect(restoredSpaces.value).toHaveLength(2);
+      expect(restoredSpaces.value.every((space: { location: string }) => space.location === "local"))
+        .toBe(true);
       expect(restoredSpaces.value.map((space: { spaceId: string }) => space.spaceId).sort())
         .toEqual(["manual-space", additionalSpaceId].sort());
       expect(restoredSpaces.value.every((space: { runtimeState: string }) =>

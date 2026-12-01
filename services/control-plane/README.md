@@ -111,6 +111,10 @@ DevTools port on loopback. With `CLOUD_CHROME_USER_DATA_ROOT` configured, the
 authenticated Space API can create additional Spaces, each with its own
 server-generated profile directory and Chromium child. The REST listener, not
 the client, owns the executable, profile path, CDP target, and process lifetime.
+`CLOUD_CHROME_WORKER_LOCATION` sets the reported location for the initial
+Space and Spaces created by the owner (`local` by default, or `cloud`). Existing
+Spaces recovered from the state file keep their recorded location. The OCI
+worker image and hosted Debian worker set this to `cloud`.
 
 Using a managed profile root is preferred. Bind to loopback for local tests, or
 to the machine's Tailscale address for remote testing; avoid `0.0.0.0` unless
@@ -123,6 +127,7 @@ CLOUD_CHROME_CONTROL_HOST="$(tailscale ip -4)" \
 CLOUD_CHROME_CONTROL_PORT=8787 \
 CLOUD_CHROME_CHROME_BINARY=/data/code/cloud-chromium/deps/chromium/out/Default/chrome \
 CLOUD_CHROME_USER_DATA_ROOT=/tmp/cloud-chrome-users \
+CLOUD_CHROME_WORKER_LOCATION=local \
 CLOUD_CHROME_STATE_PATH=/tmp/cloud-chrome-state/control-plane.json \
 CLOUD_CHROME_PROFILE_REF=alice \
 CLOUD_CHROME_PROFILE_DIRECTORY=Default \

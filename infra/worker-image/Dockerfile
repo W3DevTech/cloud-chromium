@@ -37,7 +37,8 @@ ENV CLOUD_CHROME_RUNTIME=chromium \
   CLOUD_CHROME_CONTROL_PORT=8080 \
   CLOUD_CHROME_CHROME_BINARY=/opt/browser/chrome \
   CLOUD_CHROME_STATE_PATH=/var/lib/cloud-chromium/control-plane.json \
-  CLOUD_CHROME_USER_DATA_ROOT=/var/lib/cloud-chromium/profiles
+  CLOUD_CHROME_USER_DATA_ROOT=/var/lib/cloud-chromium/profiles \
+  CLOUD_CHROME_WORKER_LOCATION=cloud
 USER bun
 EXPOSE 8080
 ENTRYPOINT ["bun", "/app/infra/worker-image/entry.ts"]
