@@ -42,3 +42,21 @@ A2 increased from 0.97 to 1 after the real Linux fork passed all five SDK accept
 GitHub reported that arm64 capacity prevented [the first input-gate job](https://github.com/W3DevTech/cloud-chromium/actions/runs/46744484899) from acquiring a runner. The [replacement Mac build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46747631246) acquired one. It requires the sidebar tests, profile isolation across a browser restart, native actions and stale-reference rejection. The [Linux build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46745700315) uses the same native patch. Its original Mac artifact reference points to the cancelled run. Once both build jobs succeed, the full workflow can use their artifacts to rerun Linux verification and exercise the current Mac client against the private VM.
 
 The Mac input tests set the native lease directly. A signed-in SDK takeover updating the same sidebar window's native lease still needs end-to-end proof. The two-browser CLI handoff verified source retention with the older Linux fork. The current workflow requires successful conditional closure on the patched binary.
+
+
+### Partial-credit breakdown
+
+Each key result carries one point. Ten results have full credit on their stated scope. Fifteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
+
+| Module | Key result scores | Points remaining |
+| --- | --- | ---: |
+| Foundation | F1 1, F2 0, F3 1 | 1.00 |
+| Spaces | S1 1, S2 .78, S3 .85, S4 .80, S5 .82 | .75 |
+| SDK | A1 1, A2 1, A3 .75, A4 1 | .25 |
+| Identity | I1 .82, I2 .86, I3 1 | .32 |
+| Cloud | C1 1, C2 1, C3 1, C4 .55 | .45 |
+| Remote tabs | R1 .96, R2 .93, R3 .90 | .21 |
+| Validation | V1 .64, V2 .86, V3 .86 | .64 |
+| **Total** | **21.38 of 25 verified or partially verified** | **3.62** |
+
+The external Ubuntu client completed eight product checks through SSH forwards into a separate Debian 13.8 VM. The packaged Apple Silicon client still needs to complete that journey for C4. [Private worker preflight](evidence/WP-06-private-worker-preflight-2026-12-01.md).
