@@ -81,6 +81,15 @@ git rev-parse HEAD HEAD:deps/chromium
 shasum -a 256 scripts/chromium/macos-source.patch
 ```
 
+After applying a published patch to a clean fork checkout, regenerate it
+with the same helper used for development and compare the bytes:
+
+```sh
+candidate_patch="$(mktemp)"
+bash scripts/chromium/macos-source-patch.sh > "$candidate_patch"
+cmp scripts/chromium/macos-source.patch "$candidate_patch"
+```
+
 Run the full Actions workflow for the candidate, including the sidebar
 browser tests and the Mac client journey. Keep failed runs with the upgrade
 record. A successful build produces an unsigned development app for internal
