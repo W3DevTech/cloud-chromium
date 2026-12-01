@@ -60,3 +60,5 @@ Each key result carries one point. Ten results have full credit on their stated 
 | **Total** | **21.38 of 25 verified or partially verified** | **3.62** |
 
 The external Ubuntu client completed eight product checks through SSH forwards into a separate Debian 13.8 VM. The packaged Apple Silicon client still needs to complete that journey for C4. [Private worker preflight](evidence/WP-06-private-worker-preflight-2026-12-01.md).
+
+The Linux content browser test passed the fork’s conditional-close primitive for a matching document and verified both rejection cases. The strict two-browser transfer still requires a packaged source browser. Software-emulated Linux failed the fresh-worker preflight. The full workflow now also supports two native GitHub Actions runners connected by WireGuard. [Linux native close](evidence/WP-08-native-atomic-close-linux-2026-12-01.md) · [Worker networking evidence](evidence/WP-06-private-worker-preflight-2026-12-01.md).
