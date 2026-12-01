@@ -1,0 +1,18 @@
+# Linux worker rendering modes
+
+On December 1, 2026 UTC, the approved Linux x86_64 machine ran the same moving canvas and text fixture against two fresh Chromium profiles. The staged fork executable SHA-256 was `d82389eab03a3e113c1b83b96a9081c01a52794942d7ee1461017617ad5279a3`. Both runs used Bun 1.4.2, an 800 × 600 viewport and the same authenticated loopback viewer endpoint. The local process ran as root with the browser sandbox disabled for this comparison. The hosted workflow runs the packaged worker as the runner user.
+
+Command from the repository root:
+
+```sh
+CLOUD_CHROME_TEST_CHROME_BINARY=/path/to/chrome xvfb-run -a bun tests/integration/worker-render-modes.ts
+```
+
+The check requires successful source navigation and resize, the negotiated document-tagged JPEG protocol, twelve 800 × 600 JPEG frames, and visible change between images. It consumes frame data in memory and prints aggregate measurements. Exit 0 for both modes.
+
+| Mode | Browser and service startup | Viewer request to first packet | Distinct images / packets | Received packets/s | Payload kbit/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Headless | 7,215 ms | 398 ms | 12 / 12 | 4.09 | 378.34 |
+| Headful under Xvfb | 7,827 ms | 375 ms | 12 / 12 | 4.07 | 375.01 |
+
+Rates cover the eleven intervals following the first packet. Payload size includes the twelve-byte document tag and excludes WebSocket, TLS, and IP headers. First-packet time includes viewer grant issuance. These measurements cover the existing worker capture path on loopback. Mac display latency, hosted bandwidth, loss, text clarity and video behavior require separate checks. The hosted Ubuntu job repeats the comparison after the Mac journey and saves its own measurements.

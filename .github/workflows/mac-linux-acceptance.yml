@@ -165,6 +165,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash infra/ci/wait-for-mac.sh acceptance "$HOME/mac-acceptance-finished" 9900
+      - name: Compare packaged worker rendering modes after the Mac journey
+        env:
+          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get -qq update
+            sudo apt-get -y install --no-install-recommends xvfb xauth
+          fi
+          xvfb-run -a bun tests/integration/worker-render-modes.ts | tee "$RUNNER_TEMP/worker-render-modes.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: worker-render-modes
+          path: ${{ runner.temp }}/worker-render-modes.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   acceptance:
     needs: [mac, linux]
     if: >-
