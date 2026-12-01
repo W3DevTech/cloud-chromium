@@ -64,7 +64,10 @@ export class ProductGateway {
       tasks: TaskRegistry;
       owner: AuthorizationActor;
       createSpace?: () => unknown;
-      setRuntime?: (spaceId: string, action: "open" | "stop", assertAuthority: () => void) => Promise<unknown>;
+      setRuntime?: (
+        spaceId: string, action: "open" | "stop", assertAuthority: () => void,
+        actor: AuthorizationActor
+      ) => Promise<unknown>;
       persist?: () => Promise<void>;
     }
   ) {}
@@ -144,10 +147,13 @@ export class ProductGateway {
     path: string, session: ActiveDispatch, body: Record<string, unknown>
   ): Promise<Response> {
     const management = this.management;
-    if (management === undefined || session.session.subjectId !== management.owner.subjectId) {
+    if (management === undefined) {
       throw new ContractErrorException("NOT_AUTHORIZED", "This test team has no provisioned runtime owner");
     }
-    if (path === "/product/spaces/create" && management.createSpace !== undefined) {
+    if (path === "/product/spaces/create") {
+      if (management.createSpace === undefined || session.session.subjectId !== management.owner.subjectId) {
+        throw new ContractErrorException("NOT_AUTHORIZED", "Space creation requires the configured owner");
+      }
       const space = management.createSpace();
       await management.persist?.();
       return json(space, 201);
@@ -158,10 +164,7 @@ export class ProductGateway {
       throw new ContractErrorException("INVALID_ARGUMENT", "Unknown runtime action");
     }
     const actor = this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "manage" });
-    if (actor.teamId !== management.owner.teamId) {
-      throw new ContractErrorException("NOT_AUTHORIZED", "Runtime belongs to another team");
-    }
-    const space = await management.setRuntime(spaceId, action, () => this.assertActive(session));
+    const space = await management.setRuntime(spaceId, action, () => this.assertActive(session), actor);
     await management.persist?.();
     return json(space);
   }

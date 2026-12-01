@@ -1,0 +1,10 @@
+bun test v1.4.2 (744846f84)
+
+apps/cli/test/entry-move.test.ts:
+(pass) move CLI replays a completed transfer before observing the changed active tab [49.76ms]
+(pass) move CLI fails closed when the browser selected tab changes during source inspection [51.32ms]
+
+ 2 pass
+ 0 fail
+ 5 expect() calls
+Ran 2 tests across 1 file. [117.00ms]

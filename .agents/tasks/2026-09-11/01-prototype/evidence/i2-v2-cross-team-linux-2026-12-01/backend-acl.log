@@ -1,0 +1,24 @@
+bun test v1.4.2 (744846f84)
+
+services/control-plane/test/authorization.test.ts:
+(pass) control-plane Space authorization > enforces team-scoped capabilities [0.71ms]
+(pass) control-plane Space authorization > denies unknown subjects and supports revocation [0.16ms]
+(pass) control-plane Space authorization > requires a manager for membership changes and invalidates deleted Spaces [0.35ms]
+
+services/control-plane/test/authorized-leases.test.ts:
+(pass) control-plane authorized lease evaluation > requires team ACL and the current lease principal before dispatch [0.50ms]
+
+services/control-plane/test/auth-session-acl.test.ts:
+(pass) control-plane product sessions and Space ACL > maps an authenticated subject to stored membership without trusting team claims [2.39ms]
+(pass) control-plane product sessions and Space ACL > rejects missing, expired, malformed, and website-cookie credentials [0.47ms]
+
+tests/integration/local-command-transport.test.ts:
+(pass) local command transport integration > routes SDK and CLI page/Task commands through ACL and lease checks [7.50ms]
+(pass) local command transport integration > is idempotent by request ID and rejects stale or unauthorized callers [0.45ms]
+(pass) local command transport integration > returns cancellation before dispatch without recording a command [0.36ms]
+(pass) local command transport integration > scopes idempotency keys to their Space [0.50ms]
+
+ 10 pass
+ 0 fail
+ 43 expect() calls
+Ran 10 tests across 4 files. [83.00ms]

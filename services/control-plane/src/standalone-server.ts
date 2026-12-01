@@ -370,10 +370,11 @@ function createStandaloneControlPlaneWithRuntime(
           owner: principal, persist: persistState,
           ...(spaceControl === undefined ? {} : {
             createSpace: () => spaceControl.create(),
-            setRuntime: (id: string, action: "open" | "stop", assertAuthority: () => void) =>
+            setRuntime: (id: string, action: "open" | "stop", assertAuthority: () => void,
+              actor: { subjectId: string; teamId: string }) =>
               id === config.remoteDestination?.spaceId
                 ? Promise.reject(new Error("remote_destination_runtime_is_managed_by_its_host"))
-                : spaceControl.setRuntime(id, action, assertAuthority)
+                : spaceControl.setRuntime(id, action, assertAuthority, actor)
           })
         }),
     ...(spaceControl === undefined

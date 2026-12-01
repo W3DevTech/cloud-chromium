@@ -1,0 +1,10 @@
+UTC date: 2026-12-01
+Candidate outer HEAD: fc6ed8782c96a0d50a2a4ce3d795e85c9fc49689
+Platform: Ubuntu 24.04 x86_64, Linux 6.8.0-136-generic
+Bun: 1.4.2
+Approved fork source checkout: 865762b814787c735817046177fc5ba300674b8a
+Approved fork dirty-diff SHA-256: e43284790b177b599f17c10335173874ef6048ba2f7811aa1c1083efb17fdcb2
+Approved fork binary: Chromium 155.0.8052.0
+Approved fork binary SHA-256: d82389eab03a3e113c1b83b96a9081c01a52794942d7ee1461017617ad5279a3
+Dex fixture: Go Dex over HTTPS; local issuer endpoint on port 19643. Host paths and credentials are omitted.
+No native compilation performed.

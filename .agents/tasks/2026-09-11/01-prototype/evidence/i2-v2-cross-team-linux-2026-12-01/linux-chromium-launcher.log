@@ -1,0 +1,10 @@
+bun test v1.4.2 (744846f84)
+
+services/control-plane/test/linux-chromium-launcher.test.ts:
+(pass) profile writer refuses concurrent launch and recovers after control-plane SIGKILL [4358.50ms]
+(pass) real Chromium startup replaces the profile writer after the launcher is killed [14197.51ms]
+
+ 2 pass
+ 0 fail
+ 19 expect() calls
+Ran 2 tests across 1 file. [18.59s]

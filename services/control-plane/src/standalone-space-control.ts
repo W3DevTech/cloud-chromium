@@ -96,7 +96,8 @@ export class StandaloneSpaceControl {
   async setRuntime(
     spaceId: string,
     action: "open" | "stop",
-    assertAuthority?: () => void
+    assertAuthority?: () => void,
+    actor: AuthorizationActor = this.principal
   ): Promise<StandaloneSpaceSummary> {
     const previous = this.runtimeOperations.get(spaceId);
     const operation = (previous === undefined
@@ -104,7 +105,7 @@ export class StandaloneSpaceControl {
       : previous.then(() => undefined, () => undefined))
       .then(() => {
         assertAuthority?.();
-        return this.applyRuntimeAction(spaceId, action);
+        return this.applyRuntimeAction(spaceId, action, actor);
       });
     this.runtimeOperations.set(spaceId, operation);
     return operation.finally(() => {
@@ -116,12 +117,13 @@ export class StandaloneSpaceControl {
 
   private async applyRuntimeAction(
     spaceId: string,
-    action: "open" | "stop"
+    action: "open" | "stop",
+    actor: AuthorizationActor
   ): Promise<StandaloneSpaceSummary> {
     this.authorization.assertAuthorized({
       spaceId,
-      subjectId: this.principal.subjectId,
-      teamId: this.principal.teamId,
+      subjectId: actor.subjectId,
+      teamId: actor.teamId,
       capability: "manage"
     });
     const space = this.spaces.require(spaceId);
@@ -151,12 +153,12 @@ export class StandaloneSpaceControl {
       );
       this.leases.grant({
         spaceId,
-        principalId: this.principal.subjectId,
+        principalId: actor.subjectId,
         holder: "human",
         runtimeGeneration: fenced.runtimeGeneration,
         nowMs: this.options.nowMs(),
         ttlMs: this.options.leaseTtlMs
-      }, this.principal);
+      }, actor);
       this.spaces.transitionLifecycle(spaceId, "stopped");
       this.options.onRuntimeInterrupted?.(spaceId);
       await this.runtimes.stopSpace(spaceId);

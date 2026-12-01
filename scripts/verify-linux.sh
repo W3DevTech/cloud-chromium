@@ -83,6 +83,7 @@ if [[ -n ${CLOUD_CHROME_TEST_CHROME_BINARY:-} ]]; then
     ./services/control-plane/test/chromium-viewer-controls-real.test.ts \
     ./services/control-plane/test/chromium-viewer-frame-scope.test.ts \
     ./services/control-plane/test/space-runtime-manager.test.ts ./services/control-plane/test/chromium-transfer-real.test.ts \
+    ./services/control-plane/test/r3-active-tab-real.test.ts \
     ./services/control-plane/test/standalone-remote-move-real.test.ts \
     ./services/control-plane/test/standalone-transfer-http.test.ts ./services/control-plane/test/standalone-crash-recovery.test.ts
   if [[ -n ${CLOUD_CHROME_TEST_DEX_ISSUER:-} ]]; then
@@ -91,7 +92,7 @@ if [[ -n ${CLOUD_CHROME_TEST_CHROME_BINARY:-} ]]; then
       exit 2
     fi
     run_check identity "Real Dex product login, CLI, Space leases, transfer and logout pass" \
-      bun test ./tests/integration/dex-product-identity.test.ts
+      bun test ./tests/integration/dex-product-identity.test.ts ./tests/integration/dex-cross-team-space-authorization.test.ts
   fi
 fi
 

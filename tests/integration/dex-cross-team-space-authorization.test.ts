@@ -1,0 +1,173 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { OpenIdLoginProvider, type ProductSession } from "../../packages/identity/src";
+import {
+  createStandaloneControlPlaneAsync, InMemoryStore, JsonControlPlanePersistence,
+  LeaseService, SpaceAuthorizationService, SpaceRegistry
+} from "../../services/control-plane/src";
+import { authorizeDex, dexCallback, redirectUri, type FixtureLogin } from "../fixtures/dex-login";
+
+const issuerText = process.env.CLOUD_CHROME_TEST_DEX_ISSUER;
+const credentialsPath = process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS;
+const chromePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
+
+test.skipIf(!issuerText || !credentialsPath || !chromePath)(
+  "Go Dex users cannot reach a guessed foreign-team Space in a shared backend",
+  async () => {
+    const issuer = new URL(issuerText!);
+    const credentials = await Bun.file(credentialsPath!).json() as FixtureLogin[];
+    const provider = await OpenIdLoginProvider.discover({
+      issuer, clientId: "cloud-chromium", redirectUri
+    });
+    const login = async (user: FixtureLogin): Promise<ProductSession> => {
+      const start = await provider.beginLogin({ redirectUri: redirectUri.href });
+      const callbackUrl = await authorizeDex(start, user, issuer);
+      return provider.completeLogin(dexCallback(start, callbackUrl));
+    };
+    const ownerA = await login(credentials[0]!);
+    const ownerB = await login(credentials[1]!);
+    const root = await mkdtemp(join(tmpdir(), "cloud-chromium-i2-shared-store-"));
+    const statePath = join(root, "control-plane.json");
+    const spaces = new SpaceRegistry();
+    const spaceA = spaces.create({
+      id: "i2-team-a-private-space", teamId: "i2-team-a", ownerId: ownerA.subjectId,
+      profileRef: "profile-i2-team-a", location: "cloud"
+    });
+    const spaceB = spaces.create({
+      id: "i2-team-b-private-space", teamId: "i2-team-b", ownerId: ownerB.subjectId,
+      profileRef: "profile-i2-team-b", location: "cloud"
+    });
+    const authorization = new SpaceAuthorizationService(spaces);
+    const seededAt = Date.now();
+    authorization.grantOwner(spaceA, seededAt);
+    authorization.grantOwner(spaceB, seededAt);
+    const store = new InMemoryStore();
+    const leases = new LeaseService(store, authorization);
+    for (const [space, owner] of [[spaceA, ownerA], [spaceB, ownerB]] as const) {
+      leases.grant({
+        spaceId: space.id, principalId: owner.subjectId, holder: "human",
+        runtimeGeneration: space.runtimeGeneration, nowMs: seededAt, ttlMs: 120_000
+      }, { subjectId: owner.subjectId, teamId: space.teamId });
+    }
+    await new JsonControlPlanePersistence(statePath).saveFrom(spaces, authorization, store);
+    let server: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>> | undefined;
+    try {
+      server = await createStandaloneControlPlaneAsync({
+        runtime: "chromium", hostname: "127.0.0.1", port: 0,
+        authToken: crypto.randomUUID(), teamId: "i2-team-a", spaceId: "i2-team-a-private-space",
+        principalId: ownerA.subjectId, chromeBinary: chromePath!, userDataRoot: root,
+        noSandbox: true, productIdentityProvider: provider, workerLocation: "cloud", statePath
+      });
+      expect((await request(server, "/product/runtime", {
+        spaceId: "i2-team-a-private-space", action: "open"
+      }, ownerA.sessionId)).status).toBe(200);
+      expect((await request(server, "/product/runtime", {
+        spaceId: "i2-team-b-private-space", action: "open"
+      }, ownerB.sessionId)).status).toBe(200);
+      const aPages = await command(server, ownerA.sessionId, {
+        spaceId: "i2-team-a-private-space", expectedEpoch: server.epoch,
+        expectedRuntimeGeneration: server.runtimeGeneration, method: "pages.list", params: {}
+      });
+      const bLease = { epoch: 2, runtimeGeneration: 2 };
+      const bPages = await command(server, ownerB.sessionId, {
+        spaceId: "i2-team-b-private-space", expectedEpoch: bLease.epoch,
+        expectedRuntimeGeneration: bLease.runtimeGeneration, method: "pages.list", params: {}
+      });
+      expect(aPages.status).toBe("applied");
+      expect(bPages.status).toBe("applied");
+
+      const spacesA = await json(await request(server, "/product/spaces", undefined, ownerA.sessionId));
+      const spacesB = await json(await request(server, "/product/spaces", undefined, ownerB.sessionId));
+      expect(spacesA).toMatchObject([{ id: "i2-team-a-private-space", teamId: "i2-team-a" }]);
+      expect(spacesB).toMatchObject([{ id: "i2-team-b-private-space", teamId: "i2-team-b" }]);
+
+      const guessedA = {
+        protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: "i2-team-a-private-space",
+        expectedEpoch: server.epoch, expectedRuntimeGeneration: server.runtimeGeneration,
+        pageId: server.pageId
+      };
+      const guessedB = {
+        protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: "i2-team-b-private-space",
+        expectedEpoch: bLease.epoch, expectedRuntimeGeneration: bLease.runtimeGeneration,
+        pageId: "page-1"
+      };
+      for (const [body, method, params] of [
+        [guessedA, "pages.list", {}], [guessedA, "page.snapshot", {}],
+        [guessedA, "page.goto", { url: "http://127.0.0.1/denied" }],
+        [guessedA, "page.file_download", {}], [guessedA, "page.stream", {}],
+        [guessedB, "pages.list", {}], [guessedB, "page.snapshot", {}],
+        [guessedB, "page.goto", { url: "http://127.0.0.1/denied" }],
+        [guessedB, "page.file_download", {}]
+      ] as const) {
+        const foreignSession = body === guessedA ? ownerB.sessionId : ownerA.sessionId;
+        const path = method === "page.stream" ? "/viewer/session" : "/product/commands";
+        expect((await request(server, path, { ...body, method, params }, foreignSession)).status).toBe(403);
+      }
+      expect((await request(server, "/product/worker-tokens", {
+        spaceId: "i2-team-a-private-space", runtimeGeneration: server.runtimeGeneration, operation: "pages.list"
+      }, ownerB.sessionId)).status).toBe(403);
+      expect((await request(server, "/product/worker-tokens", {
+        spaceId: "i2-team-b-private-space", runtimeGeneration: bLease.runtimeGeneration, operation: "pages.list"
+      }, ownerB.sessionId)).status).toBe(201);
+      const bToken = await (await request(server, "/product/worker-tokens", {
+        spaceId: "i2-team-b-private-space", runtimeGeneration: bLease.runtimeGeneration, operation: "pages.list"
+      }, ownerB.sessionId)).json() as { token: string };
+      expect((await request(server, "/product/worker-command", {
+        ...guessedA, method: "pages.list", params: {}
+      }, bToken.token)).status).toBe(403);
+      expect((await request(server, "/product/runtime", {
+        spaceId: "i2-team-a-private-space", action: "open"
+      }, ownerB.sessionId)).status).toBe(403);
+
+      const screenshotRequestId = "synthetic-i2-space-export";
+      const screenshot = await request(server, "/screenshot", {
+        ...guessedA, requestId: screenshotRequestId, method: "page.screenshot", params: {}
+      }, server.authToken);
+      expect(screenshot.status).toBe(200);
+      expect((await request(server, "/screenshot", guessedA, ownerB.sessionId)).status).toBe(401);
+      expect((await request(server, "/artifacts/" + screenshotRequestId, undefined, ownerB.sessionId)).status)
+        .toBe(401);
+      expect((await request(server, "/stream", guessedA, ownerB.sessionId)).status).toBe(401);
+      expect((await request(server, "/commands", guessedA, ownerB.sessionId)).status).toBe(401);
+    } finally {
+      await server?.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  90_000
+);
+
+async function request(
+  control: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>>,
+  path: string,
+  body?: unknown,
+  bearer?: string
+): Promise<Response> {
+  return fetch(new URL(path, control.commandUrl), {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(bearer === undefined ? {} : { authorization: "Bearer " + bearer })
+    },
+    body: body === undefined ? undefined : JSON.stringify(
+      body !== null && typeof body === "object" && "protocolVersion" in body
+        ? { ...body, deadlineMs: Date.now() + 15_000 } : body
+    )
+  });
+}
+
+async function command(
+  control: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>>,
+  session: string,
+  input: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  return await (await request(control, "/product/commands", {
+    protocolVersion: "v1", requestId: crypto.randomUUID(), ...input
+  }, session)).json() as Record<string, unknown>;
+}
+
+async function json(response: Response): Promise<unknown> {
+  return response.json();
+}

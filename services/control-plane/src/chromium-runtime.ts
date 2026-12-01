@@ -1002,21 +1002,57 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         await this.markPageClosed(page);
       }
     }
-    if (
-      this.activePageId === undefined ||
-      this.pages.get(this.activePageId)?.lifecycleState !== "open"
-    ) {
-      this.activePageId = [...this.pages.values()].find((page) =>
-        page.lifecycleState === "open"
-      )?.pageId;
+    const openPages = [...this.pages.values()].filter((page) => page.lifecycleState === "open");
+    this.activePageId = undefined;
+    if (openPages.length > 0 && openPages.length <= MAX_ACTIVE_TAB_SCAN) {
+      const readVisibility = () => Promise.all(openPages.map(async (page) => ({
+        page, visible: await this.isBrowserSelectedPage(page)
+      })));
+      const initialStates = await readVisibility();
+      const initiallySelected = initialStates.filter((entry) => entry.visible === true);
+      if (initialStates.every((entry) => entry.visible !== undefined) && initiallySelected.length === 1) {
+        const confirmedStates = await readVisibility();
+        const confirmedSelected = confirmedStates.filter((entry) => entry.visible === true);
+        if (confirmedStates.every((entry) => entry.visible !== undefined) &&
+            confirmedSelected.length === 1 &&
+            confirmedSelected[0]!.page.pageId === initiallySelected[0]!.page.pageId) {
+          this.activePageId = confirmedSelected[0]!.page.pageId;
+        }
+      }
     }
 
     return {
-      pages: [...this.pages.values()]
-        .filter((page) => page.lifecycleState === "open")
+      pages: openPages
         .map((page) => this.pageSummary(page, spaceId, runtimeGeneration)),
       activePageId: this.activePageId ?? null
     };
+  }
+
+  private async isBrowserSelectedPage(page: ChromiumPageTarget): Promise<boolean | undefined> {
+    if (page.lifecycleState !== "open" || page.mainFrameId === undefined) {
+      return undefined;
+    }
+    try {
+      const world = await this.connection.send("Page.createIsolatedWorld", {
+        frameId: page.mainFrameId, worldName: "CloudChromeActiveTabCheck"
+      }, page.sessionId, 750);
+      const contextId = world.result?.executionContextId;
+      if (typeof contextId !== "number" || !Number.isSafeInteger(contextId)) {
+        return undefined;
+      }
+      const evaluated = await this.connection.send("Runtime.evaluate", {
+        expression: "document.visibilityState === 'visible'",
+        contextId, returnByValue: true
+      }, page.sessionId, 750);
+      const value = evaluated.result?.result;
+      if (evaluated.result?.exceptionDetails !== undefined ||
+          !isRecord(value) || typeof value.value !== "boolean") {
+        return undefined;
+      }
+      return value.value;
+    } catch {
+      return undefined;
+    }
   }
 
   private async createPage(url: string): Promise<ChromiumPageTarget> {
@@ -2326,6 +2362,7 @@ function bunRuntime(): BunRuntime {
 }
 
 const VIEWER_CLIPBOARD_LIMIT = 16_384;
+const MAX_ACTIVE_TAB_SCAN = 64;
 
 function viewerClipboardExpression(text: string | undefined): string {
   // Evaluate the editable-target/password check and edit in a single isolated

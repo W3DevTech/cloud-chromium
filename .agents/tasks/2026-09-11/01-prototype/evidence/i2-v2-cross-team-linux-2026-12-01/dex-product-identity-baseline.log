@@ -1,0 +1,7 @@
+Existing full Dex product identity suite on the same public source candidate failed at its transfer assertion.
+Expected transfer phase: completed
+Observed transfer phase: failed
+Assertions reached: 61
+Test duration: 22.36 seconds
+Exit status: 1
+Earlier sign-in, membership, revocation, worker-token, and product-action assertions were reached. The approved fork standalone transfer suites pass and report atomic source close unsupported. This summary excludes private paths, credentials, and page content.

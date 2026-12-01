@@ -1,0 +1,14 @@
+bun test v1.4.2 (744846f84)
+
+apps/cli/test/main.test.ts:
+(pass) CLI runner > parses move against an existing selected source Space tab [0.77ms]
+(pass) CLI runner > submits move with retryable transfer id and does not launch a browser [0.84ms]
+(pass) CLI runner > reports a retained-source partial move as a failed CLI result [0.26ms]
+(pass) CLI runner > parses a resumable Space/Task invocation [0.16ms]
+(pass) CLI runner > runs a script without finishing the Task or closing the browser [1.70ms]
+(pass) CLI runner > returns structured script failures and argument failures [0.88ms]
+
+ 6 pass
+ 0 fail
+ 14 expect() calls
+Ran 6 tests across 1 file. [23.00ms]

@@ -159,6 +159,21 @@ if (import.meta.main) {
           throw new Error("source_tab_transfer_generation_unavailable");
         }
         sourcePage = { pageId: page.pageId, url: page.url, transferGeneration: page.transferGeneration };
+        if (args.pageId === undefined) {
+          const confirmation = await source.listPages();
+          if (confirmation.status !== "applied") {
+            throw new Error("source_pages_recheck_failed:" + (confirmation.errorCode ?? confirmation.status));
+          }
+          const confirmedPages = (confirmation.result as { pages?: typeof pages } | undefined)?.pages;
+          const confirmedActive = confirmedPages?.filter((candidate) =>
+            candidate.active && candidate.lifecycleState === "open") ?? [];
+          const confirmedPage = confirmedActive[0];
+          if (confirmedActive.length !== 1 || confirmedPage === undefined ||
+              confirmedPage.pageId !== sourcePage.pageId || confirmedPage.url !== sourcePage.url ||
+              confirmedPage.transferGeneration !== sourcePage.transferGeneration) {
+            throw new Error("source_tab_selection_changed");
+          }
+        }
       }
 
       const response = await authorizedFetch(transferEndpoint, {

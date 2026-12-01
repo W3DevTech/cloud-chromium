@@ -1,0 +1,10 @@
+bun test v1.4.2 (744846f84)
+
+tests/integration/cli-task-process.test.ts:
+(pass) authenticated CLI subprocesses attach to the same Task and saved page label [324.89ms]
+(pass) CLI process exit preserves real Chromium and runtime restart rejects old page authority [17957.40ms]
+
+ 2 pass
+ 0 fail
+ 40 expect() calls
+Ran 2 tests across 1 file. [18.34s]

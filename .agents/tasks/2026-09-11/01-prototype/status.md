@@ -1,7 +1,7 @@
 # Implementation status
 
 Updated December 1, 2026. The prototype is in progress. The most recent
-assessment on the approved Linux machine was 21.38 out of 25 (85.52%).
+assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
@@ -46,19 +46,21 @@ The Mac input tests set the native lease directly. A signed-in SDK takeover upda
 
 ### Partial-credit breakdown
 
-Each key result carries one point. Ten results have full credit on their stated scope. Fifteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
+Each key result carries one point. Eleven results have full credit on their stated scope. Fourteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
 
 | Module | Key result scores | Points remaining |
 | --- | --- | ---: |
 | Foundation | F1 1, F2 0, F3 1 | 1.00 |
 | Spaces | S1 1, S2 .78, S3 .85, S4 .80, S5 .82 | .75 |
 | SDK | A1 1, A2 1, A3 .75, A4 1 | .25 |
-| Identity | I1 .82, I2 .86, I3 1 | .32 |
+| Identity | I1 .82, I2 1, I3 1 | .18 |
 | Cloud | C1 1, C2 1, C3 1, C4 .55 | .45 |
 | Remote tabs | R1 .96, R2 .93, R3 .90 | .21 |
 | Validation | V1 .64, V2 .86, V3 .86 | .64 |
-| **Total** | **21.38 of 25 verified or partially verified** | **3.62** |
+| **Total** | **21.52 of 25 verified or partially verified** | **3.48** |
 
 The external Ubuntu client completed eight product checks through SSH forwards into a separate Debian 13.8 VM. The packaged Apple Silicon client still needs to complete that journey for C4. [Private worker preflight](evidence/WP-06-private-worker-preflight-2026-12-01.md).
 
 The Linux content browser test passed the fork’s conditional-close primitive for a matching document and verified both rejection cases. The strict two-browser transfer still requires a packaged source browser. Software-emulated Linux failed the fresh-worker preflight. The full workflow now also supports two native GitHub Actions runners connected by WireGuard. [Linux native close](evidence/WP-08-native-atomic-close-linux-2026-12-01.md) · [Worker networking evidence](evidence/WP-06-private-worker-preflight-2026-12-01.md).
+
+I2 passed its specified cross-team boundary on Linux. Two Go Dex users operated their own real Chromium profiles in a shared backend. A Team B user who knew Team A’s Space ID could neither list nor attach to it, and all required observe, stream, act and export requests were denied. R3 now follows browser selection after a tab switch outside the SDK. The broader Dex identity suite still fails during transfer. [Cross-team and selected-tab evidence](evidence/i2-v2-cross-team-linux-2026-12-01/README.md).
