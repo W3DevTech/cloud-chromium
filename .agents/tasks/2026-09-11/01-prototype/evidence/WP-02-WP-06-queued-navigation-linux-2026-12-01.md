@@ -36,3 +36,9 @@ bun infra/worker-image/product-https-smoke.ts IMAGE SECCOMP_PROFILE
 
 The command exited 0 with six checks passing. [Worker result](wp02-linux-takeover-2026-12-01/product-worker.log).
 The hosted Mac journey has a separate platform gate.
+
+### Fresh iframe observation after an explicit grant
+
+On December 1, 2026 UTC, two real Go Dex accounts exercised the product control API on the approved Linux x86_64 machine using Bun 1.4.2 and Chromium executable SHA-256 `d82389eab03a3e113c1b83b96a9081c01a52794942d7ee1461017617ad5279a3`. The delegated agent observed an iframe field. The owner took control and explicitly delegated the same Space back to the same agent. The document stayed open. Using the new lease epoch with the previous field reference returned `REF_STALE`. A new snapshot returned a different reference and the fill succeeded.
+
+With a disposable HTTPS issuer, run `bun test tests/integration/dex-product-identity.test.ts tests/integration/chromium-frame-refs.test.ts` with the fixture issuer, private credentials path, CA and fork executable configured. Both tests passed, 134 assertions, exit 0. The independent iframe suite includes same-origin, cross-origin and nested frames. Typechecking passed. These checks cover the product worker's iframe reference path. Paired native windows, OS input and native accessibility references have separate acceptance checks.

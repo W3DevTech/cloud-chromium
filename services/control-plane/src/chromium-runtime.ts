@@ -626,11 +626,11 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         };
         if (command.method === "page.frame_snapshot") {
           return { result: await this.frameRefs.snapshot(
-            this.connection, page, command.params, command.deadlineMs, fence
+            this.connection, page, command, fence
           ) };
         }
         await this.frameRefs.act(
-          this.connection, page, command.params, command.deadlineMs,
+          this.connection, page, command,
           fence, command.method === "page.frame_click" ? "click" : "fill"
         );
         return {};

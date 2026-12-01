@@ -196,6 +196,29 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
       ...agentCommand, requestId: "product-task-pages", taskId: task.result!.task.id
     }, bob.sessionId)).json()).toMatchObject({ status: "applied" });
     expect((await request("/product/control", delegate, alice.sessionId)).status).toBe(409);
+    const agentGoto = await request("/product/commands", {
+      ...agentCommand, requestId: crypto.randomUUID(), method: "page.goto", pageId: server.pageId,
+      params: { url: new URL("/frame-form", website.url).href }
+    }, bob.sessionId);
+    expect((await agentGoto.json()).status).toBe("applied");
+    const agentPages = await (await request("/product/commands", {
+      ...agentCommand, requestId: crypto.randomUUID()
+    }, bob.sessionId)).json();
+    const frameDocument = agentPages.result.pages.find((page: { pageId: string }) => page.pageId === server!.pageId);
+    expect(frameDocument).toBeDefined();
+    const agentFrame = async (epoch: number, method: string, params: Record<string, string>) =>
+      (await request("/product/commands", {
+        ...agentCommand, requestId: crypto.randomUUID(), expectedEpoch: epoch, method, params,
+        pageId: frameDocument.pageId, expectedDocumentGeneration: frameDocument.documentGeneration
+      }, bob.sessionId)).json();
+    const observeAgentField = async (epoch: number) => {
+      const observed = await agentFrame(epoch, "page.frame_snapshot", { selector: "#embedded" });
+      expect(observed.status).toBe("applied");
+      const field = observed.result.nodes.find((node: { label: string }) => node.label === "Message");
+      expect(typeof field?.ref).toBe("string");
+      return field.ref as string;
+    };
+    const priorField = await observeAgentField(agentEpoch);
     const takenOver = await request("/product/control", {
       ...delegate, operation: "takeover", expectedEpoch: agentEpoch
     }, alice.sessionId);
@@ -212,6 +235,12 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     const delegatedAgain = await request("/product/control", { ...delegate, expectedEpoch: agentEpoch + 1 }, alice.sessionId);
     expect(delegatedAgain.status).toBe(200);
     const { epoch: secondAgentEpoch } = await delegatedAgain.json() as { epoch: number };
+    expect(await agentFrame(secondAgentEpoch, "page.frame_fill", { ref: priorField, value: "old observation" }))
+      .toMatchObject({ status: "failed", errorCode: "REF_STALE" });
+    const refreshedField = await observeAgentField(secondAgentEpoch);
+    expect(refreshedField).not.toBe(priorField);
+    expect((await agentFrame(secondAgentEpoch, "page.frame_fill", { ref: refreshedField, value: "new observation" })).status)
+      .toBe("applied");
     const secondAgentCommand = { ...agentCommand, requestId: "before-removal", expectedEpoch: secondAgentEpoch };
     const issuedForAgent = await request("/product/worker-tokens", {
       spaceId: workerSpace, runtimeGeneration, operation: "pages.list"

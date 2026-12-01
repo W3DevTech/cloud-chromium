@@ -1,5 +1,6 @@
 import {
   ContractErrorException,
+  type CommandEnvelope,
   type FrameNodeRef,
   type FrameSnapshot
 } from "@cloud-chrome/contracts";
@@ -25,7 +26,9 @@ interface FrameContext {
   evaluate(expression: string, beforeSend: () => void, mutation?: boolean): Promise<unknown>;
 }
 
-interface RefBinding {
+type FrameAuthority = Pick<CommandEnvelope, "spaceId" | "expectedEpoch" | "expectedRuntimeGeneration">;
+
+interface RefBinding extends FrameAuthority {
   pageId: string;
   documentGeneration: number;
   ownerId: number;
@@ -61,13 +64,13 @@ export class ChromiumFrameRefs {
   private readonly refs = new Map<string, RefBinding>();
 
   async snapshot(
-    connection: FrameConnection, page: FrameRoot, params: unknown, deadline: number, fence: () => void
+    connection: FrameConnection, page: FrameRoot, command: CommandEnvelope, fence: () => void
   ): Promise<FrameSnapshot> {
-    const selector = record(params)?.selector;
+    const selector = record(command.params)?.selector;
     if (typeof selector !== "string" || !selector.trim() || selector.length > 512) {
       throw invalid("Expected a bounded CSS iframe path");
     }
-    return this.withFrame(connection, page, selector, deadline, fence, async (frame) => {
+    return this.withFrame(connection, page, selector, command.deadlineMs, fence, async (frame) => {
       const snapshotId = crypto.randomUUID();
       const result = record(await frame.evaluate(
         "(" + observeFrame.toString() + ")(" + JSON.stringify({ snapshotId, limit: MAX_NODES }) + ")", fence
@@ -92,6 +95,8 @@ export class ChromiumFrameRefs {
       for (const node of verified) {
         const ref = crypto.randomUUID();
         this.refs.set(ref, {
+          spaceId: command.spaceId, expectedEpoch: command.expectedEpoch,
+          expectedRuntimeGeneration: command.expectedRuntimeGeneration,
           pageId: page.pageId, documentGeneration: page.documentGeneration,
           ownerId: frame.ownerId, frameId: frame.frameId, loaderId: frame.loaderId,
           url: frame.url, selector, path: frame.path, snapshotId, index: node.index
@@ -106,13 +111,15 @@ export class ChromiumFrameRefs {
   }
 
   async act(
-    connection: FrameConnection, page: FrameRoot, params: unknown, deadline: number,
+    connection: FrameConnection, page: FrameRoot, command: CommandEnvelope,
     fence: () => void, action: "click" | "fill"
   ): Promise<void> {
-    const input = record(params);
+    const input = record(command.params);
     const ref = input?.ref;
     const binding = typeof ref === "string" ? this.refs.get(ref) : undefined;
-    if (binding === undefined || binding.pageId !== page.pageId ||
+    if (binding === undefined || binding.spaceId !== command.spaceId ||
+      binding.expectedEpoch !== command.expectedEpoch ||
+      binding.expectedRuntimeGeneration !== command.expectedRuntimeGeneration || binding.pageId !== page.pageId ||
       binding.documentGeneration !== page.documentGeneration) {
       throw stale();
     }
@@ -120,7 +127,7 @@ export class ChromiumFrameRefs {
     if (action === "fill" && (typeof value !== "string" || value.length > 4_096)) {
       throw invalid("Frame fill requires bounded text");
     }
-    await this.withFrame(connection, page, binding.selector, deadline, fence, async (frame) => {
+    await this.withFrame(connection, page, binding.selector, command.deadlineMs, fence, async (frame) => {
       if (frame.ownerId !== binding.ownerId || frame.frameId !== binding.frameId ||
         frame.loaderId !== binding.loaderId || frame.url !== binding.url) {
         throw stale();
