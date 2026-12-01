@@ -40,6 +40,27 @@ the depot_tools revision, dependency sync, SDK selection, GN arguments,
 headless launch and sidebar browser tests. Native tests and signed
 distribution have separate requirements. The prototype is under development.
 
+### Launching an Apple Silicon development artifact
+
+On an Apple Silicon Mac, set `BUILD_RUN_ID` to a completed run whose Mac build job passed. The development artifact is available for one day after upload. The following commands verify the archive, unpack it into a fresh directory, and open a fixture page using a separate Chromium profile.
+
+```sh
+(
+  set -eu
+  mac_test_dir="$(mktemp -d)"
+  cd "$mac_test_dir"
+  gh run download "$BUILD_RUN_ID" --repo W3DevTech/cloud-chromium --name chromium-arm64-development
+  shasum -a 256 -c Chromium-macOS-arm64.sha256
+  ditto -x -k Chromium-macOS-arm64.zip .
+  printf '%s\n' '<title>Cloud Chromium launch check</title><p>Cloud Chromium is running.</p>' > launch.html
+  open -n "$mac_test_dir/Chromium.app" --args --user-data-dir="$mac_test_dir/profile" \
+    --no-first-run --no-default-browser-check "file://$mac_test_dir/launch.html"
+  printf 'Development app and isolated profile: %s\n' "$mac_test_dir"
+)
+```
+
+The expected page title is **Cloud Chromium launch check**. After quitting the app, the printed directory contains the development bundle, archive and disposable test profile. The signed distribution status is documented below.
+
 ## Mac-to-Linux acceptance
 
 The acceptance workflow builds both fork binaries from the same native patch. By default the packaged arm64 app runs on a GitHub-hosted Mac and its x86-64 worker runs on a separate Ubuntu Actions runner. Both runners connect outbound through a time-limited WireGuard relay on the approved Linux host. The Mac reaches the worker’s test issuer, product service and website through pinned SSH and loopback forwards. [Acceptance workflow](.github/workflows/mac-linux-acceptance.yml) · [Relay setup and cleanup](infra/ci/README.md#native-actions-worker-over-wireguard).
