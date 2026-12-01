@@ -6,6 +6,10 @@ on:
         description: Optional macOS fork build run on main with the same native source patch
         required: false
         type: string
+      linux_build_run_id:
+        description: Optional full workflow run with a successful Linux build and verification job
+        required: false
+        type: string
 permissions:
   contents: read
   actions: read
@@ -14,6 +18,7 @@ jobs:
     if: inputs.mac_build_run_id == ''
     uses: ./.github/workflows/macos-fork-build.yml
   linux:
+    if: inputs.linux_build_run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -57,7 +62,8 @@ jobs:
   acceptance:
     needs: [mac, linux]
     if: >-
-      always() && !cancelled() && needs.linux.result == 'success' &&
+      always() && !cancelled() &&
+      (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && inputs.linux_build_run_id != '')) &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
     runs-on: macos-26
     timeout-minutes: 160
@@ -68,37 +74,27 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
-      - name: Verify the selected Mac binary source before downloading
-        id: source
+      - name: Verify previously built artifacts against this checkout
         env:
           GH_TOKEN: ${{ github.token }}
-          PRIOR_BUILD: ${{ inputs.mac_build_run_id }}
+          PRIOR_MAC: ${{ inputs.mac_build_run_id }}
+          PRIOR_LINUX: ${{ inputs.linux_build_run_id }}
         run: |
           set -euo pipefail
-          if [[ -z "$PRIOR_BUILD" ]]; then
-            id="$GITHUB_RUN_ID"
-          else
-            [[ "$PRIOR_BUILD" =~ ^[0-9]+$ ]]
-            id="$PRIOR_BUILD"
-            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
-            jq -e '.head_branch == "main" and .path == ".github/workflows/macos-fork-build.yml" and .conclusion == "success"' <<<"$run" >/dev/null
-            rev=$(jq -r '.head_sha' <<<"$run")
-            prior_base=$(gh api "repos/$GITHUB_REPOSITORY/contents/deps/chromium?ref=$rev" --jq .sha)
-            test "$prior_base" = "$(git rev-parse HEAD:deps/chromium)"
-            gh api "repos/$GITHUB_REPOSITORY/contents/scripts/chromium/macos-source.patch?ref=$rev" -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/mac-source.patch"
-            cmp scripts/chromium/macos-source.patch "$RUNNER_TEMP/mac-source.patch"
-          fi
-          echo "run=$id" >> "$GITHUB_OUTPUT"
+          if [[ -n "$PRIOR_MAC" ]]; then bash infra/ci/verify-build-inputs.sh mac "$PRIOR_MAC"; fi
+          if [[ -n "$PRIOR_LINUX" ]]; then bash infra/ci/verify-build-inputs.sh linux "$PRIOR_LINUX"; fi
       - uses: actions/download-artifact@v4
         with:
           name: chromium-arm64-development
           path: ${{ runner.temp }}/mac
-          run-id: ${{ steps.source.outputs.run }}
+          run-id: ${{ inputs.mac_build_run_id || github.run_id }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
           name: linux-fork-worker
           path: ${{ runner.temp }}/worker
+          run-id: ${{ inputs.linux_build_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Unpack verified Mac app and start the private Linux guest
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"

@@ -55,8 +55,10 @@ gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref m
 
 A completed macOS build from this repository's main branch can be supplied
 with `-f mac_build_run_id=RUN_ID` while its artifact is available. The job
-compares that build's native source patch with the current patch before
-using the binary. The separate [connectivity check](.github/workflows/mac-linux-connectivity.yml)
+checks the native gitlink and patch before using the binary. Supply a prior
+full workflow's successful Linux job with `-f linux_build_run_id=RUN_ID`
+to reuse its worker and verification results when the native source,
+production code and Linux checks still match. The separate [connectivity check](.github/workflows/mac-linux-connectivity.yml)
 tests the route with a response generated in the Linux guest.
 
 ## Updating Chromium
