@@ -1,0 +1,10 @@
+bun test v1.4.2 (744846f84)
+
+services/control-plane/test/space-runtime-manager.test.ts:
+(pass) per-Space Chromium runtime manager > takeover rejects an already queued navigation before Chromium requests its URL [21041.04ms]
+
+ 1 pass
+ 14 filtered out
+ 0 fail
+ 7 expect() calls
+Ran 1 test across 1 file. [21.09s]

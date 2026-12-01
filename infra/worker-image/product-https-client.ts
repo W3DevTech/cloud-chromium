@@ -86,7 +86,7 @@ if (mode === "owner") {
   }
 
   if (process.env.CLOUD_CHROME_TEST_REMOTE_URL) {
-    await verifyWorkerSpaces(owner.sessionId, guest.sessionId, space, new URL(process.env.CLOUD_CHROME_TEST_REMOTE_URL));
+    await verifyWorkerSpaces(owner.sessionId, guest, space, new URL(process.env.CLOUD_CHROME_TEST_REMOTE_URL));
   }
 
   await request("/viewer/session", 403, command("page.stream"), guest.sessionId);
@@ -103,7 +103,7 @@ if (mode === "owner") {
   const revoked = viewerSocket(unused.ticket);
   const upgraded = await new Promise<boolean>((resolve, reject) => {
     const timer = setTimeout(() => {
-      revoked.terminate();
+      revoked.close();
       reject(new Error("Revoked viewer upgrade did not finish"));
     }, 6_000);
     revoked.addEventListener("open", () => { clearTimeout(timer); revoked.close(); resolve(true); }, { once: true });
@@ -253,14 +253,14 @@ interface WorkerSpace {
   lease: { epoch: number; runtimeGeneration: number };
 }
 
-async function verifyWorkerSpaces(owner: string, guest: string,
+async function verifyWorkerSpaces(owner: string, guest: ProductSession,
   initial: { id: string; lease: WorkerSpace["lease"] }, site: URL): Promise<void> {
   const first: WorkerSpace = { spaceId: initial.id, lease: initial.lease };
   const runtime = (spaceId: string, action: "open" | "stop"): Promise<WorkerSpace> =>
     request("/product/runtime", 200, { spaceId, action }, owner);
   const created: WorkerSpace = await request("/product/spaces/create", 201, {}, owner);
   assert.notEqual(created.spaceId, first.spaceId);
-  const second = await runtime(created.spaceId, "open");
+  let second = await runtime(created.spaceId, "open");
   const envelope = (space: WorkerSpace, method: string, params = {}, pageId?: string) => ({
     protocolVersion: "v1", spaceId: space.spaceId, expectedEpoch: space.lease.epoch,
     expectedRuntimeGeneration: space.lease.runtimeGeneration, requestId: crypto.randomUUID(),
@@ -284,7 +284,46 @@ async function verifyWorkerSpaces(owner: string, guest: string,
     await visit(second, two, "/account", "none");
     await visit(second, two, "/account/d", "d");
     await visit(first, one, "/account", "c");
-    await request("/product/runtime", 403, { spaceId: second.spaceId, action: "stop" }, guest);
+    await request("/product/runtime", 403, { spaceId: second.spaceId, action: "stop" }, guest.sessionId);
+    const member = { spaceId: second.spaceId, subjectId: guest.subjectId };
+    await request("/product/membership", 200, { ...member, operation: "grant-agent" }, owner);
+    try {
+      const delegate = await request("/product/control", 200, {
+        ...member, operation: "delegate", expectedEpoch: second.lease.epoch,
+        expectedRuntimeGeneration: second.lease.runtimeGeneration
+      }, owner);
+      const agentScope = { spaceId: second.spaceId, lease: delegate };
+      const list = envelope(agentScope, "pages.list");
+      const [agentList] = await Promise.all([
+        request("/product/commands", 200, list, guest.sessionId),
+        visit(first, one, "/account", "c")
+      ]);
+      assert.equal(agentList.status, "applied");
+      const view = await request("/viewer/session", 201, envelope(agentScope, "page.stream", {}, two), guest.sessionId);
+      const activeViewer = openViewer(view.ticket);
+      try {
+        await activeViewer.firstFrame;
+        const lease = await request("/product/control", 200, {
+          spaceId: second.spaceId, operation: "takeover", expectedEpoch: delegate.epoch,
+          expectedRuntimeGeneration: second.lease.runtimeGeneration
+        }, owner);
+        assert.equal(lease.epoch, delegate.epoch + 1);
+        second = { spaceId: second.spaceId, lease };
+        assert.equal(await Promise.race([activeViewer.closed, Bun.sleep(6_000).then(() => 0)]), 1012);
+        const denied = await request("/product/commands", 200,
+          envelope(agentScope, "page.goto", { url: new URL("/account/c", site).href }, two), guest.sessionId);
+        assert.equal(denied.status, "failed");
+        assert.equal(denied.errorCode, "NOT_AUTHORIZED");
+        // Navigating back to the cookie probe would show c if the stale mutation had run.
+        await visit(second, two, "/account", "d");
+        await visit(first, one, "/account", "c");
+      } finally {
+        activeViewer.socket.close();
+      }
+    } finally {
+      await request("/product/membership", 200, { ...member, operation: "revoke" }, owner);
+    }
+    console.log("PASS owner takeover closed the agent viewer and fenced stale navigation while the other worker Space kept its account");
     const token = await request("/product/worker-tokens", 201, {
       spaceId: second.spaceId, runtimeGeneration: second.lease.runtimeGeneration, operation: "pages.list"
     }, owner);
@@ -334,9 +373,8 @@ async function request(path: string, status: number, body?: unknown, bearer?: st
 function viewerSocket(ticket: string) {
   const url = new URL("/viewer/ws", worker);
   url.protocol = "wss:";
-  return new WebSocket(url.href, {
-    protocols: ["cloud-chrome.viewer." + ticket], tls
-  });
+  // Both CLI and viewer trust the fixture CA through NODE_EXTRA_CA_CERTS.
+  return new WebSocket(url.href, "cloud-chrome.viewer." + ticket);
 }
 
 function openViewer(ticket: string) {
@@ -348,7 +386,7 @@ function openViewer(ticket: string) {
   const firstFrame = new Promise<number>((resolve, reject) => {
     let ready = false;
     const timeout = setTimeout(() => {
-      socket.terminate();
+      socket.close();
       reject(new Error("Product viewer did not receive a frame"));
     }, 8_000);
     socket.addEventListener("message", (event) => {
@@ -370,5 +408,5 @@ function openViewer(ticket: string) {
       reject(new Error("Product viewer TLS connection failed"));
     }, { once: true });
   });
-  return { closed, firstFrame };
+  return { socket, closed, firstFrame };
 }

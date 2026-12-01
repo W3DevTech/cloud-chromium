@@ -274,6 +274,82 @@ describe("per-Space Chromium runtime manager", () => {
     }
   });
 
+  test.skipIf(!process.env.CLOUD_CHROME_TEST_CHROME_BINARY)(
+    "takeover rejects an already queued navigation before Chromium requests its URL", async () => {
+      const root = await mkdtemp(join(tmpdir(), "cloud-chrome-native-queue-"));
+      const enteredPage = Promise.withResolvers<void>();
+      const releasePage = Promise.withResolvers<void>();
+      const queued = Promise.withResolvers<void>();
+      const requests: string[] = [];
+      const site = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 45, async fetch(request) {
+        const path = new URL(request.url).pathname;
+        requests.push(path);
+        if (path === "/hold") {
+          enteredPage.resolve();
+          await releasePage.promise;
+        }
+        return new Response("<title>Queue fixture</title>", { headers: { "content-type": "text/html" } });
+      } });
+      const config = managerConfig(root);
+      config.runtime.executablePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY!;
+      config.runtime.startupTimeoutMs = 30_000;
+      const manager = new ChromiumSpaceRuntimeManager(config);
+      const owner = { subjectId: "owner", teamId: "team" };
+      const agent = { subjectId: "agent", teamId: "team" };
+      const registry = new SpaceRegistry();
+      const acl = new SpaceAuthorizationService(registry);
+      const leases = new LeaseService(new InMemoryStore(), acl);
+      const humanTransport = new LocalCommandTransport(leases, owner, { nativeRuntime: manager });
+      const agentTransport = new LocalCommandTransport(leases, agent, { nativeRuntime: {
+        apply(command, assertAuthority) {
+          const pending = manager.apply(command, assertAuthority);
+          if (command.requestId === "queued-navigation") queued.resolve();
+          return pending;
+        }
+      } });
+      const grant = (spaceId: string, holder: "human" | "agent") => leases.grant({
+        spaceId, holder, principalId: holder === "agent" ? agent.subjectId : owner.subjectId,
+        runtimeGeneration: 1, nowMs: Date.now(), ttlMs: 120_000
+      }, owner);
+      const navigation = (spaceId: string, epoch: number, path: string, requestId: string): CommandEnvelope => ({
+        protocolVersion: "v1", requestId, spaceId, pageId: "page-1", method: "page.goto",
+        params: { url: new URL(path, site.url).href }, expectedEpoch: epoch, expectedRuntimeGeneration: 1,
+        deadlineMs: Date.now() + 30_000
+      });
+      try {
+        for (const id of ["space-a", "space-b"]) {
+          const space = registry.create({ id, location: "local", profileRef: id, teamId: owner.teamId, ownerId: owner.subjectId });
+          acl.grantOwner(space, Date.now());
+          await manager.open(space);
+        }
+        acl.grant({ spaceId: "space-b", ...agent, role: "agent", nowMs: Date.now() }, owner);
+        const human = grant("space-a", "human");
+        const delegated = grant("space-b", "agent");
+        const holding = agentTransport.send(navigation("space-b", delegated.epoch, "/hold", "holding-navigation"));
+        await Promise.race([enteredPage.promise, holding.then(() => { throw new Error("Navigation finished before reaching fixture"); })]);
+        const pending = agentTransport.send(navigation("space-b", delegated.epoch, "/must-never-load", "queued-navigation"));
+        await Promise.race([queued.promise, pending.then(() => { throw new Error("Navigation failed to enter runtime queue"); })]);
+        const takeover = grant("space-b", "human");
+        expect(takeover.epoch).toBe(delegated.epoch + 1);
+        expect((await humanTransport.send(navigation("space-a", human.epoch, "/independent", "human-navigation"))).status)
+          .toBe("applied");
+        releasePage.resolve();
+        await holding;
+        expect(await pending).toMatchObject({ status: "failed", errorCode: "NOT_AUTHORIZED" });
+        expect((await humanTransport.send(navigation("space-b", takeover.epoch, "/after-takeover", "fresh-navigation"))).status)
+          .toBe("applied");
+        expect(requests).toContain("/independent");
+        expect(requests).toContain("/after-takeover");
+        expect(requests).not.toContain("/must-never-load");
+      } finally {
+        releasePage.resolve();
+        await manager.stop();
+        site.stop(true);
+        await rm(root, { recursive: true, force: true });
+      }
+    }, 120_000
+  );
+
   test("deduplicates opens and assigns each Space a separate persistent profile", async () => {
     const root = await mkdtemp(join(tmpdir(), "cloud-chrome-runtime-manager-"));
     const launches: ChromiumRuntimeConfig[] = [];
