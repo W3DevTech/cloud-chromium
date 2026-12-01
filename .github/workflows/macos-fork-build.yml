@@ -72,6 +72,25 @@ jobs:
           git -C chromium rev-parse HEAD
           git -C chromium diff --stat
 
+      - name: Select Xcode for hooks and native targets
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+          REQUIRED_SDK="$(sed -n 's/^[[:space:]]*mac_sdk_official_version = "\([^"]*\)".*/\1/p' build/config/mac/mac_sdk.gni | head -1)"
+          echo "Pinned official macOS SDK: $REQUIRED_SDK; runner SDK: $SDK_VERSION"
+          # Prefer the official SDK when one of the installed Xcodes has it.
+          # The pinned fork permits newer SDKs for development builds.
+          for app in /Applications/Xcode*.app; do
+            dev="$app/Contents/Developer"
+            if [[ "$(DEVELOPER_DIR="$dev" xcrun --sdk macosx --show-sdk-version 2>/dev/null)" == "$REQUIRED_SDK" ]]; then
+              export DEVELOPER_DIR="$dev"
+              echo "DEVELOPER_DIR=$dev" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+          xcrun --sdk macosx --show-sdk-version
+
       - name: Sync pinned Chromium dependencies
         run: |
           set -euxo pipefail
@@ -85,19 +104,6 @@ jobs:
         run: |
           set -euxo pipefail
           cd "$RUNNER_TEMP/chromium-workspace/chromium"
-          SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
-          REQUIRED_SDK="$(sed -n 's/^[[:space:]]*mac_sdk_official_version = "\([^"]*\)".*/\1/p' build/config/mac/mac_sdk.gni | head -1)"
-          echo "Pinned official macOS SDK: $REQUIRED_SDK; runner SDK: $SDK_VERSION"
-          # Prefer the official SDK when one of the installed Xcodes has it.
-          # The pinned fork permits newer SDKs for development builds.
-          for app in /Applications/Xcode*.app; do
-            dev="$app/Contents/Developer"
-            if [[ "$(DEVELOPER_DIR="$dev" xcrun --sdk macosx --show-sdk-version 2>/dev/null)" == "$REQUIRED_SDK" ]]; then
-              export DEVELOPER_DIR="$dev"
-              break
-            fi
-          done
-          xcrun --sdk macosx --show-sdk-version
           mkdir -p out/CloudChrome
           printf '%s\n' 'is_debug = false' 'is_component_build = false' 'symbol_level = 0' 'blink_symbol_level = 0' 'v8_symbol_level = 0' > out/CloudChrome/args.gn
           gn gen out/CloudChrome
@@ -107,6 +113,22 @@ jobs:
           "$APP" --version
           "$APP" --headless --disable-gpu --no-first-run --no-default-browser-check --dump-dom 'data:text/html,<title>cloud-chromium-smoke</title><p>ok</p>' | tee "$RUNNER_TEMP/chromium-smoke.html"
           grep -q 'cloud-chromium-smoke' "$RUNNER_TEMP/chromium-smoke.html"
+
+      - name: Package the development app
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace/chromium/out/CloudChrome"
+          ditto -c -k --sequesterRsrc --keepParent Chromium.app "$RUNNER_TEMP/Chromium-macOS-arm64.zip"
+          shasum -a 256 "$RUNNER_TEMP/Chromium-macOS-arm64.zip" | awk '{print $1 "  Chromium-macOS-arm64.zip"}' > "$RUNNER_TEMP/Chromium-macOS-arm64.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-arm64-development
+          path: |
+            ${{ runner.temp }}/Chromium-macOS-arm64.zip
+            ${{ runner.temp }}/Chromium-macOS-arm64.sha256
+          retention-days: 1
+          compression-level: 0
 
       - name: Verify foreground activation of the selected Space window
         run: |
