@@ -152,12 +152,8 @@ jobs:
           set -euxo pipefail
           cd "$RUNNER_TEMP/chromium-workspace/chromium"
           autoninja -C out/CloudChrome browser_tests
-          TEST=SpaceSidebarBrowserTest.SpaceWindowsUseVerticalTabNavigationByDefault
-          BIN=out/CloudChrome/browser_tests
-          "$BIN" --gtest_list_tests --gtest_filter="$TEST" | grep -F 'SpaceWindowsUseVerticalTabNavigationByDefault'
-          FILTER="$TEST:SpaceSidebarBrowserTest.*RestoresPerSpaceSidebarPresentation"
-          "$BIN" --gtest_filter="$FILTER" --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
-          python3 -c 'import json,sys; runs=json.load(open(sys.argv[1]))["per_iteration_data"]; names=[sys.argv[2], "SpaceSidebarBrowserTest.RestoresPerSpaceSidebarPresentation"]; assert runs and all(any(r.get(n, [{}])[-1].get("status") == "SUCCESS" for r in runs) for n in names)' "$RUNNER_TEMP/sidebar-results.json" "$TEST"
+          out/CloudChrome/browser_tests --gtest_filter='SpaceSidebarBrowserTest.*' --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
+          python3 "$GITHUB_WORKSPACE/scripts/verify-sidebar-results.py" "$RUNNER_TEMP/sidebar-results.json"
 
       - name: Upload build smoke result
         if: always()

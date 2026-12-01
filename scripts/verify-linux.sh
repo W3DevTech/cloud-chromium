@@ -103,13 +103,8 @@ if [[ -n ${CLOUD_CHROME_NATIVE_OUTPUT:-} ]]; then
     '--gtest_filter=SpaceSidebarBrowserTest.*' --test-launcher-jobs=1 \
     --test-launcher-timeout=90 --test-launcher-retry-limit=0 \
     --test-launcher-summary-output="$evidence/sidebar-results.json"
-  run_check sidebar-results "Both sidebar acceptance cases ran and passed" \
-    python3 -c 'import json, sys
-runs = json.load(open(sys.argv[1]))["per_iteration_data"]
-for test in ["SpaceWindowsUseVerticalTabNavigationByDefault", "RestoresPerSpaceSidebarPresentation"]:
-    case = "SpaceSidebarBrowserTest." + test
-    assert any(r.get(case, [{}])[-1].get("status") == "SUCCESS" for r in runs), case' \
-    "$evidence/sidebar-results.json"
+  run_check sidebar-results "Sidebar activation, presentation restore and local Space creation cases ran and passed" \
+    python3 "$root/scripts/verify-sidebar-results.py" "$evidence/sidebar-results.json"
   run_check capture "Coherent native screencast cadence and backpressure tests pass" \
     timeout 240s testing/xvfb.py "$native_output/content_browsertests" --no-sandbox \
     '--gtest_filter=CaptureScreenshotTest.ScreencastRepeatsUnchangedSurface:CaptureScreenshotTest.ScreencastPacedBackpressure:CaptureScreenshotTest.ScreencastWithoutFrameRateIsIdle:CaptureScreenshotTest.ScreencastSendsLastRepaint' \
