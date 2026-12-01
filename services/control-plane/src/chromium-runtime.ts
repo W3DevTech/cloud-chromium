@@ -584,6 +584,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         };
       case "page.goto":
         await this.navigate(command, page);
+        return { result: this.pageSummary(page, command.spaceId, command.expectedRuntimeGeneration) };
+      case "page.wait_for":
+        await this.waitForCondition(command, page, assertAuthority);
         return {};
       case "page.click":
         await this.click(command, page);
@@ -1197,6 +1200,52 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     await this.refreshPageInfo(page);
   }
 
+  private async waitForCondition(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    assertAuthority?: () => void
+  ): Promise<void> {
+    const params = asRecord(command.params);
+    const now = Date.now();
+    if (command.deadlineMs <= now) {
+      throw new ContractErrorException("DEADLINE_EXCEEDED", "Condition wait deadline expired");
+    }
+    const condition = requireString(params.condition, "condition");
+    const selector = waitConditionSelector(condition);
+    const requestedTimeout = params.timeoutMs === undefined
+      ? command.deadlineMs - now
+      : requireFiniteNumber(params.timeoutMs, "timeoutMs");
+    if (!Number.isSafeInteger(requestedTimeout) || requestedTimeout < 1) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "wait timeoutMs must be a positive safe integer");
+    }
+    const remaining = command.deadlineMs - now;
+    const deadlineMs = requestedTimeout >= remaining ? command.deadlineMs : now + requestedTimeout;
+    const documentGeneration = page.documentGeneration;
+    const expression = selectorPresenceExpression(selector);
+    const assertCurrent = () => {
+      assertAuthority?.();
+      if (this.pages.get(page.pageId) !== page || page.lifecycleState !== "open" ||
+        page.documentGeneration !== documentGeneration ||
+        command.expectedDocumentGeneration !== undefined &&
+          command.expectedDocumentGeneration !== documentGeneration) {
+        throw new ContractErrorException("REF_STALE", "Page changed while waiting for a condition");
+      }
+      if (Date.now() >= deadlineMs) {
+        throw new ContractErrorException("DEADLINE_EXCEEDED", "Condition wait deadline expired");
+      }
+    };
+
+    while (true) {
+      assertCurrent();
+      const found = await this.evaluateExpression(expression, deadlineMs, page.sessionId);
+      assertCurrent();
+      if (found === true) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(50, deadlineMs - Date.now())));
+    }
+  }
+
   private async viewerState(
     command: CommandEnvelope,
     page: ChromiumPageTarget,
@@ -1543,7 +1592,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         returnByValue: true,
         userGesture: true
       },
-      sessionId
+      sessionId,
+      deadlineMs - Date.now()
     );
     const result = asRecord(response.result?.result);
     const exception = response.result?.exceptionDetails;
@@ -2432,6 +2482,35 @@ function selectorString(value: unknown): string {
   );
 }
 
+function waitConditionSelector(condition: string): string {
+  const value = condition.trim();
+  if (value.startsWith("text:") || value.startsWith("text=")) {
+    const text = value.slice(5);
+    if (text.length === 0 || /[\u0000-\u001f\u007f]/.test(text)) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Wait text condition is invalid");
+    }
+    return "text=" + text;
+  }
+  if (value.startsWith("css:") || value.startsWith("css=")) {
+    const css = value.slice(4).trim();
+    if (css.length === 0) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Wait CSS condition is invalid");
+    }
+    return css;
+  }
+  if (value.startsWith("role:") || value.startsWith("role=")) {
+    const role = value.slice(5).trim();
+    if (!/^[A-Za-z][A-Za-z0-9_-]*(?:\[name=(?:"[^"\u0000-\u001f]*"|'[^'\u0000-\u001f]*'|[A-Za-z0-9 _-]+)\])?$/.test(role)) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Wait role condition is invalid");
+    }
+    return "role=" + role;
+  }
+  if (value.startsWith("ref:") || value.startsWith("ref=")) {
+    throw new ContractErrorException("INVALID_ARGUMENT", "Wait conditions do not accept short-lived refs");
+  }
+  return value;
+}
+
 function stringFromRecord(record: Record<string, unknown>, field: string): string | undefined {
   return typeof record[field] === "string" ? record[field] as string : undefined;
 }
@@ -2444,7 +2523,11 @@ function elementExpression(selector: string, body: string): string {
     let element;
     if (roleMatch) {
       const role = roleMatch[1];
-      const name = roleMatch[2];
+      const rawName = roleMatch[2];
+      const name = rawName !== undefined &&
+        (rawName.startsWith(String.fromCharCode(34)) || rawName.startsWith("'"))
+        ? rawName.slice(1, -1)
+        : rawName;
       const candidates = Array.from(document.querySelectorAll(
         role === "button" ? "button,[role=button]" : "[role=" + role + "]"
       ));
@@ -2465,6 +2548,39 @@ function elementExpression(selector: string, body: string): string {
       throw new Error("target_not_found");
     }
     ${body}
+  })()`;
+}
+
+function selectorPresenceExpression(selector: string): string {
+  const encodedSelector = JSON.stringify(selector);
+  return `(() => {
+    const selector = ${encodedSelector};
+    const roleMatch = selector.match(/^role=([^[]+)(?:\\[name=(.*)\\])?$/);
+    let element;
+    if (roleMatch) {
+      const role = roleMatch[1];
+      const rawName = roleMatch[2];
+      const name = rawName !== undefined &&
+        (rawName.startsWith(String.fromCharCode(34)) || rawName.startsWith("'"))
+        ? rawName.slice(1, -1)
+        : rawName;
+      const candidates = Array.from(document.querySelectorAll(
+        role === "button" ? "button,[role=button]" : "[role=" + role + "]"
+      ));
+      element = name === undefined
+        ? candidates[0]
+        : candidates.find((candidate) =>
+          (candidate.getAttribute("aria-label") || candidate.textContent || "").trim() === name
+        );
+    } else if (selector.startsWith("text=")) {
+      const text = selector.slice(5);
+      element = Array.from(document.querySelectorAll("body *")).find((candidate) =>
+        (candidate.textContent || "").trim() === text
+      );
+    } else {
+      element = document.querySelector(selector);
+    }
+    return Boolean(element);
   })()`;
 }
 

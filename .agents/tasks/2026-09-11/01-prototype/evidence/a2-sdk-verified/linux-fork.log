@@ -1,0 +1,25 @@
+bun test v1.4.2 (744846f84)
+
+tests/integration/task-tabs-keep.test.ts:
+(pass) Task finish closes only task-created pages and honors stored keep and release rules [28.19ms]
+(pass) Task finish rechecks the Space lease before closing any page [2.08ms]
+(pass) the same CLI script controls isolated local and loopback worker Chromium and keeps human tabs [30712.67ms]
+(pass) real fork SDK screenshot, coordinate click, and navigation wait produce browser-observed results [14361.12ms]
+
+tests/integration/chromium-frame-refs.test.ts:
+(pass) real Chromium iframe refs act on the exact same-origin and cross-origin documents [30761.15ms]
+
+tests/integration/chromium-file-upload.test.ts:
+(pass) command listener rejects an oversized JSON file upload before dispatch [10.94ms]
+(pass) scoped upload satisfies a real Chromium file chooser and submits the selected bytes [20101.46ms]
+
+tests/integration/chromium-file-download.test.ts:
+(pass) same-origin Chromium downloads use only the selected worker Space's cookies and stay byte-bounded [21154.36ms]
+
+tests/integration/chromium-popup-dialogs.test.ts:
+(pass) real Chromium popup and modal events stay scoped and dialog replies unblock the triggering action [23293.77ms]
+
+ 9 pass
+ 0 fail
+ 184 expect() calls
+Ran 9 tests across 5 files. [140.50s]

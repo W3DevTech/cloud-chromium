@@ -1,7 +1,7 @@
 # Implementation status
 
 Updated December 1, 2026. The prototype is in progress. The most recent
-assessment on the approved Linux machine was 21.35 out of 25 (85.4%).
+assessment on the approved Linux machine was 21.38 out of 25 (85.52%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
@@ -36,3 +36,5 @@ The Linux verification used two separate profiles and a real sandboxed OCI worke
 [Worker and CLI setup](../../../../README.md).
 
 The partial-credit increase covers I3 and C3 on the approved Linux worker. Both hosted Mac architectures also passed profile writer recovery with runner-installed Chrome. The packaged fork is still building. [Worker acceptance](evidence/WP-05-WP-06-worker-reattach-2026-12-01.md) · [Hosted Mac profile recovery](evidence/WP-02-macos-profile-guard-2026-12-01.md).
+
+A2 increased from 0.97 to 1 after the real Linux fork passed all five SDK acceptance suites, including document-fenced waits. [SDK evidence](evidence/A2-sdk-verified-2026-12-01.md). The latest Apple Silicon build includes the per-window native input gate. [Hosted build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46744484899).

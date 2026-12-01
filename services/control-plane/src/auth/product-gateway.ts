@@ -28,7 +28,7 @@ export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
 
 const PRODUCT_PAGE_METHODS: ReadonlySet<string> = new Set([
   "pages.list", "pages.create", "page.goto", "page.activate", "page.close",
-  "page.fill", "page.click", "page.key_press", "page.mouse_click", "page.snapshot"
+  "page.fill", "page.click", "page.key_press", "page.mouse_click", "page.snapshot", "page.wait_for"
 ]);
 const PRODUCT_TASK_METHODS: ReadonlySet<string> = new Set([
   "task.create", "task.list", "task.get", "task.interrupt", "task.resume",

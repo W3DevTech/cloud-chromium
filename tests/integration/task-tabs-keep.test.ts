@@ -178,6 +178,117 @@ test.skipIf(browserPath === undefined)(
   90_000
 );
 
+test.skipIf(browserPath === undefined)(
+  "real fork SDK screenshot, coordinate click, and navigation wait produce browser-observed results",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chromium-a2-input-"));
+    const fixture = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/slow") {
+          await Bun.sleep(100);
+          return new Response("<title>Navigation committed</title><p>Ready</p>", {
+            headers: { "content-type": "text/html" }
+          });
+        }
+        if (path === "/navigate-during-wait") {
+          return new Response(`<title>Will navigate</title><script>
+setTimeout(() => location.replace('/coordinate'), 150);</script>`, {
+            headers: { "content-type": "text/html" }
+          });
+        }
+        return new Response(`<title>Coordinate fixture</title>
+<button id="target" style="position:absolute;left:40px;top:50px;width:120px;height:40px"
+  onclick="document.title='Coordinate click delivered'">Click by coordinate</button>
+<script>setTimeout(() => { const node = document.createElement('p');
+  node.id = 'wait-target'; node.textContent = 'Wait condition met'; document.body.append(node); }, 150);</script>`, {
+          headers: { "content-type": "text/html" }
+        });
+      }
+    });
+    let server: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>> | undefined;
+    try {
+      server = await createStandaloneControlPlaneAsync({
+        authToken: crypto.randomUUID(),
+        hostname: "127.0.0.1",
+        port: 0,
+        runtime: "chromium",
+        chromeBinary: browserPath!,
+        userDataRoot: join(root, "profiles"),
+        noSandbox: true
+      });
+      const space = connect(server);
+      const navigation = applied<PageSummary>(await space.goto(new URL("/coordinate", fixture.url).href));
+      expect(navigation.title).toBe("Coordinate fixture");
+
+      const page = space.page(navigation.pageId, navigation.documentGeneration);
+      const screenshot = await page.screenshot({ format: "png" });
+      expect(screenshot.status).toBe("applied");
+      const artifact = server.runtime?.artifactFor?.(screenshot.requestId, server.spaceId);
+      expect(artifact?.contentType).toBe("image/png");
+      expect(artifact?.data.subarray(0, 8)).toEqual(
+        new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+      );
+
+      expect((await page.waitFor("text=Wait condition met", { timeoutMs: 3_000 })).status)
+        .toBe("applied");
+      expect((await page.waitFor('role=button[name="Click by coordinate"]', { timeoutMs: 120_001 })).status)
+        .toBe("applied");
+      expect((await page.waitFor("role=button[name=Click by coordinate]", { timeoutMs: 3_000 })).status)
+        .toBe("applied");
+      const missingCondition = await page.waitFor("css:#never-present", { timeoutMs: 100 });
+      expect(missingCondition).toMatchObject({ status: "failed", errorCode: "DEADLINE_EXCEEDED" });
+      const invalidCondition = await page.waitFor("ref:expired-reference", { timeoutMs: 100 });
+      expect(invalidCondition).toMatchObject({ status: "failed", errorCode: "INVALID_ARGUMENT" });
+
+      expect((await page.mouseClick(60, 70)).status).toBe("applied");
+      let clicked: PageSummary | undefined;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        clicked = (await pages(space)).find(({ pageId }) => pageId === navigation.pageId);
+        if (clicked?.title === "Coordinate click delivered") {
+          break;
+        }
+        await Bun.sleep(25);
+      }
+      expect(clicked?.title).toBe("Coordinate click delivered");
+
+      const committed = applied<PageSummary>(
+        await space.goto(new URL("/slow", fixture.url).href)
+      );
+      expect(committed.title).toBe("Navigation committed");
+      expect(committed.documentGeneration).toBeGreaterThan(navigation.documentGeneration);
+
+      const changing = applied<PageSummary>(
+        await space.goto(new URL("/navigate-during-wait", fixture.url).href)
+      );
+      const staleWait = await space.page(changing.pageId, changing.documentGeneration)
+        .waitFor("css:#never-present", { timeoutMs: 4_000 });
+      expect(staleWait).toMatchObject({ status: "failed", errorCode: "REF_STALE" });
+      const currentAfterWait = (await pages(space)).find(({ pageId }) => pageId === changing.pageId)!;
+
+      await expect(server.runtime!.apply({
+        protocolVersion: "v1",
+        requestId: crypto.randomUUID(),
+        spaceId: server.spaceId,
+        pageId: changing.pageId,
+        expectedEpoch: server.epoch,
+        expectedRuntimeGeneration: server.runtimeGeneration,
+        expectedDocumentGeneration: currentAfterWait.documentGeneration,
+        method: "page.wait_for",
+        params: { condition: "css:#never-present" },
+        deadlineMs: Date.now() - 1
+      })).rejects.toMatchObject({ code: "DEADLINE_EXCEEDED" });
+    } finally {
+      await server?.stop();
+      await fixture.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  60_000
+);
+
 function connect(connection: Connection): SpaceHandle {
   const client = new CloudChromeClient(new HttpCommandTransport({
     endpoint: String(connection.commandUrl),
