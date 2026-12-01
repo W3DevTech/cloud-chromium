@@ -151,12 +151,12 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-      - name: Verify foreground activation of the selected Space window
+      - name: Verify native Space windows, profile restart and browser automation
         run: |
           set -euxo pipefail
           cd "$RUNNER_TEMP/chromium-workspace/chromium"
           autoninja -C out/CloudChrome browser_tests
-          out/CloudChrome/browser_tests --gtest_filter='SpaceSidebarBrowserTest.*' --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
+          out/CloudChrome/browser_tests --gtest_filter='SpaceSidebarBrowserTest.*:SpaceProfileManagerBrowserTest.*:DevToolsActionExecutorBrowserTest.*:SnapshotRefsBrowserTest.*' --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
           python3 "$GITHUB_WORKSPACE/scripts/verify-sidebar-results.py" "$RUNNER_TEMP/sidebar-results.json"
 
       - name: Upload build smoke result

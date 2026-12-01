@@ -1,4 +1,4 @@
-"""Require each sidebar acceptance case to execute successfully in the native launcher."""
+"""Require each selected native acceptance case to execute successfully."""
 import json
 import argparse
 import sys
@@ -14,20 +14,33 @@ parser.add_argument(
 )
 args = parser.parse_args()
 
-cases = [
+sidebar_cases = [
     "SpaceWindowsUseVerticalTabNavigationByDefault",
     "RestoresPerSpaceSidebarPresentation",
     "SidebarCreatesAndReopensPersistentLocalSpace",
 ]
 if args.platform == "mac":
-    cases.append("MacAgentInputGateIsScopedToPageAndSpaceWindows")
+    sidebar_cases.append("MacAgentInputGateIsScopedToPageAndSpaceWindows")
+cases = ["SpaceSidebarBrowserTest." + case for case in sidebar_cases]
+if args.platform == "mac":
+    cases.extend([
+        "SpaceProfileManagerBrowserTest.AllocatesStableIsolatedSpaceProfilesAndWindows",
+        "SpaceProfileManagerBrowserTest.AdoptsProfileWindowsWithoutChangingCanonicalSelection",
+        "SpaceProfileManagerBrowserTest.RejectsInvalidSpaceIdsBeforeProfileCreation",
+        "SpaceProfileManagerBrowserTest.ActualProfileDestructionRebindsSpaceAndAppliesNewLeaseEpoch",
+        "SpaceProfileManagerBrowserTest.PRE_PreservesIndependentOriginStorageAcrossBrowserRestart",
+        "SpaceProfileManagerBrowserTest.PreservesIndependentOriginStorageAcrossBrowserRestart",
+        "SpaceProfileManagerBrowserTest.PreservesIndependentOriginStorageAcrossProfileUnloadAndReopen",
+        "DevToolsActionExecutorBrowserTest.NavigatesCapturesScreenshotAndEvaluates",
+        "DevToolsActionExecutorBrowserTest.PerformsNativeAxClickAndFill",
+        "SnapshotRefsBrowserTest.InvalidatesRefsAcrossDocumentAndSameDocumentNavigation",
+    ])
 
 runs = json.loads(args.summary.read_text())["per_iteration_data"]
 if not runs:
-    sys.exit("No native sidebar test iterations")
-for case in cases:
-    name = "SpaceSidebarBrowserTest." + case
+    sys.exit("No native acceptance test iterations")
+for name in cases:
     for run in runs:
         outcomes = run.get(name)
         if not outcomes or outcomes[-1].get("status") != "SUCCESS":
-            sys.exit("Missing or unsuccessful native sidebar test: " + name)
+            sys.exit("Missing or unsuccessful native acceptance test: " + name)
