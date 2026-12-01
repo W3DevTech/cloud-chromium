@@ -98,10 +98,23 @@ jobs:
           "$APP" --headless --disable-gpu --no-first-run --no-default-browser-check --dump-dom 'data:text/html,<title>cloud-chromium-smoke</title><p>ok</p>' | tee "$RUNNER_TEMP/chromium-smoke.html"
           grep -q 'cloud-chromium-smoke' "$RUNNER_TEMP/chromium-smoke.html"
 
+      - name: Verify foreground activation of the selected Space window
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          autoninja -C out/CloudChrome browser_tests
+          TEST=SpaceSidebarBrowserTest.SpaceWindowsUseVerticalTabNavigationByDefault
+          BIN=out/CloudChrome/browser_tests
+          "$BIN" --gtest_list_tests --gtest_filter="$TEST" | grep -F 'SpaceWindowsUseVerticalTabNavigationByDefault'
+          "$BIN" --gtest_filter="$TEST" --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
+          python3 -c 'import json,sys; runs=json.load(open(sys.argv[1]))["per_iteration_data"]; assert runs and all(r[sys.argv[2]][-1]["status"] == "SUCCESS" for r in runs)' "$RUNNER_TEMP/sidebar-results.json" "$TEST"
+
       - name: Upload build smoke result
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: macos-fork-build-smoke
-          path: ${{ runner.temp }}/chromium-smoke.html
+          path: |
+            ${{ runner.temp }}/chromium-smoke.html
+            ${{ runner.temp }}/sidebar-results.json
           if-no-files-found: ignore

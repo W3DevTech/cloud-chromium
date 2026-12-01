@@ -20,10 +20,10 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..cc3802d75ed3f050ae1f1f9444463566
        "//chrome/browser/ui/views/location_bar",
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..a86cf242a460ad20657923408c80da8ac50bc2e0
+index 0000000000000000000000000000000000000000..a381bc7a1f4fe74e4aa35dbb0d8b5788b68c5ece
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,146 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -145,6 +145,9 @@ index 0000000000000000000000000000000000000000..a86cf242a460ad20657923408c80da8a
 +    testonly = true
 +    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
 +    sources = [ "spaces/space_profile_manager_browsertest.cc" ]
++    if (is_mac || is_linux) {
++      sources += [ "spaces/space_sidebar_browsertest.cc" ]
++    }
 +    if (is_linux) {
 +      sources += [ "spaces/space_input_event_handler_browsertest.cc" ]
 +    }
@@ -5798,10 +5801,10 @@ index 0000000000000000000000000000000000000000..cd851dbd7d2980e2f3a2b79e17e0769e
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2fdc214ae3458d3fdb42a785b65a5ff8650bd349
+index 0000000000000000000000000000000000000000..ad056337f700e066b028207b4636808438276fbd
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
-@@ -0,0 +1,798 @@
+@@ -0,0 +1,601 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -6207,203 +6210,6 @@ index 0000000000000000000000000000000000000000..2fdc214ae3458d3fdb42a785b65a5ff8
 +  EXPECT_FALSE(DispatchPhysicalPageEvent(space_a_window, space_a_contents));
 +
 +  CloseBrowserSynchronously(space_a_window);
-+}
-+
-+IN_PROC_BROWSER_TEST_F(
-+    SpaceInputEventHandlerBrowserTest,
-+    SpaceWindowsUseVerticalTabNavigationByDefault) {
-+  SpaceProfileManager profile_manager(g_browser_process->profile_manager());
-+
-+  base::test::TestFuture<Profile*> vertical_profile_future;
-+  profile_manager.EnsureProfile("space-vertical-tabs",
-+                                vertical_profile_future.GetCallback());
-+  Profile* vertical_profile = vertical_profile_future.Get();
-+  ASSERT_NE(vertical_profile, nullptr);
-+  ASSERT_TRUE(vertical_profile->GetPrefs()
-+                  ->FindPreference(prefs::kVerticalTabsEnabled)
-+                  ->IsDefaultValue());
-+
-+  auto* space_service =
-+      g_browser_process->GetFeatures()->space_browser_service();
-+  ASSERT_NE(space_service, nullptr);
-+  SpaceBrowserController* browser_controller =
-+      space_service->browser_controller();
-+  ASSERT_NE(browser_controller, nullptr);
-+
-+  base::test::TestFuture<BrowserWindowInterface*> vertical_window_future;
-+  browser_controller->CreateWindowForSpace(
-+      "space-vertical-tabs", vertical_profile,
-+      vertical_window_future.GetCallback());
-+  BrowserWindowInterface* vertical_window = vertical_window_future.Get();
-+  ASSERT_NE(vertical_window, nullptr);
-+
-+  auto* vertical_tabs =
-+      tabs::VerticalTabStripStateController::From(vertical_window);
-+  ASSERT_NE(vertical_tabs, nullptr);
-+  EXPECT_TRUE(vertical_tabs->ShouldDisplayVerticalTabs());
-+
-+  BrowserView* browser_view =
-+      BrowserView::GetBrowserViewForBrowser(vertical_window);
-+  ASSERT_NE(browser_view, nullptr);
-+  RunScheduledLayouts();
-+  EXPECT_TRUE(browser_view->ShouldDrawVerticalTabStrip());
-+
-+  VerticalTabStripRegionView* region_view =
-+      browser_view->vertical_tab_strip_region_view_for_testing();
-+  ASSERT_NE(region_view, nullptr);
-+  EXPECT_TRUE(region_view->GetVisible());
-+
-+  ASSERT_NE(region_view->product_sidebar_view_for_testing(), nullptr);
-+  auto* production_sidebar = static_cast<
-+      ::cloud_chrome::views::SpaceSidebarHostView*>(
-+      region_view->product_sidebar_view_for_testing());
-+  ASSERT_NE(production_sidebar, nullptr);
-+  ASSERT_TRUE(base::test::RunUntil([&]() {
-+    return production_sidebar->selector_for_testing()
-+               ->space_button_count_for_testing() == 1u;
-+  }));
-+  auto* production_space_button =
-+      production_sidebar->selector_for_testing()->space_button_for_testing(
-+          "space-vertical-tabs");
-+  ASSERT_NE(production_space_button, nullptr);
-+  EXPECT_TRUE(production_space_button->IsFocusable());
-+  EXPECT_EQ(u"Space space-vertical-tabs",
-+            production_space_button->GetViewAccessibility().GetCachedName());
-+  EXPECT_FALSE(production_sidebar->compact_mode_for_testing());
-+
-+  production_space_button->button_controller()->NotifyClick();
-+  ASSERT_TRUE(base::test::RunUntil([&]() {
-+    return production_space_button->GetState() ==
-+           ::views::Button::STATE_PRESSED;
-+  }));
-+
-+  const int changed_width = vertical_tabs->GetUncollapsedWidth() + 20;
-+  vertical_tabs->SetUncollapsedWidth(changed_width);
-+  EXPECT_EQ(changed_width, vertical_tabs->GetUncollapsedWidth());
-+
-+  vertical_tabs->RequestCollapse(true);
-+  ASSERT_TRUE(base::test::RunUntil(
-+      [&]() { return vertical_tabs->IsCollapsed(); }));
-+  EXPECT_TRUE(production_sidebar->compact_mode_for_testing());
-+  EXPECT_TRUE(
-+      production_sidebar->selector_for_testing()->compact_mode_for_testing());
-+  EXPECT_EQ(u"Space space-vertical-tabs", production_space_button->GetText());
-+  EXPECT_EQ(u"Space space-vertical-tabs",
-+            production_space_button->GetTooltipText());
-+  EXPECT_EQ(u"Space space-vertical-tabs",
-+            production_space_button->GetViewAccessibility().GetCachedName());
-+  EXPECT_EQ(u"Space navigation (collapsed)",
-+            production_sidebar->GetViewAccessibility().GetCachedName());
-+  vertical_tabs->RequestCollapse(false);
-+  ASSERT_TRUE(base::test::RunUntil(
-+      [&]() { return !vertical_tabs->IsCollapsed(); }));
-+  EXPECT_FALSE(production_sidebar->compact_mode_for_testing());
-+  EXPECT_FALSE(
-+      production_sidebar->selector_for_testing()->compact_mode_for_testing());
-+  EXPECT_TRUE(production_space_button->GetTooltipText().empty());
-+  EXPECT_EQ(changed_width, vertical_tabs->GetUncollapsedWidth());
-+
-+  base::test::TestFuture<Profile*> horizontal_profile_future;
-+  profile_manager.EnsureProfile("space-horizontal-tabs",
-+                                horizontal_profile_future.GetCallback());
-+  Profile* horizontal_profile = horizontal_profile_future.Get();
-+  ASSERT_NE(horizontal_profile, nullptr);
-+  horizontal_profile->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
-+                                              false);
-+
-+  base::test::TestFuture<BrowserWindowInterface*> horizontal_window_future;
-+  browser_controller->CreateWindowForSpace(
-+      "space-horizontal-tabs", horizontal_profile,
-+      horizontal_window_future.GetCallback());
-+  BrowserWindowInterface* horizontal_window = horizontal_window_future.Get();
-+  ASSERT_NE(horizontal_window, nullptr);
-+
-+  auto* horizontal_tabs =
-+      tabs::VerticalTabStripStateController::From(horizontal_window);
-+  ASSERT_NE(horizontal_tabs, nullptr);
-+  EXPECT_FALSE(horizontal_tabs->ShouldDisplayVerticalTabs());
-+  BrowserView* horizontal_browser_view =
-+      BrowserView::GetBrowserViewForBrowser(horizontal_window);
-+  ASSERT_NE(horizontal_browser_view, nullptr);
-+  EXPECT_FALSE(horizontal_browser_view->ShouldDrawVerticalTabStrip());
-+
-+  // Keyboard navigation stays within the selector and survives a published
-+  // lease update. Enter then activates the chosen profile-bound window.
-+  auto* selector = production_sidebar->selector_for_testing();
-+  ASSERT_TRUE(base::test::RunUntil(
-+      [&]() { return selector->space_button_count_for_testing() == 2u; }));
-+  auto* horizontal_button =
-+      selector->space_button_for_testing("space-horizontal-tabs");
-+  ASSERT_NE(horizontal_button, nullptr);
-+  ASSERT_EQ(production_space_button,
-+            selector->space_button_for_testing("space-vertical-tabs"));
-+  vertical_window->GetWindow()->Show();
-+  ASSERT_TRUE(base::test::RunUntil(
-+      [&]() { return vertical_window->GetWindow()->IsActive(); }));
-+  const auto* vertical_contents =
-+      vertical_window->GetTabStripModel()->GetActiveWebContents();
-+  const auto* horizontal_contents =
-+      horizontal_window->GetTabStripModel()->GetActiveWebContents();
-+  auto* widget = selector->GetWidget();
-+  ASSERT_NE(widget, nullptr);
-+  auto* focus_manager = widget->GetFocusManager();
-+  ASSERT_NE(focus_manager, nullptr);
-+  production_space_button->RequestFocus();
-+  EXPECT_EQ(production_space_button, focus_manager->GetFocusedView());
-+
-+  const auto press = [widget](ui::KeyboardCode key) {
-+    ui::KeyEvent event(ui::EventType::kKeyPressed, key, ui::EF_NONE);
-+    widget->OnKeyEvent(&event);
-+    return event.handled();
-+  };
-+  EXPECT_TRUE(press(ui::VKEY_HOME));
-+  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
-+  EXPECT_TRUE(press(ui::VKEY_DOWN));
-+  EXPECT_EQ(production_space_button, focus_manager->GetFocusedView());
-+  EXPECT_TRUE(press(ui::VKEY_UP));
-+  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
-+  EXPECT_TRUE(press(ui::VKEY_END));
-+  EXPECT_EQ(production_space_button, focus_manager->GetFocusedView());
-+  EXPECT_TRUE(press(ui::VKEY_UP));
-+  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
-+
-+  horizontal_window->GetWindow()->Hide();
-+  ASSERT_FALSE(horizontal_window->GetWindow()->IsVisible());
-+  ASSERT_EQ(SpaceControlLeaseRegistry::ApplyResult::kApplied,
-+            space_service->control_leases()->ApplyAuthoritativeLease({
-+                .space_id = "space-horizontal-tabs",
-+                .holder = SpaceControlLeaseRegistry::Holder::kAgent,
-+                .principal_id = "sidebar-test-agent",
-+                .epoch = 1,
-+                .expires_at = base::Time::Now() + base::Minutes(5),
-+                .runtime_generation = 1,
-+            }));
-+  ASSERT_TRUE(base::test::RunUntil([&]() {
-+    return horizontal_button->GetText() ==
-+           u"Space space-horizontal-tabs (agent control)";
-+  }));
-+  ASSERT_FALSE(horizontal_window->GetWindow()->IsVisible());
-+  EXPECT_EQ(horizontal_button, selector->space_button_for_testing(
-+                                   "space-horizontal-tabs"));
-+  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
-+  EXPECT_EQ(u"Space space-horizontal-tabs (agent control)",
-+            horizontal_button->GetViewAccessibility().GetCachedName());
-+  EXPECT_TRUE(press(ui::VKEY_RETURN));
-+  ASSERT_TRUE(base::test::RunUntil([&]() {
-+    return horizontal_window->GetWindow()->IsVisible() &&
-+           horizontal_window->GetWindow()->IsActive();
-+  }));
-+  EXPECT_EQ(::cloud_chrome::views::SpaceControlIndicator::State::kAgentControl,
-+            production_sidebar->control_indicator_for_testing()->state());
-+  EXPECT_EQ(vertical_contents,
-+            vertical_window->GetTabStripModel()->GetActiveWebContents());
-+  EXPECT_EQ(horizontal_contents,
-+            horizontal_window->GetTabStripModel()->GetActiveWebContents());
-+
-+  CloseBrowserSynchronously(horizontal_window);
-+  CloseBrowserSynchronously(vertical_window);
-+  space_service->registry()->RemoveSpace("space-horizontal-tabs");
-+  space_service->registry()->RemoveSpace("space-vertical-tabs");
 +}
 +
 +IN_PROC_BROWSER_TEST_F(
@@ -8092,6 +7898,254 @@ index 0000000000000000000000000000000000000000..b68ef63f647d5120145bc6b3efc8b58d
 +}  // namespace cloud_chrome::spaces
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
+diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d76733c68e067b735c51c1f69050b9556bfd8e3
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
+@@ -0,0 +1,242 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_controller.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_profile_manager.h"
++#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
++#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_control_indicator.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_selector_view.h"
++
++
++#include "base/time/time.h"
++#include "base/test/run_until.h"
++#include "base/test/test_future.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
++#include "chrome/common/pref_names.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/test/browser_test.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "ui/base/base_window.h"
++#include "ui/events/event.h"
++#include "ui/views/controls/button/button_controller.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/focus/focus_manager.h"
++#include "ui/views/widget/widget.h"
++
++namespace cloud_chrome::spaces {
++
++class SpaceSidebarBrowserTest : public InProcessBrowserTest {};
++
++IN_PROC_BROWSER_TEST_F(
++    SpaceSidebarBrowserTest,
++    SpaceWindowsUseVerticalTabNavigationByDefault) {
++  SpaceProfileManager profile_manager(g_browser_process->profile_manager());
++
++  base::test::TestFuture<Profile*> vertical_profile_future;
++  profile_manager.EnsureProfile("space-vertical-tabs",
++                                vertical_profile_future.GetCallback());
++  Profile* vertical_profile = vertical_profile_future.Get();
++  ASSERT_NE(vertical_profile, nullptr);
++  ASSERT_TRUE(vertical_profile->GetPrefs()
++                  ->FindPreference(prefs::kVerticalTabsEnabled)
++                  ->IsDefaultValue());
++
++  auto* space_service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  ASSERT_NE(space_service, nullptr);
++  SpaceBrowserController* browser_controller =
++      space_service->browser_controller();
++  ASSERT_NE(browser_controller, nullptr);
++
++  base::test::TestFuture<BrowserWindowInterface*> vertical_window_future;
++  browser_controller->CreateWindowForSpace(
++      "space-vertical-tabs", vertical_profile,
++      vertical_window_future.GetCallback());
++  BrowserWindowInterface* vertical_window = vertical_window_future.Get();
++  ASSERT_NE(vertical_window, nullptr);
++
++  auto* vertical_tabs =
++      tabs::VerticalTabStripStateController::From(vertical_window);
++  ASSERT_NE(vertical_tabs, nullptr);
++  EXPECT_TRUE(vertical_tabs->ShouldDisplayVerticalTabs());
++
++  BrowserView* browser_view =
++      BrowserView::GetBrowserViewForBrowser(vertical_window);
++  ASSERT_NE(browser_view, nullptr);
++  RunScheduledLayouts();
++  EXPECT_TRUE(browser_view->ShouldDrawVerticalTabStrip());
++
++  VerticalTabStripRegionView* region_view =
++      browser_view->vertical_tab_strip_region_view_for_testing();
++  ASSERT_NE(region_view, nullptr);
++  EXPECT_TRUE(region_view->GetVisible());
++
++  ASSERT_NE(region_view->product_sidebar_view_for_testing(), nullptr);
++  auto* production_sidebar = static_cast<
++      ::cloud_chrome::views::SpaceSidebarHostView*>(
++      region_view->product_sidebar_view_for_testing());
++  ASSERT_NE(production_sidebar, nullptr);
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return production_sidebar->selector_for_testing()
++               ->space_button_count_for_testing() == 1u;
++  }));
++  auto* production_space_button =
++      production_sidebar->selector_for_testing()->space_button_for_testing(
++          "space-vertical-tabs");
++  ASSERT_NE(production_space_button, nullptr);
++  EXPECT_TRUE(production_space_button->IsFocusable());
++  EXPECT_EQ(u"Space space-vertical-tabs",
++            production_space_button->GetViewAccessibility().GetCachedName());
++  EXPECT_FALSE(production_sidebar->compact_mode_for_testing());
++
++  production_space_button->button_controller()->NotifyClick();
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return production_space_button->GetState() ==
++           ::views::Button::STATE_PRESSED;
++  }));
++
++  const int changed_width = vertical_tabs->GetUncollapsedWidth() + 20;
++  vertical_tabs->SetUncollapsedWidth(changed_width);
++  EXPECT_EQ(changed_width, vertical_tabs->GetUncollapsedWidth());
++
++  vertical_tabs->RequestCollapse(true);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&]() { return vertical_tabs->IsCollapsed(); }));
++  EXPECT_TRUE(production_sidebar->compact_mode_for_testing());
++  EXPECT_TRUE(
++      production_sidebar->selector_for_testing()->compact_mode_for_testing());
++  EXPECT_EQ(u"Space space-vertical-tabs", production_space_button->GetText());
++  EXPECT_EQ(u"Space space-vertical-tabs",
++            production_space_button->GetTooltipText());
++  EXPECT_EQ(u"Space space-vertical-tabs",
++            production_space_button->GetViewAccessibility().GetCachedName());
++  EXPECT_EQ(u"Space navigation (collapsed)",
++            production_sidebar->GetViewAccessibility().GetCachedName());
++  vertical_tabs->RequestCollapse(false);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&]() { return !vertical_tabs->IsCollapsed(); }));
++  EXPECT_FALSE(production_sidebar->compact_mode_for_testing());
++  EXPECT_FALSE(
++      production_sidebar->selector_for_testing()->compact_mode_for_testing());
++  EXPECT_TRUE(production_space_button->GetTooltipText().empty());
++  EXPECT_EQ(changed_width, vertical_tabs->GetUncollapsedWidth());
++
++  base::test::TestFuture<Profile*> horizontal_profile_future;
++  profile_manager.EnsureProfile("space-horizontal-tabs",
++                                horizontal_profile_future.GetCallback());
++  Profile* horizontal_profile = horizontal_profile_future.Get();
++  ASSERT_NE(horizontal_profile, nullptr);
++  horizontal_profile->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
++                                              false);
++
++  base::test::TestFuture<BrowserWindowInterface*> horizontal_window_future;
++  browser_controller->CreateWindowForSpace(
++      "space-horizontal-tabs", horizontal_profile,
++      horizontal_window_future.GetCallback());
++  BrowserWindowInterface* horizontal_window = horizontal_window_future.Get();
++  ASSERT_NE(horizontal_window, nullptr);
++
++  auto* horizontal_tabs =
++      tabs::VerticalTabStripStateController::From(horizontal_window);
++  ASSERT_NE(horizontal_tabs, nullptr);
++  EXPECT_FALSE(horizontal_tabs->ShouldDisplayVerticalTabs());
++  BrowserView* horizontal_browser_view =
++      BrowserView::GetBrowserViewForBrowser(horizontal_window);
++  ASSERT_NE(horizontal_browser_view, nullptr);
++  EXPECT_FALSE(horizontal_browser_view->ShouldDrawVerticalTabStrip());
++
++  // Keyboard navigation stays within the selector and survives a published
++  // lease update. Enter then activates the chosen profile-bound window.
++  auto* selector = production_sidebar->selector_for_testing();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&]() { return selector->space_button_count_for_testing() == 2u; }));
++  auto* horizontal_button =
++      selector->space_button_for_testing("space-horizontal-tabs");
++  ASSERT_NE(horizontal_button, nullptr);
++  ASSERT_EQ(production_space_button,
++            selector->space_button_for_testing("space-vertical-tabs"));
++  vertical_window->GetWindow()->Show();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&]() { return vertical_window->GetWindow()->IsActive(); }));
++  const auto* vertical_contents =
++      vertical_window->GetTabStripModel()->GetActiveWebContents();
++  const auto* horizontal_contents =
++      horizontal_window->GetTabStripModel()->GetActiveWebContents();
++  auto* widget = selector->GetWidget();
++  ASSERT_NE(widget, nullptr);
++  auto* focus_manager = widget->GetFocusManager();
++  ASSERT_NE(focus_manager, nullptr);
++  production_space_button->RequestFocus();
++  EXPECT_EQ(production_space_button, focus_manager->GetFocusedView());
++
++  const auto press = [widget](ui::KeyboardCode key) {
++    ui::KeyEvent event(ui::EventType::kKeyPressed, key, ui::EF_NONE);
++    widget->OnKeyEvent(&event);
++    return event.handled();
++  };
++  EXPECT_TRUE(press(ui::VKEY_HOME));
++  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
++  EXPECT_TRUE(press(ui::VKEY_DOWN));
++  EXPECT_EQ(production_space_button, focus_manager->GetFocusedView());
++  EXPECT_TRUE(press(ui::VKEY_UP));
++  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
++  EXPECT_TRUE(press(ui::VKEY_END));
++  EXPECT_EQ(production_space_button, focus_manager->GetFocusedView());
++  EXPECT_TRUE(press(ui::VKEY_UP));
++  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
++
++  horizontal_window->GetWindow()->Hide();
++  ASSERT_FALSE(horizontal_window->GetWindow()->IsVisible());
++  ASSERT_EQ(SpaceControlLeaseRegistry::ApplyResult::kApplied,
++            space_service->control_leases()->ApplyAuthoritativeLease({
++                .space_id = "space-horizontal-tabs",
++                .holder = SpaceControlLeaseRegistry::Holder::kAgent,
++                .principal_id = "sidebar-test-agent",
++                .epoch = 1,
++                .expires_at = base::Time::Now() + base::Minutes(5),
++                .runtime_generation = 1,
++            }));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return horizontal_button->GetText() ==
++           u"Space space-horizontal-tabs (agent control)";
++  }));
++  ASSERT_FALSE(horizontal_window->GetWindow()->IsVisible());
++  EXPECT_EQ(horizontal_button, selector->space_button_for_testing(
++                                   "space-horizontal-tabs"));
++  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
++  EXPECT_EQ(u"Space space-horizontal-tabs (agent control)",
++            horizontal_button->GetViewAccessibility().GetCachedName());
++  EXPECT_TRUE(press(ui::VKEY_RETURN));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return horizontal_window->GetWindow()->IsVisible() &&
++           horizontal_window->GetWindow()->IsActive();
++  }));
++  EXPECT_EQ(::cloud_chrome::views::SpaceControlIndicator::State::kAgentControl,
++            production_sidebar->control_indicator_for_testing()->state());
++  EXPECT_EQ(vertical_contents,
++            vertical_window->GetTabStripModel()->GetActiveWebContents());
++  EXPECT_EQ(horizontal_contents,
++            horizontal_window->GetTabStripModel()->GetActiveWebContents());
++
++  CloseBrowserSynchronously(horizontal_window);
++  CloseBrowserSynchronously(vertical_window);
++  space_service->registry()->RemoveSpace("space-horizontal-tabs");
++  space_service->registry()->RemoveSpace("space-vertical-tabs");
++}
++
++}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..3d45b92943de4cda8dd1da658c2c22436e6aca99
