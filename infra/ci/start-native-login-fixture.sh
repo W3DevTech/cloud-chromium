@@ -100,7 +100,8 @@ chmod 0600 "$state/server.env"
 install -m 0700 infra/ci/restart-native-login-control-plane.sh "$state/restart-control-plane.sh"
 nohup bun services/control-plane/src/serve-entry.ts \
   > "$state/logs/control-plane.log" 2>&1 < /dev/null &
-echo "$!" > "$state/control-plane.pid"
+echo "$!" > "$state/control-plane.pid.next"
+mv "$state/control-plane.pid.next" "$state/control-plane.pid"
 
 ready=0
 for _ in $(seq 1 120); do

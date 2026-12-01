@@ -238,8 +238,11 @@ jobs:
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           bash infra/ci/run-macos-native-login.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$ssh_config" linux-worker
+          kill "$sampler" 2>/dev/null || true
+          wait "$sampler" 2>/dev/null || true
+          trap - EXIT
           ssh -F "$ssh_config" linux-worker "$sample" >> "$samples"
-          awk 'NR > 1 && $2 > 0 { found=1 } END { exit !found }' "$samples"
+          awk 'NR == 2 { first=$2 } NR > 1 { last=$2 } END { exit !(first > 0 && last > 0) }' "$samples"
       - name: Collect redacted guest diagnostics after a failure
         if: failure()
         run: |
