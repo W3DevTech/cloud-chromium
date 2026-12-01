@@ -47,10 +47,10 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..cc3802d75ed3f050ae1f1f9444463566
        "//chrome/browser/ui/views/location_bar",
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..0757ebb836f8db9d0e1996942551a5f062eaa916
+index 0000000000000000000000000000000000000000..df06940ca742d08035b5d9081b84cc43ebe84b62
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,175 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -151,6 +151,21 @@ index 0000000000000000000000000000000000000000..0757ebb836f8db9d0e1996942551a5f0
 +      "//ui/events",
 +    ]
 +  }
++
++  if (is_mac) {
++    sources += [
++      "spaces/space_input_event_handler_mac.h",
++      "spaces/space_input_event_handler_mac.mm",
++    ]
++    deps += [
++      "//chrome/browser/tab_list",
++      "//components/tabs:public",
++      "//content/public/browser",
++      "//ui/base",
++      "//ui/events",
++      "//ui/views",
++    ]
++  }
 +}
 +
 +if (!is_android) {
@@ -206,6 +221,9 @@ index 0000000000000000000000000000000000000000..0757ebb836f8db9d0e1996942551a5f0
 +      "//content/test:test_support",
 +      "//testing/gtest",
 +    ]
++    if (is_mac) {
++      deps += [ "//ui/base:test_support" ]
++    }
 +  }
 +}
 diff --git a/chrome/browser/cloud_chrome/automation/action_router.cc b/chrome/browser/cloud_chrome/automation/action_router.cc
@@ -6954,6 +6972,240 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +}
 +
 +}  // namespace cloud_chrome::spaces
+diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..81f5aceeff22b338840652cccbb43793ffca23be
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h
+@@ -0,0 +1,63 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_MAC_H_
++#define CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_MAC_H_
++
++#include <memory>
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "ui/views/cocoa/native_widget_mac_event_monitor.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class NativeWidgetMacEventMonitor;
++}  // namespace views
++
++namespace ui {
++class Event;
++}  // namespace ui
++
++namespace cloud_chrome::spaces {
++
++class SpaceControlLeaseRegistry;
++class SpaceInputGate;
++class SpaceRegistry;
++
++// Mac Cocoa bridge for human input gating. The event monitor is attached to
++// one browser window and classifies its native responder/hit-test target so
++// page input is blocked without consuming the sidebar or other windows.
++class SpaceInputEventHandlerMac final
++    : public views::NativeWidgetMacEventMonitor::Client {
++ public:
++  SpaceInputEventHandlerMac(BrowserWindowInterface* browser_window,
++                            const SpaceRegistry* registry,
++                            const SpaceControlLeaseRegistry* leases);
++  SpaceInputEventHandlerMac(const SpaceInputEventHandlerMac&) = delete;
++  SpaceInputEventHandlerMac& operator=(const SpaceInputEventHandlerMac&) =
++      delete;
++  ~SpaceInputEventHandlerMac() override;
++
++  bool is_attached_for_testing() const { return event_monitor_ != nullptr; }
++
++  // views::NativeWidgetMacEventMonitor::Client:
++  void NativeWidgetMacEventMonitorOnEvent(ui::Event* event,
++                                          bool target_is_this_window,
++                                          bool* event_handled) override;
++
++ private:
++  void OnBrowserDidClose(BrowserWindowInterface* browser_window);
++
++  raw_ptr<BrowserWindowInterface> browser_window_ = nullptr;
++  std::unique_ptr<views::NativeWidgetMacEventMonitor> event_monitor_;
++  std::unique_ptr<SpaceInputGate> owned_input_gate_;
++  std::unique_ptr<base::CallbackListSubscription>
++      browser_close_subscription_;
++};
++
++}  // namespace cloud_chrome::spaces
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_MAC_H_
+diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.mm b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.mm
+new file mode 100644
+index 0000000000000000000000000000000000000000..c079bf5a8fb428b05726a2a04c403f6216890e2e
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.mm
+@@ -0,0 +1,159 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h"
++
++#include <memory>
++
++#include "base/functional/bind.h"
++#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
++#include "chrome/browser/cloud_chrome/spaces/space_input_gate.h"
++#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
++#include "chrome/browser/tab_list/tab_list_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "ui/base/base_window.h"
++#include "ui/events/event.h"
++#include "ui/views/controls/native/native_view_host.h"
++#include "ui/views/view_utils.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/cocoa/native_widget_mac_event_monitor.h"
++#include "ui/views/cocoa/native_widget_mac_ns_window_host.h"
++
++namespace cloud_chrome::spaces {
++
++namespace {
++
++bool IsSupportedHumanInput(const ui::Event& event) {
++  return event.IsKeyEvent() || event.IsMouseEvent() || event.IsScrollEvent() ||
++         event.IsTouchEvent() || event.IsGestureEvent();
++}
++
++bool IsPageFocused(BrowserWindowInterface* browser_window) {
++  if (!browser_window) {
++    return false;
++  }
++
++  TabListInterface* tab_list = TabListInterface::From(browser_window);
++  if (!tab_list) {
++    return false;
++  }
++  for (tabs::TabInterface* tab : tab_list->GetAllTabs()) {
++    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
++    auto* render_view = contents ? contents->GetRenderWidgetHostView() : nullptr;
++    if (render_view && render_view->HasFocus()) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool IsPageHitTarget(BrowserWindowInterface* browser_window,
++                     const ui::Event& event) {
++  if (!browser_window) {
++    return false;
++  }
++
++  const ui::LocatedEvent* located_event =
++      ui::LocatedEvent::FromIfValid(&event);
++  BrowserView* browser_view =
++      BrowserView::GetBrowserViewForBrowser(browser_window);
++  views::Widget* widget = browser_view ? browser_view->GetWidget() : nullptr;
++  views::View* root_view = widget ? widget->GetRootView() : nullptr;
++  if (!located_event || !root_view) {
++    return false;
++  }
++
++  // The event arrives over remote Cocoa's UI mojom. Its ui::Event survives the
++  // IPC hop, but NSEvent itself does not. Hit-test the serialized root-view
++  // location and match the native view hosted by the active WebContents.
++  views::View* hit_view =
++      root_view->GetEventHandlerForPoint(located_event->root_location());
++  if (!views::IsViewClass<views::NativeViewHost>(hit_view)) {
++    return false;
++  }
++  auto* native_view_host = static_cast<views::NativeViewHost*>(hit_view);
++  TabListInterface* tab_list = TabListInterface::From(browser_window);
++  if (!tab_list) {
++    return false;
++  }
++  for (tabs::TabInterface* tab : tab_list->GetAllTabs()) {
++    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
++    if (contents && native_view_host->native_view() ==
++                        contents->GetNativeView()) {
++      return true;
++    }
++  }
++  return false;
++}
++
++}  // namespace
++
++SpaceInputEventHandlerMac::SpaceInputEventHandlerMac(
++    BrowserWindowInterface* browser_window,
++    const SpaceRegistry* registry,
++    const SpaceControlLeaseRegistry* leases)
++    : browser_window_(browser_window),
++      owned_input_gate_(std::make_unique<SpaceInputGate>(registry, leases)) {
++  if (!browser_window_ || !browser_window_->GetWindow()) {
++    return;
++  }
++
++  auto* native_host = views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
++      browser_window_->GetWindow()->GetNativeWindow());
++  if (!native_host) {
++    return;
++  }
++
++  event_monitor_ = native_host->AddEventMonitor(this);
++  browser_close_subscription_ = std::make_unique<base::CallbackListSubscription>(
++      browser_window_->RegisterBrowserDidClose(base::BindRepeating(
++          &SpaceInputEventHandlerMac::OnBrowserDidClose,
++          base::Unretained(this))));
++}
++
++SpaceInputEventHandlerMac::~SpaceInputEventHandlerMac() {
++  browser_close_subscription_.reset();
++  event_monitor_.reset();
++}
++
++void SpaceInputEventHandlerMac::NativeWidgetMacEventMonitorOnEvent(
++    ui::Event* event,
++    bool target_is_this_window,
++    bool* event_handled) {
++  if (!event || !event_handled || *event_handled || !target_is_this_window ||
++      !browser_window_ || !event_monitor_ || !owned_input_gate_ ||
++      !event->cancelable() || !IsSupportedHumanInput(*event)) {
++    return;
++  }
++
++  bool targets_page = false;
++  if (event->IsKeyEvent()) {
++    targets_page = IsPageFocused(browser_window_);
++  } else if (event->IsLocatedEvent()) {
++    targets_page = IsPageHitTarget(browser_window_, *event);
++  }
++  if (!targets_page ||
++      owned_input_gate_->CheckHumanInput(browser_window_) !=
++          SpaceInputGate::Decision::kAgentOwnsSpace) {
++    return;
++  }
++
++  *event_handled = true;
++}
++
++void SpaceInputEventHandlerMac::OnBrowserDidClose(
++    BrowserWindowInterface* browser_window) {
++  if (browser_window != browser_window_) {
++    return;
++  }
++  browser_close_subscription_.reset();
++  event_monitor_.reset();
++  browser_window_ = nullptr;
++}
++
++}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_gate.cc b/chrome/browser/cloud_chrome/spaces/space_input_gate.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..cb56552a6e5d2615b0e46383c8f38c005cad773b
@@ -8208,10 +8460,10 @@ index 0000000000000000000000000000000000000000..2585df8aac29ce7dc5745103deb666bc
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.cc b/chrome/browser/cloud_chrome/spaces/space_registry.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..bad3bb9a93a10d3f9b7f8de07be82a0b6b4a8576
+index 0000000000000000000000000000000000000000..b893870b76878f57f1f13dfe9f4438c32188f9db
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.cc
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,399 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8224,6 +8476,9 @@ index 0000000000000000000000000000000000000000..bad3bb9a93a10d3f9b7f8de07be82a0b
 +#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 +#if BUILDFLAG(IS_LINUX)
 +#include "chrome/browser/cloud_chrome/spaces/space_input_event_handler.h"
++#endif
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h"
 +#endif
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -8322,6 +8577,13 @@ index 0000000000000000000000000000000000000000..bad3bb9a93a10d3f9b7f8de07be82a0b
 +          browser_window, this, control_leases_);
 +    }
 +#endif
++#if BUILDFLAG(IS_MAC)
++    if (!binding->mac_input_event_handler) {
++      binding->mac_input_event_handler =
++          std::make_unique<SpaceInputEventHandlerMac>(browser_window, this,
++                                                      control_leases_);
++    }
++#endif
 +    return BindResult::kBound;
 +  }
 +  if (binding->browser_window) {
@@ -8344,6 +8606,11 @@ index 0000000000000000000000000000000000000000..bad3bb9a93a10d3f9b7f8de07be82a0b
 +#if BUILDFLAG(IS_LINUX)
 +  binding->input_event_handler = std::make_unique<SpaceInputEventHandler>(
 +      browser_window, this, control_leases_);
++#endif
++#if BUILDFLAG(IS_MAC)
++  binding->mac_input_event_handler =
++      std::make_unique<SpaceInputEventHandlerMac>(browser_window, this,
++                                                  control_leases_);
 +#endif
 +  NotifyChanged();
 +  return BindResult::kBound;
@@ -8427,6 +8694,9 @@ index 0000000000000000000000000000000000000000..bad3bb9a93a10d3f9b7f8de07be82a0b
 +    binding->browser_close_subscription.reset();
 +#if BUILDFLAG(IS_LINUX)
 +    binding->input_event_handler.reset();
++#endif
++#if BUILDFLAG(IS_MAC)
++    binding->mac_input_event_handler.reset();
 +#endif
 +    binding->browser_window = nullptr;
 +    NotifyChanged();
@@ -8522,6 +8792,11 @@ index 0000000000000000000000000000000000000000..bad3bb9a93a10d3f9b7f8de07be82a0b
 +  child_window.input_event_handler = std::make_unique<SpaceInputEventHandler>(
 +      browser_window, this, control_leases_);
 +#endif
++#if BUILDFLAG(IS_MAC)
++  child_window.mac_input_event_handler =
++      std::make_unique<SpaceInputEventHandlerMac>(browser_window, this,
++                                                  control_leases_);
++#endif
 +  binding->child_windows.emplace(browser_window, std::move(child_window));
 +  NotifyChanged();
 +  return true;
@@ -8541,6 +8816,9 @@ index 0000000000000000000000000000000000000000..bad3bb9a93a10d3f9b7f8de07be82a0b
 +#if BUILDFLAG(IS_LINUX)
 +  child->second.input_event_handler.reset();
 +#endif
++#if BUILDFLAG(IS_MAC)
++  child->second.mac_input_event_handler.reset();
++#endif
 +  binding->child_windows.erase(child);
 +  return true;
 +}
@@ -8559,6 +8837,9 @@ index 0000000000000000000000000000000000000000..bad3bb9a93a10d3f9b7f8de07be82a0b
 +    binding.browser_close_subscription.reset();
 +#if BUILDFLAG(IS_LINUX)
 +    binding.input_event_handler.reset();
++#endif
++#if BUILDFLAG(IS_MAC)
++    binding.mac_input_event_handler.reset();
 +#endif
 +    binding.child_windows.clear();
 +    binding.browser_window = nullptr;
@@ -8584,10 +8865,10 @@ index 0000000000000000000000000000000000000000..bad3bb9a93a10d3f9b7f8de07be82a0b
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.h b/chrome/browser/cloud_chrome/spaces/space_registry.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e690ff6e747475bb713c21b594b621765e442806
+index 0000000000000000000000000000000000000000..5cba236d294d63333d2cbafa8380e6d8f07d80e0
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.h
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,149 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8621,6 +8902,9 @@ index 0000000000000000000000000000000000000000..e690ff6e747475bb713c21b594b62176
 +
 +class SpaceControlLeaseRegistry;
 +class SpaceInputEventHandler;
++#if BUILDFLAG(IS_MAC)
++class SpaceInputEventHandlerMac;
++#endif
 +
 +// Owns the native runtime bindings for product Spaces. A Space has one profile,
 +// one canonical browser window for sidebar selection, and any number of
@@ -8649,11 +8933,17 @@ index 0000000000000000000000000000000000000000..e690ff6e747475bb713c21b594b62176
 +#if BUILDFLAG(IS_LINUX)
 +    std::unique_ptr<SpaceInputEventHandler> input_event_handler;
 +#endif
++#if BUILDFLAG(IS_MAC)
++    std::unique_ptr<SpaceInputEventHandlerMac> mac_input_event_handler;
++#endif
 +    struct ChildWindow {
 +      std::unique_ptr<base::CallbackListSubscription>
 +          browser_close_subscription;
 +#if BUILDFLAG(IS_LINUX)
 +      std::unique_ptr<SpaceInputEventHandler> input_event_handler;
++#endif
++#if BUILDFLAG(IS_MAC)
++      std::unique_ptr<SpaceInputEventHandlerMac> mac_input_event_handler;
 +#endif
 +    };
 +    std::map<BrowserWindowInterface*, ChildWindow> child_windows;
@@ -8730,15 +9020,16 @@ index 0000000000000000000000000000000000000000..e690ff6e747475bb713c21b594b62176
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..005732e665c553a3ee5a1c61f32242e83b0858bf
+index 0000000000000000000000000000000000000000..28b54450527706243ed04433b9a524e7a448060a
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,435 @@
+@@ -0,0 +1,686 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include <algorithm>
++#include <utility>
 +
 +#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_controller.h"
@@ -8757,6 +9048,7 @@ index 0000000000000000000000000000000000000000..005732e665c553a3ee5a1c61f32242e8
 +#include "chrome/browser/global_features.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
@@ -8766,7 +9058,10 @@ index 0000000000000000000000000000000000000000..005732e665c553a3ee5a1c61f32242e8
 +#include "chrome/test/base/in_process_browser_test.h"
 +#include "components/prefs/pref_service.h"
 +#include "content/public/browser/web_contents.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/render_widget_host_view.h"
 +#include "content/public/test/browser_test.h"
++#include "content/public/test/browser_test_utils.h"
 +#include "testing/gtest/include/gtest/gtest.h"
 +#include "ui/base/base_window.h"
 +#include "ui/events/event.h"
@@ -8774,6 +9069,13 @@ index 0000000000000000000000000000000000000000..005732e665c553a3ee5a1c61f32242e8
 +#include "ui/views/controls/button/label_button.h"
 +#include "ui/views/focus/focus_manager.h"
 +#include "ui/views/widget/widget.h"
++
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h"
++#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
++#include "chrome/browser/ui/omnibox/omnibox_view.h"
++#include "ui/base/test/ui_controls.h"
++#endif
 +
 +
 +namespace cloud_chrome::spaces {
@@ -9055,6 +9357,245 @@ index 0000000000000000000000000000000000000000..005732e665c553a3ee5a1c61f32242e8
 +  space_service->registry()->RemoveSpace("space-horizontal-tabs");
 +  space_service->registry()->RemoveSpace("space-vertical-tabs");
 +}
++
++#if BUILDFLAG(IS_MAC)
++IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
++                       MacAgentInputGateIsScopedToPageAndSpaceWindows) {
++  ui_controls::EnableUIControls();
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  ASSERT_NE(service, nullptr);
++  SpaceProfileManager profile_manager(g_browser_process->profile_manager());
++
++  base::test::TestFuture<Profile*> owner_profile_future;
++  profile_manager.EnsureProfile("mac-input-owner",
++                                owner_profile_future.GetCallback());
++  Profile* owner_profile = owner_profile_future.Get();
++  ASSERT_NE(owner_profile, nullptr);
++  base::test::TestFuture<Profile*> independent_profile_future;
++  profile_manager.EnsureProfile("mac-input-independent",
++                                independent_profile_future.GetCallback());
++  Profile* independent_profile = independent_profile_future.Get();
++  ASSERT_NE(independent_profile, nullptr);
++
++  base::test::TestFuture<BrowserWindowInterface*> owner_window_future;
++  service->browser_controller()->CreateWindowForSpace(
++      "mac-input-owner", owner_profile, owner_window_future.GetCallback());
++  BrowserWindowInterface* owner_window = owner_window_future.Get();
++  ASSERT_NE(owner_window, nullptr);
++  ASSERT_NE(service->registry()->Find("mac-input-owner"), nullptr);
++  ASSERT_NE(service->registry()
++                ->Find("mac-input-owner")
++                ->mac_input_event_handler,
++            nullptr);
++  EXPECT_TRUE(service->registry()
++                  ->Find("mac-input-owner")
++                  ->mac_input_event_handler->is_attached_for_testing());
++  base::test::TestFuture<BrowserWindowInterface*> independent_window_future;
++  service->browser_controller()->CreateWindowForSpace(
++      "mac-input-independent", independent_profile,
++      independent_window_future.GetCallback());
++  BrowserWindowInterface* independent_window =
++      independent_window_future.Get();
++  ASSERT_NE(independent_window, nullptr);
++
++  const base::Time expiry = base::Time::Now() + base::Minutes(5);
++  ASSERT_EQ(SpaceControlLeaseRegistry::ApplyResult::kApplied,
++            service->control_leases()->ApplyAuthoritativeLease({
++                .space_id = "mac-input-owner",
++                .holder = SpaceControlLeaseRegistry::Holder::kAgent,
++                .principal_id = "mac-input-agent",
++                .epoch = 1,
++                .expires_at = expiry,
++                .runtime_generation = 1,
++            }));
++  ASSERT_EQ(SpaceControlLeaseRegistry::ApplyResult::kApplied,
++            service->control_leases()->ApplyAuthoritativeLease({
++                .space_id = "mac-input-independent",
++                .holder = SpaceControlLeaseRegistry::Holder::kHuman,
++                .principal_id = "mac-input-human",
++                .epoch = 1,
++                .expires_at = expiry,
++                .runtime_generation = 1,
++            }));
++
++  const GURL input_url(
++      "data:text/html,<input id='field'><button id='page-click' "
++      "style='position:fixed;inset:0;border:0' "
++      "onclick='window.clickCount++'>page</button><script>window.clickCount=0"
++      "</script>");
++  const auto prepare_input = [&](BrowserWindowInterface* window) {
++    content::WebContents* contents =
++        window->GetTabStripModel()->GetActiveWebContents();
++    EXPECT_NE(contents, nullptr);
++    if (!contents) {
++      return static_cast<content::WebContents*>(nullptr);
++    }
++    content::NavigationController::LoadURLParams params(input_url);
++    contents->GetController().LoadURLWithParams(std::move(params));
++    EXPECT_TRUE(content::WaitForLoadStop(contents));
++    EXPECT_TRUE(content::ExecJs(
++        contents, "document.getElementById('field').focus()"));
++    return contents;
++  };
++
++  owner_window->GetWindow()->Show();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return owner_window->GetWindow()->IsActive(); }));
++  content::WebContents* owner_contents = prepare_input(owner_window);
++  ASSERT_NE(owner_contents, nullptr);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* render_view = owner_contents->GetRenderWidgetHostView();
++    return render_view && render_view->HasFocus();
++  }));
++  EXPECT_TRUE(content::EvalJs(owner_contents,
++                              "document.hasFocus() && "
++                              "document.activeElement.id === 'field'")
++                  .ExtractBool());
++  base::test::TestFuture<void> owner_key_sent;
++  ASSERT_TRUE(ui_controls::SendKeyPressNotifyWhenDone(
++      owner_window->GetWindow()->GetNativeWindow(), ui::VKEY_A,
++      /*control=*/false, /*shift=*/false, /*alt=*/false, /*command=*/false,
++      owner_key_sent.GetCallback()));
++  ASSERT_TRUE(owner_key_sent.Wait());
++  EXPECT_EQ("", content::EvalJs(owner_contents,
++                                 "document.getElementById('field').value")
++                     .ExtractString());
++
++  const auto send_page_click = [](BrowserWindowInterface* window,
++                                  content::WebContents* contents) {
++    const gfx::Point click_point = contents->GetContainerBounds().CenterPoint();
++    base::test::TestFuture<void> moved;
++    EXPECT_TRUE(ui_controls::SendMouseMoveNotifyWhenDone(
++        click_point.x(), click_point.y(), moved.GetCallback(),
++        window->GetWindow()->GetNativeWindow()));
++    EXPECT_TRUE(moved.Wait());
++    base::test::TestFuture<void> clicked;
++    EXPECT_TRUE(ui_controls::SendMouseEventsNotifyWhenDone(
++        ui_controls::LEFT, ui_controls::UP | ui_controls::DOWN,
++        clicked.GetCallback(), ui_controls::kNoAccelerator,
++        window->GetWindow()->GetNativeWindow()));
++    EXPECT_TRUE(clicked.Wait());
++  };
++  send_page_click(owner_window, owner_contents);
++  EXPECT_EQ(0, content::EvalJs(owner_contents, "window.clickCount").ExtractInt());
++
++  BrowserView* owner_view = BrowserView::GetBrowserViewForBrowser(owner_window);
++  ASSERT_NE(owner_view, nullptr);
++  OmniboxView* omnibox = owner_view->GetLocationBarView()->GetOmniboxView();
++  ASSERT_NE(omnibox, nullptr);
++  omnibox->SetUserText(std::u16string());
++  omnibox->RequestFocus();
++  ASSERT_TRUE(ui_controls::SendKeyPress(
++      owner_window->GetWindow()->GetNativeWindow(), ui::VKEY_X,
++      /*control=*/false, /*shift=*/false, /*alt=*/false, /*command=*/false));
++  EXPECT_EQ(u"x", omnibox->GetText());
++
++  VerticalTabStripRegionView* owner_region =
++      owner_view->vertical_tab_strip_region_view_for_testing();
++  ASSERT_NE(owner_region, nullptr);
++  RunScheduledLayouts();
++  ASSERT_TRUE(owner_region->GetVisible());
++  ASSERT_TRUE(owner_region->IsDrawn());
++  auto* owner_sidebar = static_cast<
++      ::cloud_chrome::views::SpaceSidebarHostView*>(
++      owner_region->product_sidebar_view_for_testing());
++  ASSERT_NE(owner_sidebar, nullptr);
++  auto* independent_button =
++      owner_sidebar->selector_for_testing()->space_button_for_testing(
++          "mac-input-independent");
++  ASSERT_NE(independent_button, nullptr);
++  ASSERT_TRUE(independent_button->IsDrawn());
++  const gfx::Point independent_button_center =
++      independent_button->GetBoundsInScreen().CenterPoint();
++  ASSERT_TRUE(ui_controls::SendMouseMove(
++      independent_button_center.x(), independent_button_center.y(),
++      owner_window->GetWindow()->GetNativeWindow()));
++  ASSERT_TRUE(ui_controls::SendMouseClick(
++      ui_controls::LEFT, owner_window->GetWindow()->GetNativeWindow()));
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return independent_window->GetWindow()->IsActive(); }));
++
++  BrowserWindowCreateParams child_params(*owner_profile,
++                                         /*from_user_gesture=*/false);
++  child_params.should_trigger_session_restore = false;
++  base::test::TestFuture<BrowserWindowInterface*> child_future;
++  CreateBrowserWindow(std::move(child_params), child_future.GetCallback());
++  BrowserWindowInterface* child_window = child_future.Get();
++  ASSERT_NE(child_window, nullptr);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return service->registry()->GetSpaceForBrowserWindow(child_window) ==
++           std::optional<std::string>("mac-input-owner");
++  }));
++  const SpaceRegistry::Binding* owner_binding =
++      service->registry()->Find("mac-input-owner");
++  ASSERT_NE(owner_binding, nullptr);
++  auto child_binding = owner_binding->child_windows.find(child_window);
++  ASSERT_NE(child_binding, owner_binding->child_windows.end());
++  ASSERT_NE(child_binding->second.mac_input_event_handler, nullptr);
++  EXPECT_TRUE(child_binding->second.mac_input_event_handler
++                  ->is_attached_for_testing());
++  content::WebContents* child_contents = prepare_input(child_window);
++  ASSERT_NE(child_contents, nullptr);
++  child_window->GetWindow()->Show();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return child_window->GetWindow()->IsActive(); }));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* render_view = child_contents->GetRenderWidgetHostView();
++    return render_view && render_view->HasFocus();
++  }));
++  EXPECT_TRUE(content::EvalJs(child_contents,
++                              "document.hasFocus() && "
++                              "document.activeElement.id === 'field'")
++                  .ExtractBool());
++  base::test::TestFuture<void> child_key_sent;
++  ASSERT_TRUE(ui_controls::SendKeyPressNotifyWhenDone(
++      child_window->GetWindow()->GetNativeWindow(), ui::VKEY_A,
++      /*control=*/false, /*shift=*/false, /*alt=*/false, /*command=*/false,
++      child_key_sent.GetCallback()));
++  ASSERT_TRUE(child_key_sent.Wait());
++  EXPECT_EQ("", content::EvalJs(child_contents,
++                                 "document.getElementById('field').value")
++                     .ExtractString());
++  send_page_click(child_window, child_contents);
++  EXPECT_EQ(0, content::EvalJs(child_contents, "window.clickCount").ExtractInt());
++
++  independent_window->GetWindow()->Show();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return independent_window->GetWindow()->IsActive(); }));
++  content::WebContents* independent_contents =
++      prepare_input(independent_window);
++  ASSERT_NE(independent_contents, nullptr);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* render_view = independent_contents->GetRenderWidgetHostView();
++    return render_view && render_view->HasFocus();
++  }));
++  EXPECT_TRUE(content::EvalJs(independent_contents,
++                              "document.hasFocus() && "
++                              "document.activeElement.id === 'field'")
++                  .ExtractBool());
++  base::test::TestFuture<void> independent_key_sent;
++  ASSERT_TRUE(ui_controls::SendKeyPressNotifyWhenDone(
++      independent_window->GetWindow()->GetNativeWindow(), ui::VKEY_A,
++      /*control=*/false, /*shift=*/false, /*alt=*/false, /*command=*/false,
++      independent_key_sent.GetCallback()));
++  ASSERT_TRUE(independent_key_sent.Wait());
++  EXPECT_EQ("a", content::EvalJs(
++                     independent_contents,
++                     "document.getElementById('field').value")
++                     .ExtractString());
++  send_page_click(independent_window, independent_contents);
++  EXPECT_EQ(1,
++            content::EvalJs(independent_contents, "window.clickCount")
++                .ExtractInt());
++
++  CloseBrowserSynchronously(child_window);
++  CloseBrowserSynchronously(independent_window);
++  CloseBrowserSynchronously(owner_window);
++  service->registry()->RemoveSpace("mac-input-independent");
++  service->registry()->RemoveSpace("mac-input-owner");
++  ui_controls::ResetUIControlsIfEnabled();
++}
++#endif  // BUILDFLAG(IS_MAC)
 +
 +IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
 +                       SidebarCreatesAndReopensPersistentLocalSpace) {
