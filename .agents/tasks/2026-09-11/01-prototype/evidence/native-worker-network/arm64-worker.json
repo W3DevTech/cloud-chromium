@@ -1,0 +1,14 @@
+{
+  "provider": "GitHub Actions",
+  "region": "westus3",
+  "cloud": "Azure",
+  "job": "worker",
+  "job_id": 143053230604,
+  "run_id": 46762123088,
+  "head_sha": "d194a85e076047d7ef5f2dfbd4b7ad9ffc77130e",
+  "conclusion": "success",
+  "labels": [
+    "ubuntu-24.04"
+  ],
+  "html_url": "https://github.com/W3DevTech/cloud-chromium/actions/runs/46762123088/job/143053230604"
+}

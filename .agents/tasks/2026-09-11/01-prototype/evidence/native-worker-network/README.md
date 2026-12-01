@@ -13,3 +13,9 @@ ssh -F "$config" linux-worker 'uname -sm && touch "$HOME/mac-network-verified"'
 ```
 
 The Mac reported a successful pinned SSH connection, TLS discovery returned true, and the worker reported Linux x86_64. The worker observed the completion marker. The earlier Apple Silicon pilot established WireGuard handshakes but did not complete SSH before cancellation. In an isolated Debian container with a locked fixture account, the earlier sshd configuration rejected a valid key (exit 255). With PAM account checks and public-key-only authentication the same key succeeded (exit 0). The complete product journey including packaged browser sign-in, window switching, transfer and recovery has separate acceptance criteria.
+
+## Apple Silicon repeat
+
+At `d194a85e076047d7ef5f2dfbd4b7ad9ffc77130e` the macOS 26 Apple Silicon job acquired a runner in MacCloud westus, and the Ubuntu 24.04 worker ran in Azure westus3. Both jobs succeeded on December 1, 2026. The same three checks above passed. The pinned SSH connection succeeded at 22:40:35 UTC, TLS issuer discovery returned true at 22:40:44, and the remote kernel reported Linux x86_64 at 22:40:47. The Ubuntu job observed the marker. The operator’s exit handler removed both temporary peer secrets after the run. [Apple Silicon run](https://github.com/W3DevTech/cloud-chromium/actions/runs/46762123088) · [Mac placement](arm64-mac.json) · [Ubuntu placement](arm64-worker.json).
+
+The preceding attempt received GitHub’s annotation that its hosted Mac job could not acquire a runner after multiple attempts. No product assertion ran in that attempt. Its relay and both peer secrets were removed before the successful retry. [Capacity-limited attempt](https://github.com/W3DevTech/cloud-chromium/actions/runs/46759002012).

@@ -1,0 +1,14 @@
+{
+  "provider": "GitHub Actions",
+  "region": "westus",
+  "cloud": "MacCloud",
+  "job": "mac",
+  "job_id": 143053229807,
+  "run_id": 46762123088,
+  "head_sha": "d194a85e076047d7ef5f2dfbd4b7ad9ffc77130e",
+  "conclusion": "success",
+  "labels": [
+    "macos-26"
+  ],
+  "html_url": "https://github.com/W3DevTech/cloud-chromium/actions/runs/46762123088/job/143053229807"
+}
