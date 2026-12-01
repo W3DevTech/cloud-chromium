@@ -53,6 +53,8 @@ jobs:
           git init -q "$RUNNER_TEMP/depot_tools"
           git -C "$RUNNER_TEMP/depot_tools" fetch --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git 55a39e603bee1ad299545508bc96e2a5d29d3cc4
           git -C "$RUNNER_TEMP/depot_tools" checkout --detach FETCH_HEAD
+          DEPOT_TOOLS_UPDATE=0 "$RUNNER_TEMP/depot_tools/ensure_bootstrap"
+          "$RUNNER_TEMP/depot_tools/python-bin/python3" --version
           echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
           echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
 

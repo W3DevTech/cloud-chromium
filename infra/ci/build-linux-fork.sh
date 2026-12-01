@@ -11,6 +11,8 @@ git init -q depot_tools
 git -C depot_tools fetch -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$depot"
 git -C depot_tools checkout -q --detach FETCH_HEAD
 export PATH="$workspace/depot_tools:$PATH" DEPOT_TOOLS_UPDATE=0
+"$workspace/depot_tools/ensure_bootstrap"
+"$workspace/depot_tools/python-bin/python3" --version
 git init -q chromium
 git -C chromium remote add origin https://github.com/W3Dev/chromium.git
 git -C chromium fetch -q --depth 1 origin "$base"
