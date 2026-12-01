@@ -26,6 +26,7 @@ jobs:
       - name: Record runner and disk capacity
         run: |
           set -euxo pipefail
+          echo "Repository: $GITHUB_REPOSITORY at $GITHUB_SHA"
           sw_vers
           uname -a
           test "$(uname -m)" = arm64
