@@ -20,3 +20,14 @@ Rates cover the eleven intervals following the first packet. Payload size includ
 ### Native capture pacing
 
 On December 1, 2026 UTC, the Linux machine ran the four Chromium `CaptureScreenshotTest` cases selected by `scripts/verify-linux.sh` under Xvfb with `--test-launcher-jobs=1 --test-launcher-retry-limit=0`. The `content_browsertests` executable SHA-256 was `1ff4acceeb8f23dbe907bf5c0bbd106be0b4ed22f5c7b696f41987fe44a0e789`. The no-sandbox option was required for the local root process. All four passed, exit 0. They exercised repeating an unchanged surface, paced backpressure, idle behavior without an explicit frame rate, and sending the last repaint. [Observed native outcomes](native-capture-results.json).
+
+### Release candidate on December 2
+
+The same command ran at outer revision `52098f9` on the approved Linux machine against the staged fork executable with SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`. Both modes delivered 12 distinct 800 × 600 images in 12 packets after navigation and resize. Exit 0.
+
+| Mode | Browser and service startup | Viewer request to first packet | Received packets/s | Payload kbit/s |
+| --- | ---: | ---: | ---: | ---: |
+| Headless | 6,804 ms | 307 ms | 4.09 | 377.22 |
+| Headful under Xvfb | 7,353 ms | 369 ms | 4.09 | 376.27 |
+
+These measurements use loopback on the Linux host. The hosted workflow repeats the same command on Ubuntu after the Mac client journey.
