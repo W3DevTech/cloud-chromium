@@ -136,7 +136,8 @@ export class ProductGateway {
         if (nativeInstanceId.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(nativeInstanceId)) {
           throw new ContractErrorException("INVALID_ARGUMENT", "Native instance ID is invalid");
         }
-        const expectedChannelToken = body.expectedChannelToken === undefined
+        // A newly paired native profile sends an empty prior-channel value.
+        const expectedChannelToken = body.expectedChannelToken === undefined || body.expectedChannelToken === ""
           ? undefined : string(body, "expectedChannelToken");
         if (previousBinding && (previousBinding.localSpaceId !== localSpaceId ||
             previousBinding.profileRef !== profileRef)) {

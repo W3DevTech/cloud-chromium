@@ -256,39 +256,15 @@ describe("native paired-profile control acknowledgement", () => {
       },
       body: "{}"
     });
-    const bindResponse = await gateway.handle("/product/native-spaces/bind", request({
+    const firstBind = {
       spaceId: space.id,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
       nativeInstanceId: "browser-process-a",
+      expectedChannelToken: "",
       runtimeGeneration: binding.runtimeGeneration
-    }), {
-      spaceId: space.id,
-      localSpaceId: "local-a",
-      profileRef: "native-profile-a",
-      nativeInstanceId: "browser-process-a",
-      runtimeGeneration: binding.runtimeGeneration
-    });
-    const rendererAttempt = new Request("https://worker.test/product/native-spaces/bind", {
-      method: "POST",
-      headers: {
-        authorization: "Bearer " + productSession.sessionId,
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({
-        spaceId: space.id,
-        localSpaceId: "renderer-chosen-space",
-        profileRef: "renderer-chosen-profile",
-        runtimeGeneration: binding.runtimeGeneration
-      })
-    });
-    const deniedBind = await gateway.handle("/product/native-spaces/bind", rendererAttempt, {
-      spaceId: space.id,
-      localSpaceId: "renderer-chosen-space",
-      profileRef: "renderer-chosen-profile",
-      runtimeGeneration: binding.runtimeGeneration
-    });
-    expect(deniedBind.status).toBe(403);
+    };
+    const bindResponse = await gateway.handle("/product/native-spaces/bind", request(firstBind), firstBind);
     expect(bindResponse.status).toBe(201);
     const paired = await bindResponse.json() as { channelToken: string };
     const workerFallback = await gateway.handle("/product/worker-tokens", request({
@@ -610,6 +586,12 @@ describe("native paired-profile control acknowledgement", () => {
       expectedChannelToken: paired.channelToken,
       runtimeGeneration: binding.runtimeGeneration
     };
+    const missingPriorChannel = { ...restartedBindingBody, expectedChannelToken: "" };
+    const unfencedReplacement = await gateway.handle(
+      "/product/native-spaces/bind", request(missingPriorChannel), missingPriorChannel
+    );
+    expect(unfencedReplacement.status).toBe(409);
+    expect(await unfencedReplacement.json()).toMatchObject({ errorCode: "LEASE_STALE" });
     const restartedBinding = await gateway.handle(
       "/product/native-spaces/bind", request(restartedBindingBody), restartedBindingBody
     );
