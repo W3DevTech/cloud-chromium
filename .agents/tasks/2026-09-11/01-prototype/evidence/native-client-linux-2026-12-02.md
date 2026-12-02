@@ -1,0 +1,21 @@
+# Packaged native client on Linux, December 2, 2026
+
+The approved Linux x86_64 host built public outer revision `1f46142` against Chromium `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`. The source patch SHA-256 was `76d6de4e35160a0833fc77f9fd867f4c2e67ebfb18a7055ed05d067adfcdcb33`. The reconciled tracked Git tree in the isolated build was `4b39372a9d2fd718a2b4180421ab1031779aeace`.
+
+| Command or check | Expected | Actual |
+| --- | --- | --- |
+| `gn gen out/WP07-R1-Coherent`, then `siso ninja -C out/WP07-R1-Coherent chrome` and `browser_tests` | Generate and link both native targets | All exited 0 |
+| `infra/worker-image/stage-fork-browser.py` with `--strip-debug`, then `sha256sum --quiet -c SHA256SUMS && ./chrome --version` in the bundle | Verify the staged runtime | Both exited 0. Chromium 155.0.8052.0, 5,296 runtime files, 555 stripped |
+| Focused Linux in-process sidebar tests | Restore per-Space appearance, enable vertical navigation and reopen a local Space | PRE and restart restoration and vertical navigation passed. Create/reopen advanced past active-tab selection and crashed in ShortcutsDatabase initialization with a locked database. The suite exited 1. The log also reported a new-tab load for the incorrect profile type |
+| `bun tests/integration/native-login-smoke.ts` with private Go Dex, real worker and fork under Xvfb | Native sign-in, trusted input, visible frame p95 at most 1,000 ms, then the remaining viewer journey | Native sign-in passed. First attempt timed out observing a background viewer. After selecting that tab, two attempts recorded all seven trusted inputs and pixel changes. Both exited 1 at the latency threshold |
+
+The original executable SHA-256 was `8f91342e25cf8ba2596250a10082131397ffc4447c91434158ddcae519e50814` and the staged executable SHA-256 was `af32627e92ee972d51281d1933b6b7441580715fffcd63bf354d8a2f0e620030`. The staged repeat used harness revision `ae28104`.
+
+| Viewer measurement, ms | First complete sample set, p50 / p95 | Staged repeat, p50 / p95 |
+| --- | --- | --- |
+| Dispatch | 166 / 174 | 155 / 172 |
+| Worker renderer title | 292 / 773 | 331 / 453 |
+| Viewer title | 743 / 1,760 | 767 / 1,356 |
+| Visible frame | 845 / 2,361 | 899 / 2,544 |
+
+Mac-to-Linux connectivity previously passed on hosted runners. The matching [paired package build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46787076729) precedes full acceptance.
