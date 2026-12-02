@@ -216,11 +216,28 @@ try {
   assert(cancelClickState);
   assert.equal(cancelClickState.activation, true, "Cancel picker trigger lacked transient user activation");
   await waitFor(async () => chooserOpenedCount === 2, "second browser native file chooser opened");
+  const panel = await waitFor(async () => {
+    const state = input.pickerState(uploadPath);
+    return state.browserFrontmost && state.sheets > 0 ? state : undefined;
+  }, "visible second native sheet before Escape");
+  assert(panel);
+  console.log("Second native sheet ready", { sheets: panel.sheets, openButtons: panel.openButtons });
   input.cancelFilePicker();
-  await waitFor(async () => cdp!.call("Runtime.evaluate", {
-    expression: "window.trustedCancels === 1 && document.hasFocus() && document.querySelector('#cancel-file').files.length === 0",
-    returnByValue: true,
-  }).then(result => result.result?.value === true), "native picker cancellation");
+  let cancellationObservation: unknown;
+  await waitFor(async () => {
+    const native = input.pickerState(uploadPath);
+    const response = await cdp!.call("Runtime.evaluate", {
+      expression: "({trusted:window.trustedCancels,focused:document.hasFocus(),files:document.querySelector('#cancel-file').files.length,changes:window.cancelChanges})",
+      returnByValue: true,
+    });
+    const page = response.result?.value;
+    cancellationObservation = { sheets: native.sheets, frontmost: native.browserFrontmost, page, uploadCount };
+    return native.sheets === 0 && native.browserFrontmost && page?.trusted === 1 &&
+      page.focused && page.files === 0 && page.changes === 0;
+  }, "trusted cancellation and native sheet dismissal").catch(error => {
+    console.error("Last cancellation observation", cancellationObservation);
+    throw error;
+  });
   const canceledState = await cdp.call("Runtime.evaluate", {
     expression: "({files:document.querySelector('#cancel-file').files.length,changes:window.cancelChanges})",
     returnByValue: true,

@@ -17,6 +17,7 @@ import {
   type NativeCommandGateControl, type NativeCommandGateServer,
 } from "../fixtures/native-command-gate";
 import { spaceWindowInput } from "../fixtures/space-window-input";
+import { macosBrowserInput } from "../fixtures/macos-input";
 import {
   createLocalSpaceFromSidebar, exerciseNativeTwoSpaceJourney, signInAndPairNativeProfile,
 } from "../fixtures/native-two-space-journey";
@@ -352,6 +353,7 @@ async function connectWorkerPageObserver(cdpPort: number, url: string): Promise<
 
 async function selectLocalFile(cdp: CdpConnection, path: string): Promise<void> {
   chooserBackendNodeId = undefined;
+  const chooserCountBeforeClick = chooserOpenedCount;
   await cdp.call("Page.bringToFront");
   const point = await waitFor(() => evaluate<{ x: number; y: number } | null>(cdp, `(() => {
     const input = document.querySelector('#local-file');
@@ -364,6 +366,14 @@ async function selectLocalFile(cdp: CdpConnection, path: string): Promise<void> 
   })()`), "visible, enabled local file chooser control");
   assert(point);
   await trustedClick(cdp, point);
+  if (macNativePicker) {
+    await waitFor(async () => chooserOpenedCount > chooserCountBeforeClick,
+      "native macOS file chooser opened");
+    const picker = macNativePicker;
+    await waitFor(async () => picker.pickerState(path).sheets > 0, "visible native file panel");
+    picker.selectFile(path);
+    return;
+  }
   const backendNodeId = await waitFor(async () => chooserBackendNodeId, "native file chooser");
   assert(backendNodeId);
   await cdp.call("DOM.setFileInputFiles", { backendNodeId, files: [path] });
@@ -383,11 +393,13 @@ const localDownloadEvents: string[] = [];
 const uploadBytes = new Uint8Array([128, 0, 1, 3, 255]);
 const downloadBytes = new Uint8Array([0, 33, 255, 64, 128]);
 let chooserBackendNodeId: number | undefined;
+let chooserOpenedCount = 0;
 let viewerExecutionContextsCleared = false;
 let viewerTopLevelNavigationUrl: string | undefined;
 let server: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>> | undefined;
 let workerAccessToken: string | undefined;
 let browser: ReturnType<typeof Bun.spawn> | undefined;
+let macNativePicker: ReturnType<typeof macosBrowserInput> | undefined;
 let xvfb: ReturnType<typeof Bun.spawn> | undefined;
 let browserEnv: Record<string, string | undefined> = process.env;
 let caddyStarted = false;
@@ -547,6 +559,10 @@ https://127.0.0.1:${caddyPort} {
     stdin: "ignore", stdout: "ignore", stderr: "ignore", env: browserEnv,
   });
   browser = launchBrowser();
+  if (process.platform === "darwin") {
+    assert(browser.pid, "Native browser process is unavailable for the macOS file chooser");
+    macNativePicker = macosBrowserInput(scratch, browser.pid);
+  }
 
   const readDebugPort = async (launched: ReturnType<typeof launchBrowser>) => {
     const debugPortFile = join(profile, "DevToolsActivePort");
@@ -610,6 +626,7 @@ https://127.0.0.1:${caddyPort} {
     } else if (method === "Network.webSocketHandshakeResponseReceived") {
       webSocketHandshakes.push(params.response.status);
     } else if (method === "Page.fileChooserOpened") {
+      chooserOpenedCount += 1;
       chooserBackendNodeId = params.backendNodeId;
     } else if (method === "Page.downloadWillBegin" || method === "Browser.downloadWillBegin" ||
                method === "Page.downloadProgress" || method === "Browser.downloadProgress") {
@@ -620,8 +637,10 @@ https://127.0.0.1:${caddyPort} {
       viewerTopLevelNavigationUrl = params.frame.url;
     }
   });
-  await viewer.call("Page.enable");
-  await viewer.call("Page.setInterceptFileChooserDialog", { enabled: true });
+  await viewer.call("Page.enable", { enableFileChooserOpenedEvent: true });
+  if (process.platform !== "darwin") {
+    await viewer.call("Page.setInterceptFileChooserDialog", { enabled: true });
+  }
   await viewer.call("Browser.setDownloadBehavior", {
     behavior: "allow", downloadPath: downloadDirectory, eventsEnabled: true,
   });

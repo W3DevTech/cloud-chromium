@@ -28,6 +28,7 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
         browserFrontmost: boolean;
         openButtons: number;
         textFields: number;
+        sheets: number;
         expectedPathField: boolean;
         visited: number;
       };
