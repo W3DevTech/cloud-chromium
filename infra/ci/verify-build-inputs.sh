@@ -17,18 +17,26 @@ esac
 gh api "$api/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' | grep -Fx "$job"
 git fetch --depth 1 --no-tags origin "$revision"
 git diff --exit-code --quiet "$revision" HEAD -- .gitmodules deps/chromium scripts/chromium/macos-source.patch
+checkpoint_reader=infra/ci/chromium-build-checkpoint.py
+if ! git diff --exit-code --quiet "$revision" HEAD -- "$checkpoint_reader"; then
+  # The release candidate used the prior verified checkpoint reader. Permit
+  # exactly this pair across the timestamp repair while checking all other inputs.
+  [[ "$revision" == 41bc432346f309a4a2e12201fe0343e4df4b8514 ]]
+  current_reader=$(git show "HEAD:$checkpoint_reader" | shasum -a 256 | cut -d' ' -f1)
+  [[ "$current_reader" == f5229f251e058ed4297d5e343e014bf67a54f06fc6c61b27b20866ad2939b609 ]]
+fi
 if [[ "$platform" == mac ]]; then
-  # The source job packaged the app with these exact build, checkpoint and test
+  # The source job packaged the app with these exact build and test
   # helpers. These source comparisons keep legacy artifacts usable without
   # relying on a manifest they were not required to contain.
   git diff --exit-code --quiet "$revision" HEAD -- \
     .github/workflows/macos-fork-build.yml \
     infra/ci/build-macos-fork.sh infra/ci/verify-macos-fork.sh \
-    infra/ci/chromium-build-checkpoint.py infra/ci/run-with-checkpoint-budget.py \
+    infra/ci/run-with-checkpoint-budget.py \
     scripts/verify-sidebar-results.py
 else
   git diff --exit-code --quiet "$revision" HEAD -- \
-    infra/ci/chromium-build-checkpoint.py infra/ci/run-with-checkpoint-budget.py \
+    infra/ci/run-with-checkpoint-budget.py \
     infra/worker-image/stage-fork-browser.py
 
   # Older successful builds pinned the same gitlink as a literal. Accept that
