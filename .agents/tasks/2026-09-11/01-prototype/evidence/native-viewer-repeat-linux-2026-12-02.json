@@ -1,0 +1,239 @@
+[
+  {
+    "run": "corrected fixture",
+    "exitStatus": null,
+    "phases": [
+      {
+        "phase": "initial-visible-input",
+        "window": "registered-viewer",
+        "thresholdMs": 1000,
+        "p50Ms": 669,
+        "p95Ms": 805,
+        "passed": true,
+        "samples": [
+          {
+            "index": 1,
+            "dispatchMs": 240,
+            "viewerTitleMs": 510,
+            "visibleFrameMs": 754,
+            "longestAnimationFrameGapMs": 117
+          },
+          {
+            "index": 2,
+            "dispatchMs": 196,
+            "viewerTitleMs": 456,
+            "visibleFrameMs": 669,
+            "longestAnimationFrameGapMs": 116
+          },
+          {
+            "index": 3,
+            "dispatchMs": 266,
+            "viewerTitleMs": 533,
+            "visibleFrameMs": 805,
+            "longestAnimationFrameGapMs": 110
+          },
+          {
+            "index": 4,
+            "dispatchMs": 119,
+            "viewerTitleMs": 408,
+            "visibleFrameMs": 658,
+            "longestAnimationFrameGapMs": 93
+          },
+          {
+            "index": 5,
+            "dispatchMs": 184,
+            "viewerTitleMs": 381,
+            "visibleFrameMs": 582,
+            "longestAnimationFrameGapMs": 116
+          },
+          {
+            "index": 6,
+            "dispatchMs": 172,
+            "viewerTitleMs": 488,
+            "visibleFrameMs": 535,
+            "longestAnimationFrameGapMs": 103
+          },
+          {
+            "index": 7,
+            "dispatchMs": 208,
+            "viewerTitleMs": 440,
+            "visibleFrameMs": 726,
+            "longestAnimationFrameGapMs": 100
+          }
+        ]
+      },
+      {
+        "phase": "same-runtime-reconnect",
+        "window": "registered-viewer",
+        "recoveryMs": 1065,
+        "thresholdMs": null,
+        "passed": null
+      },
+      {
+        "phase": "gateway-restart-reconnect",
+        "window": "registered-viewer",
+        "recoveryMs": 889,
+        "thresholdMs": null,
+        "passed": null
+      }
+    ]
+  },
+  {
+    "run": "missing fixture path",
+    "exitStatus": 1,
+    "phases": [
+      {
+        "phase": "initial-visible-input",
+        "window": "registered-viewer",
+        "thresholdMs": 1000,
+        "p50Ms": 1645,
+        "p95Ms": 2003,
+        "passed": false,
+        "samples": [
+          {
+            "index": 1,
+            "dispatchMs": 569,
+            "viewerTitleMs": 1051,
+            "visibleFrameMs": 2003,
+            "longestAnimationFrameGapMs": 234
+          },
+          {
+            "index": 2,
+            "dispatchMs": 402,
+            "viewerTitleMs": 874,
+            "visibleFrameMs": 1738,
+            "longestAnimationFrameGapMs": 194
+          },
+          {
+            "index": 3,
+            "dispatchMs": 691,
+            "viewerTitleMs": 946,
+            "visibleFrameMs": 1426,
+            "longestAnimationFrameGapMs": 230
+          },
+          {
+            "index": 4,
+            "dispatchMs": 391,
+            "viewerTitleMs": 757,
+            "visibleFrameMs": 1178,
+            "longestAnimationFrameGapMs": 218
+          },
+          {
+            "index": 5,
+            "dispatchMs": 275,
+            "viewerTitleMs": 979,
+            "visibleFrameMs": 1746,
+            "longestAnimationFrameGapMs": 273
+          },
+          {
+            "index": 6,
+            "dispatchMs": 358,
+            "viewerTitleMs": 860,
+            "visibleFrameMs": 1645,
+            "longestAnimationFrameGapMs": 190
+          },
+          {
+            "index": 7,
+            "dispatchMs": 397,
+            "viewerTitleMs": 936,
+            "visibleFrameMs": 1371,
+            "longestAnimationFrameGapMs": 218
+          }
+        ]
+      },
+      {
+        "phase": "same-runtime-reconnect",
+        "window": "registered-viewer",
+        "recoveryMs": 1944,
+        "thresholdMs": null,
+        "passed": null
+      },
+      {
+        "phase": "gateway-restart-reconnect",
+        "window": "registered-viewer",
+        "recoveryMs": 993,
+        "thresholdMs": null,
+        "passed": null
+      }
+    ]
+  },
+  {
+    "run": "complete repeat",
+    "exitStatus": 0,
+    "phases": [
+      {
+        "phase": "initial-visible-input",
+        "window": "registered-viewer",
+        "thresholdMs": 1000,
+        "p50Ms": 673,
+        "p95Ms": 934,
+        "passed": true,
+        "samples": [
+          {
+            "index": 1,
+            "dispatchMs": 232,
+            "viewerTitleMs": 445,
+            "visibleFrameMs": 632,
+            "longestAnimationFrameGapMs": 138
+          },
+          {
+            "index": 2,
+            "dispatchMs": 274,
+            "viewerTitleMs": 636,
+            "visibleFrameMs": 934,
+            "longestAnimationFrameGapMs": 134
+          },
+          {
+            "index": 3,
+            "dispatchMs": 244,
+            "viewerTitleMs": 615,
+            "visibleFrameMs": 866,
+            "longestAnimationFrameGapMs": 124
+          },
+          {
+            "index": 4,
+            "dispatchMs": 248,
+            "viewerTitleMs": 524,
+            "visibleFrameMs": 673,
+            "longestAnimationFrameGapMs": 150
+          },
+          {
+            "index": 5,
+            "dispatchMs": 245,
+            "viewerTitleMs": 512,
+            "visibleFrameMs": 665,
+            "longestAnimationFrameGapMs": 142
+          },
+          {
+            "index": 6,
+            "dispatchMs": 224,
+            "viewerTitleMs": 557,
+            "visibleFrameMs": 477,
+            "longestAnimationFrameGapMs": 145
+          },
+          {
+            "index": 7,
+            "dispatchMs": 381,
+            "viewerTitleMs": 748,
+            "visibleFrameMs": 823,
+            "longestAnimationFrameGapMs": 164
+          }
+        ]
+      },
+      {
+        "phase": "same-runtime-reconnect",
+        "window": "registered-viewer",
+        "recoveryMs": 816,
+        "thresholdMs": null,
+        "passed": null
+      },
+      {
+        "phase": "gateway-restart-reconnect",
+        "window": "registered-viewer",
+        "recoveryMs": 829,
+        "thresholdMs": null,
+        "passed": null
+      }
+    ]
+  }
+]
