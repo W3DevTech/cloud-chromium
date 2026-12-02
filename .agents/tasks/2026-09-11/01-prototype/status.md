@@ -112,6 +112,8 @@ The Mac input tests set the native lease directly. A signed-in SDK takeover upda
 
 The approved Linux worker passed 75 assertions for two sandboxed cloud Spaces belonging to different Go Dex users and teams. The hosted Ubuntu job now runs the same check against the packaged worker after the Mac journeys. [Cloud Space isolation run](evidence/i2-v2-cross-team-linux-2026-12-01/README.md#two-cloud-spaces-on-the-sandboxed-linux-fork).
 
+An exited worker now ends DevTools startup discovery on both fixed and ephemeral ports. The real Linux fork reproduced the startup failure and passed the writer recovery suite. [Worker exit evidence](evidence/i2-v2-cross-team-linux-2026-12-01/README.md#worker-exit-during-startup).
+
 ### Partial-credit breakdown
 
 Each key result carries one point. Eleven results have full credit on their stated scope. Fourteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
