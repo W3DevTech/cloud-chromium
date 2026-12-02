@@ -101,6 +101,7 @@ export async function exerciseNativeViewerPage(
   const evaluateViewer = driver.evaluate;
   const title = "document.querySelector('#remote-title').textContent";
   const ready = "!document.querySelector('#go').disabled";
+  const interactive = "document.querySelector('#stage').dataset.interactive === 'true'";
   const pixel = "document.querySelector('#surface').getContext('2d').getImageData(4, 4, 1, 1).data";
   async function waitFor(expression: string, description: string) {
     const deadline = Date.now() + 30_000;
@@ -120,7 +121,7 @@ export async function exerciseNativeViewerPage(
     throw new Error("Timed out waiting for " + description);
   }
 
-  await waitFor(`${ready} && ${pixel}[2] > 140 && ${pixel}[1] < 95`, "blue fixture frame");
+  await waitFor(`${interactive} && ${pixel}[2] > 140 && ${pixel}[1] < 95`, "current interactive blue fixture frame");
   const viewportText = await evaluateViewer<string>("document.querySelector('#remote-viewport').textContent");
   const [remoteWidth, remoteHeight] = viewportText.split(" × ").map(Number);
   if (!remoteWidth || !remoteHeight) throw new Error("Missing remote viewport size");
@@ -318,7 +319,7 @@ export async function exerciseNativeViewerPage(
   }
   await waitFor(ready, "reload control");
   await driver.clickElement("#reload");
-  await waitFor(`${ready} && ${title} === "Native login fixture" && ${pixel}[2] > 140 && ${pixel}[1] < 95`,
+  await waitFor(`${interactive} && ${title} === "Native login fixture" && ${pixel}[2] > 140 && ${pixel}[1] < 95`,
     "original fixture after remote reload");
   await driver.scrollRemote(0, 420);
   await waitFor(`${ready} && ${title} === "Scrolled fixture [trusted true]"`, "worker scrolled down");
