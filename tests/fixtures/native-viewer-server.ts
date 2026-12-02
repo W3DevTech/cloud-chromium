@@ -7,6 +7,7 @@ export function serveNativeViewerFixture(port: number) {
   const clipboardEvents = { ready: false, copy: 0, paste: 0, selection: "" };
   const stalePathRequests = new Map<string, number>();
   const heldTransfers = new Map<string, () => void>();
+  const heldNativeNavigations = new Map<string, () => void>();
   let releaseResource: (() => void) | undefined;
   const html = (body: string) => new Response(body, {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
@@ -62,6 +63,31 @@ export function serveNativeViewerFixture(port: number) {
         if (!releaseResource) return new Response(null, { status: 409 });
         releaseResource();
         return new Response(null, { status: 204 });
+      }
+      const nativeNavigation = /^\/s2-concurrent\/([0-9a-f-]{36})\/(page|status|release)$/.exec(pathname);
+      if (nativeNavigation) {
+        const [, id, action] = nativeNavigation;
+        if (action === "status" && request.method === "GET") {
+          return Response.json({ waiting: heldNativeNavigations.has(id) }, {
+            headers: { "cache-control": "no-store" },
+          });
+        }
+        if (action === "release" && request.method === "POST") {
+          heldNativeNavigations.get(id)?.();
+          return new Response(null, { status: 204 });
+        }
+        if (action !== "page" || request.method !== "GET") return new Response(null, { status: 405 });
+        if (heldNativeNavigations.has(id)) return new Response(null, { status: 409 });
+        const release = Promise.withResolvers<void>();
+        heldNativeNavigations.set(id, release.resolve);
+        const timer = setTimeout(release.resolve, 30_000);
+        try {
+          await release.promise;
+          return html("<!doctype html><meta charset=\"utf-8\"><title>Concurrent B navigation</title>");
+        } finally {
+          clearTimeout(timer);
+          heldNativeNavigations.delete(id);
+        }
       }
       if (request.method !== "GET") return new Response(null, { status: 405 });
       if (/^\/account\/[abcd]$/.test(pathname) || pathname === "/account") {

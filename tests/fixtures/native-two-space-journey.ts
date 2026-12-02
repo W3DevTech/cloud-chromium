@@ -25,6 +25,15 @@ export interface NativePairPageTarget {
   webSocketDebuggerUrl: string;
 }
 
+/** Assert secret rotation without printing either secret on a failing check. */
+export function assertSecretRotated(
+  current: string,
+  previous: string,
+  failureMessage: string,
+): void {
+  assert(current !== previous, failureMessage);
+}
+
 /** Creates a local Space only by clicking Chromium's native sidebar button. */
 export async function createLocalSpaceFromSidebar(input: {
   browserUserDataDir: string;
@@ -274,9 +283,96 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   const pages = (list.result as { pages?: Array<{
     pageId: string; documentGeneration: number; url: string;
   }> }).pages;
-  const localPage = pages?.find(page => page.url === localFixtureUrl);
+  let localPage = pages?.find(page => page.url === localFixtureUrl);
   assert(localPage, "SDK pages.list did not observe B's ordinary local website tab");
+  const initialBPage = localPage;
   let remotePage = bSpace.page(localPage.pageId, localPage.documentGeneration);
+
+  // Hold B's real SDK top-level navigation before its response commits while
+  // the user types into A. The route status proves B requested the navigation;
+  // its receipt stays pending until the fixture releases the response.
+  await a.localTabCdp.call("Page.navigate", { url: localFixtureUrl });
+  await waitFor(async () => (await evaluate<string>(a.localTabCdp!, "document.title")) ===
+    "Local profile input fixture", "reset A's input fixture before concurrent input");
+  await evaluate(a.localTabCdp, `(() => {
+    window.s2InputEvents = [];
+    document.querySelector('#human-input').addEventListener('input', event => {
+      window.s2InputEvents.push({ wall: Date.now(), trusted: event.isTrusted });
+    });
+  })()`);
+  const concurrentNavigationId = crypto.randomUUID();
+  const concurrentNavigationRoute = `/s2-concurrent/${concurrentNavigationId}`;
+  const concurrentNavigationUrl = new URL(`${concurrentNavigationRoute}/page`, input.fixtureUrl).href;
+  const concurrentNavigationStartedAt = Date.now();
+  // Put A in the foreground before dispatching B's SDK navigation. The held
+  // response below lets us test whether that navigation steals focus without
+  // correcting focus after dispatch.
+  await a.localTabCdp.call("Page.bringToFront");
+  const concurrentFocusBefore = input.device.focusedWindow();
+  assert.equal(concurrentFocusBefore, focusBefore,
+    "A was not still the foreground window before concurrent SDK dispatch");
+  let concurrentNavigationSettled = false;
+  const concurrentNavigation = remotePage.goto(concurrentNavigationUrl);
+  void concurrentNavigation.then(
+    () => { concurrentNavigationSettled = true; },
+    () => { concurrentNavigationSettled = true; },
+  );
+  let heldNavigationObserved = false;
+  try {
+    await waitFor(async () => {
+      const response = await fetch(new URL(`${concurrentNavigationRoute}/status`, input.fixtureUrl), {
+        cache: "no-store", credentials: "omit", redirect: "error",
+      });
+      assert.equal(response.status, 200);
+      const status = await response.json() as { waiting?: boolean };
+      heldNavigationObserved = status.waiting === true;
+      return heldNavigationObserved;
+    }, "B's real navigation held before the fixture response commits", 15_000);
+    assert.equal(concurrentNavigationSettled, false,
+      "B's SDK navigation completed before the fixture response was released");
+    assert.equal(input.device.focusedWindow(), concurrentFocusBefore,
+      "B SDK dispatch stole operating-system focus before A input");
+    input.device.click(640, 430);
+    input.device.type("s2-concurrent-human-a");
+    await waitFor(async () => (await evaluate<string>(a.localTabCdp!, "document.title")) ===
+      "Typed s2-concurrent-human-a [trusted true]", "trusted A input during B's held SDK navigation");
+    assert.equal(input.device.focusedWindow(), concurrentFocusBefore,
+      "A input or B SDK navigation changed OS focus away from A");
+    assert.equal(concurrentNavigationSettled, false,
+      "B's SDK navigation completed before the held fixture response was released");
+  } finally {
+    const released = await fetch(new URL(`${concurrentNavigationRoute}/release`, input.fixtureUrl), {
+      method: "POST", credentials: "omit", redirect: "error",
+    });
+    assert(heldNavigationObserved ? released.status === 204 :
+      released.status === 204 || released.status === 409,
+    "Could not release B's held navigation response");
+  }
+  const concurrentNavigationReceipt = await concurrentNavigation;
+  assert.equal(concurrentNavigationReceipt.status, "applied",
+    "B's SDK navigation did not complete after releasing the held response");
+  const concurrentNavigationCompletedAt = Date.now();
+  assert.equal(await evaluate<string>(b.localTabCdp!, "document.title"), "Concurrent B navigation",
+    "The in-flight SDK navigation did not reach B's ordinary local tab");
+  const humanInputEvents = await evaluate<Array<{ wall: number; trusted: boolean }>>(
+    a.localTabCdp, "window.s2InputEvents",
+  );
+  assert(humanInputEvents.length > 0 && humanInputEvents.every(event => event.trusted),
+    "A did not receive trusted keyboard input while B's native navigation was active");
+  assert(humanInputEvents.some(event => event.wall >= concurrentNavigationStartedAt &&
+    event.wall <= concurrentNavigationCompletedAt),
+  "Trusted A input did not overlap B's held native SDK navigation");
+  const refreshedConcurrentPages = await bSpace.listPages();
+  assert.equal(refreshedConcurrentPages.status, "applied");
+  const loadingPage = (refreshedConcurrentPages.result as { pages?: Array<{
+    pageId: string; documentGeneration: number; url: string;
+  }> }).pages?.find(page => page.pageId === initialBPage.pageId);
+  assert(loadingPage && loadingPage.url === concurrentNavigationUrl,
+    "B's product SDK observation did not confirm the concurrent navigation");
+  assert(loadingPage.documentGeneration > initialBPage.documentGeneration,
+    "B's held native navigation did not advance its document generation");
+  localPage = loadingPage;
+  remotePage = bSpace.page(loadingPage.pageId, loadingPage.documentGeneration);
 
   const navigationUrl = new URL("/second", input.fixtureUrl).href;
   const sdkNavigation = await remotePage.goto(navigationUrl);
@@ -294,9 +390,9 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   assert(navigatedPage.documentGeneration > localPage.documentGeneration,
     "Successful navigation did not advance B's document generation");
   remotePage = bSpace.page(navigatedPage.pageId, navigatedPage.documentGeneration);
-  assert.equal(await evaluate<string>(a.localTabCdp!, "document.title"), "Typed s2-human-a [trusted true]",
+  assert.equal(await evaluate<string>(a.localTabCdp!, "document.title"), "Typed s2-concurrent-human-a [trusted true]",
   "SDK navigation in B disturbed A's user page");
-  assert.equal(input.device.focusedWindow(), focusBefore,
+  assert.equal(input.device.focusedWindow(), concurrentFocusBefore,
     "B SDK dispatch stole operating-system focus from A");
 
   const queuedCommand = client.dispatch(createCommand({
@@ -585,8 +681,10 @@ async function exerciseNativeBrowserProcessRestart(input: {
   const reauthBSession = await waitFor(async () => input.commandGate.sessionAt(reauthBIndex),
     "reauthenticated owner session in local Space B");
   assert(reauthBSession);
-  assert.notEqual(reauthASession, input.initialUiSessionIds[0]);
-  assert.notEqual(reauthBSession, input.initialUiSessionIds[1]);
+  assertSecretRotated(reauthASession, input.initialUiSessionIds[0],
+    "A reauthentication did not issue a fresh product session");
+  assertSecretRotated(reauthBSession, input.initialUiSessionIds[1],
+    "B reauthentication did not issue a fresh product session");
   assert.equal(pairA.localSpaceId, a.localSpaceId, "A profile identity changed after browser restart");
 
   const newBindings = await waitFor(async () => {
@@ -606,7 +704,7 @@ async function exerciseNativeBrowserProcessRestart(input: {
     "Reattached Spaces do not belong to the relaunched browser process");
   assert.notEqual(newBindingA.nativeInstanceId, oldBindingA.nativeInstanceId,
     "A reattachment retained the old browser instance identity");
-  assert.notEqual(newBindingB.channelToken, oldBChannel,
+  assertSecretRotated(newBindingB.channelToken, oldBChannel,
     "Browser restart did not rotate B's native channel token");
   assert(newBindingB.runtimeGeneration > input.expectedRuntimeGeneration,
     "Browser restart did not advance B's runtime generation");

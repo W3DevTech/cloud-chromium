@@ -31,6 +31,8 @@ The full Linux client-only native login and restart journey also passed against 
 
 On the deferred-restoration build, all 38 real-browser tests (473 assertions) and both real Go Dex suites (171 assertions) passed with strict atomic transfer enabled. TypeScript checking and all 227 enabled outer tests passed. [Linux verification results](evidence/native-client-linux-2026-12-02.md#regression-on-the-deferred-restoration-build).
 
+On Linux, trusted typing in A now passed while an SDK navigation in B waited for a real HTTP response. A retained foreground focus through the overlap. [Concurrent input evidence](evidence/native-client-linux-2026-12-02.md#concurrent-os-input-and-native-sdk-navigation).
+
 | Module | Verified | Remaining acceptance |
 | --- | --- | --- |
 | Foundation | Pinned public Chromium source and Linux fork launch. A hosted Apple Silicon runner passed the capacity and Keychain checks. | Build the Mac fork, launch the packaged app, and pass native sidebar tests. |
