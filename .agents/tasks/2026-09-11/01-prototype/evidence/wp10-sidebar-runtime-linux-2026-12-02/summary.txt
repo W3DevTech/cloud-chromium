@@ -1,0 +1,8 @@
+Binary SHA256: aeef389ee39b6af1dfbba2adb736c7ab82d8625077d29e78269167b5307c228d
+Source HEAD: 865762b814787c735817046177fc5ba300674b8a
+Command exit: 1
+PRE_RestoresPerSpaceSidebarPresentation: PASS
+RestoresPerSpaceSidebarPresentation: PASS
+SpaceWindowsUseVerticalTabNavigationByDefault: PASS
+SidebarCreatesAndReopensPersistentLocalSpace: CRASHED
+Failure: newly created local Space window had null GetActiveWebContents() at space_sidebar_browsertest.cc:657; failure teardown then hit ShortcutsDatabase `database is locked`.

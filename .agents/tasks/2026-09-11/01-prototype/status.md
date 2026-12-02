@@ -11,6 +11,8 @@ The hosted package build uses public revision `61b8b12` for both platforms. It i
 
 The Linux worker fixture passed native registration on its first launch and after service restart in a separate sandboxed Debian VM. After the owner reopened the cloud Space, the HTTPS product suite passed eight groups, including live stream revocation and WSS reconnect. [Worker fixture results](evidence/native-worker-network/README.md#worker-first-launch-and-restart-with-native-registration).
 
+The Linux in-process sidebar tests passed vertical navigation and restored separate width and collapse settings across a browser restart. Creating a local Space opened its window, but the test found no active tab and failed before verifying close/reopen. [Linux sidebar results](evidence/WP-10-sidebar-runtime-linux-2026-12-02.md).
+
 The rebuilt Linux fork passed all 34 browser integration tests and both Go Dex suites. [Linux verification results](evidence/linux-fork-verification-2026-12-01.md).
 
 | Module | Verified | Remaining acceptance |
