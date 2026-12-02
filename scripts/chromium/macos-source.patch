@@ -1,5 +1,5 @@
 diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
-index d9bc634c50302631422d32cadfa469c3648ddcb6..7c33bc967bdced1073cbd7fb9d9ed428fe3ec919 100644
+index d9bc634c50302..7c33bc967bdce 100644
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
 @@ -548,6 +548,7 @@
@@ -11,7 +11,7 @@ index d9bc634c50302631422d32cadfa469c3648ddcb6..7c33bc967bdced1073cbd7fb9d9ed428
  // Omnibox Everywhere status tray icon menu
  #define IDC_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE                      54030
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
-index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..afed799db7a18094ff609befdfc14b7c35117d16 100644
+index 0ac63026138cb..afed799db7a18 100644
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
 @@ -677,6 +677,10 @@ are declared in tools/grit/grit_args.gni.
@@ -26,7 +26,7 @@ index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..afed799db7a18094ff609befdfc14b7c
            New &amp;Incognito window
          </message>
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..5c5a1abc870e45d8fcb6fa324296272b53643f70 100644
+index 940cda1f5f0bc..5c5a1abc870e4 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
 @@ -947,6 +947,7 @@ source_set("core") {
@@ -65,7 +65,7 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..5c5a1abc870e45d8fcb6fa324296272b
        "//chrome/browser/ui/views/infobars:impl",
        "//chrome/browser/ui/views/location_bar",
 diff --git a/chrome/browser/chrome_browser_interface_binders_webui.cc b/chrome/browser/chrome_browser_interface_binders_webui.cc
-index fb8a1adba55187e35b717c0a23142d067e6116b1..79cb8392182d8f170ecdfcfd99653fa67e92dae7 100644
+index fb8a1adba5518..79cb8392182d8 100644
 --- a/chrome/browser/chrome_browser_interface_binders_webui.cc
 +++ b/chrome/browser/chrome_browser_interface_binders_webui.cc
 @@ -19,6 +19,10 @@
@@ -94,10 +94,10 @@ index fb8a1adba55187e35b717c0a23142d067e6116b1..79cb8392182d8f170ecdfcfd99653fa6
  
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e64f0370320cad6329a391af4af21a3ac8e81e0
+index 0000000000000..4d2b4f3dbc62b
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,185 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -269,10 +269,14 @@ index 0000000000000000000000000000000000000000..6e64f0370320cad6329a391af4af21a3
 +      "//chrome/browser/profiles",
 +      "//chrome/browser/ui",
 +      "//chrome/browser/ui/tabs:tabs",
++      "//chrome/browser/ui/tabs:tab_model",
 +      "//chrome/browser/ui/views/cloud_chrome",
++      "//chrome/browser/ui/views/tabs:base",
++      "//chrome/browser/ui/views/tabs/dragging:dragging",
 +      "//chrome/test:test_support",
 +      "//content/test:test_support",
 +      "//testing/gtest",
++      "//url",
 +    ]
 +    if (is_mac) {
 +      deps += [ "//ui/base:test_support" ]
@@ -281,7 +285,7 @@ index 0000000000000000000000000000000000000000..6e64f0370320cad6329a391af4af21a3
 +}
 diff --git a/chrome/browser/cloud_chrome/automation/action_router.cc b/chrome/browser/cloud_chrome/automation/action_router.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..a5dd0ba39770c3742913f887f4f7f0c8ae53cd13
+index 0000000000000..a5dd0ba39770c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/action_router.cc
 @@ -0,0 +1,352 @@
@@ -639,7 +643,7 @@ index 0000000000000000000000000000000000000000..a5dd0ba39770c3742913f887f4f7f0c8
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/action_router.h b/chrome/browser/cloud_chrome/automation/action_router.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f6875d2dd02b9ba3d8c11bd3e67dfc97dac3ef7
+index 0000000000000..4f6875d2dd02b
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/action_router.h
 @@ -0,0 +1,165 @@
@@ -810,7 +814,7 @@ index 0000000000000000000000000000000000000000..4f6875d2dd02b9ba3d8c11bd3e67dfc9
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_ACTION_ROUTER_H_
 diff --git a/chrome/browser/cloud_chrome/automation/action_router_unittest.cc b/chrome/browser/cloud_chrome/automation/action_router_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2098e5a4c64a88a0d42aee32b6a313e14047c02c
+index 0000000000000..2098e5a4c64a8
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/action_router_unittest.cc
 @@ -0,0 +1,182 @@
@@ -998,7 +1002,7 @@ index 0000000000000000000000000000000000000000..2098e5a4c64a88a0d42aee32b6a313e1
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/ax_action_executor.cc b/chrome/browser/cloud_chrome/automation/ax_action_executor.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b8d4bb6053e8d3a3e23920e0d2cf19cb7a35830
+index 0000000000000..7b8d4bb6053e8
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/ax_action_executor.cc
 @@ -0,0 +1,130 @@
@@ -1134,7 +1138,7 @@ index 0000000000000000000000000000000000000000..7b8d4bb6053e8d3a3e23920e0d2cf19c
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/ax_action_executor.h b/chrome/browser/cloud_chrome/automation/ax_action_executor.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d69cea330bfd9e2bd3121528d9e8ba7582c08a3a
+index 0000000000000..d69cea330bfd9
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/ax_action_executor.h
 @@ -0,0 +1,48 @@
@@ -1188,7 +1192,7 @@ index 0000000000000000000000000000000000000000..d69cea330bfd9e2bd3121528d9e8ba75
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_AX_ACTION_EXECUTOR_H_
 diff --git a/chrome/browser/cloud_chrome/automation/command_dispatcher.cc b/chrome/browser/cloud_chrome/automation/command_dispatcher.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2b5199598339c8759478071461ac6a21f277386a
+index 0000000000000..2b5199598339c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/command_dispatcher.cc
 @@ -0,0 +1,219 @@
@@ -1413,7 +1417,7 @@ index 0000000000000000000000000000000000000000..2b5199598339c8759478071461ac6a21
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/command_dispatcher.h b/chrome/browser/cloud_chrome/automation/command_dispatcher.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb4f74ff2cbff6019f1b51a5f1daa6456c3c7762
+index 0000000000000..fb4f74ff2cbff
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/command_dispatcher.h
 @@ -0,0 +1,91 @@
@@ -1510,7 +1514,7 @@ index 0000000000000000000000000000000000000000..fb4f74ff2cbff6019f1b51a5f1daa645
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_COMMAND_DISPATCHER_H_
 diff --git a/chrome/browser/cloud_chrome/automation/command_dispatcher_unittest.cc b/chrome/browser/cloud_chrome/automation/command_dispatcher_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..abd56f18509b9fdc87c90818411ba109957e9ce7
+index 0000000000000..abd56f18509b9
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/command_dispatcher_unittest.cc
 @@ -0,0 +1,151 @@
@@ -1667,7 +1671,7 @@ index 0000000000000000000000000000000000000000..abd56f18509b9fdc87c90818411ba109
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/devtools_action_executor.cc b/chrome/browser/cloud_chrome/automation/devtools_action_executor.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a24f7c78d004bb20615425a3dca7dbc7fa0c567
+index 0000000000000..6a24f7c78d004
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/devtools_action_executor.cc
 @@ -0,0 +1,174 @@
@@ -1847,7 +1851,7 @@ index 0000000000000000000000000000000000000000..6a24f7c78d004bb20615425a3dca7dbc
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/devtools_action_executor.h b/chrome/browser/cloud_chrome/automation/devtools_action_executor.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f59ccc9346b5a6414563ed446d1a213ad91beaf2
+index 0000000000000..f59ccc9346b5a
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/devtools_action_executor.h
 @@ -0,0 +1,66 @@
@@ -1919,7 +1923,7 @@ index 0000000000000000000000000000000000000000..f59ccc9346b5a6414563ed446d1a213a
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_DEVTOOLS_ACTION_EXECUTOR_H_
 diff --git a/chrome/browser/cloud_chrome/automation/devtools_action_executor_browsertest.cc b/chrome/browser/cloud_chrome/automation/devtools_action_executor_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b48ccaea314a592a0ff356c40ba43d1ee9e71a26
+index 0000000000000..b48ccaea314a5
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/devtools_action_executor_browsertest.cc
 @@ -0,0 +1,287 @@
@@ -2212,7 +2216,7 @@ index 0000000000000000000000000000000000000000..b48ccaea314a592a0ff356c40ba43d1e
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/devtools_action_executor_unittest.cc b/chrome/browser/cloud_chrome/automation/devtools_action_executor_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c48c4b8e1cb0038d7fce9c12be2aa95dc548e887
+index 0000000000000..c48c4b8e1cb00
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/devtools_action_executor_unittest.cc
 @@ -0,0 +1,92 @@
@@ -2310,7 +2314,7 @@ index 0000000000000000000000000000000000000000..c48c4b8e1cb0038d7fce9c12be2aa95d
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/devtools_client_adapter.cc b/chrome/browser/cloud_chrome/automation/devtools_client_adapter.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..a264ee1445e58a34e06b969206435816b741f614
+index 0000000000000..a264ee1445e58
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/devtools_client_adapter.cc
 @@ -0,0 +1,207 @@
@@ -2523,7 +2527,7 @@ index 0000000000000000000000000000000000000000..a264ee1445e58a34e06b969206435816
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/devtools_client_adapter.h b/chrome/browser/cloud_chrome/automation/devtools_client_adapter.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..061af36b7f0fc15a11f14f955176704117df1c84
+index 0000000000000..061af36b7f0fc
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/devtools_client_adapter.h
 @@ -0,0 +1,100 @@
@@ -2629,7 +2633,7 @@ index 0000000000000000000000000000000000000000..061af36b7f0fc15a11f14f9551767041
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_DEVTOOLS_CLIENT_ADAPTER_H_
 diff --git a/chrome/browser/cloud_chrome/automation/devtools_client_adapter_unittest.cc b/chrome/browser/cloud_chrome/automation/devtools_client_adapter_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..640406db968f889d8937c5c68caf8baaf9f21b15
+index 0000000000000..640406db968f8
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/devtools_client_adapter_unittest.cc
 @@ -0,0 +1,201 @@
@@ -2836,7 +2840,7 @@ index 0000000000000000000000000000000000000000..640406db968f889d8937c5c68caf8baa
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6b1fdb65e
+index 0000000000000..3d79d8c8630d8
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
 @@ -0,0 +1,911 @@
@@ -3753,7 +3757,7 @@ index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime.h b/chrome/browser/cloud_chrome/automation/native_page_runtime.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c8630d638
+index 0000000000000..fc0cdc10a6ca4
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime.h
 @@ -0,0 +1,176 @@
@@ -3935,7 +3939,7 @@ index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_NATIVE_PAGE_RUNTIME_H_
 diff --git a/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.cc b/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c86ecf91740194da280a5c536f6682f7b9df6ecc
+index 0000000000000..c86ecf9174019
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.cc
 @@ -0,0 +1,183 @@
@@ -4124,7 +4128,7 @@ index 0000000000000000000000000000000000000000..c86ecf91740194da280a5c536f6682f7
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.h b/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..130ae64a4391c5b881e34ae2b2af6ba6d7ada837
+index 0000000000000..130ae64a4391c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.h
 @@ -0,0 +1,80 @@
@@ -4210,7 +4214,7 @@ index 0000000000000000000000000000000000000000..130ae64a4391c5b881e34ae2b2af6ba6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_REF_LIFECYCLE_OBSERVER_H_
 diff --git a/chrome/browser/cloud_chrome/automation/ref_registry.cc b/chrome/browser/cloud_chrome/automation/ref_registry.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ceb61f0c80fa3709ace67a188802df945be2531
+index 0000000000000..7ceb61f0c80fa
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/ref_registry.cc
 @@ -0,0 +1,291 @@
@@ -4507,7 +4511,7 @@ index 0000000000000000000000000000000000000000..7ceb61f0c80fa3709ace67a188802df9
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/ref_registry.h b/chrome/browser/cloud_chrome/automation/ref_registry.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..01aaeb704cbbb9d9b3e91516aaad27c5bddad0ef
+index 0000000000000..01aaeb704cbbb
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/ref_registry.h
 @@ -0,0 +1,138 @@
@@ -4651,7 +4655,7 @@ index 0000000000000000000000000000000000000000..01aaeb704cbbb9d9b3e91516aaad27c5
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_REF_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/automation/ref_registry_unittest.cc b/chrome/browser/cloud_chrome/automation/ref_registry_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d61be08565eb8b01f266f9875c3c9e9f6eca00b
+index 0000000000000..1d61be08565eb
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/ref_registry_unittest.cc
 @@ -0,0 +1,216 @@
@@ -4873,7 +4877,7 @@ index 0000000000000000000000000000000000000000..1d61be08565eb8b01f266f9875c3c9e9
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/selector_resolver.cc b/chrome/browser/cloud_chrome/automation/selector_resolver.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..05132c85fb0e754672a915fcfda48bf58b5df19a
+index 0000000000000..05132c85fb0e7
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/selector_resolver.cc
 @@ -0,0 +1,95 @@
@@ -4974,7 +4978,7 @@ index 0000000000000000000000000000000000000000..05132c85fb0e754672a915fcfda48bf5
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/selector_resolver.h b/chrome/browser/cloud_chrome/automation/selector_resolver.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e7d722cca319d1c27564ea5fa6449ea9b1b503a
+index 0000000000000..6e7d722cca319
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/selector_resolver.h
 @@ -0,0 +1,79 @@
@@ -5059,7 +5063,7 @@ index 0000000000000000000000000000000000000000..6e7d722cca319d1c27564ea5fa6449ea
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_SELECTOR_RESOLVER_H_
 diff --git a/chrome/browser/cloud_chrome/automation/selector_resolver_unittest.cc b/chrome/browser/cloud_chrome/automation/selector_resolver_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..63d8293c490ce53a8a36341b95a23bdcc01408f0
+index 0000000000000..63d8293c490ce
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/selector_resolver_unittest.cc
 @@ -0,0 +1,186 @@
@@ -5251,7 +5255,7 @@ index 0000000000000000000000000000000000000000..63d8293c490ce53a8a36341b95a23bdc
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/snapshot_builder.cc b/chrome/browser/cloud_chrome/automation/snapshot_builder.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..89b341c50d3b14788763a06bb698820dd69351c0
+index 0000000000000..89b341c50d3b1
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/snapshot_builder.cc
 @@ -0,0 +1,123 @@
@@ -5380,7 +5384,7 @@ index 0000000000000000000000000000000000000000..89b341c50d3b14788763a06bb698820d
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/snapshot_builder.h b/chrome/browser/cloud_chrome/automation/snapshot_builder.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..67a29625c3ee9d06fd7ee39d7c29448d48bf7c93
+index 0000000000000..67a29625c3ee9
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/snapshot_builder.h
 @@ -0,0 +1,106 @@
@@ -5492,7 +5496,7 @@ index 0000000000000000000000000000000000000000..67a29625c3ee9d06fd7ee39d7c29448d
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_SNAPSHOT_BUILDER_H_
 diff --git a/chrome/browser/cloud_chrome/automation/snapshot_builder_unittest.cc b/chrome/browser/cloud_chrome/automation/snapshot_builder_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..1a07c5a441c1b9f1abdd160370756b22721bd21f
+index 0000000000000..1a07c5a441c1b
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/snapshot_builder_unittest.cc
 @@ -0,0 +1,104 @@
@@ -5602,7 +5606,7 @@ index 0000000000000000000000000000000000000000..1a07c5a441c1b9f1abdd160370756b22
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/snapshot_capture.cc b/chrome/browser/cloud_chrome/automation/snapshot_capture.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b3886a83c3284f7ac52fe3bfc5570b9abde103e5
+index 0000000000000..b3886a83c3284
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/snapshot_capture.cc
 @@ -0,0 +1,111 @@
@@ -5719,7 +5723,7 @@ index 0000000000000000000000000000000000000000..b3886a83c3284f7ac52fe3bfc5570b9a
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/snapshot_capture.h b/chrome/browser/cloud_chrome/automation/snapshot_capture.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e9fe0fc7662e7e78230dca490031ee6993ad1e9c
+index 0000000000000..e9fe0fc7662e7
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/snapshot_capture.h
 @@ -0,0 +1,79 @@
@@ -5804,7 +5808,7 @@ index 0000000000000000000000000000000000000000..e9fe0fc7662e7e78230dca490031ee69
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_SNAPSHOT_CAPTURE_H_
 diff --git a/chrome/browser/cloud_chrome/automation/snapshot_capture_unittest.cc b/chrome/browser/cloud_chrome/automation/snapshot_capture_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a989e6f0ee33e6e099efdb56649724a8856e23d
+index 0000000000000..8a989e6f0ee33
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/snapshot_capture_unittest.cc
 @@ -0,0 +1,89 @@
@@ -5899,7 +5903,7 @@ index 0000000000000000000000000000000000000000..8a989e6f0ee33e6e099efdb56649724a
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/snapshot_refs_browsertest.cc b/chrome/browser/cloud_chrome/automation/snapshot_refs_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..cca530b35e8035dab8545ee14d3499e107b2e77b
+index 0000000000000..cca530b35e803
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/snapshot_refs_browsertest.cc
 @@ -0,0 +1,71 @@
@@ -5976,7 +5980,7 @@ index 0000000000000000000000000000000000000000..cca530b35e8035dab8545ee14d3499e1
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/identity/login_callback.cc b/chrome/browser/cloud_chrome/identity/login_callback.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b0621a1f6034c73cbfe7721fb9345b20d2713222
+index 0000000000000..b0621a1f6034c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/identity/login_callback.cc
 @@ -0,0 +1,99 @@
@@ -6081,7 +6085,7 @@ index 0000000000000000000000000000000000000000..b0621a1f6034c73cbfe7721fb9345b20
 +}  // namespace cloud_chrome::identity
 diff --git a/chrome/browser/cloud_chrome/identity/login_callback.h b/chrome/browser/cloud_chrome/identity/login_callback.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..cbdfdccfbae7be61e51c6e8a98d8837b291e3328
+index 0000000000000..cbdfdccfbae7b
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/identity/login_callback.h
 @@ -0,0 +1,31 @@
@@ -6118,7 +6122,7 @@ index 0000000000000000000000000000000000000000..cbdfdccfbae7be61e51c6e8a98d8837b
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_IDENTITY_LOGIN_CALLBACK_H_
 diff --git a/chrome/browser/cloud_chrome/identity/login_callback_unittest.cc b/chrome/browser/cloud_chrome/identity/login_callback_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..296e609f726dac16778ff26c468737423deeed47
+index 0000000000000..296e609f726da
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/identity/login_callback_unittest.cc
 @@ -0,0 +1,52 @@
@@ -6176,7 +6180,7 @@ index 0000000000000000000000000000000000000000..296e609f726dac16778ff26c46873742
 +}  // namespace cloud_chrome::identity
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc b/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c7917dd5d161115af6b3d64e66524c6a1e8aef04
+index 0000000000000..c7917dd5d1611
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc
 @@ -0,0 +1,129 @@
@@ -6311,7 +6315,7 @@ index 0000000000000000000000000000000000000000..c7917dd5d161115af6b3d64e66524c6a
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_controller.h b/chrome/browser/cloud_chrome/spaces/space_browser_controller.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c0670c50d837
+index 0000000000000..c0fe877403066
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_controller.h
 @@ -0,0 +1,57 @@
@@ -6374,7 +6378,7 @@ index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c067
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..7759e008f5de00783036b60ebcc50f702c340dd7
+index 0000000000000..7759e008f5de0
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 @@ -0,0 +1,499 @@
@@ -6879,7 +6883,7 @@ index 0000000000000000000000000000000000000000..7759e008f5de00783036b60ebcc50f70
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.h b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6911fbc285cfa270d1ecab9ef9e18fdaa5c01f4
+index 0000000000000..d6911fbc285cf
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
 @@ -0,0 +1,133 @@
@@ -7018,7 +7022,7 @@ index 0000000000000000000000000000000000000000..d6911fbc285cfa270d1ecab9ef9e18fd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_SERVICE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service_unittest.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd92ff4368f4d48d8ba54f0f79323571bb11671c
+index 0000000000000..cd92ff4368f4d
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service_unittest.cc
 @@ -0,0 +1,30 @@
@@ -7054,7 +7058,7 @@ index 0000000000000000000000000000000000000000..cd92ff4368f4d48d8ba54f0f79323571
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_control_lease.cc b/chrome/browser/cloud_chrome/spaces/space_control_lease.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..67f3ea3148e725fb6921130c84712849f1f08f54
+index 0000000000000..67f3ea3148e72
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_control_lease.cc
 @@ -0,0 +1,146 @@
@@ -7206,7 +7210,7 @@ index 0000000000000000000000000000000000000000..67f3ea3148e725fb6921130c84712849
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_control_lease.h b/chrome/browser/cloud_chrome/spaces/space_control_lease.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d47a60ce1bc9284d86326cc038cbc4db8a9ed46f
+index 0000000000000..d47a60ce1bc92
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_control_lease.h
 @@ -0,0 +1,117 @@
@@ -7329,7 +7333,7 @@ index 0000000000000000000000000000000000000000..d47a60ce1bc9284d86326cc038cbc4db
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_CONTROL_LEASE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_control_lease_unittest.cc b/chrome/browser/cloud_chrome/spaces/space_control_lease_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c9d9271871c011d5026f35bc0e4626b10c91bb2
+index 0000000000000..9c9d9271871c0
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_control_lease_unittest.cc
 @@ -0,0 +1,154 @@
@@ -7489,7 +7493,7 @@ index 0000000000000000000000000000000000000000..9c9d9271871c011d5026f35bc0e4626b
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler.cc b/chrome/browser/cloud_chrome/spaces/space_input_event_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b055d45c9751cee00607ba0244437b718d127e1a
+index 0000000000000..b055d45c9751c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler.cc
 @@ -0,0 +1,161 @@
@@ -7656,7 +7660,7 @@ index 0000000000000000000000000000000000000000..b055d45c9751cee00607ba0244437b71
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler.h b/chrome/browser/cloud_chrome/spaces/space_input_event_handler.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c557dd7f411dacb0d40075839e7c1082dc88d668
+index 0000000000000..c557dd7f411da
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler.h
 @@ -0,0 +1,85 @@
@@ -7747,7 +7751,7 @@ index 0000000000000000000000000000000000000000..c557dd7f411dacb0d40075839e7c1082
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..371030d8ce91ee97cec22d8b79c2b391cb7e807d
+index 0000000000000..371030d8ce91e
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
 @@ -0,0 +1,824 @@
@@ -8577,7 +8581,7 @@ index 0000000000000000000000000000000000000000..371030d8ce91ee97cec22d8b79c2b391
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd50ac0c2ad8075b047b8ae603864722251f2665
+index 0000000000000..cd50ac0c2ad80
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h
 @@ -0,0 +1,59 @@
@@ -8642,7 +8646,7 @@ index 0000000000000000000000000000000000000000..cd50ac0c2ad8075b047b8ae603864722
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_MAC_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.mm b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..8cfc9ef25fa0fe32c53d29e3f20e72e2dc94fd5e
+index 0000000000000..8cfc9ef25fa0f
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.mm
 @@ -0,0 +1,159 @@
@@ -8807,7 +8811,7 @@ index 0000000000000000000000000000000000000000..8cfc9ef25fa0fe32c53d29e3f20e72e2
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_gate.cc b/chrome/browser/cloud_chrome/spaces/space_input_gate.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb56552a6e5d2615b0e46383c8f38c005cad773b
+index 0000000000000..cb56552a6e5d2
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_gate.cc
 @@ -0,0 +1,94 @@
@@ -8907,7 +8911,7 @@ index 0000000000000000000000000000000000000000..cb56552a6e5d2615b0e46383c8f38c00
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_gate.h b/chrome/browser/cloud_chrome/spaces/space_input_gate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd8aeb918d
+index 0000000000000..69b12899df452
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_gate.h
 @@ -0,0 +1,55 @@
@@ -8968,7 +8972,7 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_profile_manager.cc b/chrome/browser/cloud_chrome/spaces/space_profile_manager.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..69547cc4ea766ac1ae434047a9f0a516ef70ca4e
+index 0000000000000..69547cc4ea766
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_profile_manager.cc
 @@ -0,0 +1,168 @@
@@ -9142,7 +9146,7 @@ index 0000000000000000000000000000000000000000..69547cc4ea766ac1ae434047a9f0a516
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_profile_manager.h b/chrome/browser/cloud_chrome/spaces/space_profile_manager.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1c31187b5151ab69876bf36a9fd72577f778b75d
+index 0000000000000..1c31187b5151a
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_profile_manager.h
 @@ -0,0 +1,78 @@
@@ -9226,7 +9230,7 @@ index 0000000000000000000000000000000000000000..1c31187b5151ab69876bf36a9fd72577
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_PROFILE_MANAGER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..4154942b4ffe958f714372afdcb5d4b0eef26243
+index 0000000000000..4154942b4ffe9
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc
 @@ -0,0 +1,843 @@
@@ -10075,7 +10079,7 @@ index 0000000000000000000000000000000000000000..4154942b4ffe958f714372afdcb5d4b0
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.cc b/chrome/browser/cloud_chrome/spaces/space_registry.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..aa5b7eff7d081cb6b6a491216dc71e682aac7693
+index 0000000000000..aa5b7eff7d081
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.cc
 @@ -0,0 +1,412 @@
@@ -10493,7 +10497,7 @@ index 0000000000000000000000000000000000000000..aa5b7eff7d081cb6b6a491216dc71e68
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.h b/chrome/browser/cloud_chrome/spaces/space_registry.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae62462cd1d
+index 0000000000000..32429d5ef2abc
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.h
 @@ -0,0 +1,150 @@
@@ -10649,10 +10653,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c127547831a5b
+index 0000000000000..a18f77b2eaa36
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,688 @@
+@@ -0,0 +1,990 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -10660,54 +10664,99 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +#include <algorithm>
 +#include <utility>
 +
-+#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/raw_ref.h"
++#include "base/test/run_until.h"
++#include "base/test/test_future.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_controller.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_profile_manager.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
-+#include "chrome/browser/ui/views/cloud_chrome/space_control_indicator.h"
-+#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
-+#include "chrome/browser/ui/views/cloud_chrome/space_selector_view.h"
-+
-+#include "base/time/time.h"
-+#include "base/test/run_until.h"
-+#include "base/test/test_future.h"
-+#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/global_features.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
-+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "chrome/browser/ui/tabs/tab_model.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_control_indicator.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_selector_view.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
 +#include "chrome/browser/ui/views/frame/browser_view.h"
 +#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
++#include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
++#include "chrome/browser/ui/views/tabs/tab_slot_view.h"
 +#include "chrome/common/pref_names.h"
 +#include "chrome/test/base/in_process_browser_test.h"
 +#include "components/prefs/pref_service.h"
-+#include "content/public/browser/web_contents.h"
 +#include "content/public/browser/navigation_controller.h"
 +#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents.h"
 +#include "content/public/test/browser_test.h"
 +#include "content/public/test/browser_test_utils.h"
 +#include "testing/gtest/include/gtest/gtest.h"
++#include "ui/accessibility/ax_node_data.h"
 +#include "ui/base/base_window.h"
++#include "ui/base/test/ui_controls.h"
 +#include "ui/events/event.h"
 +#include "ui/views/controls/button/button_controller.h"
 +#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/resize_area.h"
 +#include "ui/views/focus/focus_manager.h"
 +#include "ui/views/widget/widget.h"
++#include "url/gurl.h"
 +
 +#if BUILDFLAG(IS_MAC)
 +#include "chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h"
-+#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 +#include "chrome/browser/ui/omnibox/omnibox_view.h"
-+#include "ui/base/test/ui_controls.h"
++#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 +#endif
 +
-+
 +namespace cloud_chrome::spaces {
++
++namespace {
++
++void RecordCrossSpaceDrop(int* drop_requests,
++                          std::string* requested_destination,
++                          GURL* requested_url,
++                          std::string destination_space_id,
++                          GURL url,
++                          std::u16string) {
++  ++*drop_requests;
++  *requested_destination = std::move(destination_space_id);
++  *requested_url = std::move(url);
++}
++
++class TestSpaceTabDragController final : public TabDragTarget::DragController {
++ public:
++  TestSpaceTabDragController(const DragSessionData& session,
++                             TabDragContext* attached_context)
++      : session_(session), attached_context_(attached_context) {}
++  ~TestSpaceTabDragController() override = default;
++
++  std::unique_ptr<tabs::TabModel> DetachTabAtForInsertion(int) override {
++    return nullptr;
++  }
++  const DragSessionData& GetSessionData() const override { return *session_; }
++  const TabDragContext* GetAttachedContext() const override {
++    return attached_context_.get();
++  }
++
++ private:
++  raw_ref<const DragSessionData> session_;
++  raw_ptr<TabDragContext> attached_context_;
++};
++
++}  // namespace
 +
 +class SpaceSidebarBrowserTest : public InProcessBrowserTest {
 + protected:
@@ -10727,7 +10776,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +    auto* window = window_future.Get();
 +    ASSERT_NE(window, nullptr);
 +    window->GetWindow()->Show();
-+    ASSERT_TRUE(base::test::RunUntil([&] { return window->GetWindow()->IsActive(); }));
++    ASSERT_TRUE(
++        base::test::RunUntil([&] { return window->GetWindow()->IsActive(); }));
 +    auto* tabs = tabs::VerticalTabStripStateController::From(window);
 +    ASSERT_NE(tabs, nullptr);
 +    ASSERT_TRUE(tabs->ShouldDisplayVerticalTabs());
@@ -10748,7 +10798,9 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +        region->product_sidebar_view_for_testing());
 +    ASSERT_NE(sidebar, nullptr);
 +    EXPECT_EQ(expected_collapsed, sidebar->compact_mode_for_testing());
-+    EXPECT_NE(nullptr, sidebar->selector_for_testing()->space_button_for_testing(space_id));
++    EXPECT_NE(
++        nullptr,
++        sidebar->selector_for_testing()->space_button_for_testing(space_id));
 +    if (configure) {
 +      base::test::TestFuture<void> saved;
 +      profile->GetPrefs()->CommitPendingWrite(saved.GetCallback());
@@ -10774,6 +10826,10 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +IN_PROC_BROWSER_TEST_F(
 +    SpaceSidebarBrowserTest,
 +    SpaceWindowsUseVerticalTabNavigationByDefault) {
++  ui_controls::EnableUIControls();
++  base::ScopedClosureRunner reset_ui_controls(
++      base::BindOnce(&ui_controls::ResetUIControlsIfEnabled));
++
 +  SpaceProfileManager profile_manager(g_browser_process->profile_manager());
 +
 +  base::test::TestFuture<Profile*> vertical_profile_future;
@@ -10816,9 +10872,9 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  EXPECT_TRUE(region_view->GetVisible());
 +
 +  ASSERT_NE(region_view->product_sidebar_view_for_testing(), nullptr);
-+  auto* production_sidebar = static_cast<
-+      ::cloud_chrome::views::SpaceSidebarHostView*>(
-+      region_view->product_sidebar_view_for_testing());
++  auto* production_sidebar =
++      static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
++          region_view->product_sidebar_view_for_testing());
 +  ASSERT_NE(production_sidebar, nullptr);
 +  ASSERT_TRUE(base::test::RunUntil([&]() {
 +    return production_sidebar->selector_for_testing()
@@ -10843,6 +10899,43 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  vertical_tabs->SetUncollapsedWidth(changed_width);
 +  EXPECT_EQ(changed_width, vertical_tabs->GetUncollapsedWidth());
 +
++  auto* resize_area = region_view->resize_area_for_testing();
++  ASSERT_NE(resize_area, nullptr);
++  EXPECT_EQ(ax::mojom::Role::kSlider,
++            resize_area->GetViewAccessibility().GetCachedRole());
++  auto* sidebar_widget = production_sidebar->GetWidget();
++  ASSERT_NE(sidebar_widget, nullptr);
++  const auto press = [sidebar_widget](ui::KeyboardCode key) {
++    base::test::TestFuture<void> key_processed;
++    return ui_controls::SendKeyPressNotifyWhenDone(
++               sidebar_widget->GetNativeWindow(), key,
++               /*control=*/false, /*shift=*/false, /*alt=*/false,
++               /*command=*/false, key_processed.GetCallback()) &&
++           key_processed.Wait();
++  };
++  resize_area->RequestFocus();
++  ASSERT_NE(sidebar_widget->GetFocusManager(), nullptr);
++  EXPECT_EQ(static_cast<::views::View*>(resize_area),
++            sidebar_widget->GetFocusManager()->GetFocusedView());
++  const int width_before_keyboard_resize = vertical_tabs->GetUncollapsedWidth();
++  EXPECT_TRUE(press(ui::VKEY_RIGHT));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return vertical_tabs->GetUncollapsedWidth() >
++           width_before_keyboard_resize;
++  }));
++  const int keyboard_resized_width = vertical_tabs->GetUncollapsedWidth();
++  ASSERT_TRUE(press(ui::VKEY_LEFT));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return vertical_tabs->GetUncollapsedWidth() < keyboard_resized_width;
++  }));
++  const int keyboard_shrunk_width = vertical_tabs->GetUncollapsedWidth();
++  ASSERT_TRUE(press(ui::VKEY_RIGHT));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return vertical_tabs->GetUncollapsedWidth() > keyboard_shrunk_width;
++  }));
++  EXPECT_EQ(keyboard_resized_width, vertical_tabs->GetUncollapsedWidth());
++
++  const int width_before_collapse = vertical_tabs->GetUncollapsedWidth();
 +  vertical_tabs->RequestCollapse(true);
 +  ASSERT_TRUE(base::test::RunUntil(
 +      [&]() { return vertical_tabs->IsCollapsed(); }));
@@ -10857,13 +10950,13 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  EXPECT_EQ(u"Space navigation (collapsed)",
 +            production_sidebar->GetViewAccessibility().GetCachedName());
 +  vertical_tabs->RequestCollapse(false);
-+  ASSERT_TRUE(base::test::RunUntil(
-+      [&]() { return !vertical_tabs->IsCollapsed(); }));
++  ASSERT_TRUE(
++      base::test::RunUntil([&]() { return !vertical_tabs->IsCollapsed(); }));
 +  EXPECT_FALSE(production_sidebar->compact_mode_for_testing());
 +  EXPECT_FALSE(
 +      production_sidebar->selector_for_testing()->compact_mode_for_testing());
 +  EXPECT_TRUE(production_space_button->GetTooltipText().empty());
-+  EXPECT_EQ(changed_width, vertical_tabs->GetUncollapsedWidth());
++  EXPECT_EQ(width_before_collapse, vertical_tabs->GetUncollapsedWidth());
 +
 +  base::test::TestFuture<Profile*> horizontal_profile_future;
 +  profile_manager.EnsureProfile("space-horizontal-tabs",
@@ -10871,7 +10964,7 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  Profile* horizontal_profile = horizontal_profile_future.Get();
 +  ASSERT_NE(horizontal_profile, nullptr);
 +  horizontal_profile->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
-+                                              false);
++                                             false);
 +
 +  base::test::TestFuture<BrowserWindowInterface*> horizontal_window_future;
 +  browser_controller->CreateWindowForSpace(
@@ -10906,18 +10999,50 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +      vertical_window->GetTabStripModel()->GetActiveWebContents();
 +  const auto* horizontal_contents =
 +      horizontal_window->GetTabStripModel()->GetActiveWebContents();
-+  auto* widget = selector->GetWidget();
-+  ASSERT_NE(widget, nullptr);
++  EXPECT_EQ(sidebar_widget, selector->GetWidget());
++  auto* widget = sidebar_widget;
 +  auto* focus_manager = widget->GetFocusManager();
 +  ASSERT_NE(focus_manager, nullptr);
 +  production_space_button->RequestFocus();
 +  EXPECT_EQ(production_space_button, focus_manager->GetFocusedView());
 +
-+  const auto press = [widget](ui::KeyboardCode key) {
-+    ui::KeyEvent event(ui::EventType::kKeyPressed, key, ui::EF_NONE);
-+    widget->OnKeyEvent(&event);
-+    return event.handled();
++  auto second_contents = content::WebContents::Create(
++      content::WebContents::CreateParams(vertical_profile));
++  content::WebContents* second_contents_ptr = second_contents.get();
++  vertical_window->GetTabStripModel()->AppendWebContents(
++      std::move(second_contents), /*foreground=*/false);
++  RunScheduledLayouts();
++  const auto find_unselected_tab = [&](auto&& self,
++                                       ::views::View* parent) -> ::views::View* {
++    for (::views::View* child : parent->children()) {
++      ui::AXNodeData data;
++      child->GetViewAccessibility().GetAccessibleNodeData(&data);
++      if (data.role == ax::mojom::Role::kTab &&
++          data.HasBoolAttribute(ax::mojom::BoolAttribute::kSelected) &&
++          !data.GetBoolAttribute(ax::mojom::BoolAttribute::kSelected)) {
++        return child;
++      }
++      if (::views::View* nested = self(self, child)) {
++        return nested;
++      }
++    }
++    return nullptr;
 +  };
++  auto* unselected_tab =
++      find_unselected_tab(find_unselected_tab, region_view->GetTabStripView());
++  ASSERT_NE(unselected_tab, nullptr);
++  EXPECT_TRUE(unselected_tab->IsFocusable());
++  unselected_tab->RequestFocus();
++  EXPECT_EQ(unselected_tab, focus_manager->GetFocusedView());
++  EXPECT_TRUE(press(ui::VKEY_RETURN));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return vertical_window->GetTabStripModel()->GetActiveWebContents() ==
++           second_contents_ptr;
++  }));
++  vertical_window->GetTabStripModel()->ActivateTabAt(0);
++  ASSERT_EQ(vertical_contents,
++            vertical_window->GetTabStripModel()->GetActiveWebContents());
++
 +  EXPECT_TRUE(press(ui::VKEY_HOME));
 +  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
 +  EXPECT_TRUE(press(ui::VKEY_DOWN));
@@ -10945,8 +11070,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +           u"Space space-horizontal-tabs (agent control)";
 +  }));
 +  ASSERT_FALSE(horizontal_window->GetWindow()->IsVisible());
-+  EXPECT_EQ(horizontal_button, selector->space_button_for_testing(
-+                                   "space-horizontal-tabs"));
++  EXPECT_EQ(horizontal_button,
++            selector->space_button_for_testing("space-horizontal-tabs"));
 +  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
 +  EXPECT_EQ(u"Space space-horizontal-tabs (agent control)",
 +            horizontal_button->GetViewAccessibility().GetCachedName());
@@ -10971,13 +11096,14 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  }));
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    return production_sidebar->control_indicator_for_testing()->state() ==
-+           ::cloud_chrome::views::SpaceControlIndicator::State::kExpiredOrUnowned;
++           ::cloud_chrome::views::SpaceControlIndicator::State::
++               kExpiredOrUnowned;
 +  }));
 +  horizontal_button->button_controller()->NotifyClick();
 +  ASSERT_TRUE(base::test::RunUntil(
 +      [&] { return horizontal_window->GetWindow()->IsActive(); }));
-+  EXPECT_EQ(horizontal_window,
-+            space_service->registry()->GetBrowserWindow("space-horizontal-tabs"));
++  EXPECT_EQ(horizontal_window, space_service->registry()->GetBrowserWindow(
++                                   "space-horizontal-tabs"));
 +  EXPECT_EQ(horizontal_contents,
 +            horizontal_window->GetTabStripModel()->GetActiveWebContents());
 +
@@ -11012,10 +11138,9 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  BrowserWindowInterface* owner_window = owner_window_future.Get();
 +  ASSERT_NE(owner_window, nullptr);
 +  ASSERT_NE(service->registry()->Find("mac-input-owner"), nullptr);
-+  ASSERT_NE(service->registry()
-+                ->Find("mac-input-owner")
-+                ->mac_input_event_handler,
-+            nullptr);
++  ASSERT_NE(
++      service->registry()->Find("mac-input-owner")->mac_input_event_handler,
++      nullptr);
 +  EXPECT_TRUE(service->registry()
 +                  ->Find("mac-input-owner")
 +                  ->mac_input_event_handler->is_attached_for_testing());
@@ -11023,8 +11148,7 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  service->browser_controller()->CreateWindowForSpace(
 +      "mac-input-independent", independent_profile,
 +      independent_window_future.GetCallback());
-+  BrowserWindowInterface* independent_window =
-+      independent_window_future.Get();
++  BrowserWindowInterface* independent_window = independent_window_future.Get();
 +  ASSERT_NE(independent_window, nullptr);
 +
 +  const base::Time expiry = base::Time::Now() + base::Minutes(5);
@@ -11062,8 +11186,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +    content::NavigationController::LoadURLParams params(input_url);
 +    contents->GetController().LoadURLWithParams(std::move(params));
 +    EXPECT_TRUE(content::WaitForLoadStop(contents));
-+    EXPECT_TRUE(content::ExecJs(
-+        contents, "document.getElementById('field').focus()"));
++    EXPECT_TRUE(
++        content::ExecJs(contents, "document.getElementById('field').focus()"));
 +    return contents;
 +  };
 +
@@ -11087,8 +11211,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +      owner_key_sent.GetCallback()));
 +  ASSERT_TRUE(owner_key_sent.Wait());
 +  EXPECT_EQ("", content::EvalJs(owner_contents,
-+                                 "document.getElementById('field').value")
-+                     .ExtractString());
++                                "document.getElementById('field').value")
++                    .ExtractString());
 +
 +  const auto send_page_click = [](BrowserWindowInterface* window,
 +                                  content::WebContents* contents) {
@@ -11106,7 +11230,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +    EXPECT_TRUE(clicked.Wait());
 +  };
 +  send_page_click(owner_window, owner_contents);
-+  EXPECT_EQ(0, content::EvalJs(owner_contents, "window.clickCount").ExtractInt());
++  EXPECT_EQ(0,
++            content::EvalJs(owner_contents, "window.clickCount").ExtractInt());
 +
 +  BrowserView* owner_view = BrowserView::GetBrowserViewForBrowser(owner_window);
 +  ASSERT_NE(owner_view, nullptr);
@@ -11125,9 +11250,9 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  RunScheduledLayouts();
 +  ASSERT_TRUE(owner_region->GetVisible());
 +  ASSERT_TRUE(owner_region->IsDrawn());
-+  auto* owner_sidebar = static_cast<
-+      ::cloud_chrome::views::SpaceSidebarHostView*>(
-+      owner_region->product_sidebar_view_for_testing());
++  auto* owner_sidebar =
++      static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
++          owner_region->product_sidebar_view_for_testing());
 +  ASSERT_NE(owner_sidebar, nullptr);
 +  auto* independent_button =
 +      owner_sidebar->selector_for_testing()->space_button_for_testing(
@@ -11161,8 +11286,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  auto child_binding = owner_binding->child_windows.find(child_window);
 +  ASSERT_NE(child_binding, owner_binding->child_windows.end());
 +  ASSERT_NE(child_binding->second.mac_input_event_handler, nullptr);
-+  EXPECT_TRUE(child_binding->second.mac_input_event_handler
-+                  ->is_attached_for_testing());
++  EXPECT_TRUE(
++      child_binding->second.mac_input_event_handler->is_attached_for_testing());
 +  content::WebContents* child_contents = prepare_input(child_window);
 +  ASSERT_NE(child_contents, nullptr);
 +  child_window->GetWindow()->Show();
@@ -11183,10 +11308,11 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +      child_key_sent.GetCallback()));
 +  ASSERT_TRUE(child_key_sent.Wait());
 +  EXPECT_EQ("", content::EvalJs(child_contents,
-+                                 "document.getElementById('field').value")
-+                     .ExtractString());
++                                "document.getElementById('field').value")
++                    .ExtractString());
 +  send_page_click(child_window, child_contents);
-+  EXPECT_EQ(0, content::EvalJs(child_contents, "window.clickCount").ExtractInt());
++  EXPECT_EQ(0,
++            content::EvalJs(child_contents, "window.clickCount").ExtractInt());
 +
 +  independent_window->GetWindow()->Show();
 +  ASSERT_TRUE(base::test::RunUntil(
@@ -11208,14 +11334,13 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +      /*control=*/false, /*shift=*/false, /*alt=*/false, /*command=*/false,
 +      independent_key_sent.GetCallback()));
 +  ASSERT_TRUE(independent_key_sent.Wait());
-+  EXPECT_EQ("a", content::EvalJs(
-+                     independent_contents,
-+                     "document.getElementById('field').value")
++  EXPECT_EQ("a", content::EvalJs(independent_contents,
++                                 "document.getElementById('field').value")
 +                     .ExtractString());
 +  send_page_click(independent_window, independent_contents);
-+  EXPECT_EQ(1,
-+            content::EvalJs(independent_contents, "window.clickCount")
-+                .ExtractInt());
++  EXPECT_EQ(
++      1,
++      content::EvalJs(independent_contents, "window.clickCount").ExtractInt());
 +
 +  CloseBrowserSynchronously(child_window);
 +  CloseBrowserSynchronously(independent_window);
@@ -11231,9 +11356,11 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  auto* service = g_browser_process->GetFeatures()->space_browser_service();
 +  ASSERT_NE(service, nullptr);
 +  const int original_tab_count = browser()->GetTabStripModel()->count();
-+  const base::FilePath original_profile_path = browser()->GetProfile()->GetPath();
-+  const auto* vertical_pref = browser()->GetProfile()->GetPrefs()->FindPreference(
-+      prefs::kVerticalTabsEnabled);
++  const base::FilePath original_profile_path =
++      browser()->GetProfile()->GetPath();
++  const auto* vertical_pref =
++      browser()->GetProfile()->GetPrefs()->FindPreference(
++          prefs::kVerticalTabsEnabled);
 +  ASSERT_NE(vertical_pref, nullptr);
 +  EXPECT_TRUE(browser()->GetProfile()->GetPrefs()->GetBoolean(
 +      prefs::kVerticalTabsEnabled));
@@ -11294,15 +11421,19 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +    }
 +  }
 +  ASSERT_FALSE(created_id.empty());
-+  ASSERT_TRUE(base::test::RunUntil(
-+      [&] { return selector->space_button_for_testing(created_id) != nullptr; }));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return selector->space_button_for_testing(created_id) != nullptr;
++  }));
 +  auto* created_space_button = selector->space_button_for_testing(created_id);
-+  EXPECT_TRUE(created_space_button->GetViewAccessibility().GetCachedName().starts_with(
-+      u"Local Space "));
-+  BrowserWindowInterface* created = service->registry()->GetBrowserWindow(created_id);
++  EXPECT_TRUE(
++      created_space_button->GetViewAccessibility().GetCachedName().starts_with(
++          u"Local Space "));
++  BrowserWindowInterface* created =
++      service->registry()->GetBrowserWindow(created_id);
 +  ASSERT_NE(created, nullptr);
 +  ASSERT_TRUE(base::test::RunUntil([&] {
-+    return created->GetWindow()->IsVisible() && created->GetWindow()->IsActive();
++    return created->GetWindow()->IsVisible() &&
++           created->GetWindow()->IsActive();
 +  }));
 +  Profile* created_profile = service->registry()->GetProfile(created_id);
 +  ASSERT_NE(created_profile, nullptr);
@@ -11331,19 +11462,194 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +
 +  const base::ListValue& catalog =
 +      g_browser_process->local_state()->GetList("cloud_chrome.local_spaces");
-+  EXPECT_TRUE(std::any_of(catalog.begin(), catalog.end(), [&](const base::Value& value) {
-+    const base::DictValue* entry = value.GetIfDict();
-+    const std::string* id = entry ? entry->FindString("id") : nullptr;
-+    return id && *id == created_id && entry->FindString("name") != nullptr;
-+  }));
++  EXPECT_TRUE(std::any_of(
++      catalog.begin(), catalog.end(), [&](const base::Value& value) {
++        const base::DictValue* entry = value.GetIfDict();
++        const std::string* id = entry ? entry->FindString("id") : nullptr;
++        return id && *id == created_id && entry->FindString("name") != nullptr;
++      }));
 +  CloseBrowserSynchronously(service->registry()->GetBrowserWindow(created_id));
 +  service->RemoveLocalSpace(created_id);
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
++                       CrossSpaceDropRequestsUrlReopenWithoutAdoptingTab) {
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  ASSERT_NE(service, nullptr);
++  auto create_local_space = [&]() {
++    const std::vector<std::string> existing_ids =
++        service->registry()->GetSpaceIds();
++    service->CreateLocalSpace();
++    std::string created_id;
++    const bool ready = base::test::RunUntil([&] {
++      for (const std::string& id : service->registry()->GetSpaceIds()) {
++        if (id.starts_with("local-") &&
++            std::find(existing_ids.begin(), existing_ids.end(), id) ==
++                existing_ids.end() &&
++            service->registry()->GetBrowserWindow(id) &&
++            service->registry()->GetProfile(id)) {
++          created_id = id;
++          return true;
++        }
++      }
++      return false;
++    });
++    return ready ? created_id : std::string();
++  };
++  const std::string source_space_id = create_local_space();
++  ASSERT_FALSE(source_space_id.empty());
++  const std::string destination_space_id = create_local_space();
++  ASSERT_FALSE(destination_space_id.empty());
++  Profile* source_profile = service->registry()->GetProfile(source_space_id);
++  ASSERT_NE(source_profile, nullptr);
++  BrowserWindowInterface* source_window =
++      service->registry()->GetBrowserWindow(source_space_id);
++  ASSERT_NE(source_window, nullptr);
++  BrowserWindowInterface* destination_window =
++      service->registry()->GetBrowserWindow(destination_space_id);
++  ASSERT_NE(destination_window, nullptr);
++
++  source_window->GetWindow()->Show();
++  destination_window->GetWindow()->Show();
++
++  BrowserView* source_view =
++      BrowserView::GetBrowserViewForBrowser(source_window);
++  BrowserView* destination_view =
++      BrowserView::GetBrowserViewForBrowser(destination_window);
++  ASSERT_NE(source_view, nullptr);
++  ASSERT_NE(destination_view, nullptr);
++  auto* destination_region =
++      destination_view->vertical_tab_strip_region_view_for_testing();
++  ASSERT_NE(destination_region, nullptr);
++  auto* destination_sidebar =
++      static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
++          destination_region->product_sidebar_view_for_testing());
++  ASSERT_NE(destination_sidebar, nullptr);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return destination_sidebar->selector_for_testing()
++               ->space_button_for_testing(destination_space_id) != nullptr;
++  }));
++  auto* destination_button =
++      destination_sidebar->selector_for_testing()->space_button_for_testing(
++          destination_space_id);
++  ASSERT_NE(destination_button, nullptr);
++  RunScheduledLayouts();
++  const gfx::Point destination_point =
++      destination_button->GetBoundsInScreen().CenterPoint();
++  EXPECT_EQ(std::optional<std::string>(destination_space_id),
++            destination_sidebar->SpaceIdAtPointInScreen(destination_point));
++  EXPECT_EQ(std::optional<std::string>(source_space_id),
++            service->GetLocalSpaceForProfile(source_profile));
++
++  content::WebContents* source_contents =
++      source_window->GetTabStripModel()->GetActiveWebContents();
++  ASSERT_NE(source_contents, nullptr);
++  embedded_test_server()->AddDefaultHandlers(GetChromeTestDataDir());
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const GURL source_url = embedded_test_server()->GetURL("/title1.html");
++  ASSERT_TRUE(content::NavigateToURL(source_contents, source_url));
++  ASSERT_EQ(source_url, source_contents->GetLastCommittedURL());
++
++  {
++    TabDragContext* source_context =
++        source_view->tab_strip_view()->GetDragContext();
++    ASSERT_NE(source_context, nullptr);
++    TabSlotView* source_slot =
++        source_context->GetTabForContents(source_contents);
++    ASSERT_NE(source_slot, nullptr);
++    DragSessionData session;
++    session.source_view_index_ = 0;
++    session.tab_drag_data_.emplace_back(source_context, source_slot);
++    // The real drag controller populates this when it detaches the tab view.
++    // This focused target test supplies the drag session directly.
++    session.tab_drag_data_.back().attached_view = source_slot;
++    ASSERT_EQ(1, session.num_dragging_tabs());
++    ASSERT_TRUE(session.dragging_groups.empty());
++    TestSpaceTabDragController drag_controller(session, source_context);
++
++    int drop_requests = 0;
++    std::string requested_destination;
++    GURL requested_url;
++    destination_sidebar->SetCrossSpaceDropCallbackForTesting(
++        base::BindRepeating(&RecordCrossSpaceDrop,
++                            base::Unretained(&drop_requests),
++                            base::Unretained(&requested_destination),
++                            base::Unretained(&requested_url)));
++
++    TabDragTarget* destination_target =
++        destination_view->GetCrossSpaceTabDragTarget(destination_point);
++    ASSERT_NE(destination_target, nullptr);
++    EXPECT_EQ(source_context, destination_target->OnTabDragUpdated(
++                                  drag_controller, destination_point));
++    ASSERT_TRUE(destination_target->CanDropTab());
++    destination_target->HandleTabDrop(drag_controller);
++    EXPECT_EQ(1, drop_requests);
++    EXPECT_EQ(destination_space_id, requested_destination);
++    EXPECT_EQ(source_url, requested_url);
++    EXPECT_EQ(source_contents,
++              source_window->GetTabStripModel()->GetActiveWebContents());
++    EXPECT_EQ(1, destination_window->GetTabStripModel()->count());
++
++    auto* source_region =
++        source_view->vertical_tab_strip_region_view_for_testing();
++    ASSERT_NE(source_region, nullptr);
++    auto* source_sidebar =
++        static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
++            source_region->product_sidebar_view_for_testing());
++    ASSERT_NE(source_sidebar, nullptr);
++    auto* source_button =
++        source_sidebar->selector_for_testing()->space_button_for_testing(
++            source_space_id);
++    ASSERT_NE(source_button, nullptr);
++    RunScheduledLayouts();
++    auto* source_sidebar_destination_button =
++        source_sidebar->selector_for_testing()->space_button_for_testing(
++            destination_space_id);
++    ASSERT_NE(source_sidebar_destination_button, nullptr);
++    RunScheduledLayouts();
++    source_sidebar->SetCrossSpaceDropCallbackForTesting(base::BindRepeating(
++        &RecordCrossSpaceDrop, base::Unretained(&drop_requests),
++        base::Unretained(&requested_destination),
++        base::Unretained(&requested_url)));
++    const gfx::Point source_sidebar_destination_point =
++        source_sidebar_destination_button->GetBoundsInScreen().CenterPoint();
++    TabDragTarget* source_sidebar_target =
++        source_view->GetCrossSpaceTabDragTarget(
++            source_sidebar_destination_point);
++    ASSERT_NE(source_sidebar_target, nullptr);
++    EXPECT_EQ(source_context,
++              source_sidebar_target->OnTabDragUpdated(
++                  drag_controller, source_sidebar_destination_point));
++    ASSERT_TRUE(source_sidebar_target->CanDropTab());
++    source_sidebar_target->HandleTabDrop(drag_controller);
++    EXPECT_EQ(2, drop_requests);
++    EXPECT_EQ(destination_space_id, requested_destination);
++    EXPECT_EQ(source_url, requested_url);
++    EXPECT_EQ(source_contents,
++              source_window->GetTabStripModel()->GetActiveWebContents());
++
++    const gfx::Point source_point =
++        source_button->GetBoundsInScreen().CenterPoint();
++    TabDragTarget* same_space_target =
++        source_view->GetCrossSpaceTabDragTarget(source_point);
++    ASSERT_NE(same_space_target, nullptr);
++    EXPECT_EQ(nullptr, same_space_target->OnTabDragUpdated(drag_controller,
++                                                           source_point));
++    EXPECT_FALSE(same_space_target->CanDropTab());
++    EXPECT_EQ(2, drop_requests);
++    EXPECT_EQ(source_url, source_contents->GetLastCommittedURL());
++  }
++
++  CloseBrowserSynchronously(destination_window);
++  CloseBrowserSynchronously(source_window);
++  service->RemoveLocalSpace(destination_space_id);
++  service->RemoveLocalSpace(source_space_id);
 +}
 +
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..ebc52773460cb87a1bf02ecd00887fd2040cf0d5
+index 0000000000000..ebc52773460cb
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.cc
 @@ -0,0 +1,191 @@
@@ -11540,7 +11846,7 @@ index 0000000000000000000000000000000000000000..ebc52773460cb87a1bf02ecd00887fd2
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h b/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..29412881d03df383f57f98c0dd25a340fcfb6c18
+index 0000000000000..29412881d03df
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h
 @@ -0,0 +1,95 @@
@@ -11640,7 +11946,7 @@ index 0000000000000000000000000000000000000000..29412881d03df383f57f98c0dd25a340
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_SIDEBAR_CONTROLLER_H_
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
-index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..a939d6305c7ee37e677563ef954119efb5ed95ee 100644
+index f7ee1df01cdf3..a939d6305c7ee 100644
 --- a/chrome/browser/global_features.cc
 +++ b/chrome/browser/global_features.cc
 @@ -14,6 +14,9 @@
@@ -11685,7 +11991,7 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..a939d6305c7ee37e677563ef954119ef
    smart_restart_manager_.reset();
    smart_restart_metrics_observer_.reset();
 diff --git a/chrome/browser/global_features.h b/chrome/browser/global_features.h
-index f55babb07908892bb9cdc5c16f304a49be59bf4f..0f985ef531935c5333677e2d32032633244ad0d4 100644
+index f55babb079088..0f985ef531935 100644
 --- a/chrome/browser/global_features.h
 +++ b/chrome/browser/global_features.h
 @@ -43,6 +43,12 @@ class GlicProfileManager;
@@ -11727,7 +12033,7 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..0f985ef531935c5333677e2d32032633
        system_permissions_platform_handle_;
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
-index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..9d50335becd7ee1b2088c0562f405cf9b0b435fe 100644
+index 4b3db50efeda8..9d50335becd7e 100644
 --- a/chrome/browser/prefs/BUILD.gn
 +++ b/chrome/browser/prefs/BUILD.gn
 @@ -62,6 +62,7 @@ source_set("impl") {
@@ -11739,7 +12045,7 @@ index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..9d50335becd7ee1b2088c0562f405cf9
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..3addb2a572a56fb3c261c7402bb786c878b0c589 100644
+index 4fa8c22e89a6a..3addb2a572a56 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -24,6 +24,9 @@
@@ -11763,7 +12069,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..3addb2a572a56fb3c261c7402bb786c8
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
 diff --git a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc b/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc
-index 210e73b316090c7a064689092c19f33b4b2b602e..4dac2b86f7397e8f064ec20840ff891e3ec5f744 100644
+index 210e73b316090..4dac2b86f7397 100644
 --- a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc
 +++ b/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc
 @@ -93,6 +93,8 @@ std::ostream& operator<<(std::ostream& out,
@@ -11776,7 +12082,7 @@ index 210e73b316090c7a064689092c19f33b4b2b602e..4dac2b86f7397e8f064ec20840ff891e
    NOTREACHED();
  }
 diff --git a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.h b/chrome/browser/profiles/keep_alive/profile_keep_alive_types.h
-index 5582ae1d0febd9ad2d9ecc9d62c64390b89fb992..267f3b6c410c489d0bffb2445f956f6f941698f7 100644
+index 5582ae1d0febd..267f3b6c410c4 100644
 --- a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.h
 +++ b/chrome/browser/profiles/keep_alive/profile_keep_alive_types.h
 @@ -190,7 +190,10 @@ enum class ProfileKeepAliveOrigin {
@@ -11792,7 +12098,7 @@ index 5582ae1d0febd9ad2d9ecc9d62c64390b89fb992..267f3b6c410c489d0bffb2445f956f6f
  // LINT.ThenChange(/tools/metrics/histograms/metadata/profile/enums.xml)
  
 diff --git a/chrome/browser/resources/BUILD.gn b/chrome/browser/resources/BUILD.gn
-index c76bba135901cf2ff205e59ffe58a74a4031eae3..a5bd3811d5893da0cdb170c79f3325dfd1dd20f0 100644
+index c76bba135901c..a5bd3811d5893 100644
 --- a/chrome/browser/resources/BUILD.gn
 +++ b/chrome/browser/resources/BUILD.gn
 @@ -57,6 +57,7 @@ group("resources") {
@@ -11805,7 +12111,7 @@ index c76bba135901cf2ff205e59ffe58a74a4031eae3..a5bd3811d5893da0cdb170c79f3325df
        "data_sharing:resources",
 diff --git a/chrome/browser/resources/cloud_chrome_remote/BUILD.gn b/chrome/browser/resources/cloud_chrome_remote/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..d2abffe7f9da973fe8e823ae889ccea69066cbbf
+index 0000000000000..d2abffe7f9da9
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/BUILD.gn
 @@ -0,0 +1,30 @@
@@ -11841,7 +12147,7 @@ index 0000000000000000000000000000000000000000..d2abffe7f9da973fe8e823ae889ccea6
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/controls.ts b/chrome/browser/resources/cloud_chrome_remote/controls.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..16b55643041e3800b7b2c1674cecef79639503ee
+index 0000000000000..16b55643041e3
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/controls.ts
 @@ -0,0 +1,532 @@
@@ -12379,7 +12685,7 @@ index 0000000000000000000000000000000000000000..16b55643041e3800b7b2c1674cecef79
 +});
 diff --git a/chrome/browser/resources/cloud_chrome_remote/endpoint.ts b/chrome/browser/resources/cloud_chrome_remote/endpoint.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2e1efb8bd85c671224bea0a853003dbb4eadc8c9
+index 0000000000000..2e1efb8bd85c6
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/endpoint.ts
 @@ -0,0 +1,47 @@
@@ -12432,7 +12738,7 @@ index 0000000000000000000000000000000000000000..2e1efb8bd85c671224bea0a853003dbb
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/index.html b/chrome/browser/resources/cloud_chrome_remote/index.html
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca0e8382451e8401ae27dd145f66f8a745a9809c
+index 0000000000000..ca0e8382451e8
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/index.html
 @@ -0,0 +1,140 @@
@@ -12578,7 +12884,7 @@ index 0000000000000000000000000000000000000000..ca0e8382451e8401ae27dd145f66f8a7
 +</html>
 diff --git a/chrome/browser/resources/cloud_chrome_remote/moves.ts b/chrome/browser/resources/cloud_chrome_remote/moves.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6ed4af1abb1d98d9f8aa9bb2c76504a25802d69
+index 0000000000000..e6ed4af1abb1d
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/moves.ts
 @@ -0,0 +1,243 @@
@@ -12827,7 +13133,7 @@ index 0000000000000000000000000000000000000000..e6ed4af1abb1d98d9f8aa9bb2c76504a
 +});
 diff --git a/chrome/browser/resources/cloud_chrome_remote/protocol.ts b/chrome/browser/resources/cloud_chrome_remote/protocol.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..17462c657968a437b121a4a8a68b911b60b1d45e
+index 0000000000000..17462c657968a
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/protocol.ts
 @@ -0,0 +1,186 @@
@@ -13019,7 +13325,7 @@ index 0000000000000000000000000000000000000000..17462c657968a437b121a4a8a68b911b
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/viewer.css b/chrome/browser/resources/cloud_chrome_remote/viewer.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5b7b54f72c1f29543cd35d376e03662b71269bb
+index 0000000000000..b5b7b54f72c1f
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/viewer.css
 @@ -0,0 +1,337 @@
@@ -13362,7 +13668,7 @@ index 0000000000000000000000000000000000000000..b5b7b54f72c1f29543cd35d376e03662
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/viewer.ts b/chrome/browser/resources/cloud_chrome_remote/viewer.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a75c5a01a
+index 0000000000000..1952ef83b5457
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/viewer.ts
 @@ -0,0 +1,545 @@
@@ -13912,7 +14218,7 @@ index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a
 +  }
 +}
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..9d102dcc8e679eadc01001299159e78eb541fdf9 100644
+index 52453ff7a02df..9d102dcc8e679 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
 @@ -673,6 +673,8 @@ static_library("ui") {
@@ -13925,7 +14231,7 @@ index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..9d102dcc8e679eadc01001299159e78e
      "//chrome/browser:renderer_preferences_util",
      "//chrome/browser:resources_util",
 diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
-index ca0afc6fd02f5124a956e145bdfec3f2bea12c81..50a93a93840a73aef85db655b1392f2990da0469 100644
+index ca0afc6fd02f5..50a93a93840a7 100644
 --- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
 @@ -24,7 +24,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
@@ -13941,7 +14247,7 @@ index ca0afc6fd02f5124a956e145bdfec3f2bea12c81..50a93a93840a73aef85db655b1392f29
        prefs::kVerticalTabsExpandOnHoverEnabled,
        tabs::kVerticalTabsExpandOnHoverDefaultEnabled.Get());
 diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
-index db347f77e3a81db72be78c8ac4ce7323825343eb..af7f823623dbcd94f0df0a84c37fe5d953071a0e 100644
+index db347f77e3a81..af7f823623dbc 100644
 --- a/chrome/browser/ui/toolbar/BUILD.gn
 +++ b/chrome/browser/ui/toolbar/BUILD.gn
 @@ -126,6 +126,7 @@ source_set("impl") {
@@ -13953,7 +14259,7 @@ index db347f77e3a81db72be78c8ac4ce7323825343eb..af7f823623dbcd94f0df0a84c37fe5d9
        "//chrome/browser/feedback",
        "//chrome/browser/feedback:feedback_impl",
 diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
-index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..276163c8f215a5d56ada328b66bf3cf78785440b 100644
+index f8f6a64f35600..276163c8f215a 100644
 --- a/chrome/browser/ui/toolbar/app_menu_model.cc
 +++ b/chrome/browser/ui/toolbar/app_menu_model.cc
 @@ -25,6 +25,10 @@
@@ -14015,10 +14321,10 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..276163c8f215a5d56ada328b66bf3cf7
    if (!browser_->GetProfile()->IsGuestSession()) {
 diff --git a/chrome/browser/ui/views/cloud_chrome/BUILD.gn b/chrome/browser/ui/views/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..172d81c7d5851e6763daf12613f3d1b641b0da3e
+index 0000000000000..6cb8b00cecfed
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/BUILD.gn
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,37 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -14045,16 +14351,20 @@ index 0000000000000000000000000000000000000000..172d81c7d5851e6763daf12613f3d1b6
 +    "//chrome/browser/ui/tabs",
 +    "//ui/events",
 +    "//ui/views",
++    "//url",
 +  ]
 +
 +  deps = [
 +    "//ui/base",
 +    "//ui/gfx",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/views/tabs/dragging:dragging",
++    "//content/public/browser",
 +  ]
 +}
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_control_indicator.cc b/chrome/browser/ui/views/cloud_chrome/space_control_indicator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c1ce1726c9dff30deaa2ff0052cc3ebd3187f00
+index 0000000000000..9c1ce1726c9df
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_control_indicator.cc
 @@ -0,0 +1,164 @@
@@ -14224,7 +14534,7 @@ index 0000000000000000000000000000000000000000..9c1ce1726c9dff30deaa2ff0052cc3eb
 +}  // namespace cloud_chrome::views
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_control_indicator.h b/chrome/browser/ui/views/cloud_chrome/space_control_indicator.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a44342f53862c6b8ac4c28a405174782a7760e0e
+index 0000000000000..a44342f53862c
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_control_indicator.h
 @@ -0,0 +1,86 @@
@@ -14316,10 +14626,10 @@ index 0000000000000000000000000000000000000000..a44342f53862c6b8ac4c28a405174782
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_CONTROL_INDICATOR_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_selector_view.cc b/chrome/browser/ui/views/cloud_chrome/space_selector_view.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f82ac4991
+index 0000000000000..02889d1986d78
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_selector_view.cc
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,303 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14349,10 +14659,9 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +
 +std::u16string GetSpaceButtonLabel(
 +    const spaces::SpaceSidebarController::SpaceEntry& entry) {
-+  std::u16string label =
-+      entry.display_name.empty()
-+          ? u"Space " + base::UTF8ToUTF16(entry.space_id)
-+          : base::UTF8ToUTF16(entry.display_name);
++  std::u16string label = entry.display_name.empty()
++                             ? u"Space " + base::UTF8ToUTF16(entry.space_id)
++                             : base::UTF8ToUTF16(entry.display_name);
 +  if (entry.lease_expired) {
 +    label += u" (expired)";
 +  } else if (entry.has_lease) {
@@ -14417,8 +14726,7 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +    return LabelButton::SkipDefaultKeyEventProcessing(event);
 +  }
 +
-+  KeyClickAction GetKeyClickActionForEvent(
-+      const ui::KeyEvent& event) override {
++  KeyClickAction GetKeyClickActionForEvent(const ui::KeyEvent& event) override {
 +    if (event.key_code() == ui::VKEY_RETURN && IsPlainKey(event)) {
 +      return KeyClickAction::kOnKeyPress;
 +    }
@@ -14438,10 +14746,9 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +BEGIN_METADATA(SpaceSelectorView, SpaceButton)
 +END_METADATA
 +
-+SpaceSelectorView::SpaceSelectorView(
-+    spaces::SpaceSidebarController* controller,
-+    SelectionCallback selection_callback,
-+    CreateCallback create_callback)
++SpaceSelectorView::SpaceSelectorView(spaces::SpaceSidebarController* controller,
++                                     SelectionCallback selection_callback,
++                                     CreateCallback create_callback)
 +    : controller_(controller ? controller->GetWeakPtr() : nullptr),
 +      selection_callback_(std::move(selection_callback)),
 +      create_callback_(std::move(create_callback)) {
@@ -14475,6 +14782,17 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +  return it == space_buttons_.end() ? nullptr : it->second;
 +}
 +
++std::optional<std::string> SpaceSelectorView::SpaceIdAtPointInScreen(
++    const gfx::Point& point_in_screen) const {
++  for (const auto& [space_id, button] : space_buttons_) {
++    if (button && button->GetVisible() &&
++        button->GetBoundsInScreen().Contains(point_in_screen)) {
++      return space_id;
++    }
++  }
++  return std::nullopt;
++}
++
 +void SpaceSelectorView::SetCompactMode(bool compact) {
 +  if (compact_mode_ == compact) {
 +    return;
@@ -14484,9 +14802,8 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +                                               : u"Spaces");
 +  for (const auto& [space_id, button] : space_buttons_) {
 +    button->SetElideBehavior(gfx::ELIDE_TAIL);
-+    button->SetTooltipText(compact_mode_
-+                               ? std::u16string(button->GetText())
-+                               : std::u16string());
++    button->SetTooltipText(compact_mode_ ? std::u16string(button->GetText())
++                                         : std::u16string());
 +  }
 +  if (create_button_) {
 +    create_button_->SetTooltipText(compact ? u"Create local Space"
@@ -14504,7 +14821,8 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +  }
 +
 +  const auto* focus_manager = GetFocusManager();
-+  const auto* focused = focus_manager ? focus_manager->GetFocusedView() : nullptr;
++  const auto* focused =
++      focus_manager ? focus_manager->GetFocusedView() : nullptr;
 +  decltype(space_buttons_) next_buttons;
 +  size_t position = 0;
 +  for (const spaces::SpaceSidebarController::SpaceEntry& entry :
@@ -14520,7 +14838,8 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +          base::BindRepeating(
 +              [](base::WeakPtr<SpaceSelectorView> selector,
 +                 const std::string& source_space, ui::KeyboardCode key) {
-+                return selector && selector->MoveKeyboardFocus(source_space, key);
++                return selector &&
++                       selector->MoveKeyboardFocus(source_space, key);
 +              },
 +              weak_ptr_factory_.GetWeakPtr(), entry.space_id)));
 +      button->SetElideBehavior(gfx::ELIDE_TAIL);
@@ -14540,8 +14859,8 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +    RemoveChildViewT(button);
 +  }
 +  space_buttons_ = std::move(next_buttons);
-+  if (removed_focused_space && !space_buttons_.empty() &&
-+      GetWidget() && GetWidget()->IsActive()) {
++  if (removed_focused_space && !space_buttons_.empty() && GetWidget() &&
++      GetWidget()->IsActive()) {
 +    auto next = space_buttons_.lower_bound(*removed_focused_space);
 +    if (next == space_buttons_.end()) {
 +      next = std::prev(next);
@@ -14557,7 +14876,7 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +  rebuild_pending_ = true;
 +  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
 +      FROM_HERE, base::BindOnce(&SpaceSelectorView::Rebuild,
-+                               weak_ptr_factory_.GetWeakPtr()));
++                                weak_ptr_factory_.GetWeakPtr()));
 +}
 +
 +void SpaceSelectorView::OnSpacePressed(std::string space_id) {
@@ -14581,7 +14900,7 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +}
 +
 +bool SpaceSelectorView::MoveKeyboardFocus(std::string_view source_space,
-+                                         ui::KeyboardCode key) {
++                                          ui::KeyboardCode key) {
 +  auto row = space_buttons_.find(source_space);
 +  if (row == space_buttons_.end()) {
 +    return false;
@@ -14616,10 +14935,10 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +}  // namespace cloud_chrome::views
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_selector_view.h b/chrome/browser/ui/views/cloud_chrome/space_selector_view.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f93484849a9e
+index 0000000000000..682c8e8c983a0
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_selector_view.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,85 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14628,6 +14947,7 @@ index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f934
 +#define CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SELECTOR_VIEW_H_
 +
 +#include <map>
++#include <optional>
 +#include <string>
 +#include <string_view>
 +
@@ -14638,6 +14958,7 @@ index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f934
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
 +#include "ui/base/metadata/metadata_header_macros.h"
 +#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/geometry/point.h"
 +#include "ui/views/view.h"
 +
 +namespace views {
@@ -14672,6 +14993,8 @@ index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f934
 +  ::views::LabelButton* create_button_for_testing() const {
 +    return create_button_;
 +  }
++  std::optional<std::string> SpaceIdAtPointInScreen(
++      const gfx::Point& point_in_screen) const;
 +
 +  // Compact mode keeps the full accessible label and adds a tooltip while
 +  // centering the row for the collapsed vertical-tab region.
@@ -14703,10 +15026,10 @@ index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f934
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SELECTOR_VIEW_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad9259b76e7905773375d260f0c302b16691e14e
+index 0000000000000..da751f9d87eec
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,212 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14714,32 +15037,152 @@ index 0000000000000000000000000000000000000000..ad9259b76e7905773375d260f0c302b1
 +#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
 +
 +#include <memory>
++#include <optional>
 +#include <utility>
 +
++#include "base/callback_list.h"
 +#include "base/functional/bind.h"
++#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
-+#include "ui/base/metadata/metadata_impl_macros.h"
++#include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
++#include "content/public/browser/web_contents.h"
 +#include "ui/accessibility/ax_enums.mojom.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
 +
 +namespace cloud_chrome::views {
++
++class SpaceSidebarHostView::SpaceSidebarTabDropTarget final
++    : public TabDragTarget {
++ public:
++  SpaceSidebarTabDropTarget(SpaceSidebarHostView* host,
++                            ProfileToSpaceCallback profile_to_space_callback,
++                            CrossSpaceDropCallback drop_callback)
++      : host_(host),
++        profile_to_space_callback_(std::move(profile_to_space_callback)),
++        drop_callback_(std::move(drop_callback)) {}
++
++  ~SpaceSidebarTabDropTarget() override { will_destroy_callbacks_.Notify(); }
++
++  void OnTabDragEntered() override {}
++
++  TabDragContext* OnTabDragUpdated(DragController& controller,
++                                   const gfx::Point& point_in_screen) override {
++    last_point_in_screen_ = point_in_screen;
++    eligible_ = false;
++    destination_space_id_.clear();
++    const DragSessionData& session = controller.GetSessionData();
++    if (session.num_dragging_tabs() != 1 || !session.dragging_groups.empty() ||
++        !profile_to_space_callback_ || !drop_callback_) {
++      return nullptr;
++    }
++
++    content::WebContents* contents = session.source_dragged_contents();
++    if (!contents) {
++      return nullptr;
++    }
++    const auto source_space_id = profile_to_space_callback_.Run(
++        Profile::FromBrowserContext(contents->GetBrowserContext()));
++    const auto destination_space_id =
++        host_->selector_->SpaceIdAtPointInScreen(point_in_screen);
++    const GURL& url = contents->GetLastCommittedURL();
++    if (!source_space_id || !destination_space_id ||
++        !source_space_id->starts_with("local-") ||
++        !destination_space_id->starts_with("local-") ||
++        *source_space_id == *destination_space_id ||
++        !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
++        url.has_password()) {
++      return nullptr;
++    }
++    source_space_id_ = *source_space_id;
++    destination_space_id_ = *destination_space_id;
++    eligible_ = true;
++    // Keep the tab attached to its source context. Returning no context would
++    // detach it into a new window before the user confirms the reopen.
++    return const_cast<TabDragContext*>(controller.GetAttachedContext());
++  }
++
++  void OnTabDragExited(const gfx::Point& point_in_screen) override {
++    eligible_ = false;
++    destination_space_id_.clear();
++  }
++
++  void OnTabDragEnded() override {
++    eligible_ = false;
++    destination_space_id_.clear();
++    source_space_id_.clear();
++  }
++
++  bool CanDropTab() override { return eligible_; }
++
++  bool ShouldMoveAttachedTabs() const override { return !eligible_; }
++
++  void HandleTabDrop(DragController& controller) override {
++    eligible_ = false;
++    const DragSessionData& session = controller.GetSessionData();
++    content::WebContents* contents = session.source_dragged_contents();
++    if (!contents || !profile_to_space_callback_ || !drop_callback_) {
++      return;
++    }
++    const auto current_source_space = profile_to_space_callback_.Run(
++        Profile::FromBrowserContext(contents->GetBrowserContext()));
++    const auto current_destination =
++        host_->selector_->SpaceIdAtPointInScreen(last_point_in_screen_);
++    const GURL url = contents->GetLastCommittedURL();
++    if (!current_source_space || !current_destination ||
++        !current_source_space->starts_with("local-") ||
++        !current_destination->starts_with("local-") ||
++        *current_source_space != source_space_id_ ||
++        *current_destination != destination_space_id_ ||
++        *current_source_space == *current_destination ||
++        !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
++        url.has_password()) {
++      return;
++    }
++    drop_callback_.Run(*current_destination, url, contents->GetTitle());
++  }
++
++  base::CallbackListSubscription RegisterWillDestroyCallback(
++      base::OnceClosure callback) override {
++    return will_destroy_callbacks_.Add(std::move(callback));
++  }
++
++  void SetDropCallbackForTesting(CrossSpaceDropCallback callback) {
++    drop_callback_ = std::move(callback);
++  }
++
++ private:
++  raw_ptr<SpaceSidebarHostView> host_;
++  ProfileToSpaceCallback profile_to_space_callback_;
++  CrossSpaceDropCallback drop_callback_;
++  base::OnceCallbackList<void()> will_destroy_callbacks_;
++  std::string source_space_id_;
++  std::string destination_space_id_;
++  gfx::Point last_point_in_screen_;
++  bool eligible_ = false;
++};
 +
 +SpaceSidebarHostView::SpaceSidebarHostView(
 +    spaces::SpaceSidebarController* controller,
 +    SelectionCallback selection_callback,
 +    base::RepeatingClosure takeover_callback,
 +    tabs::VerticalTabStripStateController* state_controller,
-+    SpaceSelectorView::CreateCallback create_callback) {
++    SpaceSelectorView::CreateCallback create_callback,
++    ProfileToSpaceCallback profile_to_space_callback,
++    CrossSpaceDropCallback cross_space_drop_callback) {
 +  SetOrientation(::views::BoxLayout::Orientation::kVertical);
 +  SetCrossAxisAlignment(::views::BoxLayout::CrossAxisAlignment::kStretch);
 +  // AXNodeData requires a concrete role before assigning an accessible name.
 +  SetAccessibleRole(ax::mojom::Role::kNavigation);
 +  SetAccessibleName(u"Space navigation");
 +
-+  control_indicator_ = AddChildView(
-+      std::make_unique<SpaceControlIndicator>(controller,
-+                                               std::move(takeover_callback)));
++  control_indicator_ = AddChildView(std::make_unique<SpaceControlIndicator>(
++      controller, std::move(takeover_callback)));
 +  selector_ = AddChildView(std::make_unique<SpaceSelectorView>(
 +      controller, std::move(selection_callback), std::move(create_callback)));
++  cross_space_drop_target_ = std::make_unique<SpaceSidebarTabDropTarget>(
++      this, std::move(profile_to_space_callback),
++      std::move(cross_space_drop_callback));
 +  SetFlexForView(selector_, 1);
 +  SetVisible(controller != nullptr);
 +
@@ -14767,10 +15210,32 @@ index 0000000000000000000000000000000000000000..ad9259b76e7905773375d260f0c302b1
 +  selector_->SetCompactMode(compact_mode_);
 +}
 +
++TabDragTarget* SpaceSidebarHostView::GetCrossSpaceTabDragTarget(
++    const gfx::Point& point_in_screen) {
++  if (!cross_space_drop_target_ || !selector_ ||
++      !selector_->SpaceIdAtPointInScreen(point_in_screen)) {
++    return nullptr;
++  }
++  return cross_space_drop_target_.get();
++}
++
++std::optional<std::string> SpaceSidebarHostView::SpaceIdAtPointInScreen(
++    const gfx::Point& point_in_screen) const {
++  return selector_ ? selector_->SpaceIdAtPointInScreen(point_in_screen)
++                   : std::nullopt;
++}
++
++void SpaceSidebarHostView::SetCrossSpaceDropCallbackForTesting(
++    CrossSpaceDropCallback callback) {
++  if (cross_space_drop_target_) {
++    cross_space_drop_target_->SetDropCallbackForTesting(std::move(callback));
++  }
++}
++
 +void SpaceSidebarHostView::OnCollapseStateChanged(
 +    tabs::VerticalTabStripCollapseState collapse_state) {
-+  SetCompactPresentation(
-+      collapse_state != tabs::VerticalTabStripCollapseState::kExpanded);
++  SetCompactPresentation(collapse_state !=
++                         tabs::VerticalTabStripCollapseState::kExpanded);
 +}
 +
 +BEGIN_METADATA(SpaceSidebarHostView)
@@ -14779,16 +15244,19 @@ index 0000000000000000000000000000000000000000..ad9259b76e7905773375d260f0c302b1
 +}  // namespace cloud_chrome::views
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f5567982996334f81c0e2
+index 0000000000000..64622d09f0f77
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,92 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#ifndef CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 +#define CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
++
++#include <optional>
++#include <string>
 +
 +#include "base/callback_list.h"
 +#include "base/functional/callback.h"
@@ -14797,12 +15265,17 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +#include "chrome/browser/ui/views/cloud_chrome/space_control_indicator.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_selector_view.h"
 +#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/gfx/geometry/point.h"
 +#include "ui/views/layout/box_layout_view.h"
++#include "url/gurl.h"
 +
 +namespace tabs {
 +class VerticalTabStripStateController;
 +enum class VerticalTabStripCollapseState;
 +}  // namespace tabs
++
++class Profile;
++class TabDragTarget;
 +
 +namespace cloud_chrome::views {
 +
@@ -14814,6 +15287,12 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +
 + public:
 +  using SelectionCallback = SpaceSelectorView::SelectionCallback;
++  using ProfileToSpaceCallback =
++      base::RepeatingCallback<std::optional<std::string>(Profile*)>;
++  using CrossSpaceDropCallback = base::RepeatingCallback<void(
++      std::string destination_space_id,
++      GURL url,
++      std::u16string source_title)>;
 +
 +  SpaceSidebarHostView(
 +      spaces::SpaceSidebarController* controller,
@@ -14821,7 +15300,11 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +      base::RepeatingClosure takeover_callback = base::RepeatingClosure(),
 +      tabs::VerticalTabStripStateController* state_controller = nullptr,
 +      SpaceSelectorView::CreateCallback create_callback =
-+          SpaceSelectorView::CreateCallback());
++          SpaceSelectorView::CreateCallback(),
++      ProfileToSpaceCallback profile_to_space_callback =
++          ProfileToSpaceCallback(),
++      CrossSpaceDropCallback cross_space_drop_callback =
++          CrossSpaceDropCallback());
 +  SpaceSidebarHostView(const SpaceSidebarHostView&) = delete;
 +  SpaceSidebarHostView& operator=(const SpaceSidebarHostView&) = delete;
 +  ~SpaceSidebarHostView() override;
@@ -14831,6 +15314,11 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +    return control_indicator_;
 +  }
 +  bool compact_mode_for_testing() const { return compact_mode_; }
++  TabDragTarget* GetCrossSpaceTabDragTarget(
++      const gfx::Point& point_in_screen);
++  std::optional<std::string> SpaceIdAtPointInScreen(
++      const gfx::Point& point_in_screen) const;
++  void SetCrossSpaceDropCallbackForTesting(CrossSpaceDropCallback callback);
 +
 +  // Compact presentation follows the vertical-tab collapse state but does not
 +  // own collapse, resizing, animation, or persistence.
@@ -14842,6 +15330,8 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +
 +  raw_ptr<SpaceControlIndicator> control_indicator_ = nullptr;
 +  raw_ptr<SpaceSelectorView> selector_ = nullptr;
++  class SpaceSidebarTabDropTarget;
++  std::unique_ptr<SpaceSidebarTabDropTarget> cross_space_drop_target_;
 +  bool compact_mode_ = false;
 +  base::CallbackListSubscription collapse_state_subscription_;
 +  base::WeakPtrFactory<SpaceSidebarHostView> weak_ptr_factory_{this};
@@ -14851,10 +15341,18 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac014d653615 100644
+index b0638c8e9df14..647519ae8ff52 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -42,6 +42,10 @@
+@@ -34,6 +34,7 @@
+ #include "base/scoped_observation.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/stringprintf.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+@@ -42,6 +43,10 @@
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
  #include "chrome/browser/app_mode/app_mode_utils.h"
  #include "chrome/browser/browser_process.h"
@@ -14865,7 +15363,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
  #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
  #include "chrome/browser/desktop_to_mobile_promos/promos_utils.h"
  #include "chrome/browser/devtools/devtools_ui_controller.h"
-@@ -52,6 +56,9 @@
+@@ -52,6 +57,9 @@
  #include "chrome/browser/extensions/browser_extension_window_controller.h"
  #include "chrome/browser/extensions/extension_util.h"
  #include "chrome/browser/feature_engagement/tracker_factory.h"
@@ -14875,7 +15373,15 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
  #include "chrome/browser/glic/public/features.h"
  #include "chrome/browser/headless/headless_mode_util.h"
  #include "chrome/browser/optimization_guide/optimization_guide_keyed_service.h"
-@@ -149,6 +156,9 @@
+@@ -120,6 +128,7 @@
+ #include "chrome/browser/ui/side_panel/side_panel_enums.h"
+ #include "chrome/browser/ui/side_panel/side_panel_registry.h"
+ #include "chrome/browser/ui/side_panel/side_panel_ui.h"
++#include "chrome/browser/ui/simple_message_box.h"
+ #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
+ #include "chrome/browser/ui/tabs/features.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_state_controller.h"
+@@ -149,6 +158,9 @@
  #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
  #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
  #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
@@ -14885,7 +15391,64 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
  #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
-@@ -987,6 +997,40 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -654,6 +666,56 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+   return dst->HitTestPoint(*point);
+ }
+ 
++void ConfirmOpenCrossSpaceUrl(
++    base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService> service,
++    std::string destination_space_id,
++    GURL url,
++    std::u16string source_title) {
++  if (!service || !destination_space_id.starts_with("local-") ||
++      !url.SchemeIsHTTPOrHTTPS() || url.has_username() || url.has_password()) {
++    return;
++  }
++  BrowserWindowInterface* destination =
++      service->registry()->GetBrowserWindow(destination_space_id);
++  if (!destination || !destination->GetWindow() ||
++      service->registry()->GetProfile(destination_space_id) !=
++          destination->GetProfile()) {
++    return;
++  }
++  destination->GetWindow()->Show();
++  destination->GetWindow()->Activate();
++  if (source_title.empty()) {
++    source_title = u"this tab";
++  }
++  const std::u16string message =
++      u"Reopen the URL from " + source_title +
++      u" in the selected Space? The source tab will stay here.\n\n" +
++      base::UTF8ToUTF16(url.spec());
++  const auto destination_weak = destination->GetWeakPtr();
++  Profile* const expected_profile = destination->GetProfile();
++  chrome::ShowQuestionMessageBoxAsync(
++      destination->GetWindow()->GetNativeWindow(),
++      u"Open tab in another Space?", message,
++      base::BindOnce(
++          [](base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService> service,
++             base::WeakPtr<BrowserWindowInterface> destination,
++             std::string space_id, Profile* expected_profile, GURL url,
++             chrome::MessageBoxResult result) {
++            if (!service || !destination ||
++                result != chrome::MESSAGE_BOX_RESULT_YES ||
++                service->registry()->GetProfile(space_id) != expected_profile ||
++                service->registry()->GetBrowserWindow(space_id) !=
++                    destination.get() ||
++                destination->IsDeleteScheduled()) {
++              return;
++            }
++            destination->OpenGURL(url,
++                                  WindowOpenDisposition::NEW_FOREGROUND_TAB);
++          },
++          service, destination_weak, std::move(destination_space_id),
++          expected_profile, std::move(url)));
++}
++
+ }  // namespace
+ 
+ // Implements the exclusive access context and bubble context.
+@@ -987,6 +1049,49 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -14894,8 +15457,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
 +        g_browser_process->GetFeatures()->space_browser_service()) {
 +      auto* const space_service =
 +          g_browser_process->GetFeatures()->space_browser_service();
-+      space_sidebar_controller_ =
-+          space_service->CreateSidebarController();
++      space_sidebar_controller_ = space_service->CreateSidebarController();
 +      vertical_tab_strip_region_view_->SetProductSidebarView(
 +          std::make_unique<cloud_chrome::views::SpaceSidebarHostView>(
 +              space_sidebar_controller_.get(),
@@ -14908,25 +15470,86 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
 +                    }
 +                  },
 +                  space_service->GetWeakPtr()),
-+              base::RepeatingClosure(),
-+              vertical_tab_strip_state_controller,
++              base::RepeatingClosure(), vertical_tab_strip_state_controller,
 +              browser_->GetProfile()->IsOffTheRecord()
 +                  ? cloud_chrome::views::SpaceSelectorView::CreateCallback()
 +                  : base::BindRepeating(
++                        [](base::WeakPtr<
++                            cloud_chrome::spaces::SpaceBrowserService>
++                               service) {
++                          if (service) {
++                            service->CreateLocalSpace();
++                          }
++                        },
++                        space_service->GetWeakPtr()),
++              base::BindRepeating(
 +                  [](base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService>
-+                         service) {
-+                    if (service) {
-+                      service->CreateLocalSpace();
-+                    }
++                         service,
++                     Profile* profile) -> std::optional<std::string> {
++                    return service ? service->GetLocalSpaceForProfile(profile)
++                                   : std::nullopt;
 +                  },
-+                  space_service->GetWeakPtr())));
++                  space_service->GetWeakPtr()),
++              base::BindRepeating(&ConfirmOpenCrossSpaceUrl,
++                                  space_service->GetWeakPtr())));
 +    }
 +#endif
 +
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -4148,6 +4192,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -2495,6 +2600,50 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+   return &multi_contents_view_->drop_target_controller();
+ }
+ 
++TabDragTarget* BrowserView::GetCrossSpaceTabDragTarget(
++    const gfx::Point& point_in_screen) {
++#if !BUILDFLAG(IS_ANDROID)
++  if (!vertical_tab_strip_region_view_ || !space_sidebar_controller_ ||
++      !g_browser_process || !g_browser_process->GetFeatures() ||
++      !g_browser_process->GetFeatures()->space_browser_service()) {
++    return nullptr;
++  }
++  auto* sidebar = static_cast<cloud_chrome::views::SpaceSidebarHostView*>(
++      vertical_tab_strip_region_view_->product_sidebar_view());
++  if (!sidebar) {
++    return nullptr;
++  }
++  const auto destination_space_id =
++      sidebar->SpaceIdAtPointInScreen(point_in_screen);
++  if (!destination_space_id) {
++    return nullptr;
++  }
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  if (browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      !service->registry()->GetProfile(*destination_space_id)) {
++    return nullptr;
++  }
++  return sidebar->GetCrossSpaceTabDragTarget(point_in_screen);
++#else
++  return nullptr;
++#endif
++}
++
++bool BrowserView::IsRegisteredLocalSpaceWindow() const {
++#if !BUILDFLAG(IS_ANDROID)
++  if (!browser_ || browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      !g_browser_process || !g_browser_process->GetFeatures() ||
++      !g_browser_process->GetFeatures()->space_browser_service()) {
++    return false;
++  }
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  const auto space_id = service->GetLocalSpaceForProfile(browser_->GetProfile());
++  return space_id && space_id->starts_with("local-");
++#else
++  return false;
++#endif
++}
++
+ #if BUILDFLAG(IS_CHROMEOS)
+ 
+ void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
+@@ -4148,6 +4297,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -14939,7 +15562,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 9bee7422f6811cd80a6c70c469704b8e5061feb3..4f323ee3229fc37c6d1c8755dbc80723b6676582 100644
+index 9bee7422f6811..82114f3ee11f1 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
 @@ -107,6 +107,12 @@ namespace tabs {
@@ -14955,7 +15578,19 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..4f323ee3229fc37c6d1c8755dbc80723
  namespace ui {
  class NativeTheme;
  }  // namespace ui
-@@ -1208,6 +1214,12 @@ class BrowserView : public BrowserWindow,
+@@ -796,6 +802,11 @@ class BrowserView : public BrowserWindow,
+ 
+   // Returns a `TabDragHandler`, if any available, to handle a tab drag.
+   TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
++  // Returns the product-only URL-reopen target exposed by a Space sidebar row.
++  // Chromium's ordinary tab-strip attachment remains Profile-scoped.
++  TabDragTarget* GetCrossSpaceTabDragTarget(
++      const gfx::Point& point_in_screen);
++  bool IsRegisteredLocalSpaceWindow() const;
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   // This is used only for SWA/PWA scenario.
+@@ -1208,6 +1219,12 @@ class BrowserView : public BrowserWindow,
  
    // The view responsible for housing the contents of the vertical tab strip.
    raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
@@ -14969,10 +15604,61 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..4f323ee3229fc37c6d1c8755dbc80723
        vertical_tab_strip_background_blur_backdrop_ = nullptr;
  
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..dfb6cbc4ade6f24b34aadecf67f1955fb78e74f3 100644
+index b7cdb8f55758a..e8a31f65f039b 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -351,6 +351,35 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
+@@ -11,6 +11,7 @@
+ #include "base/functional/bind.h"
+ #include "base/i18n/number_formatting.h"
+ #include "base/i18n/rtl.h"
++#include "base/memory/raw_ptr.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/metrics/user_metrics_action.h"
+@@ -92,6 +93,32 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
+      .light_ambient = 0.0,
+      .dark_key = 0.6,
+      .dark_ambient = 0.0});
++
++// The resize area is the focused accessibility slider, so keyboard events are
++// dispatched to it rather than to its parent region. Forward only its resize
++// keys to the region; other keys keep the normal Views focus/event behavior.
++class KeyboardAccessibleResizeArea : public views::ResizeArea {
++  METADATA_HEADER(KeyboardAccessibleResizeArea, views::ResizeArea)
++
++ public:
++  KeyboardAccessibleResizeArea(VerticalTabStripRegionView* region_view,
++                               views::ResizeAreaDelegate* delegate)
++      : views::ResizeArea(delegate), region_view_(region_view) {}
++
++  bool OnKeyPressed(const ui::KeyEvent& event) override {
++    if (event.key_code() == ui::VKEY_LEFT ||
++        event.key_code() == ui::VKEY_RIGHT) {
++      return region_view_->OnKeyPressed(event);
++    }
++    return views::ResizeArea::OnKeyPressed(event);
++  }
++
++ private:
++  raw_ptr<VerticalTabStripRegionView> region_view_;
++};
++
++BEGIN_METADATA(KeyboardAccessibleResizeArea)
++END_METADATA
+ }  // namespace
+ 
+ DEFINE_CLASS_CUSTOM_ELEMENT_EVENT_TYPE(VerticalTabStripRegionView,
+@@ -160,7 +187,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+ 
+   gemini_button_ = AddChildView(std::make_unique<views::View>());
+ 
+-  resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
++  resize_area_ = AddChildView(
++      std::make_unique<KeyboardAccessibleResizeArea>(this, this));
+   resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
+   resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
+   views::FocusRing::Install(resize_area_);
+@@ -351,6 +379,35 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
    return top_button_container_->WillWrapDueToOverflow(available_width);
  }
  
@@ -15008,7 +15694,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..dfb6cbc4ade6f24b34aadecf67f1955f
  void VerticalTabStripRegionView::AddedToWidget() {
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
-@@ -742,7 +771,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
+@@ -742,7 +799,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
  
    std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
@@ -15020,7 +15706,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..dfb6cbc4ade6f24b34aadecf67f1955f
    OnCollapseStateChanged(state_controller_->GetCollapseState());
  }
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab96c0ef4fe 100644
+index 76f8e997d61b2..2aeb60e035727 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 @@ -5,6 +5,7 @@
@@ -15031,7 +15717,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab9
  #include <optional>
  
  #include "base/callback_list.h"
-@@ -88,6 +89,16 @@ class VerticalTabStripRegionView final
+@@ -88,6 +89,18 @@ class VerticalTabStripRegionView final
      return bottom_button_container_;
    }
  
@@ -15041,6 +15727,8 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab9
 +  // generic vertical-tab container.
 +  void SetProductSidebarView(std::unique_ptr<views::View> view);
 +
++  // Returns the installed product-owned view, if any.
++  views::View* product_sidebar_view() const { return product_sidebar_view_; }
 +  views::View* product_sidebar_view_for_testing() const {
 +    return product_sidebar_view_;
 +  }
@@ -15048,7 +15736,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab9
    bool IsPositionInWindowCaption(const gfx::Point& point) override;
  
    // These methods provide the toolbar height and exclusion width, before the
-@@ -240,6 +251,7 @@ class VerticalTabStripRegionView final
+@@ -240,6 +253,7 @@ class VerticalTabStripRegionView final
  
    raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
    raw_ptr<views::Separator> top_button_separator_ = nullptr;
@@ -15056,8 +15744,133 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab9
    raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
    raw_ptr<views::View> gemini_button_ = nullptr;
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
+diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+index 0776c86a6cfad..e20dc18c1dd8f 100644
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+@@ -110,6 +110,10 @@
+ using content::OpenURLParams;
+ using content::WebContents;
+ 
++bool TabDragTarget::ShouldMoveAttachedTabs() const {
++  return true;
++}
++
+ // If non-null there is a drag underway.
+ static TabDragController* g_tab_drag_controller = nullptr;
+ 
+@@ -744,7 +748,21 @@ TabDragController::Liveness TabDragController::Drag(
+         model->GetFocusedGroup().has_value() &&
+         drag_data_.group_header_id() == model->GetFocusedGroup();
+ 
+-    if (is_dragging_all_tabs || is_dragging_focused_group_header) {
++    // A sole-tab Space window normally takes Chromium's window move loop,
++    // which moves the sidebar away from the pointer before it can receive a
++    // drop. Keep that one tab attached to the drag session so a Space row in
++    // the same sidebar can act as an explicit reopen target. Other windows
++    // and multi-tab window drags retain Chromium's normal behavior.
++    BrowserView* source_browser_view =
++        BrowserView::GetBrowserViewForContext(source_context_);
++    const bool is_sole_tab_local_space_drag =
++        is_dragging_all_tabs && model->count() == 1 &&
++        source_browser_view &&
++        source_browser_view->ShouldDrawVerticalTabStrip() &&
++        source_browser_view->IsRegisteredLocalSpaceWindow();
++
++    if ((is_dragging_all_tabs && !is_sole_tab_local_space_drag) ||
++        is_dragging_focused_group_header) {
+       if (ShouldDragWindowUsingSystemDnD()) {
+         return StartSystemDnDSessionIfNecessary(attached_context_,
+                                                 point_in_screen);
+@@ -1055,7 +1073,9 @@ TabDragController::Liveness TabDragController::ContinueDragging(
+   }
+ 
+   if (current_state_ == DragState::kDraggingTabs &&
+-      attached_context_->GetPositioningDelegate()) {
++      attached_context_->GetPositioningDelegate() &&
++      (!current_drag_target_ ||
++       current_drag_target_->ShouldMoveAttachedTabs())) {
+     dragging_tabs_session_->MoveAttached(point_in_screen);
+   }
+   return Liveness::kAlive;
+@@ -1355,6 +1375,59 @@ TabDragController::GetDragTargetForPoint(gfx::Point point_in_screen) {
+     }
+   }
+ 
++  // Product Spaces use separate Profiles. They must never be treated as
++  // Chromium tab-strip destinations, but the product sidebar can offer an
++  // explicit, user-confirmed URL reopen target for a tab dragged between two
++  // registered local Spaces.
++  if (local_window) {
++    BrowserView* browser_view =
++        BrowserView::GetBrowserViewForNativeWindow(local_window);
++    BrowserView* source_browser_view =
++        BrowserView::GetBrowserViewForNativeWindow(
++            GetAttachedBrowserWidget()->GetNativeWindow());
++    const bool is_product_drop_window_pair =
++        browser_view && source_browser_view &&
++        !browser_view->GetWidget()->IsClosed() &&
++        browser_view->browser()->GetType() ==
++            BrowserWindowInterface::TYPE_NORMAL &&
++        source_browser_view->browser()->GetType() ==
++            BrowserWindowInterface::TYPE_NORMAL;
++#if defined(USE_AURA)
++    const bool has_modal_dialog = wm::GetModalTransient(local_window);
++#else
++    const bool has_modal_dialog = false;
++#endif
++    if (is_product_drop_window_pair && !has_modal_dialog) {
++      if (TabDragTarget* target =
++              browser_view->GetCrossSpaceTabDragTarget(point_in_screen)) {
++        return std::tuple(Liveness::kAlive, nullptr, target);
++      }
++    }
++  }
++
++  // The source window is excluded from GetLocalProcessWindow() during a tab
++  // drag. Check its Space sidebar separately so a tab dropped on another
++  // Space row in that same window reaches the explicit reopen flow.
++  BrowserView* source_browser_view = BrowserView::GetBrowserViewForNativeWindow(
++      GetAttachedBrowserWidget()->GetNativeWindow());
++  if (source_browser_view && !source_browser_view->GetWidget()->IsClosed() &&
++      source_browser_view->browser()->GetType() ==
++          BrowserWindowInterface::TYPE_NORMAL) {
++#if defined(USE_AURA)
++    const bool has_modal_dialog =
++        wm::GetModalTransient(GetAttachedBrowserWidget()->GetNativeWindow());
++#else
++    const bool has_modal_dialog = false;
++#endif
++    if (!has_modal_dialog) {
++      TabDragTarget* target =
++          source_browser_view->GetCrossSpaceTabDragTarget(point_in_screen);
++      if (target) {
++        return std::tuple(Liveness::kAlive, nullptr, target);
++      }
++    }
++  }
++
+   return std::tuple(Liveness::kAlive,
+                     current_state_ == DragState::kDraggingWindow
+                         ? attached_context_.get()
+diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_target.h b/chrome/browser/ui/views/tabs/dragging/tab_drag_target.h
+index 3bd8c25ee8f32..722ee33fcb2e8 100644
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_target.h
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_target.h
+@@ -69,6 +69,11 @@ class TabDragTarget {
+   // Indicates whether this delegate should handle a dropped tab.
+   virtual bool CanDropTab() = 0;
+ 
++  // Whether attached tabs should be repositioned while this target is active.
++  // Some targets represent actions outside the tabstrip, where the source tab
++  // should stay in place until the drop is accepted.
++  virtual bool ShouldMoveAttachedTabs() const;
++
+   // Handles a drop that occurred while this delegate is targeted.
+   // This is only invoked if `CanDropTab` returned `true`.
+   virtual void HandleTabDrop(DragController& controller) = 0;
 diff --git a/chrome/browser/ui/webui/BUILD.gn b/chrome/browser/ui/webui/BUILD.gn
-index 2a4eae8943e6a1f1ad56a6f9891250ef126632cb..dde8bcdcd0173e576e09ec64a20d3060ee12c59e 100644
+index 2a4eae8943e6a..dde8bcdcd0173 100644
 --- a/chrome/browser/ui/webui/BUILD.gn
 +++ b/chrome/browser/ui/webui/BUILD.gn
 @@ -115,6 +115,7 @@ source_set("configs") {
@@ -15069,7 +15882,7 @@ index 2a4eae8943e6a1f1ad56a6f9891250ef126632cb..dde8bcdcd0173e576e09ec64a20d3060
        "//chrome/browser/ui/webui/critical_actions",
        "//chrome/browser/ui/webui/history",
 diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
-index 62b07dca0834562cb0393b09e4754a7d40af68a2..6e90fbb742d4c2980623fc3ba4d25e7afae68584 100644
+index 62b07dca08345..6e90fbb742d4c 100644
 --- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
 +++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
 @@ -95,6 +95,7 @@
@@ -15090,7 +15903,7 @@ index 62b07dca0834562cb0393b09e4754a7d40af68a2..6e90fbb742d4c2980623fc3ba4d25e7a
    map.AddWebUIConfig(std::make_unique<CustomizeChromeUIConfig>());
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/BUILD.gn b/chrome/browser/ui/webui/cloud_chrome_remote/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63ad3ab290
+index 0000000000000..6d4a163682f07
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/BUILD.gn
 @@ -0,0 +1,45 @@
@@ -15141,7 +15954,7 @@ index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961d8b890cb
+index 0000000000000..a307b83bbb28f
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 @@ -0,0 +1,1765 @@
@@ -16912,7 +17725,7 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +}  // namespace cloud_chrome::remote
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ff0e6a1b078a4f2aef4a95e63598ce3feb3165a
+index 0000000000000..5ff0e6a1b078a
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 @@ -0,0 +1,162 @@
@@ -17080,7 +17893,7 @@ index 0000000000000000000000000000000000000000..5ff0e6a1b078a4f2aef4a95e63598ce3
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_CLOUD_CHROME_LOGIN_HANDLER_H_
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a3d88b6aded43b77417e38b51312605f06460c3
+index 0000000000000..9a3d88b6aded4
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
 @@ -0,0 +1,53 @@
@@ -17139,7 +17952,7 @@ index 0000000000000000000000000000000000000000..9a3d88b6aded43b77417e38b51312605
 +};
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ff0a26b58445aa158fb825f9d09821a1c4936d2
+index 0000000000000..3ff0a26b58445
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.cc
 @@ -0,0 +1,107 @@
@@ -17252,7 +18065,7 @@ index 0000000000000000000000000000000000000000..3ff0a26b58445aa158fb825f9d09821a
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.h b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..dbd9c926aa77e033754a97795b11a50e588fdede
+index 0000000000000..dbd9c926aa77e
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.h
 @@ -0,0 +1,40 @@
@@ -17298,7 +18111,7 @@ index 0000000000000000000000000000000000000000..dbd9c926aa77e033754a97795b11a50e
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_CLOUD_CHROME_REMOTE_UI_H_
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/worker_origin.cc b/chrome/browser/ui/webui/cloud_chrome_remote/worker_origin.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..f43e53f84ea621ef4923b46b490d2db493d906ef
+index 0000000000000..f43e53f84ea62
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/worker_origin.cc
 @@ -0,0 +1,53 @@
@@ -17357,7 +18170,7 @@ index 0000000000000000000000000000000000000000..f43e53f84ea621ef4923b46b490d2db4
 +}  // namespace cloud_chrome::remote
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/worker_origin.h b/chrome/browser/ui/webui/cloud_chrome_remote/worker_origin.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d98edabba6bda4b25ec25937ae2a347ffec858d4
+index 0000000000000..d98edabba6bda
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/worker_origin.h
 @@ -0,0 +1,23 @@
@@ -17385,7 +18198,7 @@ index 0000000000000000000000000000000000000000..d98edabba6bda4b25ec25937ae2a347f
 +
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_WORKER_ORIGIN_H_
 diff --git a/chrome/chrome_paks.gni b/chrome/chrome_paks.gni
-index bf4f4183dc28488c6b04370f45f96ae44aefc51f..c1d189620a70f7183af2901f8d39bcd747a6f4fe 100644
+index bf4f4183dc284..c1d189620a70f 100644
 --- a/chrome/chrome_paks.gni
 +++ b/chrome/chrome_paks.gni
 @@ -213,6 +213,7 @@ template("chrome_extra_paks") {
@@ -17405,7 +18218,7 @@ index bf4f4183dc28488c6b04370f45f96ae44aefc51f..c1d189620a70f7183af2901f8d39bcd7
          "//chrome/browser/resources/geic:resources",
          "//components/headless/command_handler",
 diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
-index 4f9ed431dc6ad746c70f532a43044318fe35d1d2..c289d0e45c5412edba7305e98d0e87d3cc2df0a9 100644
+index 4f9ed431dc6ad..c289d0e45c541 100644
 --- a/chrome/test/BUILD.gn
 +++ b/chrome/test/BUILD.gn
 @@ -1659,6 +1659,7 @@ if (!is_android) {
@@ -17417,7 +18230,7 @@ index 4f9ed431dc6ad746c70f532a43044318fe35d1d2..c289d0e45c5412edba7305e98d0e87d3
        "//chrome/browser:global_features",
        "//chrome/browser:icon_loader",
 diff --git a/content/browser/devtools/devtools_video_consumer.cc b/content/browser/devtools/devtools_video_consumer.cc
-index 2b5f2f0c5e85e858a4dffb19eefa639147339115..c43c923d70fb0acae2adfe0dfe7209dd3eb5a31a 100644
+index 2b5f2f0c5e85e..c43c923d70fb0 100644
 --- a/content/browser/devtools/devtools_video_consumer.cc
 +++ b/content/browser/devtools/devtools_video_consumer.cc
 @@ -78,6 +78,11 @@ void DevToolsVideoConsumer::StopCapture() {
@@ -17433,7 +18246,7 @@ index 2b5f2f0c5e85e858a4dffb19eefa639147339115..c43c923d70fb0acae2adfe0dfe7209dd
      const viz::FrameSinkId& frame_sink_id) {
    frame_sink_id_ = frame_sink_id;
 diff --git a/content/browser/devtools/devtools_video_consumer.h b/content/browser/devtools/devtools_video_consumer.h
-index 549877b42f7f6dcc3a6e2f62ea575faec94578b2..bcc6c5be39e9e4d347d2616c606ff0f54bc2ce58 100644
+index 549877b42f7f6..bcc6c5be39e9e 100644
 --- a/content/browser/devtools/devtools_video_consumer.h
 +++ b/content/browser/devtools/devtools_video_consumer.h
 @@ -44,6 +44,10 @@ class CONTENT_EXPORT DevToolsVideoConsumer
@@ -17448,7 +18261,7 @@ index 549877b42f7f6dcc3a6e2f62ea575faec94578b2..bcc6c5be39e9e4d347d2616c606ff0f5
    // capturing, they call the corresponding |capturer_| functions.
    void SetFrameSinkId(const viz::FrameSinkId& frame_sink_id);
 diff --git a/content/browser/devtools/protocol/devtools_protocol_browsertest.cc b/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
-index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..303c013ea099284dddc2e38771e71b9475b5c8ee 100644
+index 68fd8587bb36f..303c013ea0992 100644
 --- a/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
 +++ b/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
 @@ -22,15 +22,18 @@
@@ -17666,7 +18479,7 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..303c013ea099284dddc2e38771e71b94
    NavigateToURLBlockUntilNavigationsComplete(shell(), GURL("about:blank"), 1);
    Attach();
 diff --git a/content/browser/devtools/protocol/emulation_handler.cc b/content/browser/devtools/protocol/emulation_handler.cc
-index 57fe9199c9620297ad4c5a381ceb141038f09223..01779eaff373044dbde19cb87616b3b441a9c03d 100644
+index 57fe9199c9620..01779eaff3730 100644
 --- a/content/browser/devtools/protocol/emulation_handler.cc
 +++ b/content/browser/devtools/protocol/emulation_handler.cc
 @@ -185,6 +185,7 @@ void EmulationHandler::Wire(UberDispatcher* dispatcher) {
@@ -17694,7 +18507,7 @@ index 57fe9199c9620297ad4c5a381ceb141038f09223..01779eaff373044dbde19cb87616b3b4
      return Response::Success();
  
 diff --git a/content/browser/devtools/protocol/emulation_handler.h b/content/browser/devtools/protocol/emulation_handler.h
-index b5e3e370dfbe19bca94105b96ddc10bd42e7e6d2..8e49b30a3094f6224ad3fcc78a324d9b16e02455 100644
+index b5e3e370dfbe1..8e49b30a3094f 100644
 --- a/content/browser/devtools/protocol/emulation_handler.h
 +++ b/content/browser/devtools/protocol/emulation_handler.h
 @@ -5,6 +5,8 @@
@@ -17724,7 +18537,7 @@ index b5e3e370dfbe19bca94105b96ddc10bd42e7e6d2..8e49b30a3094f6224ad3fcc78a324d9b
    bool focus_emulation_enabled_;
    blink::DeviceEmulationParams device_emulation_params_;
 diff --git a/content/browser/devtools/protocol/page_handler.cc b/content/browser/devtools/protocol/page_handler.cc
-index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e0caaf2ea 100644
+index 34f1a439cbe8b..5889d21bd4905 100644
 --- a/content/browser/devtools/protocol/page_handler.cc
 +++ b/content/browser/devtools/protocol/page_handler.cc
 @@ -96,6 +96,9 @@ namespace {
@@ -17832,7 +18645,7 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
      widget_host->GetView()->SetSize(request->original_view_size);
      emulation_handler_->SetDeviceEmulationParams(
 diff --git a/content/browser/devtools/protocol/page_handler.h b/content/browser/devtools/protocol/page_handler.h
-index 50ce816f6c9492a5184acd3930368e8adbe9f739..453fd6f4f38c07b0b36f0cc88a0f22fc96449db3 100644
+index 50ce816f6c949..453fd6f4f38c0 100644
 --- a/content/browser/devtools/protocol/page_handler.h
 +++ b/content/browser/devtools/protocol/page_handler.h
 @@ -16,6 +16,7 @@
@@ -17874,7 +18687,7 @@ index 50ce816f6c9492a5184acd3930368e8adbe9f739..453fd6f4f38c07b0b36f0cc88a0f22fc
    SkBitmap last_frame_;
  
 diff --git a/content/browser/devtools/protocol/target_handler.cc b/content/browser/devtools/protocol/target_handler.cc
-index e77c87427f88569d10830c31e665cf93f6e8dce3..347ebe36ff88b8e60ed9a3ab9e0e2c00498bfcc2 100644
+index e77c87427f885..347ebe36ff88b 100644
 --- a/content/browser/devtools/protocol/target_handler.cc
 +++ b/content/browser/devtools/protocol/target_handler.cc
 @@ -1313,6 +1313,55 @@ Response TargetHandler::CloseTarget(const std::string& target_id,
@@ -17934,7 +18747,7 @@ index e77c87427f88569d10830c31e665cf93f6e8dce3..347ebe36ff88b8e60ed9a3ab9e0e2c00
      const std::string& target_id,
      std::optional<std::string> binding_name,
 diff --git a/content/browser/devtools/protocol/target_handler.h b/content/browser/devtools/protocol/target_handler.h
-index b0ab17ba1035fe997c2206fa65bccc4823064b3d..eb90cbcaba86039a1b79a14e1b43b54c08294536 100644
+index b0ab17ba1035f..eb90cbcaba860 100644
 --- a/content/browser/devtools/protocol/target_handler.h
 +++ b/content/browser/devtools/protocol/target_handler.h
 @@ -99,6 +99,13 @@ class TargetHandler : public DevToolsDomainHandler,
@@ -17952,7 +18765,7 @@ index b0ab17ba1035fe997c2206fa65bccc4823064b3d..eb90cbcaba86039a1b79a14e1b43b54c
        const std::string& target_id,
        std::optional<std::string> binding_name,
 diff --git a/content/browser/devtools/web_contents_devtools_agent_host.cc b/content/browser/devtools/web_contents_devtools_agent_host.cc
-index e4d821f85fc7fee0fa653184d214953cf8e89c9a..5cdff6ccfb6056d533b7b586d0dc5e0fbabfc070 100644
+index e4d821f85fc7f..5cdff6ccfb605 100644
 --- a/content/browser/devtools/web_contents_devtools_agent_host.cc
 +++ b/content/browser/devtools/web_contents_devtools_agent_host.cc
 @@ -16,6 +16,7 @@
@@ -18001,7 +18814,7 @@ index e4d821f85fc7fee0fa653184d214953cf8e89c9a..5cdff6ccfb6056d533b7b586d0dc5e0f
  void WebContentsDevToolsAgentHost::AddAllAgentHosts(
      DevToolsAgentHost::List* result) {
 diff --git a/content/browser/devtools/web_contents_devtools_agent_host.h b/content/browser/devtools/web_contents_devtools_agent_host.h
-index a90e817cc4c0feac04446fae1eac357d34ae5ec1..70a630e6c48dbd8fe0adc12b06ba0ea5779079dc 100644
+index a90e817cc4c0f..70a630e6c48db 100644
 --- a/content/browser/devtools/web_contents_devtools_agent_host.h
 +++ b/content/browser/devtools/web_contents_devtools_agent_host.h
 @@ -6,6 +6,7 @@
@@ -18027,7 +18840,7 @@ index a90e817cc4c0feac04446fae1eac357d34ae5ec1..70a630e6c48dbd8fe0adc12b06ba0ea5
    WebContentsDevToolsAgentHost& operator=(const WebContentsDevToolsAgentHost&) =
        delete;
 diff --git a/third_party/blink/public/devtools_protocol/domains/Page.pdl b/third_party/blink/public/devtools_protocol/domains/Page.pdl
-index a2d197c5bc6c698a20182d9175223dad2e4bd866..2206bec1016c9950d856c41d3436ec22e49ed8ab 100644
+index a2d197c5bc6c6..2206bec1016c9 100644
 --- a/third_party/blink/public/devtools_protocol/domains/Page.pdl
 +++ b/third_party/blink/public/devtools_protocol/domains/Page.pdl
 @@ -1181,6 +1181,11 @@ domain Page
@@ -18043,7 +18856,7 @@ index a2d197c5bc6c698a20182d9175223dad2e4bd866..2206bec1016c9950d856c41d3436ec22
    # Starts screencast video recording.
    experimental command startScreenRecording
 diff --git a/third_party/blink/public/devtools_protocol/domains/Target.pdl b/third_party/blink/public/devtools_protocol/domains/Target.pdl
-index 222ac7602584eaab647ad3841b99ad9dfa735d2e..b42d0014de950c88c42281ef7a39f81fd272ce97 100644
+index 222ac7602584e..b42d0014de950 100644
 --- a/third_party/blink/public/devtools_protocol/domains/Target.pdl
 +++ b/third_party/blink/public/devtools_protocol/domains/Target.pdl
 @@ -100,6 +100,26 @@ domain Target
@@ -18074,7 +18887,7 @@ index 222ac7602584eaab647ad3841b99ad9dfa735d2e..b42d0014de950c88c42281ef7a39f81f
    # channel with browser target.
    #
 diff --git a/tools/gritsettings/resource_ids.spec b/tools/gritsettings/resource_ids.spec
-index 2e760ba9619b95ff1e913b07dd561817d48cfafb..79aa202956160de54da4c8aa5680fec510480cb6 100644
+index 2e760ba9619b9..79aa202956160 100644
 --- a/tools/gritsettings/resource_ids.spec
 +++ b/tools/gritsettings/resource_ids.spec
 @@ -432,6 +432,10 @@
@@ -18089,7 +18902,7 @@ index 2e760ba9619b95ff1e913b07dd561817d48cfafb..79aa202956160de54da4c8aa5680fec5
      "META": {"sizes": {"includes": [5]}},
      "includes": [3720],
 diff --git a/tools/metrics/histograms/metadata/profile/enums.xml b/tools/metrics/histograms/metadata/profile/enums.xml
-index e5bcc98644391ccca56ecd123343d36065e46830..6cd33d212be996f60b181ad0a2cad799c6e3b7d3 100644
+index e5bcc98644391..6cd33d212be99 100644
 --- a/tools/metrics/histograms/metadata/profile/enums.xml
 +++ b/tools/metrics/histograms/metadata/profile/enums.xml
 @@ -430,6 +430,7 @@ chromium-metrics-reviews@google.com.
