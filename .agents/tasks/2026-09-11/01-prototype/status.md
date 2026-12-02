@@ -9,6 +9,8 @@ The sidebar drag fix compiled on Apple Silicon. Release candidate `41bc432` is b
 
 Both hosted package builds restored their first checkpoints and resumed native build actions. The Apple Silicon retry passed the Xcode SDK link check that stopped the previous Mac job. Both packages still await build and launch results. [Checkpoint results and retry](evidence/native-build-cache-2026-12-02.md#restoring-the-first-checkpoints).
 
+On Linux, B remained signed out after A signed into the fixture origin. Both Spaces then retained their separate accounts across browser restart. [Account isolation evidence](evidence/native-client-linux-2026-12-02.md#space-b-starts-signed-out-after-space-a-signs-in).
+
 The authenticated Linux restart journey passed the former agent’s snapshot denial and rejected both page evaluation and raw protocol commands after takeover. [SDK scope result](evidence/native-client-linux-2026-12-02.md#signed-in-sdk-access-after-a-space-takeover).
 
 The hosted Apple Silicon input check passed physical keyboard traversal, accessible control identification and Space-key activation of the installed browser’s New Tab button. The packaged fork still needs to activate B’s existing Space window with Return. [Hosted keyboard evidence](evidence/native-client-linux-2026-12-02.md#hosted-mac-tab-closure-and-accessible-keyboard-activation).
