@@ -70,3 +70,18 @@ On December 2, the approved Linux machine ran `bun tests/integration/native-logi
 The ordinary acceptance sample earlier in this run measured 653/1,284 ms and exceeded its 1,000 ms p95 budget. The full smoke therefore exited 1. The shaped samples are diagnostic. Typechecking passed, duplicate shaping was rejected, and the original queue configuration was restored. The public workflow applies the profile to the worker's WireGuard interface and records traffic counters. Standalone runs require loopback in a separate test network namespace. The packaged Mac result is pending.
 
 A second run used a separate Linux network namespace containing the client, issuer and gateway. The test used the published measurement logic at `5f8a39b` and selected that namespace for the standalone gateway. The unshaped acceptance sample passed at 600/701 ms p50/p95. Adjacent controls measured 532/614 ms before and 557/595 ms after shaping. Under shaping the viewer measured 1,966/2,416 ms. The queue reported 1,208,647 bytes, 2,846 packets and 14 drops. The normal glyph comparison passed and its shifted negative control failed. The complete standalone smoke exited 0, including warm reconnect after gateway restart in 730 ms. Host and test loopback both showed their original queue settings afterward. [Numeric latency and traffic report](R1-constrained-input-linux-2026-12-02.json).
+
+### Paint timing on an established viewer surface
+
+On December 2 the approved Linux x86_64 machine compared the current worker’s two animation-frame waits before capture with a private candidate that waited one frame after it had already delivered an authenticated viewer’s current surface revision. The candidate kept two waits for a new revision and kept the document, frame, viewport and JPEG validation checks. Its real frame-scope suite passed three tests and 24 assertions, exit 0. TypeScript checking passed.
+
+The four `dbus-run-session -- bun tests/integration/native-login-smoke.ts` runs used the same staged Chromium 155.0.8052.0 executable (SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`), a private Go Dex issuer, independent profiles and an isolated Xvfb display per run. A separate native compilation shared the host. Each run measured seven trusted inputs through the signed-in viewer and kept the existing 1,000 ms p95 limit.
+
+| Start, UTC | Worker revision | Input to visible pixels, p50 / p95 | Journey exit |
+| --- | --- | ---: | ---: |
+| 18:26:33 | Current `ea949b8` | 1,604 / 1,816 ms | 1 |
+| 18:28:58 | Candidate `1e73fda` | 1,600 / 1,959 ms | 1 |
+| 18:31:08 | Candidate `1e73fda` | 1,616 / 2,315 ms | 1 |
+| 18:33:43 | Current `ea949b8` | 1,507 / 1,617 ms | 1 |
+
+All four runs exceeded the latency budget. The first candidate run also timed out waiting for marked composition text. The one-frame candidate showed no p95 improvement in this comparison. The released worker retains its two-frame wait. The private timing reports and test logs are under `/data/cc-dec02-incremental.XB5RB1/viewer-latency-comparison.SZbN6k/`. The hosted Mac and worker still require their own measurement.
