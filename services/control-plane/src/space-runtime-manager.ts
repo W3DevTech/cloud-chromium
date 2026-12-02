@@ -396,11 +396,14 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       if (entry?.generation !== expectedRuntimeGeneration || this.stoppingSpaces.has(spaceId)) {
         return undefined;
       }
+      const isCurrent = () => this.runtimes.get(spaceId) === entry && !this.stoppingSpaces.has(spaceId);
       return entry.runtime.openTaggedJpegFrameStream?.(
         spaceId, pageId, expectedRuntimeGeneration,
-        (capture) => this.withSpaceOperation(spaceId, async () =>
-          this.runtimes.get(spaceId) === entry && !this.stoppingSpaces.has(spaceId)
-            ? capture() : undefined)
+        async (capture) => {
+          if (!isCurrent()) return undefined;
+          const frame = await capture();
+          return isCurrent() ? frame : undefined;
+        }
       );
     });
   }

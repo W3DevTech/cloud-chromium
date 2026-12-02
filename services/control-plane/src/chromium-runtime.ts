@@ -131,6 +131,7 @@ interface ChromiumPageTarget {
   loading?: boolean;
   viewportRevision?: number;
   viewerSize?: { width: number; height: number };
+  viewerCaptureContext?: { frameId: string; loaderId: string; executionContextId: number };
   /** Transfer fencing also counts same-document URL changes. */
   transferNavigationGeneration?: number;
   lifecycleState: "open" | "closed";
@@ -711,9 +712,11 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         return { result: await this.viewerState(command, page, assertAuthority) };
       case "page.viewer_navigate":
         await this.viewerNavigate(command, page, assertAuthority);
+        this.viewerFrameSamplers.refresh(page.pageId);
         return {};
       case "page.viewer_input":
         await this.viewerInput(command, page, assertAuthority);
+        this.viewerFrameSamplers.refresh(page.pageId);
         return {};
       case "page.viewer_file_upload":
       case "page.viewer_file_download": {
@@ -849,23 +852,44 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     if (before === undefined || !current()) {
       return undefined;
     }
-    const world = await send("Page.createIsolatedWorld", {
-      frameId: before.frameId, worldName: "CloudChromeViewerCapture"
-    });
-    const contextId = world.result?.executionContextId;
-    if (typeof contextId !== "number" || !Number.isSafeInteger(contextId) || !current()) {
+    let context = page.viewerCaptureContext;
+    if (context?.frameId !== before.frameId || context.loaderId !== page.loaderId) {
+      const world = await send("Page.createIsolatedWorld", {
+        frameId: before.frameId, worldName: "CloudChromeViewerCapture"
+      });
+      const executionContextId = world.result?.executionContextId;
+      if (typeof executionContextId !== "number" || !Number.isSafeInteger(executionContextId) || !current()) {
+        return undefined;
+      }
+      context = { frameId: before.frameId, loaderId: page.loaderId!, executionContextId };
+      page.viewerCaptureContext = context;
+    }
+    const contextId = context.executionContextId;
+    let paint: CdpMessage;
+    try {
+      paint = await send("Runtime.evaluate", {
+        contextId, awaitPromise: true, returnByValue: true,
+        expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
+      });
+    } catch {
+      if (page.viewerCaptureContext?.executionContextId === contextId) {
+        page.viewerCaptureContext = undefined;
+      }
       return undefined;
     }
-    const paint = await send("Runtime.evaluate", {
-      contextId, awaitPromise: true, returnByValue: true,
-      expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
-    });
-    if (paint.result?.exceptionDetails !== undefined || !isRecord(paint.result?.result) ||
-        paint.result.result.value !== true || !current() || performance.now() >= deadline) {
+    if (paint.result?.exceptionDetails !== undefined) {
+      if (page.viewerCaptureContext?.executionContextId === contextId) {
+        page.viewerCaptureContext = undefined;
+      }
+      return undefined;
+    }
+    if (!isRecord(paint.result?.result) || paint.result.result.value !== true ||
+        !current() || performance.now() >= deadline) {
       return undefined;
     }
     const screenshot = await send("Page.captureScreenshot", {
-      format: "jpeg", quality: 75, fromSurface: true, captureBeyondViewport: false
+      format: "jpeg", quality: 75, fromSurface: true, captureBeyondViewport: false,
+      optimizeForSpeed: true
     });
     const after = await boundary();
     const data = screenshot.result?.data;

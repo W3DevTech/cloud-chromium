@@ -58,6 +58,7 @@ interface PageSampler {
   readonly subscribers: Set<ReadableStreamDefaultController<Uint8Array>>;
   timer?: ReturnType<typeof setTimeout>;
   active: boolean;
+  refreshRequested: boolean;
 }
 
 /** One scoped snapshot at a time per selected page, shared by its viewers. */
@@ -67,7 +68,7 @@ export class ViewerFrameSamplers {
   open(pageId: string, capture: Capture): ReadableStream<Uint8Array> {
     let sampler = this.samplers.get(pageId);
     if (sampler === undefined) {
-      sampler = { capture, subscribers: new Set(), active: false };
+      sampler = { capture, subscribers: new Set(), active: false, refreshRequested: false };
       this.samplers.set(pageId, sampler);
     }
     const page = sampler;
@@ -106,6 +107,26 @@ export class ViewerFrameSamplers {
     }
   }
 
+  /** Schedule a fresh frame immediately after an accepted page effect. */
+  refresh(pageId: string): void {
+    const sampler = this.samplers.get(pageId);
+    if (sampler === undefined) {
+      return;
+    }
+    if (sampler.active) {
+      sampler.refreshRequested = true;
+      return;
+    }
+    if (sampler.timer !== undefined) {
+      clearTimeout(sampler.timer);
+      sampler.timer = undefined;
+    }
+    // Start the capture in this turn, before the page-effect receipt can
+    // return. This lets the renderer's websocket receive the fresh frame
+    // while the command caller is still waiting for its receipt.
+    void this.sample(pageId, sampler);
+  }
+
   private schedule(pageId: string, sampler: PageSampler, delayMs: number): void {
     if (sampler.timer !== undefined || sampler.active) {
       return;
@@ -137,7 +158,11 @@ export class ViewerFrameSamplers {
         if (sampler.subscribers.size === 0) {
           this.close(pageId);
         } else {
-          this.schedule(pageId, sampler, Math.max(0, FRAME_INTERVAL_MS - (performance.now() - startedAt)));
+          const delay = sampler.refreshRequested
+            ? 0
+            : Math.max(0, FRAME_INTERVAL_MS - (performance.now() - startedAt));
+          sampler.refreshRequested = false;
+          this.schedule(pageId, sampler, delay);
         }
       }
     }

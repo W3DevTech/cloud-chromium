@@ -208,6 +208,12 @@ export async function exerciseNativeViewerPage(
       : "") +
     `viewer-title ${percentile(viewerTitleLatencies, 0.5).toFixed(1)}/${percentile(viewerTitleLatencies, 0.95).toFixed(1)}, ` +
     `visible-frame ${p50.toFixed(1)}/${p95.toFixed(1)} ms`);
+  console.log(`Input latency samples ms: ${JSON.stringify({
+    dispatch: dispatchLatencies,
+    rendererTitle: rendererTitleLatencies,
+    viewerTitle: viewerTitleLatencies,
+    visibleFrame: visibleFrameLatencies,
+  })}`);
   if (p95 > p95Limit) {
     recordLatencyFailure(new Error(`Input-to-visible-update p95 ${p95.toFixed(1)} ms exceeded ${p95Limit} ms`));
   }

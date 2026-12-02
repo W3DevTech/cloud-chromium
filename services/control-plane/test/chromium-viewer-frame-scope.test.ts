@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { CommandEnvelope, Receipt } from "@cloud-chrome/contracts";
 import { createStandaloneControlPlaneAsync } from "../src/standalone-server";
+import { ViewerFrameSamplers } from "../src/viewer-frame-scope";
 
 interface Scope {
   documentGeneration: number;
@@ -22,6 +23,62 @@ interface ScopedFrame extends Scope {
 }
 
 const executablePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
+
+test("viewer refresh starts its capture before the effect receipt can return", async () => {
+  const samplers = new ViewerFrameSamplers();
+  let started = false;
+  const stream = samplers.open("page", async () => {
+    started = true;
+    return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  });
+  const reader = stream.getReader();
+  try {
+    samplers.refresh("page");
+    expect(started).toBe(true);
+  } finally {
+    await reader.cancel();
+    samplers.stop();
+  }
+});
+
+test("accepted page effects refresh an active viewer sample without waiting for cadence", async () => {
+  const samplers = new ViewerFrameSamplers();
+  let releaseFirst!: () => void;
+  let markSecondStarted!: () => void;
+  let markFirstStarted!: () => void;
+  const firstStarted = new Promise<void>((resolve) => { markFirstStarted = resolve; });
+  const secondStarted = new Promise<void>((resolve) => { markSecondStarted = resolve; });
+  const firstCapture = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  let captures = 0;
+  const stream = samplers.open("page", async () => {
+    captures++;
+    if (captures === 1) {
+      markFirstStarted();
+      await firstCapture;
+    } else if (captures === 2) {
+      markSecondStarted();
+    }
+    return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  });
+  const reader = stream.getReader();
+  try {
+    const firstRead = reader.read();
+    await firstStarted;
+    samplers.refresh("page");
+    releaseFirst();
+    await firstRead;
+    await Promise.race([
+      secondStarted,
+      new Promise<never>((_, reject) => setTimeout(
+        () => reject(new Error("viewer refresh waited for the normal frame cadence")), 100
+      ))
+    ]);
+    expect(captures).toBeGreaterThanOrEqual(2);
+  } finally {
+    await reader.cancel();
+    samplers.stop();
+  }
+});
 
 test.skipIf(!executablePath)("tagged viewer JPEGs follow real document and viewport changes", async () => {
   const root = await mkdtemp(join(tmpdir(), "cloud-chrome-frame-scope-"));

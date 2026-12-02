@@ -13,6 +13,7 @@ import { InMemoryStore } from "../src/store";
 import { SpaceAuthorizationService } from "../src/authorization";
 import { LeaseService } from "../src/leases";
 import { LocalCommandTransport } from "../src/local-command-transport";
+import type { ViewerCaptureScheduler } from "../src/viewer-frame-scope";
 
 function createSpace(id: string, profileRef = "profile-" + id) {
   return new SpaceRegistry().create({
@@ -103,6 +104,58 @@ describe("per-Space Chromium runtime manager", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  test.each(["runtime replacement", "runtime stop"] as const)(
+    "drops a pending read-only frame after %s", async (transition) => {
+      const root = await mkdtemp(join(tmpdir(), "cloud-chrome-viewer-capture-fence-"));
+      const space = createSpace("viewer-capture-fence");
+      let scheduler: ViewerCaptureScheduler | undefined;
+      let launches = 0;
+      const manager = new ChromiumSpaceRuntimeManager(managerConfig(root), async (runtimeConfig) => {
+        launches++;
+        return {
+          ...fakeRuntime(runtimeConfig),
+          openTaggedJpegFrameStream: async (_spaceId, _pageId, _generation, scheduleCapture) => {
+            scheduler = scheduleCapture;
+            return new ReadableStream<Uint8Array>();
+          }
+        };
+      });
+      let beginCapture!: () => void;
+      let finishCapture!: () => void;
+      const captureStarted = new Promise<void>((resolve) => { beginCapture = resolve; });
+      const captureGate = new Promise<void>((resolve) => { finishCapture = resolve; });
+      try {
+        await manager.open(space);
+        const stream = await manager.openTaggedJpegFrameStream(
+          space.id, "page-1", space.runtimeGeneration
+        );
+        expect(stream).toBeDefined();
+        expect(scheduler).toBeDefined();
+        const pendingFrame = scheduler!(async () => {
+          beginCapture();
+          await captureGate;
+          return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+        });
+        await captureStarted;
+
+        if (transition === "runtime replacement") {
+          await manager.open({ ...space, runtimeGeneration: space.runtimeGeneration + 1 });
+          expect(launches).toBe(2);
+        } else {
+          await manager.stopSpace(space.id);
+        }
+
+        finishCapture();
+        expect(await pendingFrame).toBeUndefined();
+        await stream!.cancel();
+      } finally {
+        finishCapture();
+        await manager.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  );
 
   test("reports OUTCOME_UNKNOWN when an effect applies but its tab checkpoint cannot be saved", async () => {
     const root = await mkdtemp(join(tmpdir(), "cloud-chrome-checkpoint-write-failure-"));
