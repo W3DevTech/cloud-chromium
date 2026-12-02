@@ -39,6 +39,24 @@ case "focus" where args.count == 2:
 case "enter" where args.count == 2:
     deliver(CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true),
             CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false))
+case "new-tab" where args.count == 2:
+    let down = CGEvent(keyboardEventSource: source, virtualKey: 17, keyDown: true)
+    let up = CGEvent(keyboardEventSource: source, virtualKey: 17, keyDown: false)
+    down?.flags = .maskCommand
+    up?.flags = .maskCommand
+    deliver(down, up)
+case "type" where args.count == 3:
+    let text = args[2]
+    let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._:/?&=-")
+    guard !text.isEmpty, text.utf16.count <= 256,
+          text.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { exit(2) }
+    for var unit in text.utf16 {
+        guard app.isActive, let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { exit(5) }
+        down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+        up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+        deliver(down, up)
+    }
 case "click" where args.count == 4:
     guard let x = Int(args[2]), let y = Int(args[3]),
           let frame = window[kCGWindowBounds as String] as? [String: NSNumber],
