@@ -131,3 +131,14 @@ A clean clone of the same public revision passed Bun typechecking. On the approv
 ### Coalescing an input refresh during an old screenshot
 
 A separate private trial tested dropping an unpublished periodic screenshot after a later input effect requested a refresh. It kept only one screenshot in flight and fully validated the next image. In one zero-grace control trace the old screenshot was already in flight at the input effect, returned 70 ms later and consumed another 207 ms in post-capture checks. The candidate exercised the early discard twice in one run and four times in the next. Focused scope tests and typechecking passed. The two candidate journeys measured 2079 and 2210 ms p95 and the adjacent control measured 2387 ms. All failed the unchanged 1000 ms target. The worst candidate sample did not use the early-discard path. The candidate remains experimental. Private diff SHA-256 `cefb2e3eacd25b218bb9ecd4c6a69012200304936421316dea180bbfcacedc91`.
+
+### Renderer viewport sampling trial
+
+On December 2, 2026 UTC, the approved Linux machine ran `dbus-run-session -- bun tests/integration/native-login-smoke.ts` with private Go Dex, a short temporary directory and the staged fork SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`. Both runs used outer base `ea54334d01aeb456ff970a15413a4295cc1caed8`. The candidate sampled the renderer viewport after two animation frames, then checked browser-observed frame identity and viewport after capture. Its runtime source diff SHA-256 was `13b5af8d72264a6a2999b599442d7078297951437590266019d98e707b995482`.
+
+| Run | Seven trusted-input to visible-frame samples (ms) | p50 / p95 (ms) | Full exit |
+| --- | --- | --- | --- |
+| Public baseline | 628, 761, 600, 3265, 1114, 1359, 674 | 761 / 3265 | 1 |
+| Private renderer sample | 855, 877, 922, 1043, 1070, 770, 810 | 877 / 1070 | 1 |
+
+Both exceeded the 1,000 ms p95 gate and completed the same-page SDK handoff. One pair did not establish a repeatable performance gain. The candidate remains experimental. Earlier setup attempts with a long TMPDIR exited before measuring any input. [Worker startup diagnosis](i2-v2-cross-team-linux-2026-12-01/README.md#worker-exit-during-startup).
