@@ -377,7 +377,7 @@ function createStandaloneControlPlaneWithRuntime(
           nativeControl,
           nativeBridgeToken: config.nativeBridgeToken,
           ...(spaceControl === undefined ? {} : {
-            createSpace: () => spaceControl.create(),
+            createSpace: (runtimeHost) => spaceControl.create(runtimeHost),
             setRuntime: (id: string, action: "open" | "stop", assertAuthority: () => void,
               actor: { subjectId: string; teamId: string }) =>
               id === config.remoteDestination?.spaceId
@@ -519,7 +519,10 @@ async function prepareLocalState(
         previousSpace.id,
         nextGeneration
       );
-      services.spaces.transitionLifecycle(previousSpace.id, "stopped");
+      // Fencing the product lease does not stop a separately hosted client window.
+      if (previousSpace.runtimeHost !== "native-client") {
+        services.spaces.transitionLifecycle(previousSpace.id, "stopped");
+      }
       const previousLease = services.store.leases.get(previousSpace.id);
       services.store.leases.set(previousSpace.id, {
         spaceId: previousSpace.id,

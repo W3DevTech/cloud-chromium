@@ -9,7 +9,7 @@ import {
 } from "@cloud-chrome/contracts";
 import type { SpaceMembership, SpaceAuthorizationService } from "./authorization";
 import type { RuntimeAllocation } from "./runtimes";
-import type { SpaceRecord, SpaceRegistry } from "./spaces";
+import { validateRuntimeHost, type SpaceRecord, type SpaceRegistry } from "./spaces";
 import type { InMemoryStore } from "./store";
 import type { NativeControlAckState } from "./native-control-ack";
 import { NativeControlAckRegistry } from "./native-control-ack";
@@ -291,6 +291,7 @@ function validateSpaceRecord(space: SpaceRecord): void {
     throw new ContractErrorException("INVALID_ARGUMENT", "Space snapshot is invalid");
   }
   validateSpace(space);
+  validateRuntimeHost(space);
   if (space.deletionRequestedAtMs !== undefined && !Number.isFinite(space.deletionRequestedAtMs)) {
     throw new ContractErrorException("INVALID_ARGUMENT", "Space deletion time is invalid");
   }

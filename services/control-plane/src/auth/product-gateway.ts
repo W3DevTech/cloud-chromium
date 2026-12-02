@@ -25,6 +25,7 @@ export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
   ["/product/commands", "POST"],
   ["/product/worker-tokens", "POST"],
   ["/product/worker-command", "POST"],
+  ["/product/native-spaces/create", "POST"],
   ["/product/native-spaces/bind", "POST"],
   ["/product/native-spaces/pending", "POST"],
   ["/product/native-spaces/ack", "POST"]
@@ -67,7 +68,7 @@ export class ProductGateway {
       leaseTtlMs: number;
       tasks: TaskRegistry;
       owner: AuthorizationActor;
-      createSpace?: () => unknown;
+      createSpace?: (runtimeHost?: "native-client") => unknown;
       setRuntime?: (
         spaceId: string, action: "open" | "stop", assertAuthority: () => void,
         actor: AuthorizationActor
@@ -212,6 +213,10 @@ export class ProductGateway {
       if (path === "/product/membership" || path === "/product/control") {
         return await this.manage(path, session, object(input));
       }
+      if (path === "/product/native-spaces/create") {
+        this.assertNativeBridge(request);
+        return await this.manageRuntime(path, session, object(input));
+      }
       if (path === "/product/spaces/create" || path === "/product/runtime") {
         return await this.manageRuntime(path, session, object(input));
       }
@@ -250,11 +255,11 @@ export class ProductGateway {
     if (management === undefined) {
       throw new ContractErrorException("NOT_AUTHORIZED", "This test team has no provisioned runtime owner");
     }
-    if (path === "/product/spaces/create") {
+    if (path === "/product/spaces/create" || path === "/product/native-spaces/create") {
       if (management.createSpace === undefined || session.session.subjectId !== management.owner.subjectId) {
         throw new ContractErrorException("NOT_AUTHORIZED", "Space creation requires the configured owner");
       }
-      const space = management.createSpace();
+      const space = management.createSpace(path === "/product/native-spaces/create" ? "native-client" : undefined);
       await management.persist?.();
       return json(space, 201);
     }
@@ -526,6 +531,9 @@ export class ProductGateway {
     }
     const nowMs = this.now();
     this.acl.requireMembership(session.session, { spaceId, nowMs, capability: "control" });
+    if (this.management?.memberships.space(spaceId).runtimeHost === "native-client") {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Worker credentials cannot address a native client Space");
+    }
     const lease = this.leases.get(spaceId);
     const binding = this.management?.nativeControl?.binding(spaceId);
     if (lease?.principalId !== session.session.subjectId || lease.expiresAtMs <= nowMs ||

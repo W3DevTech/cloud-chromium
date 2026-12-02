@@ -53,15 +53,16 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
       }, { subjectId: owner.subjectId, teamId: space.teamId });
     }
     await new JsonControlPlanePersistence(statePath).saveFrom(spaces, authorization, store);
-    let server: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>> | undefined;
+    const startServer = () => createStandaloneControlPlaneAsync({
+      runtime: "chromium", hostname: "127.0.0.1", port: 0,
+      authToken: crypto.randomUUID(), teamId: "i2-team-a", spaceId: "i2-team-a-private-space",
+      principalId: ownerA.subjectId, chromeBinary: chromePath!, userDataRoot: root,
+      noSandbox: true, productIdentityProvider: provider, workerLocation: "cloud", statePath,
+      nativeBridgeToken
+    });
+    let server: Awaited<ReturnType<typeof startServer>> | undefined;
     try {
-      server = await createStandaloneControlPlaneAsync({
-        runtime: "chromium", hostname: "127.0.0.1", port: 0,
-        authToken: crypto.randomUUID(), teamId: "i2-team-a", spaceId: "i2-team-a-private-space",
-        principalId: ownerA.subjectId, chromeBinary: chromePath!, userDataRoot: root,
-        noSandbox: true, productIdentityProvider: provider, workerLocation: "cloud", statePath,
-        nativeBridgeToken
-      });
+      server = await startServer();
       expect((await request(server, "/product/runtime", {
         spaceId: "i2-team-a-private-space", action: "open"
       }, ownerA.sessionId)).status).toBe(200);
@@ -193,6 +194,30 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
         .toBe(rebound.channelToken);
       expect((await request(server, "/product/spaces", undefined, ownerB.sessionId)).status).toBe(200);
 
+      const createLocal = "/product/native-spaces/create";
+      expect((await request(server, createLocal, {}, ownerARelogin.sessionId)).status).toBe(403);
+      expect((await request(server, createLocal, {}, ownerB.sessionId, nativeBridgeToken)).status).toBe(403);
+      const localResponse = await request(server, createLocal, {}, ownerARelogin.sessionId, nativeBridgeToken);
+      expect(localResponse.status).toBe(201);
+      const local = await localResponse.json() as { spaceId: string; location: string; lifecycleState: string; runtimeGeneration: number };
+      expect(local.lifecycleState).toBe("active");
+      expect(local.location).toBe("local");
+      const stateAfterCreation = await new JsonControlPlanePersistence(statePath).load();
+      expect(stateAfterCreation.spaces.find(space => space.id === local.spaceId)?.runtimeHost).toBe("native-client");
+      expect((await request(server, "/product/runtime", { spaceId: local.spaceId, action: "open" },
+        ownerARelogin.sessionId)).status).toBe(403);
+      expect(server.runtimeManager?.get(local.spaceId)).toBeUndefined();
+      expect((await request(server, "/product/native-spaces/bind", {
+        spaceId: local.spaceId, localSpaceId: "native-client-local", profileRef: "native-client-profile",
+        runtimeGeneration: local.runtimeGeneration
+      }, ownerARelogin.sessionId, nativeBridgeToken)).status).toBe(201);
+      expect((await request(server, "/product/worker-tokens", {
+        spaceId: local.spaceId, runtimeGeneration: local.runtimeGeneration, operation: "pages.list"
+      }, ownerARelogin.sessionId)).status).toBe(403);
+      const cloudResponse = await request(server, "/product/spaces/create", {}, ownerARelogin.sessionId);
+      expect(cloudResponse.status).toBe(201);
+      expect(await cloudResponse.json()).toMatchObject({ location: "cloud" });
+
       const screenshotRequestId = "synthetic-i2-space-export";
       const screenshot = await request(server, "/screenshot", {
         ...guessedA, requestId: screenshotRequestId, method: "page.screenshot", params: {}
@@ -203,6 +228,16 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
         .toBe(401);
       expect((await request(server, "/stream", guessedA, ownerB.sessionId)).status).toBe(401);
       expect((await request(server, "/commands", guessedA, ownerB.sessionId)).status).toBe(401);
+      await server.stop();
+      server = await startServer();
+      const restored = await new JsonControlPlanePersistence(statePath).load();
+      const restoredLocal = restored.spaces.find(space => space.id === local.spaceId);
+      expect(restoredLocal?.runtimeHost).toBe("native-client");
+      expect(restoredLocal?.lifecycleState).toBe("active");
+      expect(restoredLocal?.runtimeGeneration).toBeGreaterThan(local.runtimeGeneration);
+      expect((await request(server, "/product/runtime", { spaceId: local.spaceId, action: "open" },
+        ownerARelogin.sessionId)).status).toBe(403);
+      expect(server.runtimeManager?.get(local.spaceId)).toBeUndefined();
     } finally {
       await server?.stop();
       await rm(root, { recursive: true, force: true });

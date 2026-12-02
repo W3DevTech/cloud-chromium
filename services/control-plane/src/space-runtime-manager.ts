@@ -101,6 +101,9 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
   }
 
   async open(space: SpaceRecord): Promise<ManagedChromiumRuntime> {
+    if (space.runtimeHost === "native-client") {
+      throw new ContractErrorException("NOT_AUTHORIZED", "The local browser owns this Space profile");
+    }
     if (this.closed) {
       throw new ContractErrorException("RUNTIME_REPLACED", "The runtime manager is stopping");
     }

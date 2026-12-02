@@ -63,8 +63,8 @@ export class StandaloneSpaceControl {
       .map((space) => this.summarize(this.spaces.require(space.id)));
   }
 
-  create(): StandaloneSpaceSummary {
-    if (!this.options.allowSpaceCreation) {
+  create(runtimeHost?: "native-client"): StandaloneSpaceSummary {
+    if (!runtimeHost && !this.options.allowSpaceCreation) {
       throw new ContractErrorException(
         "INVALID_ARGUMENT",
         "Creating additional Spaces requires CLOUD_CHROME_USER_DATA_ROOT"
@@ -78,9 +78,10 @@ export class StandaloneSpaceControl {
       teamId: this.principal.teamId,
       ownerId: this.principal.subjectId,
       profileRef: "profile-" + suffix,
-      location: this.options.workerLocation ?? "local"
+      location: runtimeHost ? "local" : this.options.workerLocation ?? "local",
+      runtimeHost
     });
-    this.spaces.transitionLifecycle(space.id, "stopped");
+    if (!runtimeHost) this.spaces.transitionLifecycle(space.id, "stopped");
     this.authorization.grantOwner(space, nowMs);
     this.leases.grant({
       spaceId: space.id,
@@ -127,6 +128,9 @@ export class StandaloneSpaceControl {
       capability: "manage"
     });
     const space = this.spaces.require(spaceId);
+    if (space.runtimeHost === "native-client") {
+      throw new ContractErrorException("NOT_AUTHORIZED", "The local browser manages this Space runtime");
+    }
     if (space.deletionState !== "active") {
       throw new ContractErrorException("NOT_AUTHORIZED", "Space is pending deletion");
     }

@@ -2,7 +2,7 @@ import {
   ContractErrorException,
   type Space
 } from "@cloud-chrome/contracts";
-import type { SpaceRegistry } from "./spaces";
+import type { SpaceRegistry, SpaceRecord } from "./spaces";
 
 export type SpaceRole = "owner" | "member" | "agent";
 export type SpaceCapability = "observe" | "control" | "manage";
@@ -48,7 +48,7 @@ export class SpaceAuthorizationService {
 
   constructor(private readonly spaces: SpaceRegistry) {}
 
-  space(spaceId: string): Space {
+  space(spaceId: string): SpaceRecord {
     return this.spaces.require(spaceId);
   }
 
