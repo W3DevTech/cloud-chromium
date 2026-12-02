@@ -18,6 +18,7 @@ sidebar_cases = [
     "SpaceWindowsUseVerticalTabNavigationByDefault",
     "RestoresPerSpaceSidebarPresentation",
     "SidebarCreatesAndReopensPersistentLocalSpace",
+    "CrossSpaceDropRequestsUrlReopenWithoutAdoptingTab",
 ]
 if args.platform == "mac":
     sidebar_cases.append("MacAgentInputGateIsScopedToPageAndSpaceWindows")

@@ -94,10 +94,10 @@ index fb8a1adba55187e35b717c0a23142d067e6116b1..79cb8392182d8f170ecdfcfd99653fa6
  
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e64f0370320cad6329a391af4af21a3ac8e81e0
+index 0000000000000000000000000000000000000000..4d2b4f3dbc62bc938fbe1686998b43eff762dfd9
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,185 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -269,10 +269,14 @@ index 0000000000000000000000000000000000000000..6e64f0370320cad6329a391af4af21a3
 +      "//chrome/browser/profiles",
 +      "//chrome/browser/ui",
 +      "//chrome/browser/ui/tabs:tabs",
++      "//chrome/browser/ui/tabs:tab_model",
 +      "//chrome/browser/ui/views/cloud_chrome",
++      "//chrome/browser/ui/views/tabs:base",
++      "//chrome/browser/ui/views/tabs/dragging:dragging",
 +      "//chrome/test:test_support",
 +      "//content/test:test_support",
 +      "//testing/gtest",
++      "//url",
 +    ]
 +    if (is_mac) {
 +      deps += [ "//ui/base:test_support" ]
@@ -10649,10 +10653,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c127547831a5b
+index 0000000000000000000000000000000000000000..9ec4cb4ae03d97f6ed2f292486017ba76f42882c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,688 @@
+@@ -0,0 +1,1010 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -10660,54 +10664,100 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +#include <algorithm>
 +#include <utility>
 +
-+#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/raw_ref.h"
++#include "base/test/run_until.h"
++#include "base/test/test_future.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_controller.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_profile_manager.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
-+#include "chrome/browser/ui/views/cloud_chrome/space_control_indicator.h"
-+#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
-+#include "chrome/browser/ui/views/cloud_chrome/space_selector_view.h"
-+
-+#include "base/time/time.h"
-+#include "base/test/run_until.h"
-+#include "base/test/test_future.h"
-+#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/global_features.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
-+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "chrome/browser/ui/tabs/tab_model.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_control_indicator.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_selector_view.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
 +#include "chrome/browser/ui/views/frame/browser_view.h"
 +#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
++#include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
++#include "chrome/browser/ui/views/tabs/tab_slot_view.h"
 +#include "chrome/common/pref_names.h"
 +#include "chrome/test/base/in_process_browser_test.h"
 +#include "components/prefs/pref_service.h"
-+#include "content/public/browser/web_contents.h"
 +#include "content/public/browser/navigation_controller.h"
 +#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents.h"
 +#include "content/public/test/browser_test.h"
 +#include "content/public/test/browser_test_utils.h"
 +#include "testing/gtest/include/gtest/gtest.h"
++#include "ui/accessibility/ax_node_data.h"
 +#include "ui/base/base_window.h"
++#include "ui/base/test/ui_controls.h"
 +#include "ui/events/event.h"
 +#include "ui/views/controls/button/button_controller.h"
 +#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/resize_area.h"
 +#include "ui/views/focus/focus_manager.h"
++#include "ui/views/view.h"
 +#include "ui/views/widget/widget.h"
++#include "url/gurl.h"
 +
 +#if BUILDFLAG(IS_MAC)
 +#include "chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h"
-+#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 +#include "chrome/browser/ui/omnibox/omnibox_view.h"
-+#include "ui/base/test/ui_controls.h"
++#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 +#endif
 +
-+
 +namespace cloud_chrome::spaces {
++
++namespace {
++
++void RecordCrossSpaceDrop(int* drop_requests,
++                          std::string* requested_destination,
++                          GURL* requested_url,
++                          std::string destination_space_id,
++                          GURL url,
++                          std::u16string) {
++  ++*drop_requests;
++  *requested_destination = std::move(destination_space_id);
++  *requested_url = std::move(url);
++}
++
++class TestSpaceTabDragController final : public TabDragTarget::DragController {
++ public:
++  TestSpaceTabDragController(const DragSessionData& session,
++                             TabDragContext* attached_context)
++      : session_(session), attached_context_(attached_context) {}
++  ~TestSpaceTabDragController() override = default;
++
++  std::unique_ptr<tabs::TabModel> DetachTabAtForInsertion(int) override {
++    return nullptr;
++  }
++  const DragSessionData& GetSessionData() const override { return *session_; }
++  const TabDragContext* GetAttachedContext() const override {
++    return attached_context_.get();
++  }
++
++ private:
++  raw_ref<const DragSessionData> session_;
++  raw_ptr<TabDragContext> attached_context_;
++};
++
++}  // namespace
 +
 +class SpaceSidebarBrowserTest : public InProcessBrowserTest {
 + protected:
@@ -10727,7 +10777,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +    auto* window = window_future.Get();
 +    ASSERT_NE(window, nullptr);
 +    window->GetWindow()->Show();
-+    ASSERT_TRUE(base::test::RunUntil([&] { return window->GetWindow()->IsActive(); }));
++    ASSERT_TRUE(
++        base::test::RunUntil([&] { return window->GetWindow()->IsActive(); }));
 +    auto* tabs = tabs::VerticalTabStripStateController::From(window);
 +    ASSERT_NE(tabs, nullptr);
 +    ASSERT_TRUE(tabs->ShouldDisplayVerticalTabs());
@@ -10748,7 +10799,9 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +        region->product_sidebar_view_for_testing());
 +    ASSERT_NE(sidebar, nullptr);
 +    EXPECT_EQ(expected_collapsed, sidebar->compact_mode_for_testing());
-+    EXPECT_NE(nullptr, sidebar->selector_for_testing()->space_button_for_testing(space_id));
++    EXPECT_NE(
++        nullptr,
++        sidebar->selector_for_testing()->space_button_for_testing(space_id));
 +    if (configure) {
 +      base::test::TestFuture<void> saved;
 +      profile->GetPrefs()->CommitPendingWrite(saved.GetCallback());
@@ -10774,6 +10827,10 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +IN_PROC_BROWSER_TEST_F(
 +    SpaceSidebarBrowserTest,
 +    SpaceWindowsUseVerticalTabNavigationByDefault) {
++  ui_controls::EnableUIControls();
++  base::ScopedClosureRunner reset_ui_controls(
++      base::BindOnce(&ui_controls::ResetUIControlsIfEnabled));
++
 +  SpaceProfileManager profile_manager(g_browser_process->profile_manager());
 +
 +  base::test::TestFuture<Profile*> vertical_profile_future;
@@ -10816,9 +10873,9 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  EXPECT_TRUE(region_view->GetVisible());
 +
 +  ASSERT_NE(region_view->product_sidebar_view_for_testing(), nullptr);
-+  auto* production_sidebar = static_cast<
-+      ::cloud_chrome::views::SpaceSidebarHostView*>(
-+      region_view->product_sidebar_view_for_testing());
++  auto* production_sidebar =
++      static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
++          region_view->product_sidebar_view_for_testing());
 +  ASSERT_NE(production_sidebar, nullptr);
 +  ASSERT_TRUE(base::test::RunUntil([&]() {
 +    return production_sidebar->selector_for_testing()
@@ -10828,7 +10885,7 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +      production_sidebar->selector_for_testing()->space_button_for_testing(
 +          "space-vertical-tabs");
 +  ASSERT_NE(production_space_button, nullptr);
-+  EXPECT_TRUE(production_space_button->IsFocusable());
++  EXPECT_TRUE(production_space_button->GetViewAccessibility().IsAccessibilityFocusable());
 +  EXPECT_EQ(u"Space space-vertical-tabs",
 +            production_space_button->GetViewAccessibility().GetCachedName());
 +  EXPECT_FALSE(production_sidebar->compact_mode_for_testing());
@@ -10843,6 +10900,43 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  vertical_tabs->SetUncollapsedWidth(changed_width);
 +  EXPECT_EQ(changed_width, vertical_tabs->GetUncollapsedWidth());
 +
++  auto* resize_area = region_view->resize_area_for_testing();
++  ASSERT_NE(resize_area, nullptr);
++  EXPECT_EQ(ax::mojom::Role::kSlider,
++            resize_area->GetViewAccessibility().GetCachedRole());
++  auto* sidebar_widget = production_sidebar->GetWidget();
++  ASSERT_NE(sidebar_widget, nullptr);
++  const auto press = [sidebar_widget](ui::KeyboardCode key) {
++    base::test::TestFuture<void> key_processed;
++    return ui_controls::SendKeyPressNotifyWhenDone(
++               sidebar_widget->GetNativeWindow(), key,
++               /*control=*/false, /*shift=*/false, /*alt=*/false,
++               /*command=*/false, key_processed.GetCallback()) &&
++           key_processed.Wait();
++  };
++  resize_area->RequestFocus();
++  ASSERT_NE(sidebar_widget->GetFocusManager(), nullptr);
++  EXPECT_EQ(static_cast<::views::View*>(resize_area),
++            sidebar_widget->GetFocusManager()->GetFocusedView());
++  const int width_before_keyboard_resize = vertical_tabs->GetUncollapsedWidth();
++  EXPECT_TRUE(press(ui::VKEY_RIGHT));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return vertical_tabs->GetUncollapsedWidth() >
++           width_before_keyboard_resize;
++  }));
++  const int keyboard_resized_width = vertical_tabs->GetUncollapsedWidth();
++  ASSERT_TRUE(press(ui::VKEY_LEFT));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return vertical_tabs->GetUncollapsedWidth() < keyboard_resized_width;
++  }));
++  const int keyboard_shrunk_width = vertical_tabs->GetUncollapsedWidth();
++  ASSERT_TRUE(press(ui::VKEY_RIGHT));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return vertical_tabs->GetUncollapsedWidth() > keyboard_shrunk_width;
++  }));
++  EXPECT_EQ(keyboard_resized_width, vertical_tabs->GetUncollapsedWidth());
++
++  const int width_before_collapse = vertical_tabs->GetUncollapsedWidth();
 +  vertical_tabs->RequestCollapse(true);
 +  ASSERT_TRUE(base::test::RunUntil(
 +      [&]() { return vertical_tabs->IsCollapsed(); }));
@@ -10857,13 +10951,13 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  EXPECT_EQ(u"Space navigation (collapsed)",
 +            production_sidebar->GetViewAccessibility().GetCachedName());
 +  vertical_tabs->RequestCollapse(false);
-+  ASSERT_TRUE(base::test::RunUntil(
-+      [&]() { return !vertical_tabs->IsCollapsed(); }));
++  ASSERT_TRUE(
++      base::test::RunUntil([&]() { return !vertical_tabs->IsCollapsed(); }));
 +  EXPECT_FALSE(production_sidebar->compact_mode_for_testing());
 +  EXPECT_FALSE(
 +      production_sidebar->selector_for_testing()->compact_mode_for_testing());
 +  EXPECT_TRUE(production_space_button->GetTooltipText().empty());
-+  EXPECT_EQ(changed_width, vertical_tabs->GetUncollapsedWidth());
++  EXPECT_EQ(width_before_collapse, vertical_tabs->GetUncollapsedWidth());
 +
 +  base::test::TestFuture<Profile*> horizontal_profile_future;
 +  profile_manager.EnsureProfile("space-horizontal-tabs",
@@ -10871,7 +10965,7 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  Profile* horizontal_profile = horizontal_profile_future.Get();
 +  ASSERT_NE(horizontal_profile, nullptr);
 +  horizontal_profile->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
-+                                              false);
++                                             false);
 +
 +  base::test::TestFuture<BrowserWindowInterface*> horizontal_window_future;
 +  browser_controller->CreateWindowForSpace(
@@ -10906,18 +11000,50 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +      vertical_window->GetTabStripModel()->GetActiveWebContents();
 +  const auto* horizontal_contents =
 +      horizontal_window->GetTabStripModel()->GetActiveWebContents();
-+  auto* widget = selector->GetWidget();
-+  ASSERT_NE(widget, nullptr);
++  EXPECT_EQ(sidebar_widget, selector->GetWidget());
++  auto* widget = sidebar_widget;
 +  auto* focus_manager = widget->GetFocusManager();
 +  ASSERT_NE(focus_manager, nullptr);
 +  production_space_button->RequestFocus();
 +  EXPECT_EQ(production_space_button, focus_manager->GetFocusedView());
 +
-+  const auto press = [widget](ui::KeyboardCode key) {
-+    ui::KeyEvent event(ui::EventType::kKeyPressed, key, ui::EF_NONE);
-+    widget->OnKeyEvent(&event);
-+    return event.handled();
++  auto second_contents = content::WebContents::Create(
++      content::WebContents::CreateParams(vertical_profile));
++  content::WebContents* second_contents_ptr = second_contents.get();
++  vertical_window->GetTabStripModel()->AppendWebContents(
++      std::move(second_contents), /*foreground=*/false);
++  RunScheduledLayouts();
++  const auto find_unselected_tab = [&](auto&& self,
++                                       ::views::View* parent) -> ::views::View* {
++    for (::views::View* child : parent->children()) {
++      ui::AXNodeData data;
++      child->GetViewAccessibility().GetAccessibleNodeData(&data);
++      if (data.role == ax::mojom::Role::kTab &&
++          data.HasBoolAttribute(ax::mojom::BoolAttribute::kSelected) &&
++          !data.GetBoolAttribute(ax::mojom::BoolAttribute::kSelected)) {
++        return child;
++      }
++      if (::views::View* nested = self(self, child)) {
++        return nested;
++      }
++    }
++    return nullptr;
 +  };
++  auto* unselected_tab =
++      find_unselected_tab(find_unselected_tab, region_view->GetTabStripView());
++  ASSERT_NE(unselected_tab, nullptr);
++  EXPECT_TRUE(unselected_tab->GetViewAccessibility().IsAccessibilityFocusable());
++  unselected_tab->RequestFocus();
++  EXPECT_EQ(unselected_tab, focus_manager->GetFocusedView());
++  EXPECT_TRUE(press(ui::VKEY_RETURN));
++  ASSERT_TRUE(base::test::RunUntil([&]() {
++    return vertical_window->GetTabStripModel()->GetActiveWebContents() ==
++           second_contents_ptr;
++  }));
++  vertical_window->GetTabStripModel()->ActivateTabAt(0);
++  ASSERT_EQ(vertical_contents,
++            vertical_window->GetTabStripModel()->GetActiveWebContents());
++
 +  EXPECT_TRUE(press(ui::VKEY_HOME));
 +  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
 +  EXPECT_TRUE(press(ui::VKEY_DOWN));
@@ -10945,8 +11071,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +           u"Space space-horizontal-tabs (agent control)";
 +  }));
 +  ASSERT_FALSE(horizontal_window->GetWindow()->IsVisible());
-+  EXPECT_EQ(horizontal_button, selector->space_button_for_testing(
-+                                   "space-horizontal-tabs"));
++  EXPECT_EQ(horizontal_button,
++            selector->space_button_for_testing("space-horizontal-tabs"));
 +  EXPECT_EQ(horizontal_button, focus_manager->GetFocusedView());
 +  EXPECT_EQ(u"Space space-horizontal-tabs (agent control)",
 +            horizontal_button->GetViewAccessibility().GetCachedName());
@@ -10971,13 +11097,14 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  }));
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    return production_sidebar->control_indicator_for_testing()->state() ==
-+           ::cloud_chrome::views::SpaceControlIndicator::State::kExpiredOrUnowned;
++           ::cloud_chrome::views::SpaceControlIndicator::State::
++               kExpiredOrUnowned;
 +  }));
 +  horizontal_button->button_controller()->NotifyClick();
 +  ASSERT_TRUE(base::test::RunUntil(
 +      [&] { return horizontal_window->GetWindow()->IsActive(); }));
-+  EXPECT_EQ(horizontal_window,
-+            space_service->registry()->GetBrowserWindow("space-horizontal-tabs"));
++  EXPECT_EQ(horizontal_window, space_service->registry()->GetBrowserWindow(
++                                   "space-horizontal-tabs"));
 +  EXPECT_EQ(horizontal_contents,
 +            horizontal_window->GetTabStripModel()->GetActiveWebContents());
 +
@@ -11012,10 +11139,9 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  BrowserWindowInterface* owner_window = owner_window_future.Get();
 +  ASSERT_NE(owner_window, nullptr);
 +  ASSERT_NE(service->registry()->Find("mac-input-owner"), nullptr);
-+  ASSERT_NE(service->registry()
-+                ->Find("mac-input-owner")
-+                ->mac_input_event_handler,
-+            nullptr);
++  ASSERT_NE(
++      service->registry()->Find("mac-input-owner")->mac_input_event_handler,
++      nullptr);
 +  EXPECT_TRUE(service->registry()
 +                  ->Find("mac-input-owner")
 +                  ->mac_input_event_handler->is_attached_for_testing());
@@ -11023,8 +11149,7 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  service->browser_controller()->CreateWindowForSpace(
 +      "mac-input-independent", independent_profile,
 +      independent_window_future.GetCallback());
-+  BrowserWindowInterface* independent_window =
-+      independent_window_future.Get();
++  BrowserWindowInterface* independent_window = independent_window_future.Get();
 +  ASSERT_NE(independent_window, nullptr);
 +
 +  const base::Time expiry = base::Time::Now() + base::Minutes(5);
@@ -11062,8 +11187,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +    content::NavigationController::LoadURLParams params(input_url);
 +    contents->GetController().LoadURLWithParams(std::move(params));
 +    EXPECT_TRUE(content::WaitForLoadStop(contents));
-+    EXPECT_TRUE(content::ExecJs(
-+        contents, "document.getElementById('field').focus()"));
++    EXPECT_TRUE(
++        content::ExecJs(contents, "document.getElementById('field').focus()"));
 +    return contents;
 +  };
 +
@@ -11087,8 +11212,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +      owner_key_sent.GetCallback()));
 +  ASSERT_TRUE(owner_key_sent.Wait());
 +  EXPECT_EQ("", content::EvalJs(owner_contents,
-+                                 "document.getElementById('field').value")
-+                     .ExtractString());
++                                "document.getElementById('field').value")
++                    .ExtractString());
 +
 +  const auto send_page_click = [](BrowserWindowInterface* window,
 +                                  content::WebContents* contents) {
@@ -11106,7 +11231,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +    EXPECT_TRUE(clicked.Wait());
 +  };
 +  send_page_click(owner_window, owner_contents);
-+  EXPECT_EQ(0, content::EvalJs(owner_contents, "window.clickCount").ExtractInt());
++  EXPECT_EQ(0,
++            content::EvalJs(owner_contents, "window.clickCount").ExtractInt());
 +
 +  BrowserView* owner_view = BrowserView::GetBrowserViewForBrowser(owner_window);
 +  ASSERT_NE(owner_view, nullptr);
@@ -11125,9 +11251,9 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  RunScheduledLayouts();
 +  ASSERT_TRUE(owner_region->GetVisible());
 +  ASSERT_TRUE(owner_region->IsDrawn());
-+  auto* owner_sidebar = static_cast<
-+      ::cloud_chrome::views::SpaceSidebarHostView*>(
-+      owner_region->product_sidebar_view_for_testing());
++  auto* owner_sidebar =
++      static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
++          owner_region->product_sidebar_view_for_testing());
 +  ASSERT_NE(owner_sidebar, nullptr);
 +  auto* independent_button =
 +      owner_sidebar->selector_for_testing()->space_button_for_testing(
@@ -11161,8 +11287,8 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  auto child_binding = owner_binding->child_windows.find(child_window);
 +  ASSERT_NE(child_binding, owner_binding->child_windows.end());
 +  ASSERT_NE(child_binding->second.mac_input_event_handler, nullptr);
-+  EXPECT_TRUE(child_binding->second.mac_input_event_handler
-+                  ->is_attached_for_testing());
++  EXPECT_TRUE(
++      child_binding->second.mac_input_event_handler->is_attached_for_testing());
 +  content::WebContents* child_contents = prepare_input(child_window);
 +  ASSERT_NE(child_contents, nullptr);
 +  child_window->GetWindow()->Show();
@@ -11183,10 +11309,11 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +      child_key_sent.GetCallback()));
 +  ASSERT_TRUE(child_key_sent.Wait());
 +  EXPECT_EQ("", content::EvalJs(child_contents,
-+                                 "document.getElementById('field').value")
-+                     .ExtractString());
++                                "document.getElementById('field').value")
++                    .ExtractString());
 +  send_page_click(child_window, child_contents);
-+  EXPECT_EQ(0, content::EvalJs(child_contents, "window.clickCount").ExtractInt());
++  EXPECT_EQ(0,
++            content::EvalJs(child_contents, "window.clickCount").ExtractInt());
 +
 +  independent_window->GetWindow()->Show();
 +  ASSERT_TRUE(base::test::RunUntil(
@@ -11208,14 +11335,13 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +      /*control=*/false, /*shift=*/false, /*alt=*/false, /*command=*/false,
 +      independent_key_sent.GetCallback()));
 +  ASSERT_TRUE(independent_key_sent.Wait());
-+  EXPECT_EQ("a", content::EvalJs(
-+                     independent_contents,
-+                     "document.getElementById('field').value")
++  EXPECT_EQ("a", content::EvalJs(independent_contents,
++                                 "document.getElementById('field').value")
 +                     .ExtractString());
 +  send_page_click(independent_window, independent_contents);
-+  EXPECT_EQ(1,
-+            content::EvalJs(independent_contents, "window.clickCount")
-+                .ExtractInt());
++  EXPECT_EQ(
++      1,
++      content::EvalJs(independent_contents, "window.clickCount").ExtractInt());
 +
 +  CloseBrowserSynchronously(child_window);
 +  CloseBrowserSynchronously(independent_window);
@@ -11231,9 +11357,11 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  auto* service = g_browser_process->GetFeatures()->space_browser_service();
 +  ASSERT_NE(service, nullptr);
 +  const int original_tab_count = browser()->GetTabStripModel()->count();
-+  const base::FilePath original_profile_path = browser()->GetProfile()->GetPath();
-+  const auto* vertical_pref = browser()->GetProfile()->GetPrefs()->FindPreference(
-+      prefs::kVerticalTabsEnabled);
++  const base::FilePath original_profile_path =
++      browser()->GetProfile()->GetPath();
++  const auto* vertical_pref =
++      browser()->GetProfile()->GetPrefs()->FindPreference(
++          prefs::kVerticalTabsEnabled);
 +  ASSERT_NE(vertical_pref, nullptr);
 +  EXPECT_TRUE(browser()->GetProfile()->GetPrefs()->GetBoolean(
 +      prefs::kVerticalTabsEnabled));
@@ -11259,7 +11387,7 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  ASSERT_NE(create, nullptr);
 +  ASSERT_TRUE(create->GetVisible());
 +  ASSERT_TRUE(create->IsDrawn());
-+  EXPECT_TRUE(create->IsFocusable());
++  EXPECT_TRUE(create->GetViewAccessibility().IsAccessibilityFocusable());
 +  EXPECT_EQ(u"Create local Space",
 +            create->GetViewAccessibility().GetCachedName());
 +
@@ -11268,10 +11396,15 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +  ASSERT_NE(widget, nullptr);
 +  create->RequestFocus();
 +  ASSERT_EQ(create, widget->GetFocusManager()->GetFocusedView());
-+  ui::KeyEvent activate(ui::EventType::kKeyPressed, ui::VKEY_RETURN,
-+                        ui::EF_NONE);
-+  widget->OnKeyEvent(&activate);
-+  ASSERT_TRUE(activate.handled());
++  ui_controls::EnableUIControls();
++  base::ScopedClosureRunner reset_ui_controls(
++      base::BindOnce(&ui_controls::ResetUIControlsIfEnabled));
++  base::test::TestFuture<void> activated;
++  ASSERT_TRUE(ui_controls::SendKeyPressNotifyWhenDone(
++      widget->GetNativeWindow(), ui::VKEY_SPACE,
++      /*control=*/false, /*shift=*/false, /*alt=*/false, /*command=*/false,
++      activated.GetCallback()));
++  ASSERT_TRUE(activated.Wait());
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    for (const std::string& id : service->registry()->GetSpaceIds()) {
 +      if (id.starts_with("local-") &&
@@ -11294,15 +11427,19 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +    }
 +  }
 +  ASSERT_FALSE(created_id.empty());
-+  ASSERT_TRUE(base::test::RunUntil(
-+      [&] { return selector->space_button_for_testing(created_id) != nullptr; }));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return selector->space_button_for_testing(created_id) != nullptr;
++  }));
 +  auto* created_space_button = selector->space_button_for_testing(created_id);
-+  EXPECT_TRUE(created_space_button->GetViewAccessibility().GetCachedName().starts_with(
-+      u"Local Space "));
-+  BrowserWindowInterface* created = service->registry()->GetBrowserWindow(created_id);
++  EXPECT_TRUE(
++      created_space_button->GetViewAccessibility().GetCachedName().starts_with(
++          u"Local Space "));
++  BrowserWindowInterface* created =
++      service->registry()->GetBrowserWindow(created_id);
 +  ASSERT_NE(created, nullptr);
 +  ASSERT_TRUE(base::test::RunUntil([&] {
-+    return created->GetWindow()->IsVisible() && created->GetWindow()->IsActive();
++    return created->GetWindow()->IsVisible() &&
++           created->GetWindow()->IsActive();
 +  }));
 +  Profile* created_profile = service->registry()->GetProfile(created_id);
 +  ASSERT_NE(created_profile, nullptr);
@@ -11331,13 +11468,202 @@ index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c1275
 +
 +  const base::ListValue& catalog =
 +      g_browser_process->local_state()->GetList("cloud_chrome.local_spaces");
-+  EXPECT_TRUE(std::any_of(catalog.begin(), catalog.end(), [&](const base::Value& value) {
-+    const base::DictValue* entry = value.GetIfDict();
-+    const std::string* id = entry ? entry->FindString("id") : nullptr;
-+    return id && *id == created_id && entry->FindString("name") != nullptr;
-+  }));
++  EXPECT_TRUE(std::any_of(
++      catalog.begin(), catalog.end(), [&](const base::Value& value) {
++        const base::DictValue* entry = value.GetIfDict();
++        const std::string* id = entry ? entry->FindString("id") : nullptr;
++        return id && *id == created_id && entry->FindString("name") != nullptr;
++      }));
 +  CloseBrowserSynchronously(service->registry()->GetBrowserWindow(created_id));
 +  service->RemoveLocalSpace(created_id);
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
++                       CrossSpaceDropRequestsUrlReopenWithoutAdoptingTab) {
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  ASSERT_NE(service, nullptr);
++  auto create_local_space = [&]() {
++    const std::vector<std::string> existing_ids =
++        service->registry()->GetSpaceIds();
++    service->CreateLocalSpace();
++    std::string created_id;
++    const bool ready = base::test::RunUntil([&] {
++      for (const std::string& id : service->registry()->GetSpaceIds()) {
++        if (id.starts_with("local-") &&
++            std::find(existing_ids.begin(), existing_ids.end(), id) ==
++                existing_ids.end() &&
++            service->registry()->GetBrowserWindow(id) &&
++            service->registry()->GetProfile(id)) {
++          created_id = id;
++          return true;
++        }
++      }
++      return false;
++    });
++    return ready ? created_id : std::string();
++  };
++  const std::string source_space_id = create_local_space();
++  ASSERT_FALSE(source_space_id.empty());
++  const std::string destination_space_id = create_local_space();
++  ASSERT_FALSE(destination_space_id.empty());
++  Profile* source_profile = service->registry()->GetProfile(source_space_id);
++  ASSERT_NE(source_profile, nullptr);
++  BrowserWindowInterface* source_window =
++      service->registry()->GetBrowserWindow(source_space_id);
++  ASSERT_NE(source_window, nullptr);
++  BrowserWindowInterface* destination_window =
++      service->registry()->GetBrowserWindow(destination_space_id);
++  ASSERT_NE(destination_window, nullptr);
++
++  source_window->GetWindow()->Show();
++  destination_window->GetWindow()->Show();
++
++  BrowserView* source_view =
++      BrowserView::GetBrowserViewForBrowser(source_window);
++  BrowserView* destination_view =
++      BrowserView::GetBrowserViewForBrowser(destination_window);
++  ASSERT_NE(source_view, nullptr);
++  ASSERT_NE(destination_view, nullptr);
++  auto* destination_region =
++      destination_view->vertical_tab_strip_region_view_for_testing();
++  ASSERT_NE(destination_region, nullptr);
++  auto* destination_sidebar =
++      static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
++          destination_region->product_sidebar_view_for_testing());
++  ASSERT_NE(destination_sidebar, nullptr);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return destination_sidebar->selector_for_testing()
++               ->space_button_for_testing(destination_space_id) != nullptr;
++  }));
++  auto* destination_button =
++      destination_sidebar->selector_for_testing()->space_button_for_testing(
++          destination_space_id);
++  ASSERT_NE(destination_button, nullptr);
++  RunScheduledLayouts();
++  const gfx::Point destination_point =
++      destination_button->GetBoundsInScreen().CenterPoint();
++  EXPECT_EQ(std::optional<std::string>(destination_space_id),
++            destination_sidebar->SpaceIdAtPointInScreen(destination_point));
++  EXPECT_EQ(std::optional<std::string>(source_space_id),
++            service->GetLocalSpaceForProfile(source_profile));
++
++  content::WebContents* source_contents =
++      source_window->GetTabStripModel()->GetActiveWebContents();
++  ASSERT_NE(source_contents, nullptr);
++  embedded_test_server()->AddDefaultHandlers(GetChromeTestDataDir());
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const GURL source_url = embedded_test_server()->GetURL("/title1.html");
++  ASSERT_TRUE(content::NavigateToURL(source_contents, source_url));
++  ASSERT_EQ(source_url, source_contents->GetLastCommittedURL());
++
++  {
++    TabDragContext* source_context =
++        source_view->tab_strip_view()->GetDragContext();
++    ASSERT_NE(source_context, nullptr);
++    TabSlotView* source_slot =
++        source_context->GetTabForContents(source_contents);
++    ASSERT_NE(source_slot, nullptr);
++    DragSessionData session;
++    session.source_view_index_ = 0;
++    session.tab_drag_data_.emplace_back(source_context, source_slot);
++    // The real drag controller populates this when it detaches the tab view.
++    // This focused target test supplies the drag session directly.
++    session.tab_drag_data_.back().attached_view = source_slot;
++    ASSERT_EQ(1, session.num_dragging_tabs());
++    ASSERT_TRUE(session.dragging_groups.empty());
++    TestSpaceTabDragController drag_controller(session, source_context);
++
++    int drop_requests = 0;
++    std::string requested_destination;
++    GURL requested_url;
++    destination_sidebar->SetCrossSpaceDropCallbackForTesting(
++        base::BindRepeating(&RecordCrossSpaceDrop,
++                            base::Unretained(&drop_requests),
++                            base::Unretained(&requested_destination),
++                            base::Unretained(&requested_url)));
++
++    TabDragTarget* destination_target =
++        destination_view->GetCrossSpaceTabDragTarget(destination_point);
++    ASSERT_NE(destination_target, nullptr);
++    EXPECT_EQ(source_context, destination_target->OnTabDragUpdated(
++                                  drag_controller, destination_point));
++    ASSERT_TRUE(destination_target->CanDropTab());
++    destination_target->HandleTabDrop(drag_controller);
++    EXPECT_EQ(1, drop_requests);
++    EXPECT_EQ(destination_space_id, requested_destination);
++    EXPECT_EQ(source_url, requested_url);
++    EXPECT_EQ(source_contents,
++              source_window->GetTabStripModel()->GetActiveWebContents());
++    EXPECT_EQ(1, destination_window->GetTabStripModel()->count());
++
++    auto* source_region =
++        source_view->vertical_tab_strip_region_view_for_testing();
++    ASSERT_NE(source_region, nullptr);
++    auto* source_sidebar =
++        static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
++            source_region->product_sidebar_view_for_testing());
++    ASSERT_NE(source_sidebar, nullptr);
++    auto* source_button =
++        source_sidebar->selector_for_testing()->space_button_for_testing(
++            source_space_id);
++    ASSERT_NE(source_button, nullptr);
++    RunScheduledLayouts();
++    auto* source_sidebar_destination_button =
++        source_sidebar->selector_for_testing()->space_button_for_testing(
++            destination_space_id);
++    ASSERT_NE(source_sidebar_destination_button, nullptr);
++    RunScheduledLayouts();
++    source_sidebar->SetCrossSpaceDropCallbackForTesting(base::BindRepeating(
++        &RecordCrossSpaceDrop, base::Unretained(&drop_requests),
++        base::Unretained(&requested_destination),
++        base::Unretained(&requested_url)));
++    const gfx::Point source_tab_point =
++        source_slot->GetBoundsInScreen().CenterPoint();
++    const gfx::Point source_sidebar_destination_point =
++        source_sidebar_destination_button->GetBoundsInScreen().CenterPoint();
++    EXPECT_TRUE(source_view->IsPointInVisibleCrossSpaceSidebarBounds(
++        source_sidebar_destination_point));
++    const gfx::Point sidebar_gap_point(
++        source_sidebar_destination_point.x(),
++        (source_sidebar_destination_point.y() + source_tab_point.y()) / 2);
++    EXPECT_TRUE(source_view->IsPointInVisibleCrossSpaceSidebarBounds(
++        sidebar_gap_point));
++    gfx::Rect source_sidebar_bounds = source_sidebar->GetVisibleBounds();
++    ::views::View::ConvertRectToScreen(source_sidebar, &source_sidebar_bounds);
++    EXPECT_FALSE(source_view->IsPointInVisibleCrossSpaceSidebarBounds(
++        gfx::Point(source_sidebar_bounds.right() + 1,
++                   sidebar_gap_point.y())));
++    TabDragTarget* source_sidebar_target =
++        source_view->GetCrossSpaceTabDragTarget(
++            source_sidebar_destination_point);
++    ASSERT_NE(source_sidebar_target, nullptr);
++    EXPECT_EQ(source_context,
++              source_sidebar_target->OnTabDragUpdated(
++                  drag_controller, source_sidebar_destination_point));
++    ASSERT_TRUE(source_sidebar_target->CanDropTab());
++    source_sidebar_target->HandleTabDrop(drag_controller);
++    EXPECT_EQ(2, drop_requests);
++    EXPECT_EQ(destination_space_id, requested_destination);
++    EXPECT_EQ(source_url, requested_url);
++    EXPECT_EQ(source_contents,
++              source_window->GetTabStripModel()->GetActiveWebContents());
++
++    const gfx::Point source_point =
++        source_button->GetBoundsInScreen().CenterPoint();
++    TabDragTarget* same_space_target =
++        source_view->GetCrossSpaceTabDragTarget(source_point);
++    ASSERT_NE(same_space_target, nullptr);
++    EXPECT_EQ(nullptr, same_space_target->OnTabDragUpdated(drag_controller,
++                                                           source_point));
++    EXPECT_FALSE(same_space_target->CanDropTab());
++    EXPECT_EQ(2, drop_requests);
++    EXPECT_EQ(source_url, source_contents->GetLastCommittedURL());
++  }
++
++  CloseBrowserSynchronously(destination_window);
++  CloseBrowserSynchronously(source_window);
++  service->RemoveLocalSpace(destination_space_id);
++  service->RemoveLocalSpace(source_space_id);
 +}
 +
 +}  // namespace cloud_chrome::spaces
@@ -14015,10 +14341,10 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..276163c8f215a5d56ada328b66bf3cf7
    if (!browser_->GetProfile()->IsGuestSession()) {
 diff --git a/chrome/browser/ui/views/cloud_chrome/BUILD.gn b/chrome/browser/ui/views/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..172d81c7d5851e6763daf12613f3d1b641b0da3e
+index 0000000000000000000000000000000000000000..6cb8b00cecfed4366911882e4916cc7a9737ce45
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/BUILD.gn
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,37 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -14045,11 +14371,15 @@ index 0000000000000000000000000000000000000000..172d81c7d5851e6763daf12613f3d1b6
 +    "//chrome/browser/ui/tabs",
 +    "//ui/events",
 +    "//ui/views",
++    "//url",
 +  ]
 +
 +  deps = [
 +    "//ui/base",
 +    "//ui/gfx",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/views/tabs/dragging:dragging",
++    "//content/public/browser",
 +  ]
 +}
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_control_indicator.cc b/chrome/browser/ui/views/cloud_chrome/space_control_indicator.cc
@@ -14316,10 +14646,10 @@ index 0000000000000000000000000000000000000000..a44342f53862c6b8ac4c28a405174782
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_CONTROL_INDICATOR_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_selector_view.cc b/chrome/browser/ui/views/cloud_chrome/space_selector_view.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f82ac4991
+index 0000000000000000000000000000000000000000..02889d1986d78d9ead839ed6792c77d39f91466c
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_selector_view.cc
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,303 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14349,10 +14679,9 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +
 +std::u16string GetSpaceButtonLabel(
 +    const spaces::SpaceSidebarController::SpaceEntry& entry) {
-+  std::u16string label =
-+      entry.display_name.empty()
-+          ? u"Space " + base::UTF8ToUTF16(entry.space_id)
-+          : base::UTF8ToUTF16(entry.display_name);
++  std::u16string label = entry.display_name.empty()
++                             ? u"Space " + base::UTF8ToUTF16(entry.space_id)
++                             : base::UTF8ToUTF16(entry.display_name);
 +  if (entry.lease_expired) {
 +    label += u" (expired)";
 +  } else if (entry.has_lease) {
@@ -14417,8 +14746,7 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +    return LabelButton::SkipDefaultKeyEventProcessing(event);
 +  }
 +
-+  KeyClickAction GetKeyClickActionForEvent(
-+      const ui::KeyEvent& event) override {
++  KeyClickAction GetKeyClickActionForEvent(const ui::KeyEvent& event) override {
 +    if (event.key_code() == ui::VKEY_RETURN && IsPlainKey(event)) {
 +      return KeyClickAction::kOnKeyPress;
 +    }
@@ -14438,10 +14766,9 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +BEGIN_METADATA(SpaceSelectorView, SpaceButton)
 +END_METADATA
 +
-+SpaceSelectorView::SpaceSelectorView(
-+    spaces::SpaceSidebarController* controller,
-+    SelectionCallback selection_callback,
-+    CreateCallback create_callback)
++SpaceSelectorView::SpaceSelectorView(spaces::SpaceSidebarController* controller,
++                                     SelectionCallback selection_callback,
++                                     CreateCallback create_callback)
 +    : controller_(controller ? controller->GetWeakPtr() : nullptr),
 +      selection_callback_(std::move(selection_callback)),
 +      create_callback_(std::move(create_callback)) {
@@ -14475,6 +14802,17 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +  return it == space_buttons_.end() ? nullptr : it->second;
 +}
 +
++std::optional<std::string> SpaceSelectorView::SpaceIdAtPointInScreen(
++    const gfx::Point& point_in_screen) const {
++  for (const auto& [space_id, button] : space_buttons_) {
++    if (button && button->GetVisible() &&
++        button->GetBoundsInScreen().Contains(point_in_screen)) {
++      return space_id;
++    }
++  }
++  return std::nullopt;
++}
++
 +void SpaceSelectorView::SetCompactMode(bool compact) {
 +  if (compact_mode_ == compact) {
 +    return;
@@ -14484,9 +14822,8 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +                                               : u"Spaces");
 +  for (const auto& [space_id, button] : space_buttons_) {
 +    button->SetElideBehavior(gfx::ELIDE_TAIL);
-+    button->SetTooltipText(compact_mode_
-+                               ? std::u16string(button->GetText())
-+                               : std::u16string());
++    button->SetTooltipText(compact_mode_ ? std::u16string(button->GetText())
++                                         : std::u16string());
 +  }
 +  if (create_button_) {
 +    create_button_->SetTooltipText(compact ? u"Create local Space"
@@ -14504,7 +14841,8 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +  }
 +
 +  const auto* focus_manager = GetFocusManager();
-+  const auto* focused = focus_manager ? focus_manager->GetFocusedView() : nullptr;
++  const auto* focused =
++      focus_manager ? focus_manager->GetFocusedView() : nullptr;
 +  decltype(space_buttons_) next_buttons;
 +  size_t position = 0;
 +  for (const spaces::SpaceSidebarController::SpaceEntry& entry :
@@ -14520,7 +14858,8 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +          base::BindRepeating(
 +              [](base::WeakPtr<SpaceSelectorView> selector,
 +                 const std::string& source_space, ui::KeyboardCode key) {
-+                return selector && selector->MoveKeyboardFocus(source_space, key);
++                return selector &&
++                       selector->MoveKeyboardFocus(source_space, key);
 +              },
 +              weak_ptr_factory_.GetWeakPtr(), entry.space_id)));
 +      button->SetElideBehavior(gfx::ELIDE_TAIL);
@@ -14540,8 +14879,8 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +    RemoveChildViewT(button);
 +  }
 +  space_buttons_ = std::move(next_buttons);
-+  if (removed_focused_space && !space_buttons_.empty() &&
-+      GetWidget() && GetWidget()->IsActive()) {
++  if (removed_focused_space && !space_buttons_.empty() && GetWidget() &&
++      GetWidget()->IsActive()) {
 +    auto next = space_buttons_.lower_bound(*removed_focused_space);
 +    if (next == space_buttons_.end()) {
 +      next = std::prev(next);
@@ -14557,7 +14896,7 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +  rebuild_pending_ = true;
 +  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
 +      FROM_HERE, base::BindOnce(&SpaceSelectorView::Rebuild,
-+                               weak_ptr_factory_.GetWeakPtr()));
++                                weak_ptr_factory_.GetWeakPtr()));
 +}
 +
 +void SpaceSelectorView::OnSpacePressed(std::string space_id) {
@@ -14581,7 +14920,7 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +}
 +
 +bool SpaceSelectorView::MoveKeyboardFocus(std::string_view source_space,
-+                                         ui::KeyboardCode key) {
++                                          ui::KeyboardCode key) {
 +  auto row = space_buttons_.find(source_space);
 +  if (row == space_buttons_.end()) {
 +    return false;
@@ -14616,10 +14955,10 @@ index 0000000000000000000000000000000000000000..bd5ded4582ee86e599bf3add3753d10f
 +}  // namespace cloud_chrome::views
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_selector_view.h b/chrome/browser/ui/views/cloud_chrome/space_selector_view.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f93484849a9e
+index 0000000000000000000000000000000000000000..682c8e8c983a0ba08fe4a9b8824b37dd625afbc8
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_selector_view.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,85 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14628,6 +14967,7 @@ index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f934
 +#define CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SELECTOR_VIEW_H_
 +
 +#include <map>
++#include <optional>
 +#include <string>
 +#include <string_view>
 +
@@ -14638,6 +14978,7 @@ index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f934
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
 +#include "ui/base/metadata/metadata_header_macros.h"
 +#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/geometry/point.h"
 +#include "ui/views/view.h"
 +
 +namespace views {
@@ -14672,6 +15013,8 @@ index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f934
 +  ::views::LabelButton* create_button_for_testing() const {
 +    return create_button_;
 +  }
++  std::optional<std::string> SpaceIdAtPointInScreen(
++      const gfx::Point& point_in_screen) const;
 +
 +  // Compact mode keeps the full accessible label and adds a tooltip while
 +  // centering the row for the collapsed vertical-tab region.
@@ -14703,10 +15046,10 @@ index 0000000000000000000000000000000000000000..e5daa383298f870357c893424e06f934
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SELECTOR_VIEW_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad9259b76e7905773375d260f0c302b16691e14e
+index 0000000000000000000000000000000000000000..da751f9d87eec17251641244dc01b7464e5b2718
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,212 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14714,32 +15057,152 @@ index 0000000000000000000000000000000000000000..ad9259b76e7905773375d260f0c302b1
 +#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
 +
 +#include <memory>
++#include <optional>
 +#include <utility>
 +
++#include "base/callback_list.h"
 +#include "base/functional/bind.h"
++#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
-+#include "ui/base/metadata/metadata_impl_macros.h"
++#include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
++#include "content/public/browser/web_contents.h"
 +#include "ui/accessibility/ax_enums.mojom.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
 +
 +namespace cloud_chrome::views {
++
++class SpaceSidebarHostView::SpaceSidebarTabDropTarget final
++    : public TabDragTarget {
++ public:
++  SpaceSidebarTabDropTarget(SpaceSidebarHostView* host,
++                            ProfileToSpaceCallback profile_to_space_callback,
++                            CrossSpaceDropCallback drop_callback)
++      : host_(host),
++        profile_to_space_callback_(std::move(profile_to_space_callback)),
++        drop_callback_(std::move(drop_callback)) {}
++
++  ~SpaceSidebarTabDropTarget() override { will_destroy_callbacks_.Notify(); }
++
++  void OnTabDragEntered() override {}
++
++  TabDragContext* OnTabDragUpdated(DragController& controller,
++                                   const gfx::Point& point_in_screen) override {
++    last_point_in_screen_ = point_in_screen;
++    eligible_ = false;
++    destination_space_id_.clear();
++    const DragSessionData& session = controller.GetSessionData();
++    if (session.num_dragging_tabs() != 1 || !session.dragging_groups.empty() ||
++        !profile_to_space_callback_ || !drop_callback_) {
++      return nullptr;
++    }
++
++    content::WebContents* contents = session.source_dragged_contents();
++    if (!contents) {
++      return nullptr;
++    }
++    const auto source_space_id = profile_to_space_callback_.Run(
++        Profile::FromBrowserContext(contents->GetBrowserContext()));
++    const auto destination_space_id =
++        host_->selector_->SpaceIdAtPointInScreen(point_in_screen);
++    const GURL& url = contents->GetLastCommittedURL();
++    if (!source_space_id || !destination_space_id ||
++        !source_space_id->starts_with("local-") ||
++        !destination_space_id->starts_with("local-") ||
++        *source_space_id == *destination_space_id ||
++        !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
++        url.has_password()) {
++      return nullptr;
++    }
++    source_space_id_ = *source_space_id;
++    destination_space_id_ = *destination_space_id;
++    eligible_ = true;
++    // Keep the tab attached to its source context. Returning no context would
++    // detach it into a new window before the user confirms the reopen.
++    return const_cast<TabDragContext*>(controller.GetAttachedContext());
++  }
++
++  void OnTabDragExited(const gfx::Point& point_in_screen) override {
++    eligible_ = false;
++    destination_space_id_.clear();
++  }
++
++  void OnTabDragEnded() override {
++    eligible_ = false;
++    destination_space_id_.clear();
++    source_space_id_.clear();
++  }
++
++  bool CanDropTab() override { return eligible_; }
++
++  bool ShouldMoveAttachedTabs() const override { return !eligible_; }
++
++  void HandleTabDrop(DragController& controller) override {
++    eligible_ = false;
++    const DragSessionData& session = controller.GetSessionData();
++    content::WebContents* contents = session.source_dragged_contents();
++    if (!contents || !profile_to_space_callback_ || !drop_callback_) {
++      return;
++    }
++    const auto current_source_space = profile_to_space_callback_.Run(
++        Profile::FromBrowserContext(contents->GetBrowserContext()));
++    const auto current_destination =
++        host_->selector_->SpaceIdAtPointInScreen(last_point_in_screen_);
++    const GURL url = contents->GetLastCommittedURL();
++    if (!current_source_space || !current_destination ||
++        !current_source_space->starts_with("local-") ||
++        !current_destination->starts_with("local-") ||
++        *current_source_space != source_space_id_ ||
++        *current_destination != destination_space_id_ ||
++        *current_source_space == *current_destination ||
++        !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
++        url.has_password()) {
++      return;
++    }
++    drop_callback_.Run(*current_destination, url, contents->GetTitle());
++  }
++
++  base::CallbackListSubscription RegisterWillDestroyCallback(
++      base::OnceClosure callback) override {
++    return will_destroy_callbacks_.Add(std::move(callback));
++  }
++
++  void SetDropCallbackForTesting(CrossSpaceDropCallback callback) {
++    drop_callback_ = std::move(callback);
++  }
++
++ private:
++  raw_ptr<SpaceSidebarHostView> host_;
++  ProfileToSpaceCallback profile_to_space_callback_;
++  CrossSpaceDropCallback drop_callback_;
++  base::OnceCallbackList<void()> will_destroy_callbacks_;
++  std::string source_space_id_;
++  std::string destination_space_id_;
++  gfx::Point last_point_in_screen_;
++  bool eligible_ = false;
++};
 +
 +SpaceSidebarHostView::SpaceSidebarHostView(
 +    spaces::SpaceSidebarController* controller,
 +    SelectionCallback selection_callback,
 +    base::RepeatingClosure takeover_callback,
 +    tabs::VerticalTabStripStateController* state_controller,
-+    SpaceSelectorView::CreateCallback create_callback) {
++    SpaceSelectorView::CreateCallback create_callback,
++    ProfileToSpaceCallback profile_to_space_callback,
++    CrossSpaceDropCallback cross_space_drop_callback) {
 +  SetOrientation(::views::BoxLayout::Orientation::kVertical);
 +  SetCrossAxisAlignment(::views::BoxLayout::CrossAxisAlignment::kStretch);
 +  // AXNodeData requires a concrete role before assigning an accessible name.
 +  SetAccessibleRole(ax::mojom::Role::kNavigation);
 +  SetAccessibleName(u"Space navigation");
 +
-+  control_indicator_ = AddChildView(
-+      std::make_unique<SpaceControlIndicator>(controller,
-+                                               std::move(takeover_callback)));
++  control_indicator_ = AddChildView(std::make_unique<SpaceControlIndicator>(
++      controller, std::move(takeover_callback)));
 +  selector_ = AddChildView(std::make_unique<SpaceSelectorView>(
 +      controller, std::move(selection_callback), std::move(create_callback)));
++  cross_space_drop_target_ = std::make_unique<SpaceSidebarTabDropTarget>(
++      this, std::move(profile_to_space_callback),
++      std::move(cross_space_drop_callback));
 +  SetFlexForView(selector_, 1);
 +  SetVisible(controller != nullptr);
 +
@@ -14767,10 +15230,32 @@ index 0000000000000000000000000000000000000000..ad9259b76e7905773375d260f0c302b1
 +  selector_->SetCompactMode(compact_mode_);
 +}
 +
++TabDragTarget* SpaceSidebarHostView::GetCrossSpaceTabDragTarget(
++    const gfx::Point& point_in_screen) {
++  if (!cross_space_drop_target_ || !selector_ ||
++      !selector_->SpaceIdAtPointInScreen(point_in_screen)) {
++    return nullptr;
++  }
++  return cross_space_drop_target_.get();
++}
++
++std::optional<std::string> SpaceSidebarHostView::SpaceIdAtPointInScreen(
++    const gfx::Point& point_in_screen) const {
++  return selector_ ? selector_->SpaceIdAtPointInScreen(point_in_screen)
++                   : std::nullopt;
++}
++
++void SpaceSidebarHostView::SetCrossSpaceDropCallbackForTesting(
++    CrossSpaceDropCallback callback) {
++  if (cross_space_drop_target_) {
++    cross_space_drop_target_->SetDropCallbackForTesting(std::move(callback));
++  }
++}
++
 +void SpaceSidebarHostView::OnCollapseStateChanged(
 +    tabs::VerticalTabStripCollapseState collapse_state) {
-+  SetCompactPresentation(
-+      collapse_state != tabs::VerticalTabStripCollapseState::kExpanded);
++  SetCompactPresentation(collapse_state !=
++                         tabs::VerticalTabStripCollapseState::kExpanded);
 +}
 +
 +BEGIN_METADATA(SpaceSidebarHostView)
@@ -14779,16 +15264,19 @@ index 0000000000000000000000000000000000000000..ad9259b76e7905773375d260f0c302b1
 +}  // namespace cloud_chrome::views
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f5567982996334f81c0e2
+index 0000000000000000000000000000000000000000..64622d09f0f778e460bbebc8c001b4dad32691cf
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,92 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#ifndef CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 +#define CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
++
++#include <optional>
++#include <string>
 +
 +#include "base/callback_list.h"
 +#include "base/functional/callback.h"
@@ -14797,12 +15285,17 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +#include "chrome/browser/ui/views/cloud_chrome/space_control_indicator.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_selector_view.h"
 +#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/gfx/geometry/point.h"
 +#include "ui/views/layout/box_layout_view.h"
++#include "url/gurl.h"
 +
 +namespace tabs {
 +class VerticalTabStripStateController;
 +enum class VerticalTabStripCollapseState;
 +}  // namespace tabs
++
++class Profile;
++class TabDragTarget;
 +
 +namespace cloud_chrome::views {
 +
@@ -14814,6 +15307,12 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +
 + public:
 +  using SelectionCallback = SpaceSelectorView::SelectionCallback;
++  using ProfileToSpaceCallback =
++      base::RepeatingCallback<std::optional<std::string>(Profile*)>;
++  using CrossSpaceDropCallback = base::RepeatingCallback<void(
++      std::string destination_space_id,
++      GURL url,
++      std::u16string source_title)>;
 +
 +  SpaceSidebarHostView(
 +      spaces::SpaceSidebarController* controller,
@@ -14821,7 +15320,11 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +      base::RepeatingClosure takeover_callback = base::RepeatingClosure(),
 +      tabs::VerticalTabStripStateController* state_controller = nullptr,
 +      SpaceSelectorView::CreateCallback create_callback =
-+          SpaceSelectorView::CreateCallback());
++          SpaceSelectorView::CreateCallback(),
++      ProfileToSpaceCallback profile_to_space_callback =
++          ProfileToSpaceCallback(),
++      CrossSpaceDropCallback cross_space_drop_callback =
++          CrossSpaceDropCallback());
 +  SpaceSidebarHostView(const SpaceSidebarHostView&) = delete;
 +  SpaceSidebarHostView& operator=(const SpaceSidebarHostView&) = delete;
 +  ~SpaceSidebarHostView() override;
@@ -14831,6 +15334,11 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +    return control_indicator_;
 +  }
 +  bool compact_mode_for_testing() const { return compact_mode_; }
++  TabDragTarget* GetCrossSpaceTabDragTarget(
++      const gfx::Point& point_in_screen);
++  std::optional<std::string> SpaceIdAtPointInScreen(
++      const gfx::Point& point_in_screen) const;
++  void SetCrossSpaceDropCallbackForTesting(CrossSpaceDropCallback callback);
 +
 +  // Compact presentation follows the vertical-tab collapse state but does not
 +  // own collapse, resizing, animation, or persistence.
@@ -14842,6 +15350,8 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +
 +  raw_ptr<SpaceControlIndicator> control_indicator_ = nullptr;
 +  raw_ptr<SpaceSelectorView> selector_ = nullptr;
++  class SpaceSidebarTabDropTarget;
++  std::unique_ptr<SpaceSidebarTabDropTarget> cross_space_drop_target_;
 +  bool compact_mode_ = false;
 +  base::CallbackListSubscription collapse_state_subscription_;
 +  base::WeakPtrFactory<SpaceSidebarHostView> weak_ptr_factory_{this};
@@ -14851,10 +15361,18 @@ index 0000000000000000000000000000000000000000..8f015b3d60b0c1169f0f556798299633
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac014d653615 100644
+index b0638c8e9df147e651c7e335a151834fcb652782..7d388e51d490e897db585a8b45da30bd3f8ea755 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -42,6 +42,10 @@
+@@ -34,6 +34,7 @@
+ #include "base/scoped_observation.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/stringprintf.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+@@ -42,6 +43,10 @@
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
  #include "chrome/browser/app_mode/app_mode_utils.h"
  #include "chrome/browser/browser_process.h"
@@ -14865,7 +15383,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
  #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
  #include "chrome/browser/desktop_to_mobile_promos/promos_utils.h"
  #include "chrome/browser/devtools/devtools_ui_controller.h"
-@@ -52,6 +56,9 @@
+@@ -52,6 +57,9 @@
  #include "chrome/browser/extensions/browser_extension_window_controller.h"
  #include "chrome/browser/extensions/extension_util.h"
  #include "chrome/browser/feature_engagement/tracker_factory.h"
@@ -14875,7 +15393,15 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
  #include "chrome/browser/glic/public/features.h"
  #include "chrome/browser/headless/headless_mode_util.h"
  #include "chrome/browser/optimization_guide/optimization_guide_keyed_service.h"
-@@ -149,6 +156,9 @@
+@@ -120,6 +128,7 @@
+ #include "chrome/browser/ui/side_panel/side_panel_enums.h"
+ #include "chrome/browser/ui/side_panel/side_panel_registry.h"
+ #include "chrome/browser/ui/side_panel/side_panel_ui.h"
++#include "chrome/browser/ui/simple_message_box.h"
+ #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
+ #include "chrome/browser/ui/tabs/features.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_state_controller.h"
+@@ -149,6 +158,9 @@
  #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
  #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
  #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
@@ -14885,7 +15411,64 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
  #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
-@@ -987,6 +997,40 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -654,6 +666,56 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+   return dst->HitTestPoint(*point);
+ }
+ 
++void ConfirmOpenCrossSpaceUrl(
++    base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService> service,
++    std::string destination_space_id,
++    GURL url,
++    std::u16string source_title) {
++  if (!service || !destination_space_id.starts_with("local-") ||
++      !url.SchemeIsHTTPOrHTTPS() || url.has_username() || url.has_password()) {
++    return;
++  }
++  BrowserWindowInterface* destination =
++      service->registry()->GetBrowserWindow(destination_space_id);
++  if (!destination || !destination->GetWindow() ||
++      service->registry()->GetProfile(destination_space_id) !=
++          destination->GetProfile()) {
++    return;
++  }
++  destination->GetWindow()->Show();
++  destination->GetWindow()->Activate();
++  if (source_title.empty()) {
++    source_title = u"this tab";
++  }
++  const std::u16string message =
++      u"Reopen the URL from " + source_title +
++      u" in the selected Space? The source tab will stay here.\n\n" +
++      base::UTF8ToUTF16(url.spec());
++  const auto destination_weak = destination->GetWeakPtr();
++  Profile* const expected_profile = destination->GetProfile();
++  chrome::ShowQuestionMessageBoxAsync(
++      destination->GetWindow()->GetNativeWindow(),
++      u"Open tab in another Space?", message,
++      base::BindOnce(
++          [](base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService> service,
++             base::WeakPtr<BrowserWindowInterface> destination,
++             std::string space_id, Profile* expected_profile, GURL url,
++             chrome::MessageBoxResult result) {
++            if (!service || !destination ||
++                result != chrome::MESSAGE_BOX_RESULT_YES ||
++                service->registry()->GetProfile(space_id) != expected_profile ||
++                service->registry()->GetBrowserWindow(space_id) !=
++                    destination.get() ||
++                destination->IsDeleteScheduled()) {
++              return;
++            }
++            destination->OpenGURL(url,
++                                  WindowOpenDisposition::NEW_FOREGROUND_TAB);
++          },
++          service, destination_weak, std::move(destination_space_id),
++          expected_profile, std::move(url)));
++}
++
+ }  // namespace
+ 
+ // Implements the exclusive access context and bubble context.
+@@ -987,6 +1049,49 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -14894,8 +15477,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
 +        g_browser_process->GetFeatures()->space_browser_service()) {
 +      auto* const space_service =
 +          g_browser_process->GetFeatures()->space_browser_service();
-+      space_sidebar_controller_ =
-+          space_service->CreateSidebarController();
++      space_sidebar_controller_ = space_service->CreateSidebarController();
 +      vertical_tab_strip_region_view_->SetProductSidebarView(
 +          std::make_unique<cloud_chrome::views::SpaceSidebarHostView>(
 +              space_sidebar_controller_.get(),
@@ -14908,25 +15490,109 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
 +                    }
 +                  },
 +                  space_service->GetWeakPtr()),
-+              base::RepeatingClosure(),
-+              vertical_tab_strip_state_controller,
++              base::RepeatingClosure(), vertical_tab_strip_state_controller,
 +              browser_->GetProfile()->IsOffTheRecord()
 +                  ? cloud_chrome::views::SpaceSelectorView::CreateCallback()
 +                  : base::BindRepeating(
++                        [](base::WeakPtr<
++                            cloud_chrome::spaces::SpaceBrowserService>
++                               service) {
++                          if (service) {
++                            service->CreateLocalSpace();
++                          }
++                        },
++                        space_service->GetWeakPtr()),
++              base::BindRepeating(
 +                  [](base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService>
-+                         service) {
-+                    if (service) {
-+                      service->CreateLocalSpace();
-+                    }
++                         service,
++                     Profile* profile) -> std::optional<std::string> {
++                    return service ? service->GetLocalSpaceForProfile(profile)
++                                   : std::nullopt;
 +                  },
-+                  space_service->GetWeakPtr())));
++                  space_service->GetWeakPtr()),
++              base::BindRepeating(&ConfirmOpenCrossSpaceUrl,
++                                  space_service->GetWeakPtr())));
 +    }
 +#endif
 +
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -4148,6 +4192,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -2495,6 +2600,73 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+   return &multi_contents_view_->drop_target_controller();
+ }
+ 
++TabDragTarget* BrowserView::GetCrossSpaceTabDragTarget(
++    const gfx::Point& point_in_screen) {
++#if !BUILDFLAG(IS_ANDROID)
++  if (!vertical_tab_strip_region_view_ || !space_sidebar_controller_ ||
++      !g_browser_process || !g_browser_process->GetFeatures() ||
++      !g_browser_process->GetFeatures()->space_browser_service()) {
++    return nullptr;
++  }
++  auto* sidebar = static_cast<cloud_chrome::views::SpaceSidebarHostView*>(
++      vertical_tab_strip_region_view_->product_sidebar_view());
++  if (!sidebar) {
++    return nullptr;
++  }
++  const auto destination_space_id =
++      sidebar->SpaceIdAtPointInScreen(point_in_screen);
++  if (!destination_space_id) {
++    return nullptr;
++  }
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  if (browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      !service->registry()->GetProfile(*destination_space_id)) {
++    return nullptr;
++  }
++  return sidebar->GetCrossSpaceTabDragTarget(point_in_screen);
++#else
++  return nullptr;
++#endif
++}
++
++bool BrowserView::IsPointInVisibleCrossSpaceSidebarBounds(
++    const gfx::Point& point_in_screen) const {
++#if !BUILDFLAG(IS_ANDROID)
++  if (!vertical_tab_strip_region_view_ || !space_sidebar_controller_ ||
++      !IsRegisteredLocalSpaceWindow()) {
++    return false;
++  }
++  auto* sidebar = static_cast<cloud_chrome::views::SpaceSidebarHostView*>(
++      vertical_tab_strip_region_view_->product_sidebar_view());
++  if (!sidebar || !sidebar->IsDrawn()) {
++    return false;
++  }
++  gfx::Rect visible_bounds = sidebar->GetVisibleBounds();
++  if (visible_bounds.IsEmpty()) {
++    return false;
++  }
++  views::View::ConvertRectToScreen(sidebar, &visible_bounds);
++  return visible_bounds.Contains(point_in_screen);
++#else
++  return false;
++#endif
++}
++
++bool BrowserView::IsRegisteredLocalSpaceWindow() const {
++#if !BUILDFLAG(IS_ANDROID)
++  if (!browser_ || browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      !g_browser_process || !g_browser_process->GetFeatures() ||
++      !g_browser_process->GetFeatures()->space_browser_service()) {
++    return false;
++  }
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  const auto space_id = service->GetLocalSpaceForProfile(browser_->GetProfile());
++  return space_id && space_id->starts_with("local-");
++#else
++  return false;
++#endif
++}
++
+ #if BUILDFLAG(IS_CHROMEOS)
+ 
+ void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
+@@ -4148,6 +4320,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -14939,7 +15605,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..bee696e13fbc46c505078fb15dc0ac01
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 9bee7422f6811cd80a6c70c469704b8e5061feb3..4f323ee3229fc37c6d1c8755dbc80723b6676582 100644
+index 9bee7422f6811cd80a6c70c469704b8e5061feb3..cee0aaabf721a281d6d42f80362f907308704332 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
 @@ -107,6 +107,12 @@ namespace tabs {
@@ -14955,7 +15621,21 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..4f323ee3229fc37c6d1c8755dbc80723
  namespace ui {
  class NativeTheme;
  }  // namespace ui
-@@ -1208,6 +1214,12 @@ class BrowserView : public BrowserWindow,
+@@ -796,6 +802,13 @@ class BrowserView : public BrowserWindow,
+ 
+   // Returns a `TabDragHandler`, if any available, to handle a tab drag.
+   TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
++  // Returns the product-only URL-reopen target exposed by a Space sidebar row.
++  // Chromium's ordinary tab-strip attachment remains Profile-scoped.
++  TabDragTarget* GetCrossSpaceTabDragTarget(
++      const gfx::Point& point_in_screen);
++  bool IsPointInVisibleCrossSpaceSidebarBounds(
++      const gfx::Point& point_in_screen) const;
++  bool IsRegisteredLocalSpaceWindow() const;
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   // This is used only for SWA/PWA scenario.
+@@ -1208,6 +1221,12 @@ class BrowserView : public BrowserWindow,
  
    // The view responsible for housing the contents of the vertical tab strip.
    raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
@@ -14969,10 +15649,61 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..4f323ee3229fc37c6d1c8755dbc80723
        vertical_tab_strip_background_blur_backdrop_ = nullptr;
  
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..dfb6cbc4ade6f24b34aadecf67f1955fb78e74f3 100644
+index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e8a31f65f039b030ecaf892de3e1be365ccaad50 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -351,6 +351,35 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
+@@ -11,6 +11,7 @@
+ #include "base/functional/bind.h"
+ #include "base/i18n/number_formatting.h"
+ #include "base/i18n/rtl.h"
++#include "base/memory/raw_ptr.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/metrics/user_metrics_action.h"
+@@ -92,6 +93,32 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
+      .light_ambient = 0.0,
+      .dark_key = 0.6,
+      .dark_ambient = 0.0});
++
++// The resize area is the focused accessibility slider, so keyboard events are
++// dispatched to it rather than to its parent region. Forward only its resize
++// keys to the region; other keys keep the normal Views focus/event behavior.
++class KeyboardAccessibleResizeArea : public views::ResizeArea {
++  METADATA_HEADER(KeyboardAccessibleResizeArea, views::ResizeArea)
++
++ public:
++  KeyboardAccessibleResizeArea(VerticalTabStripRegionView* region_view,
++                               views::ResizeAreaDelegate* delegate)
++      : views::ResizeArea(delegate), region_view_(region_view) {}
++
++  bool OnKeyPressed(const ui::KeyEvent& event) override {
++    if (event.key_code() == ui::VKEY_LEFT ||
++        event.key_code() == ui::VKEY_RIGHT) {
++      return region_view_->OnKeyPressed(event);
++    }
++    return views::ResizeArea::OnKeyPressed(event);
++  }
++
++ private:
++  raw_ptr<VerticalTabStripRegionView> region_view_;
++};
++
++BEGIN_METADATA(KeyboardAccessibleResizeArea)
++END_METADATA
+ }  // namespace
+ 
+ DEFINE_CLASS_CUSTOM_ELEMENT_EVENT_TYPE(VerticalTabStripRegionView,
+@@ -160,7 +187,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+ 
+   gemini_button_ = AddChildView(std::make_unique<views::View>());
+ 
+-  resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
++  resize_area_ = AddChildView(
++      std::make_unique<KeyboardAccessibleResizeArea>(this, this));
+   resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
+   resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
+   views::FocusRing::Install(resize_area_);
+@@ -351,6 +379,35 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
    return top_button_container_->WillWrapDueToOverflow(available_width);
  }
  
@@ -15008,7 +15739,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..dfb6cbc4ade6f24b34aadecf67f1955f
  void VerticalTabStripRegionView::AddedToWidget() {
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
-@@ -742,7 +771,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
+@@ -742,7 +799,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
  
    std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
@@ -15020,7 +15751,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..dfb6cbc4ade6f24b34aadecf67f1955f
    OnCollapseStateChanged(state_controller_->GetCollapseState());
  }
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab96c0ef4fe 100644
+index 76f8e997d61b2d606024eb72e6bcaf538265d290..2aeb60e03572730295081b85bf67751260b87616 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 @@ -5,6 +5,7 @@
@@ -15031,7 +15762,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab9
  #include <optional>
  
  #include "base/callback_list.h"
-@@ -88,6 +89,16 @@ class VerticalTabStripRegionView final
+@@ -88,6 +89,18 @@ class VerticalTabStripRegionView final
      return bottom_button_container_;
    }
  
@@ -15041,6 +15772,8 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab9
 +  // generic vertical-tab container.
 +  void SetProductSidebarView(std::unique_ptr<views::View> view);
 +
++  // Returns the installed product-owned view, if any.
++  views::View* product_sidebar_view() const { return product_sidebar_view_; }
 +  views::View* product_sidebar_view_for_testing() const {
 +    return product_sidebar_view_;
 +  }
@@ -15048,7 +15781,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab9
    bool IsPositionInWindowCaption(const gfx::Point& point) override;
  
    // These methods provide the toolbar height and exclusion width, before the
-@@ -240,6 +251,7 @@ class VerticalTabStripRegionView final
+@@ -240,6 +253,7 @@ class VerticalTabStripRegionView final
  
    raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
    raw_ptr<views::Separator> top_button_separator_ = nullptr;
@@ -15056,6 +15789,146 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..8ee9a913d992d605779763c7480edab9
    raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
    raw_ptr<views::View> gemini_button_ = nullptr;
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
+diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..b9a9cf82495b663b1aaef9e8e4b3a06609242a75 100644
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+@@ -110,6 +110,10 @@
+ using content::OpenURLParams;
+ using content::WebContents;
+ 
++bool TabDragTarget::ShouldMoveAttachedTabs() const {
++  return true;
++}
++
+ // If non-null there is a drag underway.
+ static TabDragController* g_tab_drag_controller = nullptr;
+ 
+@@ -744,7 +748,21 @@ TabDragController::Liveness TabDragController::Drag(
+         model->GetFocusedGroup().has_value() &&
+         drag_data_.group_header_id() == model->GetFocusedGroup();
+ 
+-    if (is_dragging_all_tabs || is_dragging_focused_group_header) {
++    // A sole-tab Space window normally takes Chromium's window move loop,
++    // which moves the sidebar away from the pointer before it can receive a
++    // drop. Keep that one tab attached to the drag session so a Space row in
++    // the same sidebar can act as an explicit reopen target. Other windows
++    // and multi-tab window drags retain Chromium's normal behavior.
++    BrowserView* source_browser_view =
++        GetBrowserViewForContext(source_context_);
++    const bool is_sole_tab_local_space_drag =
++        is_dragging_all_tabs && model->count() == 1 &&
++        source_browser_view &&
++        source_browser_view->ShouldDrawVerticalTabStrip() &&
++        source_browser_view->IsRegisteredLocalSpaceWindow();
++
++    if ((is_dragging_all_tabs && !is_sole_tab_local_space_drag) ||
++        is_dragging_focused_group_header) {
+       if (ShouldDragWindowUsingSystemDnD()) {
+         return StartSystemDnDSessionIfNecessary(attached_context_,
+                                                 point_in_screen);
+@@ -1055,7 +1073,9 @@ TabDragController::Liveness TabDragController::ContinueDragging(
+   }
+ 
+   if (current_state_ == DragState::kDraggingTabs &&
+-      attached_context_->GetPositioningDelegate()) {
++      attached_context_->GetPositioningDelegate() &&
++      (!current_drag_target_ ||
++       current_drag_target_->ShouldMoveAttachedTabs())) {
+     dragging_tabs_session_->MoveAttached(point_in_screen);
+   }
+   return Liveness::kAlive;
+@@ -1355,6 +1375,74 @@ TabDragController::GetDragTargetForPoint(gfx::Point point_in_screen) {
+     }
+   }
+ 
++  // Product Spaces use separate Profiles. They must never be treated as
++  // Chromium tab-strip destinations, but the product sidebar can offer an
++  // explicit, user-confirmed URL reopen target for a tab dragged between two
++  // registered local Spaces.
++  if (local_window) {
++    BrowserView* browser_view =
++        BrowserView::GetBrowserViewForNativeWindow(local_window);
++    BrowserView* source_browser_view =
++        BrowserView::GetBrowserViewForNativeWindow(
++            GetAttachedBrowserWidget()->GetNativeWindow());
++    const bool is_product_drop_window_pair =
++        browser_view && source_browser_view &&
++        !browser_view->GetWidget()->IsClosed() &&
++        browser_view->browser()->GetType() ==
++            BrowserWindowInterface::TYPE_NORMAL &&
++        source_browser_view->browser()->GetType() ==
++            BrowserWindowInterface::TYPE_NORMAL;
++#if defined(USE_AURA)
++    const bool has_modal_dialog = wm::GetModalTransient(local_window);
++#else
++    const bool has_modal_dialog = false;
++#endif
++    if (is_product_drop_window_pair && !has_modal_dialog) {
++      if (TabDragTarget* target =
++              browser_view->GetCrossSpaceTabDragTarget(point_in_screen)) {
++        return std::tuple(Liveness::kAlive, nullptr, target);
++      }
++    }
++  }
++
++  // The source window is excluded from GetLocalProcessWindow() during a tab
++  // drag. Check its Space sidebar separately so a tab dropped on another
++  // Space row in that same window reaches the explicit reopen flow.
++  BrowserView* source_browser_view = BrowserView::GetBrowserViewForNativeWindow(
++      GetAttachedBrowserWidget()->GetNativeWindow());
++  if (source_browser_view && !source_browser_view->GetWidget()->IsClosed() &&
++      source_browser_view->browser()->GetType() ==
++          BrowserWindowInterface::TYPE_NORMAL) {
++#if defined(USE_AURA)
++    const bool has_modal_dialog =
++        wm::GetModalTransient(GetAttachedBrowserWidget()->GetNativeWindow());
++#else
++    const bool has_modal_dialog = false;
++#endif
++    if (!has_modal_dialog) {
++      TabDragTarget* target =
++          source_browser_view->GetCrossSpaceTabDragTarget(point_in_screen);
++      if (target) {
++        return std::tuple(Liveness::kAlive, nullptr, target);
++      }
++    }
++
++    // Keep an eligible single-tab drag attached while it crosses the empty
++    // space between the tab chips and Space rows. Detaching at the first gap
++    // moves the source sidebar away before the pointer can reach a row.
++    const DragSessionData& session = drag_data_;
++    content::WebContents* contents = session.source_dragged_contents();
++    const GURL* url = contents ? &contents->GetLastCommittedURL() : nullptr;
++    if (current_state_ == DragState::kDraggingTabs &&
++        session.num_dragging_tabs() == 1 && session.dragging_groups.empty() &&
++        url && url->SchemeIsHTTPOrHTTPS() && !url->has_username() &&
++        !url->has_password() &&
++        source_browser_view->IsPointInVisibleCrossSpaceSidebarBounds(
++            point_in_screen)) {
++      return std::tuple(Liveness::kAlive, attached_context_.get(), nullptr);
++    }
++  }
++
+   return std::tuple(Liveness::kAlive,
+                     current_state_ == DragState::kDraggingWindow
+                         ? attached_context_.get()
+diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_target.h b/chrome/browser/ui/views/tabs/dragging/tab_drag_target.h
+index 3bd8c25ee8f32b95c2c61324c64d8e32d272f079..722ee33fcb2e8cc74251a11a7f6519cf261664eb 100644
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_target.h
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_target.h
+@@ -69,6 +69,11 @@ class TabDragTarget {
+   // Indicates whether this delegate should handle a dropped tab.
+   virtual bool CanDropTab() = 0;
+ 
++  // Whether attached tabs should be repositioned while this target is active.
++  // Some targets represent actions outside the tabstrip, where the source tab
++  // should stay in place until the drop is accepted.
++  virtual bool ShouldMoveAttachedTabs() const;
++
+   // Handles a drop that occurred while this delegate is targeted.
+   // This is only invoked if `CanDropTab` returned `true`.
+   virtual void HandleTabDrop(DragController& controller) = 0;
 diff --git a/chrome/browser/ui/webui/BUILD.gn b/chrome/browser/ui/webui/BUILD.gn
 index 2a4eae8943e6a1f1ad56a6f9891250ef126632cb..dde8bcdcd0173e576e09ec64a20d3060ee12c59e 100644
 --- a/chrome/browser/ui/webui/BUILD.gn
