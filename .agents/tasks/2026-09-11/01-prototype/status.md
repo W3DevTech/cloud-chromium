@@ -23,7 +23,7 @@ In the authenticated Linux journey, B’s visible sidebar label followed all fou
 
 The corrected drag and keyboard resize candidate compiled all six changed native translation units on hosted Apple Silicon. The linked browser still needs to demonstrate both interactions. [Mac compiler evidence](evidence/native-client-linux-2026-12-02.md#corrected-drag-and-keyboard-source-on-apple-silicon).
 
-The hosted Apple Silicon Mac and separate Ubuntu runner independently signed in to the same loopback Go Dex issuer across the WireGuard route. Both jobs passed the identity comparison. Packaged browser sign-in remains open. [Hosted sign-in evidence](evidence/native-worker-network/README.md#apple-silicon-sign-in-through-the-native-worker-tunnel).
+The hosted Apple Silicon Mac and separate Ubuntu runner independently signed in to the same loopback Go Dex issuer across the WireGuard route. Both jobs passed the identity comparison. The Mac also repeated sign-in over the worker’s constrained WireGuard interface and verified that packets traversed its queue. [Hosted traffic profile](evidence/native-worker-network/README.md#traffic-shaping-on-the-hosted-ubuntu-worker). Packaged browser sign-in remains open. [Hosted sign-in evidence](evidence/native-worker-network/README.md#apple-silicon-sign-in-through-the-native-worker-tunnel).
 
 The documented CLI example returned a bounded accessibility snapshot from the real Linux worker. It preserved the requested page identity and excluded editable values, iframe contents and the other tab. [Linux SDK snapshot evidence](evidence/native-client-linux-2026-12-02.md#worker-sdk-accessibility-snapshots).
 
