@@ -9,6 +9,8 @@ Both hosted package builds restored their first checkpoints and resumed native b
 
 The authenticated Linux restart journey passed the former agent’s snapshot denial and rejected both page evaluation and raw protocol commands after takeover. [SDK scope result](evidence/native-client-linux-2026-12-02.md#signed-in-sdk-access-after-a-space-takeover).
 
+The hosted Apple Silicon input check passed physical keyboard traversal, accessible control identification and Space-key activation of the installed browser’s New Tab button. The packaged fork still needs to activate B’s existing Space window with Return. [Hosted keyboard evidence](evidence/native-client-linux-2026-12-02.md#hosted-mac-tab-closure-and-accessible-keyboard-activation).
+
 On Linux, two registered Spaces retained separate targets, windows and profiles while a physical drag reordered tabs in A and Ctrl+W closed the disposable tab. The authenticated run exited 0. [Registered-Space tab evidence](evidence/native-client-linux-2026-12-02.md#reordering-and-closing-tabs-inside-a-registered-space).
 
 The Linux candidate passed its native cross-Space drop test and both confirmation choices with a direct pointer move. A continuous 35-step drag detached the tab while crossing an empty section of the sidebar. Physical drag acceptance remains open. [Gesture results](evidence/native-client-linux-2026-12-02.md#continuous-pointer-motion-during-a-cross-space-drag).
