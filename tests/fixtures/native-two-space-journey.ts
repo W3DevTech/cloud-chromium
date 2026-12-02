@@ -41,9 +41,14 @@ export async function createLocalSpaceFromSidebar(input: {
     originalPages.map(page => input.windowIdForTarget(page.id))
   ));
   // A new native window appears before Chromium flushes its catalog to disk.
-  for (const y of [65, 95, 125, 155, 185, 215, 245]) {
-    input.device.click(38, y);
-    const deadline = Date.now() + 2000;
+  const device = input.device;
+  const namedButton = "buttonCenter" in device
+    ? await waitFor(async () => device.buttonCenter("Create local Space"), "native Create local Space button")
+    : undefined;
+  const points = namedButton ? [namedButton] : [65, 95, 125, 155, 185, 215, 245].map(y => ({ x: 38, y }));
+  for (const { x, y } of points) {
+    device.click(x, y);
+    const deadline = Date.now() + (namedButton ? 10_000 : 2000);
     do {
       for (const page of await input.pages()) {
         if (page.type !== "page" || targetsBefore.has(page.id)) continue;
