@@ -1,0 +1,63 @@
+# Client-only native login and restart journey on Linux
+
+## Run identity
+
+On December 2, 2026, the approved Linux x86_64 host ran the current client-only
+native login journey with the release-candidate Chromium bundle. The harness
+source was public revision `a57d9fa06d3df0f1955418f0d0036691348ee696`:
+
+| Input | Identity |
+| --- | --- |
+| `tests/integration/native-login-smoke.ts` | SHA-256 `ea8f3469af31274d8c71b191ce774ced8bc50bae115ae4b3766417c5e522f066` |
+| `tests/fixtures/native-viewer-page.ts` | SHA-256 `2c7de824e0780bf9979cae668d03cfcb44d78c1a1ce755fdb7c711fdf61a64bf` |
+| `tests/fixtures/native-viewer-server.ts` | SHA-256 `ef3a1c625e4f52e7b8508e0ba32d8932ef034b912f093c5fa781be68e384aeab` |
+| Staged `chrome` | SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8` |
+| Bundle `SHA256SUMS` | SHA-256 `3237b97b4ac3f0d7b94a69eede3a7d6073725dfcb1420ebda4bf418f714e3e0c` |
+| `build-provenance.json` | SHA-256 `b39c37b1baae8af2ab25148ad702d235d13fab6e3431ebb19194281b09574348` |
+
+The staged bundle reports Chromium `155.0.8052.0`. Its pinned fork base was
+`f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`, tracked source diff SHA-256
+`56c654d21be8bf1d6b342d972ff42fb5d90be76ab18c0042ee4c644669658fb1`, and
+untracked source SHA-256
+`0a7589f33d93ff16d8933c62f88711345d674ce9a64e0a0e1f753cfede9a6215`.
+The build provenance records outer source head
+`579b6fb9b86529d428b736cfcd2a3dfa6343c843`. The bundle checksum command
+`sha256sum --check --quiet SHA256SUMS` exited 0.
+
+## Command and locality
+
+The exact test command was:
+
+```sh
+bun tests/integration/native-login-smoke.ts --client-only --restart-checks
+```
+
+It ran as a non-root user inside the `ccnr` network namespace and a private
+mount namespace, using a private 1 GiB temporary filesystem and an overlay of
+the checksummed bundle. A private runner supplied the test-only Dex, TLS, SSH,
+and browser paths without printing their credentials. It set
+`CLOUD_CHROME_TEST_CHROME_BINARY` to the staged executable and invoked the
+command above. The test used a real Go Dex issuer, the TLS product gateway,
+and a separate Chromium worker process over the isolated test network. Client
+and worker were on the same approved Linux host; this was not hosted Mac or
+cross-host acceptance. The combined stdout/stderr log and the private fixture
+remain in local scratch; no credential or fixture content is included here.
+
+## Results
+
+| Check | Expected | Observed |
+| --- | --- | --- |
+| Dex sign-in and native viewer | Authenticate without renderer-held product authorization; deliver trusted input to the visible worker page | Passed. Product requests remained on the pinned TLS origin; the renderer saw no product authorization header. |
+| Input latency | Seven changing inputs; p95 below the 1,000 ms budget | Passed. Dispatch p50/p95: 155/195 ms; viewer-title: 386/452 ms; visible frame: 513/631 ms. The largest measured animation-frame gap was 102 ms. |
+| Clipboard and file transfer | Keep host clipboard isolated; upload and download exact bytes | Passed. No worker copy/paste events were observed; selected upload and downloaded bytes matched the fixture exactly. |
+| TLS gateway interruption | Reconnect to the same Space, page, and runtime | Passed. Reconnected in 678 ms after reconnect was requested. |
+| Control-plane restart | Reject the previous runtime generation without a ticket; require fresh sign-in and restore viewer control | Passed. The old viewer request returned HTTP 409 `RUNTIME_REPLACED` with no ticket. A fresh product session reopened the Space, and trusted input reached the reopened worker page. |
+| Logout and teardown | Revoke the active product session and clear the viewer session | Passed. |
+| Full invocation | All client-only restart checks pass | Exit 0. Summary: 24 authenticated product requests, all TLS-pinned; 6 observed viewer-session requests; five WebSocket upgrades returned 101. |
+
+The combined stdout/stderr artifact remains in local scratch as
+`native-login-current-final27.log` (SHA-256
+`13e814ba5137a28f16bfcf89a2376b818cf42f5b8fe95c3d75d9d83f1d9331f2`); it is
+not copied into the repository. This report contains only sanitized results.
+The run covers the Linux client-only gateway and control-plane restart path.
+It does not claim macOS, cross-host, or authenticated two-Space acceptance.
