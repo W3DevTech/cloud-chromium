@@ -6,6 +6,11 @@ umask 077
 repo="$HOME/project"
 root="$HOME/ci-fixture"
 state="$root/native-login"
+frame_phase_timing="${CLOUD_CHROME_TEST_FRAME_PHASE_TIMING:-0}"
+if [[ "$frame_phase_timing" != 0 && "$frame_phase_timing" != 1 ]]; then
+  echo "CLOUD_CHROME_TEST_FRAME_PHASE_TIMING must be 0 or 1" >&2
+  exit 2
+fi
 if [[ ! -f "$repo/services/auth-server/start-local.sh" || ! -x /opt/cloud-chromium/chrome ]]; then
   echo "Expected checkout at ~/project and browser at /opt/cloud-chromium/chrome" >&2
   exit 2
@@ -94,6 +99,7 @@ CLOUD_CHROME_CHROME_BINARY=/opt/cloud-chromium/chrome
 CLOUD_CHROME_USER_DATA_ROOT=$state/profiles
 CLOUD_CHROME_STATE_PATH=$state/control-state.json
 CLOUD_CHROME_WORKER_LOCATION=cloud
+CLOUD_CHROME_TEST_FRAME_PHASE_TIMING=$frame_phase_timing
 CLOUD_CHROME_FIXTURE_URL=http://127.0.0.1:18888/
 CLOUD_CHROME_OIDC_ISSUER=https://127.0.0.1:19443/dex
 CLOUD_CHROME_OIDC_CLIENT_ID=cloud-chromium

@@ -542,6 +542,28 @@ export async function sendViewerMessage(
   return false;
 }
 
+function viewerFrameRevision(frame: Uint8Array): { documentGeneration: number; surfaceRevision: number } | undefined {
+  if (frame.byteLength < 12) return undefined;
+  const header = new DataView(frame.buffer, frame.byteOffset, 12);
+  if (header.getUint32(0) !== 0x43434631) return undefined;
+  return { documentGeneration: header.getUint32(4), surfaceRevision: header.getUint32(8) };
+}
+
+function recordViewerSocketSendPhase(event: Record<string, string | number>): void {
+  if (Bun.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING !== "1") return;
+  const global = globalThis as typeof globalThis & {
+    __cloudChromeTestFramePhaseEvents?: Array<Record<string, string | number>>;
+    __cloudChromeTestFramePhaseSequence?: number;
+  };
+  const sequence = (global.__cloudChromeTestFramePhaseSequence ?? 0) + 1;
+  global.__cloudChromeTestFramePhaseSequence = sequence;
+  const record = { ...event, eventSequence: sequence };
+  const events = global.__cloudChromeTestFramePhaseEvents ??= [];
+  events.push(record);
+  if (events.length > 8_192) events.shift();
+  console.log(`CLOUD_CHROME_TEST_FRAME_PHASE ${JSON.stringify(record)}`);
+}
+
 async function readFrameOrPoll(
   pendingRead: ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>
 ) {
@@ -999,12 +1021,25 @@ export class BunCommandServer {
         if (frame.done || !current()) {
           break;
         }
+        const revision = viewerFrameRevision(frame.value);
+        const sendStartedAt = performance.now();
+        const sendStartedAtEpochMs = Date.now();
         if (!await sendViewerMessage(socket, frame.value, current)) {
           if (!current()) {
             this.closeViewerSocket(socket, 1012, "runtime_replaced_or_grant_expired");
             return;
           }
           break;
+        }
+        if (revision !== undefined) {
+          recordViewerSocketSendPhase({
+            phase: "server-websocket-send-accepted",
+            ...revision,
+            sendStartedAtEpochMs,
+            sendAcceptedAtEpochMs: Date.now(),
+            sendWaitMs: Number((performance.now() - sendStartedAt).toFixed(3)),
+            packetBytes: frame.value.byteLength,
+          });
         }
         pendingRead = reader.read();
       }

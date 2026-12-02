@@ -400,6 +400,7 @@ jobs:
       - name: Exercise the Mac client against the Linux worker
         env:
           CLOUD_CHROME_TEST_EPHEMERAL_RUNNER: "1"
+          CLOUD_CHROME_TEST_FRAME_PHASE_TIMING: "1"
           CLOUD_CHROME_TEST_NETWORK_CHANGE: ${{ inputs.network_change_check }}
           CLOUD_CHROME_TEST_NETWORK_PROFILE: ${{ inputs.viewer_network_profile_check }}
           CLOUD_CHROME_TEST_WORKER_NETWORK: ${{ inputs.worker_network }}
@@ -417,7 +418,7 @@ jobs:
           bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
           bun tests/integration/macos-native-input-smoke.ts
           ssh_config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
-          ssh -F "$ssh_config" linux-worker 'cd "$HOME/project" && bash infra/ci/start-native-login-fixture.sh'
+          ssh -F "$ssh_config" linux-worker 'cd "$HOME/project" && CLOUD_CHROME_TEST_FRAME_PHASE_TIMING=1 bash infra/ci/start-native-login-fixture.sh'
           # Keep only digests of the disposable worker secrets. Evidence can still
           # be checked locally if the network-change test loses its SSH route.
           (umask 077; ssh -F "$ssh_config" linux-worker \

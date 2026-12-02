@@ -113,8 +113,103 @@ export const nativeViewerGlyphFixtureHtml = `<!doctype html>
   }
 </script>`;
 
+/** Test-only instrumentation installed before the product viewer registers its WSS listener. */
+export const nativeViewerFramePhaseProbeScript = `(() => {
+  if (window.__cloudChromeFramePhaseProbe) return;
+  const state = window.__cloudChromeFramePhaseProbe = {
+    received: [], decodes: [], draws: [], sequence: 0, lastDecoded: null,
+    push(list, record) { list.push(record); if (list.length > 1024) list.shift(); },
+    clear() { this.received = []; this.decodes = []; this.draws = []; this.lastDecoded = null; this.sequence = 0; },
+    snapshot() { return {received: this.received, decodes: this.decodes, draws: this.draws}; },
+  };
+  const messageByBuffer = new WeakMap();
+  const frameByBlob = new WeakMap();
+  const originalAdd = WebSocket.prototype.addEventListener;
+  WebSocket.prototype.addEventListener = function(type, listener, options) {
+    if (type !== 'message' || typeof listener !== 'function') {
+      return originalAdd.call(this, type, listener, options);
+    }
+    if (typeof this.protocol !== 'string' || !this.protocol.startsWith('cloud-chrome.viewer.')) {
+      return originalAdd.call(this, type, listener, options);
+    }
+    const observed = function(event) {
+      const data = event.data;
+      if (data instanceof ArrayBuffer && data.byteLength >= 12) {
+        const header = new DataView(data, 0, 12);
+        if (header.getUint32(0) === 0x43434631) {
+          const record = {
+            sequence: ++state.sequence,
+            documentGeneration: header.getUint32(4),
+            surfaceRevision: header.getUint32(8),
+            packetBytes: data.byteLength,
+            jpegBytes: data.byteLength - 12,
+            receivedWallMs: Date.now(),
+            receivedMonotonicMs: performance.now(),
+          };
+          messageByBuffer.set(data, record);
+          state.push(state.received, record);
+        }
+      }
+      return listener.call(this, event);
+    };
+    return originalAdd.call(this, type, observed, options);
+  };
+  const NativeBlob = window.Blob;
+  window.Blob = class extends NativeBlob {
+    constructor(parts, options) {
+      super(parts, options);
+      const part = parts && parts[0];
+      if (part instanceof Uint8Array) {
+        const frame = messageByBuffer.get(part.buffer);
+        if (frame) frameByBlob.set(this, frame);
+      }
+    }
+  };
+  const createBitmap = window.createImageBitmap.bind(window);
+  window.createImageBitmap = function(image, ...args) {
+    const frame = image && typeof image === 'object' ? frameByBlob.get(image) : undefined;
+    const decodeStartedWallMs = Date.now();
+    const decodeStartedAt = performance.now();
+    const result = createBitmap(image, ...args);
+    result.then(() => {
+      if (!frame) return;
+      state.lastDecoded = {
+        ...frame,
+        decodeStartedWallMs,
+        decodeCompletedWallMs: Date.now(),
+        decodeMs: performance.now() - decodeStartedAt,
+      };
+      state.push(state.decodes, state.lastDecoded);
+    }, () => {});
+    return result;
+  };
+  const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+  CanvasRenderingContext2D.prototype.drawImage = function(image, ...args) {
+    const drawStartedWallMs = Date.now();
+    const drawStartedAt = performance.now();
+    const result = drawImage.call(this, image, ...args);
+    if (this.canvas?.id === 'surface' && state.lastDecoded) {
+      const record = {
+        ...state.lastDecoded,
+        drawStartedWallMs,
+        drawCompletedWallMs: Date.now(),
+        drawMs: performance.now() - drawStartedAt,
+      };
+      state.push(state.draws, record);
+      state.lastDecoded = null;
+    }
+    return result;
+  };
+})();`;
+
 export interface NativeViewerDriver {
   evaluate<T>(expression: string): Promise<T>;
+  installFramePhaseProbe?(): Promise<void>;
+  clearFramePhaseProbe?(): Promise<void>;
+  framePhaseProbeSnapshot?(): Promise<FramePhaseClientRecords>;
+  serverFramePhaseCursor?(): Promise<number>;
+  serverFramePhaseEventsSince?(cursor: number): Promise<Array<Record<string, unknown>>>;
+  sameKernelClock?: boolean;
   workerTitle?(): Promise<string>;
   armWorkerTitleProbe?(suffix: string): Promise<void>;
   workerTitleProbe?(): Promise<number | null>;
@@ -136,6 +231,7 @@ export interface NativeViewerLatencyReport {
   p50Ms: number;
   p95Ms: number;
   passed: boolean;
+  framePipeline?: FramePipelineReport;
   samples: Array<{
     index: number;
     dispatchMs: number;
@@ -145,6 +241,54 @@ export interface NativeViewerLatencyReport {
     visibleFrameMs: number;
     longestAnimationFrameGapMs: number;
   }>;
+}
+
+export interface FramePhaseClientRecord {
+  documentGeneration: number;
+  surfaceRevision: number;
+  packetBytes: number;
+  jpegBytes: number;
+  receivedWallMs: number;
+  decodeStartedWallMs?: number;
+  decodeCompletedWallMs?: number;
+  decodeMs?: number;
+  drawStartedWallMs?: number;
+  drawCompletedWallMs?: number;
+  drawMs?: number;
+}
+
+export interface FramePhaseClientRecords {
+  received: FramePhaseClientRecord[];
+  decodes: FramePhaseClientRecord[];
+  draws: FramePhaseClientRecord[];
+}
+
+export interface FramePhaseStatistic {
+  count: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  samplesMs: number[];
+}
+
+export interface FramePipelineReport {
+  clockBasis: string;
+  alignment: string;
+  measurementLimits: {
+    capture: string;
+    sameHostDelivery: string;
+    decodeAndDraw: string;
+    crossHost: string;
+  };
+  counts: { workerCaptures: number; workerSends: number; rendererReceives: number; imageDecodes: number; canvasDraws: number };
+  captureAndChromiumJpegEncodeCdpRoundTripMs: FramePhaseStatistic;
+  workerBase64DecodeMs: FramePhaseStatistic;
+  workerProtocolHeaderWrapMs: FramePhaseStatistic;
+  frameReadyToSocketSendMs: FramePhaseStatistic;
+  socketSendWaitMs: FramePhaseStatistic;
+  sameHostSendAttemptToRendererMessageMs: FramePhaseStatistic | null;
+  rendererImageDecodeMs: FramePhaseStatistic;
+  rendererMessageToCanvasDrawMs: FramePhaseStatistic;
+  rendererCanvasDrawCallMs: FramePhaseStatistic;
 }
 
 export interface NativeViewerNetworkProfileReport {
@@ -172,6 +316,111 @@ async function waitForValue<T>(read: () => Promise<T | null>, description: strin
     await Bun.sleep(125);
   } while (Date.now() < deadline);
   throw new Error("Timed out waiting for " + description);
+}
+
+function framePhaseStatistic(values: number[]): FramePhaseStatistic {
+  const sorted = [...values].sort((a, b) => a - b);
+  const percentile = (fraction: number) => sorted.length === 0
+    ? null : Number(sorted[Math.ceil(sorted.length * fraction) - 1]!.toFixed(3));
+  return {
+    count: values.length,
+    p50Ms: percentile(0.5),
+    p95Ms: percentile(0.95),
+    samplesMs: values.map(value => Number(value.toFixed(3))),
+  };
+}
+
+function phaseFrameKey(event: Record<string, unknown>): string | undefined {
+  const generation = event.documentGeneration;
+  const revision = event.surfaceRevision;
+  const packetBytes = event.packetBytes;
+  if (![generation, revision, packetBytes].every(Number.isSafeInteger)) return undefined;
+  return `${generation}:${revision}:${packetBytes}`;
+}
+
+function uniqueAlignedWindow<T extends Record<string, unknown>>(
+  events: T[], received: FramePhaseClientRecord[],
+): T[] | undefined {
+  if (received.length === 0 || events.length < received.length) return undefined;
+  const wanted = received.map(event => phaseFrameKey(event as unknown as Record<string, unknown>));
+  if (wanted.some(key => key === undefined)) return undefined;
+  let matchAt = -1;
+  for (let start = 0; start + wanted.length <= events.length; start++) {
+    if (!wanted.every((key, index) => phaseFrameKey(events[start + index]!) === key)) continue;
+    if (matchAt !== -1) return undefined;
+    matchAt = start;
+  }
+  return matchAt < 0 ? undefined : events.slice(matchAt, matchAt + wanted.length);
+}
+
+function buildFramePipelineReport(
+  client: FramePhaseClientRecords,
+  serverEvents: Array<Record<string, unknown>>,
+  sameKernelClock: boolean,
+): FramePipelineReport {
+  const captures = serverEvents.filter(event => event.phase === "worker-capture-screenshot-roundtrip");
+  const sends = serverEvents.filter(event => event.phase === "server-websocket-send-accepted");
+  const alignedCaptures = uniqueAlignedWindow(captures, client.received);
+  const alignedSends = uniqueAlignedWindow(sends, client.received);
+  const aligned = alignedCaptures !== undefined && alignedSends !== undefined;
+  const captureValues = (field: string) => (alignedCaptures ?? []).flatMap(event =>
+    typeof event[field] === "number" ? [event[field] as number] : []);
+  const decodeValues = client.decodes.flatMap(event => typeof event.decodeMs === "number" ? [event.decodeMs] : []);
+  const messageToDraw = client.draws.flatMap(event => event.drawCompletedWallMs !== undefined
+    ? [event.drawCompletedWallMs - event.receivedWallMs] : []);
+  const drawValues = client.draws.flatMap(event => typeof event.drawMs === "number" ? [event.drawMs] : []);
+  const sendWaitValues = (alignedSends ?? []).flatMap(event =>
+    typeof event.sendWaitMs === "number" ? [event.sendWaitMs] : []);
+  const readyToSendValues = alignedCaptures && alignedSends
+    ? alignedCaptures.flatMap((capture, index) => {
+      const frameReadyAt = capture.frameReadyAtEpochMs;
+      const sendStartedAt = alignedSends[index]?.sendStartedAtEpochMs;
+      if (typeof frameReadyAt !== "number" || typeof sendStartedAt !== "number") return [];
+      const elapsed = sendStartedAt - frameReadyAt;
+      return Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= 10_000 ? [elapsed] : [];
+    }) : [];
+  let sameHostDelivery: number[] = [];
+  if (sameKernelClock && alignedSends) {
+    sameHostDelivery = alignedSends.flatMap((event, index) => {
+      const sentAt = event.sendStartedAtEpochMs;
+      const receivedAt = client.received[index]?.receivedWallMs;
+      if (typeof sentAt !== "number" || typeof receivedAt !== "number") return [];
+      const elapsed = receivedAt - sentAt;
+      return Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= 10_000 ? [elapsed] : [];
+    });
+    if (sameHostDelivery.length !== client.received.length) sameHostDelivery = [];
+  }
+  return {
+    clockBasis: sameKernelClock
+      ? "Server and renderer wall timestamps share one Linux kernel clock."
+      : "Server and client clocks are independent; cross-host one-way delay is omitted.",
+    alignment: aligned
+      ? "Unique ordered frame window matched by document generation, surface revision, and packet byte length."
+      : "Server frame stages could not be uniquely aligned to all renderer receives; server-to-client interval omitted.",
+    measurementLimits: {
+      capture: "Page.captureScreenshot timing includes tab capture, Chromium JPEG encoding, and the CDP round trip; this interface does not expose a defensible split between them.",
+      sameHostDelivery: "The interval is server send-attempt start to renderer WebSocket message callback. It includes socket buffering/backpressure, transport, OS scheduling, and renderer dispatch; it is not pure wire time.",
+      decodeAndDraw: "Image decode is createImageBitmap completion. Canvas draw is the synchronous drawImage call, not compositor presentation; input-to-visible-pixel timing is reported separately.",
+      crossHost: "Client and worker wall clocks are independent on the hosted Mac/Linux path, so one-way send-to-receive delay is omitted.",
+    },
+    counts: {
+      workerCaptures: alignedCaptures?.length ?? captures.length,
+      workerSends: alignedSends?.length ?? sends.length,
+      rendererReceives: client.received.length,
+      imageDecodes: client.decodes.length,
+      canvasDraws: client.draws.length,
+    },
+    captureAndChromiumJpegEncodeCdpRoundTripMs: framePhaseStatistic(captureValues("captureScreenshotRoundTripMs")),
+    workerBase64DecodeMs: framePhaseStatistic(captureValues("base64DecodeMs")),
+    workerProtocolHeaderWrapMs: framePhaseStatistic(captureValues("packetWrapMs")),
+    frameReadyToSocketSendMs: framePhaseStatistic(readyToSendValues),
+    socketSendWaitMs: framePhaseStatistic(sendWaitValues),
+    sameHostSendAttemptToRendererMessageMs: sameHostDelivery.length > 0
+      ? framePhaseStatistic(sameHostDelivery) : null,
+    rendererImageDecodeMs: framePhaseStatistic(decodeValues),
+    rendererMessageToCanvasDrawMs: framePhaseStatistic(messageToDraw),
+    rendererCanvasDrawCallMs: framePhaseStatistic(drawValues),
+  };
 }
 
 export async function exerciseNativeViewerPage(
@@ -443,6 +692,16 @@ export async function measureNativeViewerInputLatency(
   await waitFor(`${ready} && ${title} === "Fixture field focused [trusted true]"`,
     "trusted click focused the remote input");
 
+  let framePipeline: FramePipelineReport | undefined;
+  let framePhaseCursor: number | undefined;
+  if (phase === "initial-visible-input" && driver.installFramePhaseProbe && driver.clearFramePhaseProbe &&
+      driver.framePhaseProbeSnapshot && driver.serverFramePhaseCursor &&
+      driver.serverFramePhaseEventsSince) {
+    await driver.installFramePhaseProbe();
+    framePhaseCursor = await driver.serverFramePhaseCursor();
+    await driver.clearFramePhaseProbe();
+  }
+
   const dispatchLatencies: number[] = [];
   const trustedClickToVisibleLatencies: number[] = [];
   const rendererTitleLatencies: number[] = [];
@@ -536,6 +795,13 @@ export async function measureNativeViewerInputLatency(
   };
   const p50 = percentile(visibleFrameLatencies, 0.5);
   const p95 = percentile(visibleFrameLatencies, 0.95);
+  if (framePhaseCursor !== undefined && driver.framePhaseProbeSnapshot && driver.serverFramePhaseEventsSince) {
+    const [clientRecords, serverEvents] = await Promise.all([
+      driver.framePhaseProbeSnapshot(),
+      driver.serverFramePhaseEventsSince(framePhaseCursor),
+    ]);
+    framePipeline = buildFramePipelineReport(clientRecords, serverEvents, driver.sameKernelClock === true);
+  }
   const latencyReport: NativeViewerLatencyReport = {
     phase,
     window: "registered-viewer",
@@ -543,6 +809,7 @@ export async function measureNativeViewerInputLatency(
     p50Ms: p50,
     p95Ms: p95,
     passed: p95 <= p95Limit,
+    ...(framePipeline === undefined ? {} : { framePipeline }),
     samples: visibleFrameLatencies.map((visibleFrameMs, index) => ({
       index: index + 1,
       dispatchMs: dispatchLatencies[index]!,

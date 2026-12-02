@@ -15,7 +15,8 @@ import { authorizeDex, dexCallback, redirectUri, type FixtureLogin } from "../fi
 import { serveNativeViewerFixture } from "../fixtures/native-viewer-server";
 import {
   exerciseNativeViewerPage, measureNativeViewerInputLatency,
-  type NativeViewerDriver, type NativeViewerLatencyReport, type NativeViewerNetworkProfileReport,
+  nativeViewerFramePhaseProbeScript, type NativeViewerDriver, type NativeViewerLatencyReport,
+  type NativeViewerNetworkProfileReport, type FramePhaseClientRecords,
 } from "../fixtures/native-viewer-page";
 import {
   sshNativeCommandGate, serveNativeCommandGate,
@@ -34,6 +35,7 @@ const issuerText = process.env.CLOUD_CHROME_TEST_DEX_ISSUER;
 const credentialsPath = process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS;
 const issuerCertificate = process.env.CLOUD_CHROME_TEST_DEX_CA;
 const clientOnly = process.argv.includes("--client-only");
+const framePhaseProbeEnabled = process.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING === "1";
 const sidebarTabCheck = process.argv.includes("--sidebar-tab-check");
 const twoSpaceSmoke = process.argv.includes("--two-space-smoke");
 const crossSpaceDragSmoke = process.argv.includes("--cross-space-drag-smoke");
@@ -327,8 +329,48 @@ async function scrollRemote(cdp: CdpConnection, deltaX: number, deltaY: number):
 }
 
 function nativeViewerDriver(cdp: CdpConnection, workerObserver?: CdpConnection): NativeViewerDriver {
+  const readServerFramePhaseEvents = async (): Promise<Array<Record<string, unknown>>> => {
+    if (!clientOnly) {
+      const phaseGlobal = globalThis as typeof globalThis & {
+        __cloudChromeTestFramePhaseEvents?: Array<Record<string, unknown>>;
+      };
+      return [...phaseGlobal.__cloudChromeTestFramePhaseEvents ?? []];
+    }
+    const output = Bun.spawnSync(["ssh", "-F", process.env.CLOUD_CHROME_TEST_SSH_CONFIG!,
+      process.env.CLOUD_CHROME_TEST_SSH_TARGET!,
+      "grep '^CLOUD_CHROME_TEST_FRAME_PHASE ' ~/ci-fixture/native-login/logs/control-plane.log || true"], {
+      stdout: "pipe", stderr: "ignore", timeout: 15_000,
+    });
+    if (output.exitCode !== 0) throw new Error("Could not retrieve private viewer frame timing metadata");
+    return output.stdout.toString().split("\n").flatMap(line => {
+      const prefix = "CLOUD_CHROME_TEST_FRAME_PHASE ";
+      if (!line.startsWith(prefix)) return [];
+      try { return [JSON.parse(line.slice(prefix.length)) as Record<string, unknown>]; }
+      catch { return []; }
+    });
+  };
   return {
     evaluate: <T>(expression: string) => evaluate<T>(cdp, expression),
+    ...(framePhaseProbeEnabled ? {
+      installFramePhaseProbe: async () => {
+        const installed = await evaluate<boolean>(cdp, "!!window.__cloudChromeFramePhaseProbe");
+        assert(installed, "Frame timing probe was not installed before the viewer registered its WSS listener");
+      },
+      clearFramePhaseProbe: async () => {
+        await evaluate<boolean>(cdp, "window.__cloudChromeFramePhaseProbe.clear(); true");
+      },
+      framePhaseProbeSnapshot: () => evaluate<FramePhaseClientRecords>(cdp,
+        "window.__cloudChromeFramePhaseProbe.snapshot()"),
+      serverFramePhaseCursor: async () => {
+        const events = await readServerFramePhaseEvents();
+        return events.reduce((max, event) => typeof event.eventSequence === "number"
+          ? Math.max(max, event.eventSequence) : max, 0);
+      },
+      serverFramePhaseEventsSince: async (cursor: number) =>
+        (await readServerFramePhaseEvents()).filter(event =>
+          typeof event.eventSequence === "number" && event.eventSequence > cursor),
+      sameKernelClock: !clientOnly && process.platform === "linux",
+    } : {}),
     ...(workerObserver === undefined ? {} : {
       workerTitle: () => evaluate<string>(workerObserver, "document.title"),
       armWorkerTitleProbe: async (suffix: string) => {
@@ -663,9 +705,18 @@ https://127.0.0.1:${caddyPort} {
   assert(firstPage);
   const viewer = await connectCdp(firstPage.webSocketDebuggerUrl);
   sockets.push(viewer.socket);
+  await viewer.call("Page.enable");
+  if (framePhaseProbeEnabled) {
+    await viewer.call("Page.addScriptToEvaluateOnNewDocument", {
+      source: nativeViewerFramePhaseProbeScript,
+    });
+  }
   if (firstPage.url !== "chrome://cloud-chrome-remote/") {
-    await viewer.call("Page.enable");
     await viewer.call("Page.navigate", { url: "chrome://cloud-chrome-remote/" });
+  } else if (framePhaseProbeEnabled) {
+    // This is before product sign-in/pairing. Reloading ensures probe hooks run
+    // before the viewer attaches its WebSocket message listener.
+    await viewer.call("Page.reload");
   }
   const viewerPage = await waitFor(async () =>
     (await pages()).find(page => page.url === "chrome://cloud-chrome-remote/"), "native viewer page");
@@ -698,6 +749,11 @@ https://127.0.0.1:${caddyPort} {
   await viewer.call("Log.enable");
   await viewer.call("Page.enable");
   await viewer.call("Runtime.enable");
+  if (framePhaseProbeEnabled) {
+    await waitFor(() => evaluate<boolean>(viewer,
+      "document.readyState === 'complete' && !!window.__cloudChromeFramePhaseProbe"),
+    "viewer frame timing probe installed before its WSS listener");
+  }
   let rendererAuthorizationHeaderSeen = false;
   const downloadDirectory = join(scratch, "downloads");
   const uploadPath = join(scratch, "viewer-upload.bin");
