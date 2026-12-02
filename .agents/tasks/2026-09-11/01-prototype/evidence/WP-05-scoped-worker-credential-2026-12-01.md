@@ -30,3 +30,9 @@ bun infra/worker-image/product-https-smoke.ts cloud-chromium-worker:scoped-token
 ```
 
 Build and acceptance both exited 0. [Seven redacted checks](wp05-worker-credential-scope/product-https.log).
+
+### Public acceptance failure output
+
+On December 2, the approved Linux host tested the verifier at outer revision `646d9cb` with a generated canary. Forcing a duplicate worker credential or an unexpected guest Space made the original Bun assertion exit 1 and print the value. The revised checks report which invariant failed without serializing the credential or Space record. Injecting the same failures again produced exit 1 in both cases and no canary in stdout or stderr.
+
+The revised `bun infra/worker-image/product-https-client.ts verify` then passed all eight groups over private SSH forwards to the Linux fixture with real Go Dex and pinned TLS, exit 0. This run used the approved Linux host for both endpoints and the regular CLI credential path. TypeScript checking passed. Gitleaks 8.30.1 reported zero findings in the published evidence directory. An independent exact-value check found neither fixture password nor the fixture's native bridge token in the 85 tracked evidence files, this HTTPS verifier log, or the combined network-change and restart log. These checks cover the sampled credentials and artifacts.

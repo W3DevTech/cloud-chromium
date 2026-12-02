@@ -33,7 +33,7 @@ if (mode === "owner") {
   if (expectedSpace === undefined) assert.equal(spaces.length, 1);
   const space = expectedSpace === undefined ? spaces[0] : spaces.find((entry) => entry.id === expectedSpace);
   assert.ok(space, "Signed-in owner could not see the configured worker Space");
-  assert.deepEqual(await request("/product/spaces", 200, undefined, guest.sessionId), []);
+  await assertNoGuestSpaces(guest.sessionId);
   const scope = {
     protocolVersion: "v1",
     spaceId: space.id,
@@ -108,7 +108,8 @@ if (mode === "owner") {
   assert.equal(expired.errorCode, "NOT_AUTHORIZED");
   const beforeFreshIssue = performance.now();
   const fresh = await request("/product/worker-tokens", 201, workerScope, owner.sessionId);
-  assert.notEqual(fresh.token, issued.token);
+  assert.ok(typeof fresh.token === "string" && fresh.token.length > 0 && fresh.token !== issued.token,
+    "Worker credential renewal must return a distinct nonempty token");
   const authorized = await request("/product/worker-command", 200, command("pages.list"), fresh.token);
   assert.equal(authorized.status, "applied");
   console.log("PASS worker credential expired while the same product session and runtime authorized a fresh credential");
@@ -150,7 +151,7 @@ if (mode === "owner") {
     revoked.addEventListener("error", () => { clearTimeout(timer); resolve(false); }, { once: true });
   });
   assert.equal(upgraded, false);
-  assert.deepEqual(await request("/product/spaces", 200, undefined, guest.sessionId), []);
+  await assertNoGuestSpaces(guest.sessionId);
   console.log(`PASS product WSS viewer (${jpegBytes} JPEG bytes), live logout, revoked worker and unused viewer ticket`);
 } else {
   throw new Error("Unrecognized product HTTPS client mode");
@@ -381,7 +382,7 @@ async function verifyWorkerSpaces(owner: string, guest: ProductSession,
         await observer.firstFrame;
         await request("/product/membership", 200, { ...member, operation: "revoke" }, owner);
         assert.equal(await Promise.race([observer.closed, Bun.sleep(6_000).then(() => 0)]), 1012);
-        assert.deepEqual(await request("/product/spaces", 200, undefined, guest.sessionId), []);
+        await assertNoGuestSpaces(guest.sessionId);
         await request("/product/membership", 200, { ...member, operation: "grant-agent" }, owner);
         await request("/product/worker-command", 403, envelope(agentAgain, "pages.list"), workerToken.token);
         assert.ok(performance.now() - beforeIssue < workerToken.claims.expiresAtMs - workerToken.claims.issuedAtMs);
@@ -415,6 +416,11 @@ async function verifyWorkerSpaces(owner: string, guest: ProductSession,
   } finally {
     await runtime(second.spaceId, "stop");
   }
+}
+
+async function assertNoGuestSpaces(sessionId: string): Promise<void> {
+  const spaces = await request("/product/spaces", 200, undefined, sessionId);
+  assert.ok(Array.isArray(spaces) && spaces.length === 0, "Guest can see unexpected product Spaces");
 }
 
 async function ready(): Promise<void> {
