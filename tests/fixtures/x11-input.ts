@@ -20,9 +20,19 @@ export function x11Click(driver: string, x: number, y: number, text?: string): v
   assert.equal(result.status, 0, "XTest could not deliver native input to the isolated X display");
 }
 
-export function x11Hotkey(driver: string, shortcut: "ctrl+t" | "ctrl+l"): void {
+export function x11Hotkey(driver: string, shortcut: "ctrl+t" | "ctrl+l" | "ctrl+w"): void {
   const result = spawnSync(driver, ["hotkey", shortcut], { encoding: "utf8", env: process.env });
   assert.equal(result.status, 0, "XTest could not deliver a native browser shortcut");
+}
+
+export function x11Drag(driver: string, x: number, y: number, endX: number, endY: number): void {
+  for (const coordinate of [x, y, endX, endY]) {
+    assert(Number.isSafeInteger(coordinate) && coordinate >= 0, "XTest drag coordinate is invalid");
+  }
+  const result = spawnSync(driver, ["drag", String(x), String(y), String(endX), String(endY)], {
+    encoding: "utf8", env: process.env,
+  });
+  assert.equal(result.status, 0, "XTest could not deliver a physical pointer drag");
 }
 
 export function x11Type(driver: string, text: string): void {

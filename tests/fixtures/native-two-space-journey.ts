@@ -595,29 +595,14 @@ export async function exerciseNativeCrossSpaceDrag(input: {
     dialogState(sourceTitle: string): {
       promptVisible: boolean; cancelVisible: boolean; yesVisible: boolean; visited: number;
     };
+    closeTab(): void;
   };
   assert(typeof device.tabCenter === "function" && typeof device.drag === "function" &&
-    typeof device.dialogState === "function",
-  "Physical cross-Space drag acceptance requires the hosted Mac accessibility input driver");
-
-  const fixture = new URL("/local-space", input.fixtureUrl).href;
-  a.localTabCdp = await openOrdinaryTabFromNativeUi(a.cdp, input.pages, input.connect,
-    fixture, input.device);
-  b.localTabCdp = await openOrdinaryTabFromNativeUi(b.cdp, input.pages, input.connect,
-    fixture, input.device);
-  input.track(a.localTabCdp);
-  input.track(b.localTabCdp);
-  await assertRealNativeProfiles(input.browserUserDataDir, input.browserPid,
-    input.chromeBinary, input.windows, fixture);
-
-  const sourceUrl = new URL(`/second?cross-space=${crypto.randomUUID()}`, input.fixtureUrl).href;
-  const sourceTitle = "Second document";
-  await a.localTabCdp.call("Page.navigate", { url: sourceUrl });
-  await waitFor(async () => (await evaluate<string>(a.localTabCdp!, "document.title")) === sourceTitle,
-    "ordinary A source document before native drag");
-  const sourceTarget = await waitFor(async () => (await input.pages()).find(page =>
-    page.type === "page" && page.url === sourceUrl), "A source tab target before native drag");
-  assert(sourceTarget, "A's local HTTP source tab was not present in the browser");
+    typeof device.closeTab === "function" && typeof device.dialogState === "function",
+    "Full cross-Space acceptance requires native drag, keyboard, and dialog accessibility input");
+  const { sourceUrl, sourceTitle, sourceTarget } = await exerciseNativeRegisteredSpaceTabReorderAndClose({
+    ...input, device,
+  });
   const catalog = await readLocalSpaces(input.browserUserDataDir);
   const destinationName = catalog.get(b.localSpaceId);
   assert(destinationName, "B's native Space name is missing from Chromium's local catalog");
@@ -688,9 +673,130 @@ export async function exerciseNativeCrossSpaceDrag(input: {
   await moved.call("Page.navigate", { url: sourceUrl });
   await waitFor(async () => (await evaluate<string>(moved, "document.title")) === sourceTitle,
     "accepted source URL restored in B's ordinary website tab");
-  assert.equal(await evaluate<string>(a.localTabCdp, "document.title"), sourceTitle,
+  const survivingSource = a.localTabCdp;
+  assert(survivingSource, "A's surviving local tab connection was lost");
+  assert.equal(await evaluate<string>(survivingSource, "document.title"), sourceTitle,
     "A's source document did not remain open after affirmative reopen");
   console.log("PASS native cross-Space drag: Cancel retained A without a B copy; Yes reopened the URL in B's isolated profile while A remained");
+}
+
+/** Reorders and closes ordinary website tabs in the actual paired A profile. */
+export async function exerciseNativeRegisteredSpaceTabReorderAndClose(input: {
+  browserUserDataDir: string;
+  browserPid: number;
+  chromeBinary: string;
+  fixtureUrl: string;
+  windows: readonly [NativePairWindow, NativePairWindow];
+  pages(): Promise<NativePairPageTarget[]>;
+  connect(url: string): Promise<CdpConnection>;
+  track(cdp: CdpConnection): void;
+  device: SpaceWindowInput & {
+    tabCenter(name: string): { x: number; y: number } | undefined;
+    drag(x: number, y: number, endX: number, endY: number): void;
+    closeTab(): void;
+  };
+}): Promise<{ sourceUrl: string; sourceTitle: string; sourceTarget: NativePairPageTarget }> {
+  const [a, b] = input.windows;
+  const fixtureUrl = new URL("/local-space", input.fixtureUrl).href;
+  a.localTabCdp = await openOrdinaryTabFromNativeUi(a.cdp, input.pages, input.connect,
+    fixtureUrl, input.device);
+  b.localTabCdp = await openOrdinaryTabFromNativeUi(b.cdp, input.pages, input.connect,
+    fixtureUrl, input.device);
+  input.track(a.localTabCdp);
+  input.track(b.localTabCdp);
+  await waitFor(async () => {
+    const bindings = await readNativeBindings(input.browserUserDataDir);
+    return input.windows.every(window => bindings.some(binding =>
+      binding.productSpaceId === window.productSpaceId && binding.localSpaceId === window.localSpaceId));
+  }, "durable browser-owned A/B native bindings");
+  await assertRealNativeProfiles(input.browserUserDataDir, input.browserPid,
+    input.chromeBinary, input.windows, fixtureUrl);
+
+  const sourceUrl = new URL(`/second?cross-space=${crypto.randomUUID()}`, input.fixtureUrl).href;
+  const sourceTitle = "Second document";
+  await a.localTabCdp.call("Page.navigate", { url: sourceUrl });
+  await waitFor(async () => (await evaluate<string>(a.localTabCdp!, "document.title")) === sourceTitle,
+    "ordinary A source document before native tab operations");
+  const sourceTarget = await waitFor(async () => (await input.pages()).find(page =>
+    page.type === "page" && page.url === sourceUrl), "A source tab target before native tab operations");
+  assert(sourceTarget);
+  await a.localTabCdp.call("Page.bringToFront");
+  const sourceInfo = await a.localTabCdp.call("Target.getTargetInfo");
+  const sourceId = sourceInfo.targetInfo?.targetId as string;
+  assert(sourceId);
+  const sourceWindow = (await a.cdp.call("Browser.getWindowForTarget", { targetId: sourceId })).windowId;
+  const bInfo = await b.localTabCdp.call("Target.getTargetInfo");
+  const bId = bInfo.targetInfo?.targetId as string;
+  assert(bId);
+  const bWindow = (await a.cdp.call("Browser.getWindowForTarget", { targetId: bId })).windowId;
+  const activeWindow = input.device.focusedWindow();
+  assert(Number.isSafeInteger(sourceWindow) && Number.isSafeInteger(bWindow) && sourceWindow !== bWindow,
+    "Registered A and B tabs must belong to distinct native browser windows");
+
+  const before = new Set((await input.pages()).map(page => page.id));
+  input.device.newTab();
+  const disposable = await waitFor(async () => {
+    for (const page of await input.pages()) {
+      if (page.type !== "page" || before.has(page.id)) continue;
+      const ownerWindow = (await a.cdp.call("Browser.getWindowForTarget", { targetId: page.id })).windowId;
+      if (ownerWindow === sourceWindow) return page;
+    }
+  }, "physically opened disposable tab in native Space A");
+  assert(disposable);
+  const disposableCdp = await input.connect(disposable.webSocketDebuggerUrl);
+  input.track(disposableCdp);
+  await disposableCdp.call("Page.enable");
+  const disposableUrl = new URL(`/local-space?tab-order=${crypto.randomUUID()}`, input.fixtureUrl).href;
+  await disposableCdp.call("Page.navigate", { url: disposableUrl });
+  await waitFor(async () => (await evaluate<string>(disposableCdp, "document.title")) ===
+    "Local profile input fixture", "ordinary disposable tab in A's paired profile");
+  assert((await input.pages()).some(page => page.id === sourceId && page.url === sourceUrl),
+    "The existing A source tab changed while opening a disposable tab");
+
+  const device = input.device;
+  const firstTitle = "Second document";
+  const secondTitle = "Local profile input fixture";
+  const first = await waitFor(async () => device.tabCenter(firstTitle), "A source tab chip for physical reorder");
+  const second = await waitFor(async () => device.tabCenter(secondTitle), "A disposable tab chip for physical reorder");
+  assert(first && second);
+  const horizontal = Math.abs(first.x - second.x) > Math.abs(first.y - second.y);
+  const axis = horizontal ? "x" : "y";
+  const direction = Math.sign(first[axis] - second[axis]);
+  assert(direction !== 0, "Registered A tab chips have indistinguishable native positions");
+  device.drag(second.x, second.y,
+    first.x + (horizontal ? 8 * direction : 0), first.y + (horizontal ? 0 : 8 * direction));
+  await waitFor(async () => {
+    const moved = device.tabCenter(secondTitle);
+    const previous = device.tabCenter(firstTitle);
+    return !!moved && !!previous && Math.sign(moved[axis] - previous[axis]) === direction;
+  }, "physical tab reorder inside registered Space A");
+  assert.equal(device.focusedWindow(), activeWindow,
+    "Reordering A's tabs changed the active native browser window");
+
+  const currentDisposableCenter = await waitFor(async () => device.tabCenter(secondTitle),
+    "reordered disposable tab chip before native close");
+  assert(currentDisposableCenter);
+  device.click(currentDisposableCenter.x, currentDisposableCenter.y);
+  assert.equal(device.focusedWindow(), activeWindow, "Selecting A's disposable tab changed windows");
+  device.closeTab();
+  await waitFor(async () => !(await input.pages()).some(page => page.id === disposable.id),
+    "native keyboard close of the selected disposable A tab");
+
+  const after = await input.pages();
+  const survivor = after.find(page => page.id === sourceId);
+  const bSurvivor = after.find(page => page.id === bId);
+  assert(survivor && survivor.url === sourceUrl,
+    "Native close removed or changed the surviving A source tab");
+  assert(bSurvivor && bSurvivor.url === new URL("/local-space", input.fixtureUrl).href,
+    "Closing A's selected disposable tab changed B's independent tab");
+  assert(!after.some(page => page.url === disposableUrl),
+    "Closing A's disposable tab left its target alive in another profile");
+  assert.equal((await a.cdp.call("Browser.getWindowForTarget", { targetId: sourceId })).windowId,
+    sourceWindow, "A's surviving target changed native windows");
+  assert.equal((await a.cdp.call("Browser.getWindowForTarget", { targetId: bId })).windowId,
+    bWindow, "B's target changed native windows after A's close");
+  console.log("PASS registered-Space tabs: physical reorder and native keyboard close preserved A's survivor and B's separate target/window/profile");
+  return { sourceUrl, sourceTitle, sourceTarget };
 }
 
 async function exerciseNativeBrowserProcessRestart(input: {

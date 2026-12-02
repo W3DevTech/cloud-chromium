@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { macosBrowserInput } from "./macos-input";
 import {
-  compileX11InputDriver, x11Click, x11FocusedWindow, x11Hotkey, x11Press, x11Type,
+  compileX11InputDriver, x11Click, x11Drag, x11FocusedWindow, x11Hotkey, x11Press, x11Type,
 } from "./x11-input";
 
 export function spaceWindowInput(scratch: string, browserPid: number) {
@@ -23,11 +23,13 @@ export function spaceWindowInput(scratch: string, browserPid: number) {
   return {
     buttonCenter: center,
     tabCenter: (name: string) => center("--tab", name),
+    drag: (x: number, y: number, endX: number, endY: number) => x11Drag(executable, x, y, endX, endY),
     focusedWindow: () => x11FocusedWindow(executable),
     click: (x: number, y: number) => x11Click(executable, x, y),
     address: () => x11Hotkey(executable, "ctrl+l"),
     enter: () => x11Press(executable, "enter"),
     newTab: () => x11Hotkey(executable, "ctrl+t"),
+    closeTab: () => x11Hotkey(executable, "ctrl+w"),
     type: (text: string) => x11Type(executable, text),
   };
 }

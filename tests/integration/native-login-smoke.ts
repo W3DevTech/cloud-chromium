@@ -24,7 +24,7 @@ import { spaceWindowInput } from "../fixtures/space-window-input";
 import { cancelMacSavePanel, macosBrowserInput, promptForMacDownloads } from "../fixtures/macos-input";
 import {
   createLocalSpaceFromSidebar, exerciseNativeTwoSpaceJourney, signInAndPairNativeProfile,
-  exerciseNativeCrossSpaceDrag,
+  exerciseNativeCrossSpaceDrag, exerciseNativeRegisteredSpaceTabReorderAndClose,
 } from "../fixtures/native-two-space-journey";
 
 const browserBinary = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
@@ -36,6 +36,7 @@ const clientOnly = process.argv.includes("--client-only");
 const sidebarTabCheck = process.argv.includes("--sidebar-tab-check");
 const twoSpaceSmoke = process.argv.includes("--two-space-smoke");
 const crossSpaceDragSmoke = process.argv.includes("--cross-space-drag-smoke");
+const registeredTabSmoke = process.argv.includes("--registered-tab-smoke");
 const legacyViewerTestAdapter = process.env.CLOUD_CHROME_TEST_LEGACY_VIEWER_ADAPTER === "1";
 assert(!legacyViewerTestAdapter || (process.platform === "linux" && !clientOnly),
   "Legacy bearer test adapter is restricted to the disposable Linux renderer harness");
@@ -92,12 +93,17 @@ if (twoSpaceSmoke) {
 }
 if (crossSpaceDragSmoke) {
   assert(clientOnly && process.platform === "darwin" && process.env.GITHUB_ACTIONS === "true",
-    "Native cross-Space drag acceptance requires the packaged fork on an ephemeral hosted Mac");
+    "Cross-Space confirmation acceptance requires the hosted packaged-fork Mac journey");
   assert(credentials[1], "Cross-Space acceptance requires a distinct Dex agent fixture");
-  assert(process.env.CLOUD_CHROME_TEST_BRIDGE_FILE,
+  if (clientOnly) assert(process.env.CLOUD_CHROME_TEST_BRIDGE_FILE,
     "Hosted native pairing requires its private SSH-provisioned bridge-token file");
 }
-const nativeSpaceJourney = twoSpaceSmoke || crossSpaceDragSmoke;
+if (registeredTabSmoke) {
+  assert(!clientOnly && process.platform === "linux",
+    "Registered-Space reorder/close acceptance requires the isolated Linux product fixture");
+  assert(credentials[1], "Registered-Space acceptance requires a distinct Dex fixture account");
+}
+const nativeSpaceJourney = twoSpaceSmoke || crossSpaceDragSmoke || registeredTabSmoke;
 
 function openssl(args: string[], stdin?: Uint8Array): Buffer {
   const result = Bun.spawnSync(["openssl", ...args], { stdin });
@@ -858,8 +864,6 @@ https://127.0.0.1:${caddyPort} {
     assert.equal(pairB.runtimeGeneration, productB.lease.runtimeGeneration);
 
     if (crossSpaceDragSmoke) {
-      assert.equal(process.platform, "darwin",
-        "Cross-Space physical drag is validated only by the hosted Mac accessibility driver");
       await exerciseNativeCrossSpaceDrag({
         browserUserDataDir: profile,
         browserPid: browser.pid,
@@ -871,7 +875,22 @@ https://127.0.0.1:${caddyPort} {
         track: cdp => sockets.push(cdp.socket),
         device,
       });
-      console.log("PASS hosted packaged-fork native cross-Space drag journey");
+      if (process.platform === "darwin") console.log("PASS hosted packaged-fork native cross-Space drag journey");
+      throw new RendererControlsOnlyComplete();
+    }
+    if (registeredTabSmoke) {
+      await exerciseNativeRegisteredSpaceTabReorderAndClose({
+        browserUserDataDir: profile,
+        browserPid: browser.pid,
+        chromeBinary: browserBinary!,
+        fixtureUrl: site,
+        windows: [pairA, pairB],
+        pages,
+        connect: connectCdp,
+        track: cdp => sockets.push(cdp.socket),
+        device,
+      });
+      console.log("PASS registered-Space native tab reorder/close on Linux");
       throw new RendererControlsOnlyComplete();
     }
     await exerciseNativeTwoSpaceJourney({

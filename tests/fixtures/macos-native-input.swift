@@ -237,9 +237,9 @@ case "focus" where args.count == 2:
 case "enter" where args.count == 2:
     deliver(CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true),
             CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false))
-case "new-tab", "address":
+case "new-tab", "close-tab", "address":
     guard args.count == 2 else { exit(2) }
-    let code: CGKeyCode = args[1] == "new-tab" ? 17 : 37
+    let code: CGKeyCode = args[1] == "new-tab" ? 17 : (args[1] == "close-tab" ? 13 : 37)
     let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
     let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
     down?.flags = .maskCommand

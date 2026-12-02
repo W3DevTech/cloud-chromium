@@ -66,12 +66,13 @@ static KeySym ParseKey(const char* name) {
   if (strcmp(name, "tab") == 0) return XK_Tab;
   if (strcmp(name, "t") == 0) return XK_t;
   if (strcmp(name, "l") == 0) return XK_l;
+  if (strcmp(name, "w") == 0) return XK_w;
   return NoSymbol;
 }
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    fprintf(stderr, "usage: x11-input-driver focus | click <x> <y> [text] | hotkey ctrl+t | type <text> | press <key>\n");
+    fprintf(stderr, "usage: x11-input-driver focus | click <x> <y> [text] | drag <x> <y> <x> <y> | hotkey ctrl+t | hotkey ctrl+w | type <text> | press <key>\n");
     return 2;
   }
   Display* display = XOpenDisplay(NULL);
@@ -100,13 +101,42 @@ int main(int argc, char** argv) {
     XCloseDisplay(display);
     return ok ? 0 : 5;
   }
-  if (strcmp(argv[1], "hotkey") == 0 && argc == 3 && (strcmp(argv[2], "ctrl+t") == 0 || strcmp(argv[2], "ctrl+l") == 0)) {
-    const KeySym key = strcmp(argv[2], "ctrl+t") == 0 ? XK_t : XK_l;
+  if (strcmp(argv[1], "hotkey") == 0 && argc == 3 &&
+      (strcmp(argv[2], "ctrl+t") == 0 || strcmp(argv[2], "ctrl+l") == 0 || strcmp(argv[2], "ctrl+w") == 0)) {
+    const KeySym key = strcmp(argv[2], "ctrl+t") == 0 ? XK_t :
+        (strcmp(argv[2], "ctrl+w") == 0 ? XK_w : XK_l);
     const int ok = SendKey(display, XK_Control_L, 1) && SendKey(display, key, 1) &&
         SendKey(display, key, 0) && SendKey(display, XK_Control_L, 0);
     XSync(display, False);
     XCloseDisplay(display);
     return ok ? 0 : 5;
+  }
+  if (strcmp(argv[1], "drag") == 0 && argc == 6) {
+    const int start_x = atoi(argv[2]);
+    const int start_y = atoi(argv[3]);
+    const int end_x = atoi(argv[4]);
+    const int end_y = atoi(argv[5]);
+    XTestFakeMotionEvent(display, DefaultScreen(display), start_x, start_y, CurrentTime);
+    XFlush(display);
+    usleep(100000);
+    if (!XTestFakeButtonEvent(display, 1, True, CurrentTime)) {
+      XCloseDisplay(display);
+      return 4;
+    }
+    for (int step = 1; step <= 30; ++step) {
+      const int x = start_x + ((end_x - start_x) * step) / 30;
+      const int y = start_y + ((end_y - start_y) * step) / 30;
+      XTestFakeMotionEvent(display, DefaultScreen(display), x, y, CurrentTime);
+      XFlush(display);
+      usleep(12000);
+    }
+    if (!XTestFakeButtonEvent(display, 1, False, CurrentTime)) {
+      XCloseDisplay(display);
+      return 4;
+    }
+    XSync(display, False);
+    XCloseDisplay(display);
+    return 0;
   }
   if (strcmp(argv[1], "click") != 0 || argc < 4) {
     XCloseDisplay(display);

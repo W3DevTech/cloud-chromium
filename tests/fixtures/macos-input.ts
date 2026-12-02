@@ -85,6 +85,7 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
     },
     enter() { run("enter"); },
     newTab() { run("new-tab"); },
+    closeTab() { run("close-tab"); },
     address() { run("address"); },
     type(text: string) { run("type", text); },
   };
