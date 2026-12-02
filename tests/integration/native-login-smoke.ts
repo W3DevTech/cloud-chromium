@@ -1039,34 +1039,7 @@ https://127.0.0.1:${caddyPort} {
   console.log("PASS explicit sign-out revokes the session and closes the remote surface");
 
   const secondSessionRequestStart = await nativeCommandGateControl.sessionCount();
-  await click(viewer, "sign-in");
-  await Bun.sleep(250);
-  const secondAuthPage = (await pages()).find(page =>
-    page.type === "page" && page.url.startsWith(issuer.origin + "/dex/auth"));
-  if (secondAuthPage) {
-    const secondAuth = await connectCdp(secondAuthPage.webSocketDebuggerUrl);
-    sockets.push(secondAuth.socket);
-    await secondAuth.call("Runtime.enable");
-    const loginFormVisible = await waitFor(() => evaluate<boolean>(secondAuth,
-      `document.readyState === 'complete' && (!!document.querySelector('input[type=password]') || location.pathname.endsWith('/complete'))`),
-    "second Dex authorization response");
-    if (loginFormVisible && await evaluate<boolean>(secondAuth,
-      `!!document.querySelector('input[type=password]')`)) {
-      await evaluate(secondAuth, `(() => {
-        const inputs = [...document.querySelectorAll('input')];
-        const account = inputs.find(input => ['email','login','username'].includes(input.name.toLowerCase()) || input.type === 'email') ||
-          inputs.find(input => input.type !== 'password' && input.type !== 'hidden');
-        const password = inputs.find(input => input.type === 'password');
-        if (!account || !password) throw new Error('Dex login form fields not found');
-        account.value = ${JSON.stringify(credentials[0].email)};
-        password.value = ${JSON.stringify(credentials[0].password)};
-        account.dispatchEvent(new Event('input', {bubbles:true}));
-        password.dispatchEvent(new Event('input', {bubbles:true}));
-        document.querySelector('form')?.requestSubmit();
-        return true;
-      })()`);
-    }
-  }
+  await signInAgain(viewer, pages, issuer, credentials[0]!);
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#account-status').textContent.startsWith('Signed in')`),
   "second native sign-in", 25_000);
@@ -1098,8 +1071,7 @@ https://127.0.0.1:${caddyPort} {
       `document.readyState === 'complete' && !!document.querySelector('#sign-in')`),
     "fresh viewer after control-plane restart");
     const freshSessionRequestStart = await nativeCommandGateControl.sessionCount();
-    await click(viewer, "sign-in");
-    await completeDexLogin(viewer, pages, issuer, credentials[0]!);
+    await signInAgain(viewer, pages, issuer, credentials[0]!);
     await waitFor(() => evaluate<boolean>(viewer,
       `document.querySelector('#account-status').textContent.startsWith('Signed in')`),
     "fresh product session after restart", 25_000);
@@ -1304,15 +1276,18 @@ async function postProduct(
   await response.body?.cancel();
 }
 
-async function completeDexLogin(
-  _viewer: CdpConnection,
-  pages: () => Promise<Array<{ url: string; webSocketDebuggerUrl: string; type: string }>>,
+async function signInAgain(
+  viewer: CdpConnection,
+  pages: () => Promise<Array<{ id: string; url: string; webSocketDebuggerUrl: string; type: string }>>,
   issuer: URL,
   credential: FixtureLogin,
 ): Promise<void> {
-  const authPage = await waitFor(async () => [...await pages()].reverse().find(page =>
-    page.type === "page" && (page.url.startsWith(issuer.origin + "/dex/auth") ||
-      page.url.startsWith("http://127.0.0.1:49152/"))), "Dex reauthentication tab");
+  const priorTargets = new Set((await pages()).map(page => page.id));
+  await click(viewer, "sign-in");
+  const authPage = await waitFor(async () => (await pages()).find(page =>
+    !priorTargets.has(page.id) && page.type === "page" &&
+    (page.url.startsWith(issuer.origin + "/dex/auth") ||
+      page.url.startsWith("http://127.0.0.1:49152/"))), "new Dex reauthentication tab");
   assert(authPage);
   if (!authPage.url.startsWith(issuer.origin + "/dex/auth")) return;
   const auth = await connectCdp(authPage.webSocketDebuggerUrl);
