@@ -9,6 +9,9 @@ import { DOCUMENT_JPEG_PROTOCOL, documentJpegSize } from "../../services/control
 // Run on Linux inside a disposable X display so both modes share the host and fixture.
 const chrome = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 assert(chrome && process.platform === "linux" && process.env.DISPLAY, "Supply the Linux fork and an Xvfb display");
+// A fixed endpoint lets a disposable network namespace shape only viewer traffic.
+const controlPort = Number(process.env.CLOUD_CHROME_TEST_RENDER_CONTROL_PORT ?? 0);
+assert(Number.isInteger(controlPort) && controlPort >= 0 && controlPort <= 65535, "Invalid render-test control port");
 const fixture = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
   return new Response(`<!doctype html><meta charset=utf-8><title>Frame comparison fixture</title>
   <h1>Chromium rendering comparison</h1><canvas width=480 height=160></canvas>
@@ -22,7 +25,7 @@ try {
   for (const headless of [true, false]) {
     const launch = performance.now();
     const plane = await createStandaloneControlPlaneAsync({
-      runtime: "chromium", hostname: "127.0.0.1", port: 0, authToken: crypto.randomUUID(),
+      runtime: "chromium", hostname: "127.0.0.1", port: controlPort, authToken: crypto.randomUUID(),
       chromeBinary: chrome, userDataRoot: join(root, headless ? "headless" : "headful"),
       noSandbox: process.getuid?.() === 0, headless
     });

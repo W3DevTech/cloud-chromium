@@ -1,0 +1,7 @@
+# Initial remote-tab transport
+
+The prototype's native viewer requests `document-jpeg-v1` from the worker over an authenticated WebSocket. The browser requests a ticket for the selected Space, page and runtime generation. The worker takes a JPEG from that tab and checks the frame, loader and viewport around capture. The viewer decodes one image at a time and retains the newest pending frame. A document or surface revision change invalidates the previously displayed control target.
+
+The shipped product has no automatic transport switch. A closed socket puts the viewer into its disconnected state. Explicit reconnect requests a fresh ticket. The worker rejects an unknown requested frame protocol. The integrated Linux test covers visible input, reconnect and exact-byte file transfers. Some Linux runs exceed the 1,000 ms input-to-visible-frame budget. [Viewer evidence](native-client-linux-2026-12-02.md#standalone-linux-viewer-with-foreground-file-control).
+
+Both headless Linux and Linux under Xvfb delivered distinct frames on the same animated fixture, including through a bandwidth-limited connection with injected packet loss. The results below measure received JPEG packets. Hosted Mac input latency, behavior across a network change, text clarity and video performance are still open. WebRTC and encoded video remain unevaluated alternatives. [Rendering and network measurements](R1-worker-render-modes.md#bandwidth-delay-and-loss-on-the-viewer-connection).

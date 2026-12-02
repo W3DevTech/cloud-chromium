@@ -31,3 +31,29 @@ The same command ran at outer revision `52098f9` on the approved Linux machine a
 | Headful under Xvfb | 7,353 ms | 369 ms | 4.09 | 376.27 |
 
 These measurements use loopback on the Linux host. The hosted workflow repeats the same command on Ubuntu after the Mac client journey.
+
+### Bandwidth, delay and loss on the viewer connection
+
+On December 2, the approved Linux host used the same fork binary and viewport as the release-candidate check above. The outer revision was `0a84b6a` with the fixed render-test port introduced in this revision. An isolated network namespace applied a 2 Mbit/s rate, 20 ms delay and 5% random loss to TCP packets in either direction on the control-plane/viewer endpoint. Chromium's DevTools and fixture connections used unshaped ports. Both modes received 12 distinct images in 12 packets. The kernel reported four drops and 117 packets sent through the shaped queue across the two modes. Exit 0.
+
+| Mode | Startup | First packet | Received packets/s | JPEG payload kbit/s |
+| --- | ---: | ---: | ---: | ---: |
+| Headless | 6,707 ms | 395 ms | 4.05 | 373.90 |
+| Headful under Xvfb | 7,085 ms | 719 ms | 4.10 | 378.60 |
+
+From the repository root on the approved Linux host, with Bun, Xvfb, iproute2 and the fork executable selected, run the following with network namespace privileges. Each filter matches the viewer endpoint and the namespace is discarded when the command exits.
+
+```sh
+export CLOUD_CHROME_TEST_CHROME_BINARY=/path/to/chrome
+export CLOUD_CHROME_TEST_RENDER_CONTROL_PORT=41327
+unshare -n -- bash -eu <<'SH'
+ip link set lo up
+tc qdisc add dev lo root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+tc qdisc add dev lo parent 1:3 handle 30: netem delay 20ms loss 5% rate 2mbit
+for field in src_port dst_port; do
+  tc filter add dev lo parent 1: protocol ip flower ip_proto tcp "$field" "$CLOUD_CHROME_TEST_RENDER_CONTROL_PORT" flowid 1:3
+done
+trap 'tc -s qdisc show dev lo' EXIT
+xvfb-run -a bun tests/integration/worker-render-modes.ts
+SH
+```
