@@ -228,6 +228,13 @@ def restore(args: argparse.Namespace) -> None:
     if expected_outer and manifest.get("outer_head") != expected_outer:
         raise RuntimeError("checkpoint manifest outer revision does not match the verified workflow run")
     expected = identity(source, output, args.gn_args, args.platform)
+    # The first hosted checkpoints used the same compiler recipe and archived
+    # GN's generated Xcode links. Only the archive reader changed for this format.
+    reader = "infra/ci/chromium-build-checkpoint.py"
+    previous_reader = "4715f1bccd5ed1788c87ef142d73a92f15d65da3371f22a1f05de69aae4dc7cf"
+    archived_recipes = manifest.get("identity", {}).get("build_recipe_sha256", {})
+    if archived_recipes.get(reader) == previous_reader:
+        expected["build_recipe_sha256"][reader] = previous_reader
     if manifest.get("identity") != expected:
         raise RuntimeError("checkpoint build identity differs from current source, recipe, GN args, or toolchain")
     archive_name = manifest.get("archive")
@@ -257,17 +264,24 @@ def restore(args: argparse.Namespace) -> None:
                     raise RuntimeError(f"duplicate archive path: {member.name}")
                 by_name[member.name] = (index, member)
             links = {PurePosixPath(member.name) for member in members if member.issym() or member.islnk()}
+            extractable = []
             for member in members:
-                safe_member(staging, member)
                 member_path = PurePosixPath(member.name)
                 if any(parent in links for parent in member_path.parents):
                     raise RuntimeError(f"archive descends through a symlink: {member.name}")
+                # mac_sdk.gni runs sdk_info.py during the next gn gen. Let it
+                # recreate these links from the selected local Xcode installation.
+                if (args.platform == "macos" and member.issym() and
+                        member_path.parent == PurePosixPath("sdk/xcode_links")):
+                    continue
+                safe_member(staging, member)
+                extractable.append(member)
                 if member.islnk():
                     link_name = str(PurePosixPath(member.linkname))
                     linked = by_name.get(link_name)
                     if linked is None or not (linked[1].isfile() or linked[1].islnk()) or linked[0] >= by_name[member.name][0]:
                         raise RuntimeError(f"unsafe or forward hardlink target: {member.name}")
-            for member in members:
+            for member in extractable:
                 tar.extract(member, staging, set_attrs=True, numeric_owner=False)
         missing = [name for name in REQUIRED if not (staging / name).exists()]
         if missing:
