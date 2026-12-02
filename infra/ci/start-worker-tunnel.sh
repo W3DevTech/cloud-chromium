@@ -33,9 +33,12 @@ def key(name):
     value=config[name]
     if not re.fullmatch(r"[A-Za-z0-9+/]{43}=",value): raise ValueError("Invalid WireGuard key")
     return value
+allowed_ips=[f"{peer}/32"]
+if role=="linux":
+    allowed_ips.append("10.219.198.4/32")
 (state/"ccworker.conf").write_text(
     f"[Interface]\nPrivateKey = {key('private')}\nAddress = {addr}/32\n"
-    f"[Peer]\nPublicKey = {key('hub')}\nAllowedIPs = {peer}/32\n"
+    f"[Peer]\nPublicKey = {key('hub')}\nAllowedIPs = {', '.join(allowed_ips)}\n"
     f"Endpoint = {host}:{port}\nPersistentKeepalive = 15\n"
 )
 if role=="linux":
@@ -57,6 +60,17 @@ else:
         f"  IdentityFile {state}/client-key\n  IdentitiesOnly yes\n  BatchMode yes\n"
         f"  StrictHostKeyChecking yes\n  UserKnownHostsFile {state}/known_hosts\n  ConnectTimeout 5\n"
     )
+    if "private_alt" in config:
+        if key("private_alt") == key("private"):
+            raise ValueError("Secondary tunnel must use a distinct key")
+        alt_addr=str(ipaddress.IPv4Address(config["address_alt"]))
+        if alt_addr in {addr,peer} or alt_addr != "10.219.198.4":
+            raise ValueError("Invalid secondary tunnel address")
+        (state/"ccworker-alt.conf").write_text(
+            f"[Interface]\nPrivateKey = {key('private_alt')}\nAddress = {alt_addr}/32\n"
+            f"[Peer]\nPublicKey = {key('hub')}\nAllowedIPs = {peer}/32\n"
+            f"Endpoint = {host}:{port}\nPersistentKeepalive = 15\n"
+        )
 PY
 unset CLOUD_CHROME_TUNNEL_CONFIG
 # wg-quick can print peer addresses. Keep its diagnostics on the ephemeral runner.

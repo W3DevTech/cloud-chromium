@@ -142,7 +142,8 @@ Once both build jobs succeed, start a fresh relay using the setup above. Set `BU
 
 ```sh
 gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main \
-  -f build_only=false -f worker_network=native-wireguard -f mac_build_run_id="$BUILD_RUN_ID" -f linux_build_run_id="$BUILD_RUN_ID"
+  -f build_only=false -f worker_network=native-wireguard -f network_change_check=true \
+  -f mac_build_run_id="$BUILD_RUN_ID" -f linux_build_run_id="$BUILD_RUN_ID"
 ```
 
 The workflow checks artifact provenance against the selected native source and build recipes, runs the Linux suite with a fresh Dex issuer, then connects the Mac. The `mac-linux-guest-resources` artifact records the tested arm64 executable and archive digests, the five journey outcomes, and worker CPU and memory samples. The `mac-linux-host-location` artifact records both hosts’ provider, region, revision and job URL. A standalone network probe verifies Dex discovery and cross-host PKCE sign-in before the packaged client is available. The optional `runner-vm` route boots a Debian guest on the Mac. Software-emulated Linux timed out during fresh browser startup in preflight. [Native connectivity probe](.github/workflows/native-worker-network.yml) · [Guest preflight](.agents/tasks/2026-09-11/01-prototype/evidence/WP-06-private-worker-preflight-2026-12-01.md).

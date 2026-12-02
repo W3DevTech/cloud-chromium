@@ -13,6 +13,10 @@ on:
         options:
           - native-wireguard
           - runner-vm
+      network_change_check:
+        description: Switch the Mac client from its first to second private WireGuard route during the live viewer test
+        type: boolean
+        default: false
       mac_build_run_id:
         description: Optional macOS fork build run on main with the same native source patch
         required: false
@@ -259,6 +263,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash infra/ci/wait-for-mac.sh acceptance "$HOME/mac-acceptance-finished" 9900
+      - name: Stop the disposable Linux WireGuard interface
+        if: always() && inputs.worker_network == 'native-wireguard'
+        run: bash infra/ci/stop-worker-tunnel.sh linux
       - name: Compare packaged worker rendering modes after the Mac journey
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
@@ -344,11 +351,18 @@ jobs:
       - name: Exercise the Mac client against the Linux worker
         env:
           CLOUD_CHROME_TEST_EPHEMERAL_RUNNER: "1"
+          CLOUD_CHROME_TEST_NETWORK_CHANGE: ${{ inputs.network_change_check }}
+          CLOUD_CHROME_TEST_WORKER_NETWORK: ${{ inputs.worker_network }}
           CLOUD_CHROME_TEST_JOURNEY_REPORT: ${{ runner.temp }}/mac-linux-journeys.tsv
           CLOUD_CHROME_TEST_LATENCY_REPORT: ${{ runner.temp }}/native-viewer-latency.json
           CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/mac/Chromium.app/Contents/MacOS/Chromium
         run: |
           set -euo pipefail
+          if [[ "$CLOUD_CHROME_TEST_NETWORK_CHANGE" == true &&
+                "$CLOUD_CHROME_TEST_WORKER_NETWORK" != native-wireguard ]]; then
+            echo 'The Mac network-change check requires worker_network=native-wireguard' >&2
+            exit 2
+          fi
           bun install --ignore-scripts
           bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
           bun tests/integration/macos-native-input-smoke.ts
@@ -393,6 +407,9 @@ jobs:
         run: |
           config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
           if [[ -f "$config" ]]; then ssh -F "$config" linux-worker 'touch "$HOME/mac-acceptance-finished"'; fi
+      - name: Stop private Mac WireGuard interfaces
+        if: always() && inputs.worker_network == 'native-wireguard'
+        run: bash infra/ci/stop-worker-tunnel.sh mac
       - name: Stop the guest and its worker
         if: always()
         run: |

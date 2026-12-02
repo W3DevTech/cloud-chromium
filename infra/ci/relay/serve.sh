@@ -28,7 +28,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-for role in hub linux mac; do
+for role in hub linux mac mac_alt; do
   docker run --rm --network none --entrypoint wg "$image" genkey > "$scratch/$role.key"
   docker run --rm -i --network none --entrypoint wg "$image" pubkey < "$scratch/$role.key" > "$scratch/$role.pub"
 done
@@ -39,7 +39,8 @@ import sys
 p=Path(sys.argv[1])
 def read(name): return (p/name).read_text().strip()
 (p/'wg.conf').write_text(f"[Interface]\nPrivateKey = {read('hub.key')}\nListenPort = 51820\n" +
-    ''.join(f"[Peer]\nPublicKey = {read(role+'.pub')}\nAllowedIPs = 10.219.198.{i}/32\n" for role,i in [('linux',2),('mac',3)]))
+    ''.join(f"[Peer]\nPublicKey = {read(role+'.pub')}\nAllowedIPs = 10.219.198.{i}/32\n"
+            for role,i in [('linux',2),('mac',3),('mac_alt',4)]))
 PY
 # An exclusive container name serializes leases on this operator host.
 container=$(docker run -d --rm --name cloud-chromium-actions-relay --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW \
@@ -63,7 +64,8 @@ def read(name): return (p/name).read_text()
 mac=role=='mac'
 config=dict(private=read(role+'.key').strip(),hub=read('hub.pub').strip(),relay=str(ipaddress.IPv4Address(host)),port=int(port),
             address='10.219.198.'+('3' if mac else '2'),peer='10.219.198.'+('2' if mac else '3'))
-if mac: config.update(ssh_client_private=read('client.ssh'),ssh_host_public=read('host.ssh.pub'))
+if mac: config.update(private_alt=read('mac_alt.key').strip(),address_alt='10.219.198.4',
+                      ssh_client_private=read('client.ssh'),ssh_host_public=read('host.ssh.pub'))
 else: config.update(ssh_host_private=read('host.ssh'),ssh_client_public=read('client.ssh.pub'))
 print(json.dumps(config))
 PY

@@ -35,6 +35,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash infra/ci/wait-for-mac.sh mac "$HOME/mac-network-verified" 1350
+      - name: Stop the disposable Linux WireGuard interface
+        if: always()
+        run: bash infra/ci/stop-worker-tunnel.sh linux
   mac:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
@@ -52,23 +55,10 @@ jobs:
         run: |
           set -eu
           bash infra/ci/start-worker-tunnel.sh mac
-          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
-          scp -F "$config" linux-worker:network-probe-dex/issuer.crt "$RUNNER_TEMP/issuer.crt"
-          ssh -F "$config" -o ExitOnForwardFailure=yes -N -L 127.0.0.1:19443:127.0.0.1:19443 linux-worker &
-          forward=$!
-          trap 'kill "$forward" 2>/dev/null || true' EXIT
-          issuer=https://127.0.0.1:19443/dex
-          curl --retry 5 --retry-connrefused --fail --silent --show-error --cacert "$RUNNER_TEMP/issuer.crt" \
-            "$issuer/.well-known/openid-configuration" | jq -e --arg issuer "$issuer" '.issuer == $issuer'
-          umask 077
-          bundle=$(mktemp -d "$RUNNER_TEMP/issuer-client.XXXXXX")
-          trap 'kill "$forward" 2>/dev/null || true; rm -rf "$bundle"' EXIT
-          scp -F "$config" linux-worker:network-probe-dex/credentials.json "$bundle/credentials.json"
           bun install --ignore-scripts
-          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/issuer.crt" bun services/auth-server/fixture-owner.ts \
-            "$issuer" "$bundle/credentials.json" > "$bundle/mac-subject"
-          ssh -F "$config" linux-worker 'cat "$HOME/network-probe-dex/owner-subject"' > "$bundle/linux-subject"
-          test -s "$bundle/mac-subject"
-          cmp -s "$bundle/mac-subject" "$bundle/linux-subject"
-          echo "Mac and Linux independently authenticated the same fixture account over the private route"
+          bash infra/ci/verify-macos-worker-network-paths.sh
+          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
           ssh -F "$config" linux-worker 'uname -sm && touch "$HOME/mac-network-verified"'
+      - name: Stop private Mac WireGuard interfaces
+        if: always()
+        run: bash infra/ci/stop-worker-tunnel.sh mac

@@ -54,6 +54,21 @@ The test creates its own Xvfb display. The hosted Mac uses the focused window's 
 
 Select `worker_network=native-wireguard` in **Mac and Linux fork acceptance** to run the Mac client on Apple Silicon and the packaged Linux worker on a separate Ubuntu Actions runner. Both jobs make outbound WireGuard connections to a temporary relay on the approved Linux host. The relay forwards TCP 2222 between those peers. SSH pins the Ubuntu host key and forwards the issuer, product service and website fixture on loopback. Each runner records its own placement in the resulting artifacts.
 
+For a live Mac viewer path-change check, also select `network_change_check=true`.
+First dispatch **Native Mac and Linux private network**: its pre-package probe
+uses the primary and alternate Mac peers, checks the Ubuntu-observed SSH source
+on each, and completes pinned TLS issuer discovery plus PKCE against the same
+fixture account over both routes. The relay provisions two distinct Mac
+WireGuard peers. During the integrated first viewer journey, the client closes
+its initial SSH forwards, removes the first tunnel route to the private Ubuntu
+peer, brings up the second route, verifies the route's actual utun interface
+and a fresh pinned SSH connection, then restores the same loopback TLS forwards.
+The existing viewer test must observe disconnect, establish a new WebSocket
+and stream generation on the same Space/page/runtime, and deliver trusted input
+after reconnect. Both Mac interfaces are removed on test and workflow cleanup;
+the relay still provides the same private host and endpoint, so this measures
+an overlay route switch rather than failover between physical networks.
+
 On the relay host, create the GitHub environment `cloud-chromium-private-worker` with a custom deployment branch policy limited to the exact branch `main`. Authenticate the GitHub CLI with environment-secret access. Supply `GH_REPO` and `RELAY_IPV4` (the host's externally reachable local IPv4 address, with inbound Docker-published UDP allowed). Run `bash infra/ci/relay/serve.sh` shortly before the acceptance jobs start. Keep the process running through the test. The default lifetime is three hours and `RELAY_SECONDS` sets a shorter or longer lease up to twelve hours. Use one operator host and one active relay per repository.
 
 First dispatch **Native Mac and Linux private network** to verify pinned SSH, TLS issuer discovery and PKCE sign-in to the same fixture account on both hosts. Then dispatch **Mac and Linux fork acceptance**, selecting successful matching build runs where available. Stop the operator process after the jobs finish. Its exit handler removes the relay and both temporary GitHub environment secrets. Following an unclean host shutdown, remove any expired `MAC_TUNNEL` and `LINUX_TUNNEL` secrets before starting a fresh lease.

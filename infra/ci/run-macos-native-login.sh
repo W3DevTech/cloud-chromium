@@ -19,8 +19,17 @@ remote_fixture='ci-fixture/native-login'
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/cloud-chromium-native-login.XXXXXX")"
 chmod 700 "$scratch"
 tunnel_pid=''
+forward_pid_file="$scratch/ssh-forward.pid"
 cleanup() {
-  if [[ -n "$tunnel_pid" ]]; then
+  if [[ -f "$forward_pid_file" ]]; then
+    forward_pid=$(cat "$forward_pid_file")
+    if [[ "$forward_pid" =~ ^[1-9][0-9]*$ ]]; then
+      kill "$forward_pid" 2>/dev/null || true
+      if [[ "$forward_pid" == "$tunnel_pid" ]]; then
+        wait "$forward_pid" 2>/dev/null || true
+      fi
+    fi
+  elif [[ -n "$tunnel_pid" ]]; then
     kill "$tunnel_pid" 2>/dev/null || true
     wait "$tunnel_pid" 2>/dev/null || true
   fi
@@ -45,6 +54,7 @@ ssh -F "$ssh_config" -N -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:18888:127.0.0.1:18888 \
   "$ssh_target" > "$scratch/tunnel.log" 2>&1 &
 tunnel_pid="$!"
+printf '%s\n' "$tunnel_pid" > "$forward_pid_file"
 ready=0
 for _ in $(seq 1 60); do
   if nc -z 127.0.0.1 19443 && nc -z 127.0.0.1 18443 && nc -z 127.0.0.1 18888; then
@@ -71,6 +81,17 @@ export CLOUD_CHROME_TEST_SSH_CONFIG="$ssh_config"
 export CLOUD_CHROME_TEST_SSH_TARGET="$ssh_target"
 export CLOUD_CHROME_TEST_FIXTURE_DIR="$scratch"
 
+viewer_checks=(--client-only --restart-checks --sidebar-tab-check)
+if [[ "${CLOUD_CHROME_TEST_NETWORK_CHANGE:-false}" == true ]]; then
+  [[ -f "$RUNNER_TEMP/cloud-chromium-guest/ccworker-alt.conf" ]] || {
+    echo 'Network-change check requested, but the relay did not provide the alternate peer' >&2
+    exit 2
+  }
+  viewer_checks+=(--network-change-check)
+  export CLOUD_CHROME_TEST_NETWORK_SWITCH="$repo/infra/ci/switch-macos-worker-network.sh"
+  export CLOUD_CHROME_TEST_SSH_FORWARD_PID_FILE="$forward_pid_file"
+fi
+
 # Each journey has its own browser and product session. Preserve every failure
 # while still collecting independent evidence from the other journeys.
 journey_status=0
@@ -96,8 +117,7 @@ run_journey() {
   fi
 }
 run_journey "native viewer and worker restart" \
-  bun "$repo/tests/integration/native-login-smoke.ts" --client-only --restart-checks --sidebar-tab-check
-
+  bun "$repo/tests/integration/native-login-smoke.ts" "${viewer_checks[@]}"
 # The first journey can fail either side of the restart. Read the worker's
 # current published scope before starting another independent client.
 scp -F "$ssh_config" "$ssh_target:$remote_fixture/client.env" "$scratch/current-client.env"
