@@ -10,10 +10,10 @@ const binary = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 assert(binary, "Select a test browser executable");
 const scratch = await mkdtemp(join(tmpdir(), "cloud-chromium-input-"));
 const ready = Promise.withResolvers<void>();
-const buttonClicked = Promise.withResolvers<void>();
 const observed = Promise.withResolvers<void>();
 const backgrounded = Promise.withResolvers<void>();
 const newDocument = Promise.withResolvers<void>();
+const secondTabHidden = Promise.withResolvers<void>();
 const newTabReached = Promise.withResolvers<void>();
 const route = "/" + crypto.randomUUID();
 const server = Bun.serve({
@@ -24,6 +24,9 @@ const server = Bun.serve({
     if (path === route + "/new-tab" && request.method === "GET" && request.headers.get("sec-fetch-dest") === "document") {
       newDocument.resolve();
       return new Response(`<script>
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) fetch(${JSON.stringify(route + "/second-hidden")}, {method:"POST"});
+        });
         const tabs = new BroadcastChannel(${JSON.stringify(route)});
         tabs.onmessage = ({ data }) => {
           if (data === "original-tab-still-open") fetch(${JSON.stringify(route + "/both-tabs")}, {method:"POST"});
@@ -32,7 +35,7 @@ const server = Bun.serve({
       </script>`, { headers: { "content-type": "text/html" } });
     }
     if (path === route && request.method === "GET") {
-      return new Response(`<!DOCTYPE html><title>Hosted input fixture</title><style>input { position: fixed; inset: 0; width: 100%; height: 100%; }</style><input autofocus><button style="position:fixed;right:12px;top:12px">Sidebar input probe</button>
+      return new Response(`<!DOCTYPE html><title>Hosted input fixture</title><style>input { position: fixed; inset: 0; width: 100%; height: 100%; }</style><input autofocus>
         <script>
         document.addEventListener("visibilitychange", () => {
           if (document.hidden) fetch(location.pathname + "/hidden", {method:"POST"});
@@ -41,9 +44,6 @@ const server = Bun.serve({
         tabs.onmessage = ({ data }) => {
           if (data === "check-original-tab" && document.hidden)
             tabs.postMessage("original-tab-still-open");
-        };
-        document.querySelector("button").onclick = event => {
-          if (event.isTrusted) fetch(location.pathname + "/button", {method:"POST"});
         };
         const input = document.querySelector("input");
         function announce() {
@@ -62,9 +62,9 @@ const server = Bun.serve({
         </script>`, { headers: { "content-type": "text/html" } });
     }
     if (request.method === "POST" && request.headers.get("origin") === server.url.origin) {
+      if (path === route + "/second-hidden") secondTabHidden.resolve();
       if (path === route + "/hidden") backgrounded.resolve();
       if (path === route + "/both-tabs") newTabReached.resolve();
-      if (path === route + "/button") buttonClicked.resolve();
       if (path === route + "/ready") ready.resolve();
       if (path === route + "/received") observed.resolve();
     }
@@ -80,14 +80,6 @@ try {
     Bun.sleep(45_000).then(() => { throw Error("Hosted browser did not focus the fixture"); })]);
   const input = macosBrowserInput(scratch, browser.pid);
   const window = input.focusedWindow();
-  let button = input.buttonCenter("Sidebar input probe");
-  for (let attempt = 0; !button && attempt < 10; attempt++) {
-    await Bun.sleep(300);
-    button = input.buttonCenter("Sidebar input probe");
-  }
-  assert(button, "Mac accessibility could not locate the named button");
-  input.click(button.x, button.y);
-  await Promise.race([buttonClicked.promise, Bun.sleep(10_000).then(() => { throw Error("Named button missed the trusted click"); })]);
   input.click(200, 180);
   input.type("s2-human-a");
   input.enter();
@@ -101,6 +93,12 @@ try {
   await Promise.race([newDocument.promise, Bun.sleep(10_000).then(() => { throw Error("Omnibox did not navigate to the fixture URL"); })]);
   await Promise.race([newTabReached.promise, Bun.sleep(10_000).then(() => { throw Error("Native shortcut and omnibox did not open the fixture"); })]);
   assert.equal(input.focusedWindow(), window, "New tab was opened in a different window");
+  const button = input.buttonCenter("New Tab", "New tab");
+  assert(button, "Mac accessibility could not locate Chromium's New Tab button");
+  input.click(button.x, button.y);
+  await Promise.race([secondTabHidden.promise, Bun.sleep(10_000).then(() => { throw Error("Named New Tab button did not switch tabs"); })]);
+  assert.equal(input.focusedWindow(), window, "Named button opened a different window");
+  console.log("PASS a Quartz click on the native New Tab button's accessibility bounds switched tabs");
   console.log("PASS foreground Mac browser retained focus and received trusted pointer and text input, then opened an ordinary tab using the native shortcut and omnibox");
 } finally {
   if (browser) {
