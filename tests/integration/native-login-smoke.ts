@@ -1003,13 +1003,27 @@ https://127.0.0.1:${caddyPort} {
     "Disconnect/reconnect unexpectedly revoked the product session");
   console.log("PASS viewer disconnect and reconnect reuse the same runtime and product session");
 
-  if (clientOnly && process.argv.includes("--restart-checks")) {
-    const sshConfig = process.env.CLOUD_CHROME_TEST_SSH_CONFIG;
-    const sshTarget = process.env.CLOUD_CHROME_TEST_SSH_TARGET;
-    assert(sshConfig && sshTarget, "Gateway interruption requires the private worker connection");
+  if (!clientOnly || process.argv.includes("--restart-checks")) {
+    let restartCommand = ["docker", "restart", "--time", "1", caddyName];
+    if (clientOnly) {
+      const sshConfig = process.env.CLOUD_CHROME_TEST_SSH_CONFIG;
+      const sshTarget = process.env.CLOUD_CHROME_TEST_SSH_TARGET;
+      assert(sshConfig && sshTarget, "Gateway interruption requires the private worker connection");
+      restartCommand = ["ssh", "-F", sshConfig, sshTarget,
+        "docker", "restart", "--time", "1", "cloud-chromium-native-login-gateway"];
+    }
+    const readStreamGeneration = async () => {
+      const scope = await evaluate<string>(viewer, "document.querySelector('#scope').textContent");
+      const target = connectionValues["#space-id"] + " / " + connectionValues["#page-id"] +
+        " · Runtime " + connectionValues["#runtime-generation"] + " · Stream ";
+      assert(scope.startsWith(target), "Viewer restored a different Space, page or runtime");
+      const match = /^(\d+) · /.exec(scope.slice(target.length));
+      assert(match && Number.isSafeInteger(Number(match[1])), "Missing stream generation in the viewer");
+      return Number(match[1]);
+    };
+    const previousStream = await readStreamGeneration();
     const handshakesBeforeLoss = webSocketHandshakes.filter(status => status === 101).length;
-    const gatewayRestart = Bun.spawn(["ssh", "-F", sshConfig, sshTarget,
-      "docker", "restart", "--time", "1", "cloud-chromium-native-login-gateway"], {
+    const gatewayRestart = Bun.spawn(restartCommand, {
       stdout: "ignore", stderr: "ignore", timeout: 30_000,
     });
     assert.equal(await gatewayRestart.exited, 0, "Could not interrupt the fixture TLS gateway");
@@ -1031,9 +1045,8 @@ https://127.0.0.1:${caddyPort} {
     const recoveryMs = Math.round(performance.now() - started);
     assert(webSocketHandshakes.filter(status => status === 101).length > handshakesBeforeLoss,
       "The reconnected surface did not establish a fresh WebSocket");
-    const restoredScope = await evaluate<string>(viewer, "document.querySelector('#scope').textContent");
-    assert(restoredScope.startsWith(connectionValues["#space-id"] + " / " + connectionValues["#page-id"] +
-      " · Runtime " + connectionValues["#runtime-generation"] + " · "), "Reconnect restored a different target");
+    assert(await readStreamGeneration() > previousStream,
+      "Warm reconnect did not issue a new stream generation");
     console.log("PASS gateway interruption and warm reconnect restored the same Space, page and runtime in " + recoveryMs + " ms after reconnect");
   }
 
