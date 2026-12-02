@@ -1,0 +1,103 @@
+{
+  "chromiumTree": "8fc847f22571253979820f7135661e78dafb3beb",
+  "platform": "Linux x86_64, Xvfb with Openbox",
+  "exitCode": 0,
+  "retryLimit": 0,
+  "tests": [
+    {
+      "name": "SpaceProfileManagerBrowserTest.AllocatesStableIsolatedSpaceProfilesAndWindows",
+      "status": "SUCCESS",
+      "elapsedMs": 18266
+    },
+    {
+      "name": "SpaceProfileManagerBrowserTest.AdoptsProfileWindowsWithoutChangingCanonicalSelection",
+      "status": "SUCCESS",
+      "elapsedMs": 51451
+    },
+    {
+      "name": "SpaceProfileManagerBrowserTest.RejectsInvalidSpaceIdsBeforeProfileCreation",
+      "status": "SUCCESS",
+      "elapsedMs": 7909
+    },
+    {
+      "name": "SpaceProfileManagerBrowserTest.ActualProfileDestructionRebindsSpaceAndAppliesNewLeaseEpoch",
+      "status": "SUCCESS",
+      "elapsedMs": 18165
+    },
+    {
+      "name": "SpaceProfileManagerBrowserTest.PRE_PreservesIndependentOriginStorageAcrossBrowserRestart",
+      "status": "SUCCESS",
+      "elapsedMs": 31656
+    },
+    {
+      "name": "SpaceProfileManagerBrowserTest.PreservesIndependentOriginStorageAcrossBrowserRestart",
+      "status": "SUCCESS",
+      "elapsedMs": 29964
+    },
+    {
+      "name": "SpaceProfileManagerBrowserTest.PreservesIndependentOriginStorageAcrossProfileUnloadAndReopen",
+      "status": "SUCCESS",
+      "elapsedMs": 54423
+    },
+    {
+      "name": "SpaceSidebarBrowserTest.PRE_RestoresPerSpaceSidebarPresentation",
+      "status": "SUCCESS",
+      "elapsedMs": 23691
+    },
+    {
+      "name": "SpaceSidebarBrowserTest.RestoresPerSpaceSidebarPresentation",
+      "status": "SUCCESS",
+      "elapsedMs": 22859
+    },
+    {
+      "name": "SpaceSidebarBrowserTest.SpaceWindowsUseVerticalTabNavigationByDefault",
+      "status": "SUCCESS",
+      "elapsedMs": 35929
+    },
+    {
+      "name": "SpaceSidebarBrowserTest.SidebarCreatesAndReopensPersistentLocalSpace",
+      "status": "SUCCESS",
+      "elapsedMs": 21652
+    },
+    {
+      "name": "SpaceInputEventHandlerBrowserTest.OSDispatchedInputIsGatedPerSpace",
+      "status": "SUCCESS",
+      "elapsedMs": 33350
+    },
+    {
+      "name": "SpaceInputEventHandlerBrowserTest.BlocksPhysicalPageInputButLeavesBrowserChromeAvailable",
+      "status": "SUCCESS",
+      "elapsedMs": 8355
+    },
+    {
+      "name": "SpaceInputEventHandlerBrowserTest.KeepsHumanPageInputAvailableWhileFencingAgentSpace",
+      "status": "SUCCESS",
+      "elapsedMs": 30905
+    },
+    {
+      "name": "SpaceInputEventHandlerBrowserTest.ConcurrentSpacesKeepCapturePopupAndTeardownScoped",
+      "status": "SUCCESS",
+      "elapsedMs": 32323
+    },
+    {
+      "name": "SpaceInputEventHandlerBrowserTest.SidebarSnapshotSortsAndSelectsExistingSpaceWindow",
+      "status": "SUCCESS",
+      "elapsedMs": 27143
+    },
+    {
+      "name": "DevToolsActionExecutorBrowserTest.NavigatesCapturesScreenshotAndEvaluates",
+      "status": "SUCCESS",
+      "elapsedMs": 9818
+    },
+    {
+      "name": "DevToolsActionExecutorBrowserTest.PerformsNativeAxClickAndFill",
+      "status": "SUCCESS",
+      "elapsedMs": 9228
+    },
+    {
+      "name": "SnapshotRefsBrowserTest.InvalidatesRefsAcrossDocumentAndSameDocumentNavigation",
+      "status": "SUCCESS",
+      "elapsedMs": 9411
+    }
+  ]
+}

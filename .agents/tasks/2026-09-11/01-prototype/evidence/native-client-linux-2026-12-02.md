@@ -117,3 +117,14 @@ On December 2, the approved Linux x86_64 host compiled the public `8618728` nati
 At outer revision `008683a`, Bun 1.4.2 ran `bun test tests/integration/dex-product-identity.test.ts tests/integration/dex-cross-team-space-authorization.test.ts` with that staged browser and a private, live Go Dex issuer. The tests ran in the issuer’s network namespace so their real loopback login callback was available independently of the concurrent native browser smoke. With strict atomic transfer enabled, both tests passed all 171 assertions and exited 0. TypeScript checking and all 227 enabled outer tests also passed, with 1,225 assertions and 21 gated skips.
 
 The Mac workflow’s rendered-page verifier now checks the navy background and visible white heading. The same check passed on an actual 800 × 600 Linux fork render (PNG SHA-256 `3d87d98d117bb9331b2e5f6510074a5cac5764636e6460b0a2e836c1fc07c261`) and rejected solid white and solid navy controls. The Mac build must produce and verify its own image.
+
+The combined Linux native suite on release tree `8fc847f22571253979820f7135661e78dafb3beb` passed **19 of 19 executions** in 530 seconds with one launcher job, zero retries and exit 0. Seventeen main results appear in Chromium’s JSON summary. Both `PRE_` restart setup cases also reported success in the launcher log. The capture, popup and teardown case that failed on the previous tree passed. Browser test executable SHA-256 `bbbd9f818ce9d704f7d286d9b18278982797f82278772437d88f3f9c75a390d8`, XTest helper SHA-256 `431438788a5ea4358c9b1fc4245a434c30fdfd7a94613afbe94a4f2cc6e4b90f`. [Per-case results](native-input-linux/2026-12-02-combined.json).
+
+With Xvfb and Openbox running, the command was:
+
+```sh
+CLOUD_CHROME_XTEST_HELPER="$helper" "$output/browser_tests" --no-sandbox \
+  --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-timeout=110 \
+  '--gtest_filter=SpaceInputEventHandlerBrowserTest.*:SpaceSidebarBrowserTest.*:SpaceProfileManagerBrowserTest.*:DevToolsActionExecutorBrowserTest.*:SnapshotRefsBrowserTest.*' \
+  --test-launcher-summary-output="$evidence/suite.json"
+```
