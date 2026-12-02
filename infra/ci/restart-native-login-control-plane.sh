@@ -5,9 +5,14 @@ umask 077
 state="$HOME/ci-fixture/native-login"
 repo="$HOME/project"
 
-bash "$state/native-command-gate-control.sh" clear
-
 pid="$(cat "$state/control-plane.pid")"
+if ! [[ "$pid" =~ ^[1-9][0-9]*$ ]] ||
+   ! grep -Fxzq 'services/control-plane/src/serve-entry.ts' "/proc/$pid/cmdline" ||
+   ! grep -Fxzq "CLOUD_CHROME_STATE_PATH=$state/control-state.json" "/proc/$pid/environ"; then
+  echo "The recorded PID does not identify this fixture's control plane" >&2
+  exit 1
+fi
+bash "$state/native-command-gate-control.sh" clear
 kill -TERM "$pid"
 for _ in $(seq 1 60); do
   if ! kill -0 "$pid" 2>/dev/null; then
@@ -24,20 +29,23 @@ cd "$repo"
 set -a
 source "$state/server.env"
 set +a
+restart_log=$(mktemp "$state/logs/control-plane-restart.XXXXXX")
 nohup bun services/control-plane/src/serve-entry.ts \
-  >> "$state/logs/control-plane.log" 2>&1 < /dev/null &
-echo "$!" > "$state/control-plane.pid.next"
+  > "$restart_log" 2>&1 < /dev/null &
+replacement_pid=$!
+echo "$replacement_pid" > "$state/control-plane.pid.next"
 mv "$state/control-plane.pid.next" "$state/control-plane.pid"
 
 ready=0
 for _ in $(seq 1 120); do
-  if curl --silent --fail http://127.0.0.1:8787/healthz >/dev/null && \
+  if ! kill -0 "$replacement_pid" 2>/dev/null; then
+    break
+  fi
+  if grep -Fq '{"service":"cloud-chrome-control-plane"' "$restart_log" &&
+     curl --silent --fail http://127.0.0.1:8787/healthz >/dev/null && \
      curl --silent --show-error --cacert "$state/worker.crt" --fail \
        https://127.0.0.1:18443/healthz >/dev/null; then
     ready=1
-    break
-  fi
-  if ! kill -0 "$(cat "$state/control-plane.pid")" 2>/dev/null; then
     break
   fi
   sleep 1
@@ -64,8 +72,8 @@ const output = {
   CLOUD_CHROME_TEST_CERT_SPKI_PINS: pins
 };
 for (const [key, value] of Object.entries(output)) console.log(key + "=" + value);
-' "$state/logs/control-plane.log" \
+' "$restart_log" \
   "$(openssl x509 -in "$state/worker.crt" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)" \
-  > "$state/client.env"
-chmod 0600 "$state/client.env"
+  > "$state/client.env.next"
+mv "$state/client.env.next" "$state/client.env"
 printf 'Control plane restarted with a new runtime generation.\n'

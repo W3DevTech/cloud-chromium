@@ -45,9 +45,7 @@ if (process.platform === "darwin") {
     "macOS clipboard acceptance writes, reads, and clears the pasteboard; run only on an ephemeral runner");
 }
 if (clientOnly) {
-  for (const name of ["CLOUD_CHROME_TEST_SPACE_ID", "CLOUD_CHROME_TEST_PAGE_ID",
-    "CLOUD_CHROME_TEST_EPOCH", "CLOUD_CHROME_TEST_RUNTIME_GENERATION",
-    "CLOUD_CHROME_TEST_REMOTE_URL"]) {
+  for (const name of ["CLOUD_CHROME_TEST_SPACE_ID", "CLOUD_CHROME_TEST_PAGE_ID", "CLOUD_CHROME_TEST_REMOTE_URL"]) {
     assert(process.env[name], `Client-only mode requires ${name}`);
   }
 }
@@ -927,16 +925,21 @@ https://127.0.0.1:${caddyPort} {
     throw new RendererControlsOnlyComplete();
   }
 
-  const connectionValues: Record<string, string> = clientOnly ? {
-    "#space-id": process.env.CLOUD_CHROME_TEST_SPACE_ID!,
-    "#page-id": process.env.CLOUD_CHROME_TEST_PAGE_ID!,
-    "#lease-epoch": process.env.CLOUD_CHROME_TEST_EPOCH!,
-    "#runtime-generation": process.env.CLOUD_CHROME_TEST_RUNTIME_GENERATION!,
-  } : {
-    "#space-id": server!.spaceId,
-    "#page-id": server!.pageId,
-    "#lease-epoch": String(server!.epoch),
-    "#runtime-generation": String(server!.runtimeGeneration),
+  const spaceId = clientOnly ? process.env.CLOUD_CHROME_TEST_SPACE_ID! : server!.spaceId;
+  let lease: { epoch: number; runtimeGeneration: number };
+  if (clientOnly) {
+    const sessionId = await waitFor(async () => nativeCommandGateControl!.sessionAt(browserSessionStart),
+      "signed-in owner session before opening the worker Space");
+    assert(sessionId);
+    lease = await openWorkerSpace(gatewayOrigin, spaceId, sessionId);
+  } else {
+    lease = server!;
+  }
+  const connectionValues: Record<string, string> = {
+    "#space-id": spaceId,
+    "#page-id": clientOnly ? process.env.CLOUD_CHROME_TEST_PAGE_ID! : server!.pageId,
+    "#lease-epoch": String(lease.epoch),
+    "#runtime-generation": String(lease.runtimeGeneration),
   };
   if (legacyViewerTestAdapter) {
     connectionValues["#port"] = new URL(server!.commandUrl).port;
@@ -1302,9 +1305,7 @@ https://127.0.0.1:${caddyPort} {
     assert(await isSessionActive(freshSessionId, undefined, gatewayOrigin));
     finalSessionId = freshSessionId;
     console.log("PASS product API rejects the prior runtime generation after restart");
-    await postProduct(gatewayOrigin, "/product/runtime", freshSessionId, {
-      spaceId: newScope["CLOUD_CHROME_TEST_SPACE_ID"], action: "open",
-    });
+    await openWorkerSpace(gatewayOrigin, newScope["CLOUD_CHROME_TEST_SPACE_ID"]!, freshSessionId);
     const spaces = await getProductSpaces(gatewayOrigin, freshSessionId);
     const currentSpace = spaces.find(space => space.id === newScope["CLOUD_CHROME_TEST_SPACE_ID"]);
     assert(currentSpace?.lease, "Reopened Space did not publish its current lease");
@@ -1446,25 +1447,30 @@ async function getProductSpaces(
   }>>;
 }
 
-async function postProduct(
-  origin: string,
-  path: string,
-  sessionId: string,
-  body: object,
-): Promise<void> {
-  const response = await gatewayFetch(new URL(path, origin), {
+async function openWorkerSpace(
+  origin: string, spaceId: string, sessionId: string,
+): Promise<{ epoch: number; runtimeGeneration: number }> {
+  const response = await gatewayFetch(new URL("/product/runtime", origin), {
     method: "POST",
     headers: {
       authorization: `Bearer ${sessionId}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ spaceId, action: "open" }),
     credentials: "omit",
     redirect: "error",
     signal: AbortSignal.timeout(60_000),
   });
   assert.equal(response.status, 200, "Product API runtime operation failed");
-  await response.body?.cancel();
+  const space = await response.json() as {
+    spaceId: string; runtimeState: string; runtimeGeneration: number;
+    lease: { epoch: number; runtimeGeneration: number };
+  };
+  assert.equal(space.spaceId, spaceId, "Product opened a different worker Space");
+  assert.equal(space.runtimeState, "running");
+  assert(Number.isSafeInteger(space.lease.epoch) && Number.isSafeInteger(space.lease.runtimeGeneration));
+  assert.equal(space.lease.runtimeGeneration, space.runtimeGeneration);
+  return space.lease;
 }
 
 async function signInAgain(
