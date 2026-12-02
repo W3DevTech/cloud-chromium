@@ -53,7 +53,7 @@ GitHub reported that arm64 capacity prevented [the first input-gate job](https:/
 
 The hosted Apple Silicon session delivered a trusted keystroke into its foreground browser. [OS input evidence](evidence/native-input-macos.md).
 
-The Mac input tests set the native lease directly. A signed-in SDK takeover updating the same sidebar window's native lease still needs end-to-end proof. The packaged Linux fork passed the strict two-browser CLI handoff and conditional source closure. The cross-platform workflow still needs to demonstrate account preservation between the Mac and worker. [Linux transfer results](evidence/native-client-linux-2026-12-02.md#conditional-tab-closure-and-linux-worker-rendering).
+The Mac input tests set the native lease directly. A signed-in SDK takeover updating the same sidebar window's native lease still needs end-to-end proof. The packaged Linux fork passed the strict two-browser CLI handoff and conditional source closure. A headed Linux source and separate sandboxed worker also verified independent accounts, idempotent retry and cancellation during destination navigation. The Mac-to-worker journey remains open. [Linux transfer results](evidence/native-client-linux-2026-12-02.md#conditional-tab-closure-and-linux-worker-rendering).
 
 
 ### Partial-credit breakdown
