@@ -84,6 +84,27 @@ test.skipIf(!guardedPlatform)(
   60_000
 );
 
+test.skipIf(!guardedPlatform)("worker exit ends DevTools discovery on fixed and ephemeral ports", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cloud-chromium-startup-exit-"));
+  const executablePath = join(directory, "exit-after-spawn");
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: () => new Promise<Response>(() => {})
+  });
+  try {
+    await writeFile(executablePath, "#!/bin/sh\nsleep 0.3\nexit 17\n", { mode: 0o700 });
+    for (const cdpPort of [0, server.port!]) {
+      await expect(ChromiumRuntime.launch({
+        executablePath, userDataDir: directory, cdpPort, headless: true, noSandbox: true,
+        viewportWidth: 800, viewportHeight: 600, startupTimeoutMs: 30_000
+      })).rejects.toThrow("chromium_exited_before_devtools_ready");
+    }
+  } finally {
+    server.stop(true);
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 10_000);
+
 test.skipIf(!guardedPlatform || executablePath === undefined)(
   "real Chromium startup replaces the profile writer after the launcher is killed",
   async () => {

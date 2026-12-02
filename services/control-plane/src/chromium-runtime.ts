@@ -223,12 +223,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       });
 
     try {
-      const endpoint = config.cdpPort === 0
-        ? await waitForEphemeralDevTools(userDataDir, config.startupTimeoutMs)
-        : {
-          port: config.cdpPort,
-          version: await waitForDevTools(config.cdpPort, config.startupTimeoutMs)
-        };
+      const endpoint = await waitForDevToolsEndpoint(
+        userDataDir, config.cdpPort, config.startupTimeoutMs, browserProcess.exited
+      );
       const version = endpoint.version;
       if (version.webSocketDebuggerUrl === undefined) {
         throw new Error("chromium_devtools_websocket_url_missing");
@@ -2360,51 +2357,39 @@ function chromiumArguments(config: ChromiumRuntimeConfig): readonly string[] {
   return args;
 }
 
-async function waitForDevTools(port: number, timeoutMs: number): Promise<CdpVersion> {
-  const deadline = Date.now() + timeoutMs;
-  let lastError = "chromium_devtools_startup_timeout";
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
-        redirect: "error", signal: AbortSignal.timeout(Math.max(1, deadline - Date.now()))
-      });
-      if (response.ok) {
-        return await response.json() as CdpVersion;
-      }
-      lastError = `chromium_devtools_http_${response.status}`;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-    await sleep(50);
-  }
-  throw new Error(lastError);
-}
-
-async function waitForEphemeralDevTools(
+async function waitForDevToolsEndpoint(
   userDataDir: string,
-  timeoutMs: number
+  configuredPort: number,
+  timeoutMs: number,
+  exited?: Promise<number>
 ): Promise<{ port: number; version: CdpVersion }> {
-  const deadline = Date.now() + timeoutMs;
+  const processExit = new AbortController();
+  void exited?.then(() => processExit.abort(new Error("chromium_exited_before_devtools_ready")));
+  const signal = AbortSignal.any([processExit.signal, AbortSignal.timeout(timeoutMs)]);
   let lastError = "chromium_devtools_startup_timeout";
-  while (Date.now() < deadline) {
+  while (!signal.aborted) {
     try {
-      const activePort = await readFile(join(userDataDir, "DevToolsActivePort"), "utf8");
-      const port = Number(activePort.split(/\r?\n/, 1)[0]);
-      if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
-        throw new Error("chromium_devtools_active_port_invalid");
+      let port = configuredPort;
+      if (port === 0) {
+        const activePort = await readFile(join(userDataDir, "DevToolsActivePort"), "utf8");
+        port = Number(activePort.split(/\r?\n/, 1)[0]);
+        if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
+          throw new Error("chromium_devtools_active_port_invalid");
+        }
       }
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
-        redirect: "error", signal: AbortSignal.timeout(Math.max(1, deadline - Date.now()))
-      });
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, { redirect: "error", signal });
       if (response.ok) {
-        return { port, version: await response.json() as CdpVersion };
+        const version = await response.json() as CdpVersion;
+        signal.throwIfAborted();
+        return { port, version };
       }
       lastError = `chromium_devtools_http_${response.status}`;
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
     }
-    await sleep(50);
+    if (!signal.aborted) await sleep(50);
   }
+  processExit.signal.throwIfAborted();
   throw new Error(lastError);
 }
 
