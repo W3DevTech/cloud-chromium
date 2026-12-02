@@ -1,0 +1,552 @@
+diff --git a/services/control-plane/src/chromium-runtime.ts b/services/control-plane/src/chromium-runtime.ts
+index 7ea85e5..42a6f3d 100644
+--- a/services/control-plane/src/chromium-runtime.ts
++++ b/services/control-plane/src/chromium-runtime.ts
+@@ -108,6 +108,23 @@ interface CdpPendingReply {
+ 
+ type CdpEventObserver = (message: CdpMessage) => void;
+ 
++type ViewerFramePhaseEvent = Record<string, string | number>;
++const viewerFramePhaseGlobal = globalThis as typeof globalThis & {
++  __cloudChromeTestFramePhaseEvents?: ViewerFramePhaseEvent[];
++};
++
++function recordViewerFramePhase(event: Record<string, string | number>): void {
++  if (Bun.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING !== "1") {
++    return;
++  }
++  const events = viewerFramePhaseGlobal.__cloudChromeTestFramePhaseEvents ??= [];
++  events.push(event);
++  if (events.length > 4_096) events.shift();
++  // Test-only diagnostics intentionally contain timing/size/revision metadata,
++  // never page content, URLs, credentials, or profile identifiers.
++  console.log(`CLOUD_CHROME_TEST_FRAME_PHASE ${JSON.stringify(event)}`);
++}
++
+ const MAX_ACCESSIBILITY_SNAPSHOT_NODES = 200;
+ const MAX_ACCESSIBILITY_SNAPSHOT_DEPTH = 12;
+ const MAX_ACCESSIBILITY_SNAPSHOT_NAME_LENGTH = 256;
+@@ -899,24 +916,50 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
+         !current() || performance.now() >= deadline) {
+       return undefined;
+     }
++    const captureStartedAt = performance.now();
++    const captureStartedAtEpochMs = Date.now();
+     const screenshot = await send("Page.captureScreenshot", {
+       format: "jpeg", quality: 75, fromSurface: true, captureBeyondViewport: false,
+       optimizeForSpeed: true
+     });
++    const captureReturnedAt = performance.now();
++    const captureReturnedAtEpochMs = Date.now();
+     const after = await boundary();
+     const data = screenshot.result?.data;
+     if (!current() || after?.fingerprint !== before.fingerprint || typeof data !== "string" ||
+         data.length > Math.ceil(16 * 1024 * 1024 / 3) * 4) {
+       return undefined;
+     }
++    const jpegDecodeStartedAt = performance.now();
+     const jpeg = decodeBase64(data);
++    const jpegDecodeMs = performance.now() - jpegDecodeStartedAt;
+     const size = documentJpegSize(jpeg);
+     if (!size || size.width <= 0 || size.height <= 0 || size.width * size.height > 8192 * 4096 ||
+         (page.viewerSize !== undefined &&
+           (size.width !== page.viewerSize.width || size.height !== page.viewerSize.height))) {
+       return undefined;
+     }
+-    return encodeDocumentJpeg(jpeg, documentGeneration, surfaceRevision);
++    const packetWrapStartedAt = performance.now();
++    const packet = encodeDocumentJpeg(jpeg, documentGeneration, surfaceRevision);
++    const frameReadyAtEpochMs = Date.now();
++    if (packet !== undefined) {
++      recordViewerFramePhase({
++        phase: "worker-capture-screenshot-roundtrip",
++        documentGeneration,
++        surfaceRevision,
++        captureStartedAtEpochMs,
++        captureReturnedAtEpochMs,
++        frameReadyAtEpochMs,
++        captureScreenshotRoundTripMs: Number((captureReturnedAt - captureStartedAt).toFixed(3)),
++        base64DecodeMs: Number(jpegDecodeMs.toFixed(3)),
++        packetWrapMs: Number((performance.now() - packetWrapStartedAt).toFixed(3)),
++        jpegBytes: jpeg.byteLength,
++        packetBytes: packet.byteLength,
++        width: size.width,
++        height: size.height,
++      });
++    }
++    return packet;
+   }
+ 
+   private async openFrameStream(
+diff --git a/services/control-plane/src/http-command-endpoint.ts b/services/control-plane/src/http-command-endpoint.ts
+index b8957b2..91ff676 100644
+--- a/services/control-plane/src/http-command-endpoint.ts
++++ b/services/control-plane/src/http-command-endpoint.ts
+@@ -525,6 +525,30 @@ async function sendViewerMessage(
+   });
+ }
+ 
++function viewerFrameRevision(frame: Uint8Array): { documentGeneration: number; surfaceRevision: number } | undefined {
++  if (frame.byteLength < 12 || new DataView(frame.buffer, frame.byteOffset, 12).getUint32(0) !== 0x43434631) {
++    return undefined;
++  }
++  const header = new DataView(frame.buffer, frame.byteOffset, 12);
++  return { documentGeneration: header.getUint32(4), surfaceRevision: header.getUint32(8) };
++}
++
++type ViewerSocketPhaseEvent = Record<string, string | number>;
++const viewerSocketPhaseGlobal = globalThis as typeof globalThis & {
++  __cloudChromeTestFramePhaseEvents?: ViewerSocketPhaseEvent[];
++};
++
++function recordViewerSocketSendPhase(event: Record<string, string | number>): void {
++  if (Bun.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING !== "1") {
++    return;
++  }
++  const events = viewerSocketPhaseGlobal.__cloudChromeTestFramePhaseEvents ??= [];
++  events.push(event);
++  if (events.length > 4_096) events.shift();
++  // Test-only diagnostics contain no payload, URL, identity, or credential.
++  console.log(`CLOUD_CHROME_TEST_FRAME_PHASE ${JSON.stringify(event)}`);
++}
++
+ async function readFrameOrPoll(
+   pendingRead: ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>
+ ) {
+@@ -979,9 +1003,22 @@ export class BunCommandServer {
+         if (frame.done || !current()) {
+           break;
+         }
++        const revision = viewerFrameRevision(frame.value);
++        const sendStartedAt = performance.now();
++        const sendStartedAtEpochMs = Date.now();
+         if (!await sendViewerMessage(socket, frame.value)) {
+           break;
+         }
++        if (revision !== undefined) {
++          recordViewerSocketSendPhase({
++            phase: "server-websocket-send-accepted",
++            ...revision,
++            sendStartedAtEpochMs,
++            sendAcceptedAtEpochMs: Date.now(),
++            sendWaitMs: Number((performance.now() - sendStartedAt).toFixed(3)),
++            packetBytes: frame.value.byteLength,
++          });
++        }
+         pendingRead = reader.read();
+       }
+       if (!socket.data.closed) {
+diff --git a/tests/fixtures/native-viewer-page.ts b/tests/fixtures/native-viewer-page.ts
+index 08c7e43..6cf95f1 100644
+--- a/tests/fixtures/native-viewer-page.ts
++++ b/tests/fixtures/native-viewer-page.ts
+@@ -81,6 +81,8 @@ export const nativeViewerFixtureHtml = `<!doctype html>
+ 
+ export interface NativeViewerDriver {
+   evaluate<T>(expression: string): Promise<T>;
++  serverFramePhaseEvents?(): Promise<Record<string, unknown>[]>;
++  sameKernelClock?: boolean;
+   workerTitle?(): Promise<string>;
+   armWorkerTitleProbe?(suffix: string): Promise<void>;
+   workerTitleProbe?(): Promise<number | null>;
+@@ -101,6 +103,19 @@ export interface NativeViewerLatencyReport {
+   p50Ms: number;
+   p95Ms: number;
+   passed: boolean;
++  framePipeline?: {
++    clockBasis: string;
++    counts: { workerCaptures: number; workerSends: number; rendererReceives: number; imageDecodes: number; canvasDraws: number };
++    captureScreenshotRoundTripMs: FramePhaseStatistic;
++    serverBase64DecodeMs: FramePhaseStatistic;
++    serverPacketWrapMs: FramePhaseStatistic;
++    frameReadyToSocketSendMs: FramePhaseStatistic;
++    sameKernelSocketSendToRendererReceiveMs: FramePhaseStatistic | null;
++    oneWayFramePairing: string;
++    rendererImageDecodeMs: FramePhaseStatistic;
++    rendererMessageToCanvasDrawMs: FramePhaseStatistic;
++    rendererCanvasDrawCallMs: FramePhaseStatistic;
++  };
+   samples: Array<{
+     index: number;
+     dispatchMs: number;
+@@ -111,6 +126,139 @@ export interface NativeViewerLatencyReport {
+   }>;
+ }
+ 
++export interface FramePhaseStatistic {
++  count: number;
++  p50Ms: number | null;
++  p95Ms: number | null;
++  samplesMs: number[];
++}
++
++interface FramePhaseSample {
++  documentGeneration: number;
++  surfaceRevision: number;
++  packetBytes: number;
++  jpegBytes: number;
++  receivedWallMs?: number;
++  decodeStartedWallMs?: number;
++  decodeCompletedWallMs?: number;
++  decodeMs?: number;
++  drawStartedWallMs?: number;
++  drawCompletedWallMs?: number;
++  drawMs?: number;
++}
++
++function framePhaseStatistic(values: number[]): FramePhaseStatistic {
++  const sorted = [...values].sort((a, b) => a - b);
++  const percentile = (fraction: number) => sorted.length === 0
++    ? null : Number(sorted[Math.ceil(sorted.length * fraction) - 1]!.toFixed(3));
++  return {
++    count: values.length,
++    p50Ms: percentile(0.5),
++    p95Ms: percentile(0.95),
++    samplesMs: values.map(value => Number(value.toFixed(3))),
++  };
++}
++
++function frameRevisionKey(event: {
++  documentGeneration?: unknown;
++  surfaceRevision?: unknown;
++  packetBytes?: unknown;
++}): string | undefined {
++  const {documentGeneration, surfaceRevision, packetBytes} = event;
++  return typeof documentGeneration === "number" && typeof surfaceRevision === "number" &&
++    typeof packetBytes === "number" ? `${documentGeneration}:${surfaceRevision}:${packetBytes}` : undefined;
++}
++
++function numericEvent(events: Record<string, unknown>[], phase: string,
++  timeField: string, startMs: number, endMs: number): Record<string, unknown>[] {
++  return events.filter(event => event.phase === phase &&
++    typeof event[timeField] === "number" && (event[timeField] as number) >= startMs &&
++    (event[timeField] as number) <= endMs);
++}
++
++function orderedFrameKeysMatch<T extends {
++  documentGeneration?: unknown;
++  surfaceRevision?: unknown;
++  packetBytes?: unknown;
++}, U extends {
++  documentGeneration?: unknown;
++  surfaceRevision?: unknown;
++  packetBytes?: unknown;
++}>(left: T[], right: U[]): boolean {
++  return left.length === right.length && left.every((event, index) => {
++    const key = frameRevisionKey(event);
++    return key !== undefined && key === frameRevisionKey(right[index]!);
++  });
++}
++
++function buildFramePipelineReport(
++  client: { received: FramePhaseSample[]; decodes: FramePhaseSample[]; draws: FramePhaseSample[] },
++  server: Record<string, unknown>[],
++  startMs: number,
++  endMs: number,
++  sharedKernelClock: boolean,
++): NonNullable<NativeViewerLatencyReport["framePipeline"]> {
++  const captures = numericEvent(server, "worker-capture-screenshot-roundtrip", "captureStartedAtEpochMs", startMs, endMs);
++  const sends = numericEvent(server, "server-websocket-send-accepted", "sendStartedAtEpochMs", startMs, endMs);
++  const receives = client.received.filter(event =>
++    typeof event.receivedWallMs === "number" && event.receivedWallMs >= startMs && event.receivedWallMs <= endMs);
++  const decodes = client.decodes.filter(event =>
++    typeof event.decodeStartedWallMs === "number" && event.decodeStartedWallMs >= startMs && event.decodeStartedWallMs <= endMs);
++  const draws = client.draws.filter(event =>
++    typeof event.drawStartedWallMs === "number" && event.drawStartedWallMs >= startMs && event.drawStartedWallMs <= endMs);
++  // CCF1 has no per-frame sequence field. Pair only complete, identically
++  // ordered streams; boundary truncation omits the estimate instead of
++  // guessing which repeated frame arrived.
++  const allAligned = sharedKernelClock && captures.length > 0 &&
++    orderedFrameKeysMatch(captures, sends) && orderedFrameKeysMatch(sends, receives);
++  const captureToSendMs: number[] = [];
++  const sendToReceiveMs: number[] = [];
++  let pairingComplete = allAligned;
++  if (allAligned) {
++    for (let i = 0; i < sends.length; i++) {
++      const start = sends[i]!.sendStartedAtEpochMs as number;
++      const wait = start - (captures[i]!.frameReadyAtEpochMs as number);
++      const transit = receives[i]!.receivedWallMs! - start;
++      if (![wait, transit].every(ms => Number.isFinite(ms) && ms >= 0 && ms <= 2_000)) {
++        pairingComplete = false;
++        break;
++      }
++      captureToSendMs.push(wait);
++      sendToReceiveMs.push(transit);
++    }
++  }
++  const oneWayFramePairing = pairingComplete
++    ? "Ordered capture, send and receive frame keys matched across this same-host window."
++    : "Omitted because timing, clock or frame alignment could not be verified.";
++  const messageToDrawMs = draws.flatMap(draw =>
++    typeof draw.receivedWallMs === "number" && typeof draw.drawCompletedWallMs === "number"
++      ? [draw.drawCompletedWallMs - draw.receivedWallMs] : []);
++  const values = (field: string) => captures.flatMap(event => typeof event[field] === "number" ? [event[field] as number] : []);
++  const decodeValues = decodes.flatMap(event => typeof event.decodeMs === "number" ? [event.decodeMs] : []);
++  const drawValues = draws.flatMap(event => typeof event.drawMs === "number" ? [event.drawMs] : []);
++  return {
++    clockBasis: sharedKernelClock
++      ? "Date.now wall clock across client and server processes sharing one Linux kernel; not a cross-host measurement."
++      : "Independent process clocks; no one-way server-to-client delay is calculated.",
++    counts: {
++      workerCaptures: captures.length,
++      workerSends: sends.length,
++      rendererReceives: receives.length,
++      imageDecodes: decodes.length,
++      canvasDraws: draws.length,
++    },
++    captureScreenshotRoundTripMs: framePhaseStatistic(values("captureScreenshotRoundTripMs")),
++    serverBase64DecodeMs: framePhaseStatistic(values("base64DecodeMs")),
++    serverPacketWrapMs: framePhaseStatistic(values("packetWrapMs")),
++    frameReadyToSocketSendMs: framePhaseStatistic(pairingComplete ? captureToSendMs : []),
++    sameKernelSocketSendToRendererReceiveMs: pairingComplete ? framePhaseStatistic(sendToReceiveMs) : null,
++    oneWayFramePairing,
++    rendererImageDecodeMs: framePhaseStatistic(decodeValues),
++    rendererMessageToCanvasDrawMs: framePhaseStatistic(messageToDrawMs),
++    rendererCanvasDrawCallMs: framePhaseStatistic(drawValues),
++  };
++}
++
+ export async function exerciseNativeViewerPage(
+   driver: NativeViewerDriver,
+   recordLatencyFailure: (failure: Error) => void,
+@@ -156,6 +304,10 @@ export async function exerciseNativeViewerPage(
+   const longestViewerFrameGaps: number[] = [];
+   const p95Limit = Number(Bun.env.CLOUD_CHROME_TEST_INPUT_P95_LIMIT_MS ?? "1000");
+   if (!Number.isFinite(p95Limit) || p95Limit <= 0) throw new Error("Invalid input p95 limit");
++  const frameProbeInstalled = driver.serverFramePhaseEvents !== undefined &&
++    await evaluateViewer<boolean>("!!window.__cloudChromeFramePhaseProbe");
++  if (frameProbeInstalled) await evaluateViewer("window.__cloudChromeFramePhaseProbe.clear()");
++  const framePhaseStartEpochMs = Date.now();
+   for (let sample = 0; sample < 7; sample++) {
+     const text = `v${sample}x${Date.now().toString().slice(-3)}${sample % 2 === 0 ? "z" : "zz"}`;
+     await driver.clickElement("#remote-text");
+@@ -229,6 +381,21 @@ export async function exerciseNativeViewerPage(
+   };
+   const p50 = percentile(visibleFrameLatencies, 0.5);
+   const p95 = percentile(visibleFrameLatencies, 0.95);
++  let framePipeline: NativeViewerLatencyReport["framePipeline"];
++  if (frameProbeInstalled) {
++    const framePhaseEndEpochMs = Date.now();
++    const clientPhases = await evaluateViewer<{
++      received: FramePhaseSample[]; decodes: FramePhaseSample[]; draws: FramePhaseSample[];
++    }>("window.__cloudChromeFramePhaseProbe.snapshot()");
++    const serverPhases = await driver.serverFramePhaseEvents!();
++    if (!serverPhases.some(event => event.phase === "worker-capture-screenshot-roundtrip") ||
++        !serverPhases.some(event => event.phase === "server-websocket-send-accepted")) {
++      throw new Error("Server-side JPEG phase instrumentation returned no complete frame stages");
++    }
++    framePipeline = buildFramePipelineReport(
++      clientPhases, serverPhases, framePhaseStartEpochMs, framePhaseEndEpochMs,
++      driver.sameKernelClock === true);
++  }
+   const latencyReport: NativeViewerLatencyReport = {
+     phase: "initial-visible-input",
+     window: "registered-viewer",
+@@ -236,6 +403,7 @@ export async function exerciseNativeViewerPage(
+     p50Ms: p50,
+     p95Ms: p95,
+     passed: p95 <= p95Limit,
++    ...(framePipeline === undefined ? {} : {framePipeline}),
+     samples: visibleFrameLatencies.map((visibleFrameMs, index) => ({
+       index: index + 1,
+       dispatchMs: dispatchLatencies[index]!,
+diff --git a/tests/integration/native-login-smoke.ts b/tests/integration/native-login-smoke.ts
+index 7dab0bd..df44fa5 100644
+--- a/tests/integration/native-login-smoke.ts
++++ b/tests/integration/native-login-smoke.ts
+@@ -31,6 +31,93 @@ const issuerText = process.env.CLOUD_CHROME_TEST_DEX_ISSUER;
+ const credentialsPath = process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS;
+ const issuerCertificate = process.env.CLOUD_CHROME_TEST_DEX_CA;
+ const clientOnly = process.argv.includes("--client-only");
++const framePhaseProbeEnabled = process.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING === "1";
++const viewerFramePhaseProbe = `(() => {
++  if (window.__cloudChromeFramePhaseProbe) return;
++  const state = window.__cloudChromeFramePhaseProbe = {
++    received: [], decodes: [], draws: [], lastDecoded: null, lastDraw: null, nextSequence: 0,
++    clear() { this.received = []; this.decodes = []; this.draws = []; this.lastDecoded = null; this.lastDraw = null; },
++    snapshot() { return {received: this.received, decodes: this.decodes, draws: this.draws}; },
++    push(list, value) { list.push(value); if (list.length > 512) list.shift(); },
++  };
++  const messageByBuffer = new WeakMap();
++  const frameByBlob = new WeakMap();
++  const originalAdd = WebSocket.prototype.addEventListener;
++  WebSocket.prototype.addEventListener = function(type, listener, options) {
++    if (type !== 'message' || typeof listener !== 'function') {
++      return originalAdd.call(this, type, listener, options);
++    }
++    const observed = function(event) {
++      const data = event.data;
++      if (data instanceof ArrayBuffer && data.byteLength >= 12) {
++        const header = new DataView(data, 0, 12);
++        if (header.getUint32(0) === 0x43434631) {
++          const record = {
++            sequence: ++state.nextSequence,
++            documentGeneration: header.getUint32(4),
++            surfaceRevision: header.getUint32(8),
++            packetBytes: data.byteLength,
++            jpegBytes: data.byteLength - 12,
++            receivedWallMs: Date.now(),
++            receivedMonotonicMs: performance.now(),
++          };
++          messageByBuffer.set(data, record);
++          state.push(state.received, record);
++        }
++      }
++      return listener.call(this, event);
++    };
++    return originalAdd.call(this, type, observed, options);
++  };
++  const NativeBlob = window.Blob;
++  window.Blob = class extends NativeBlob {
++    constructor(parts, options) {
++      super(parts, options);
++      const part = parts && parts[0];
++      if (part instanceof Uint8Array) {
++        const frame = messageByBuffer.get(part.buffer);
++        if (frame) frameByBlob.set(this, frame);
++      }
++    }
++  };
++  const nativeCreateImageBitmap = window.createImageBitmap.bind(window);
++  window.createImageBitmap = function(image, ...args) {
++    const frame = image instanceof Blob ? frameByBlob.get(image) : undefined;
++    const startedWallMs = Date.now();
++    const startedMonotonicMs = performance.now();
++    const result = nativeCreateImageBitmap(image, ...args);
++    result.then(() => {
++      if (!frame) return;
++      const record = {
++        ...frame,
++        decodeStartedWallMs: startedWallMs,
++        decodeCompletedWallMs: Date.now(),
++        decodeMs: performance.now() - startedMonotonicMs,
++      };
++      state.lastDecoded = record;
++      state.push(state.decodes, record);
++    }, () => {});
++    return result;
++  };
++  const draw = CanvasRenderingContext2D.prototype.drawImage;
++  CanvasRenderingContext2D.prototype.drawImage = function(image, ...args) {
++    const startedWallMs = Date.now();
++    const startedMonotonicMs = performance.now();
++    const result = draw.call(this, image, ...args);
++    if (this.canvas && this.canvas.id === 'surface' && state.lastDecoded) {
++      const record = {
++        ...state.lastDecoded,
++        drawStartedWallMs: startedWallMs,
++        drawCompletedWallMs: Date.now(),
++        drawMs: performance.now() - startedMonotonicMs,
++      };
++      state.lastDraw = record;
++      state.push(state.draws, record);
++      state.lastDecoded = null;
++    }
++    return result;
++  };
++})();`;
+ const twoSpaceSmoke = process.argv.includes("--two-space-smoke");
+ const crossSpaceDragSmoke = process.argv.includes("--cross-space-drag-smoke");
+ const legacyViewerTestAdapter = process.env.CLOUD_CHROME_TEST_LEGACY_VIEWER_ADAPTER === "1";
+@@ -318,8 +405,33 @@ async function scrollRemote(cdp: CdpConnection, deltaX: number, deltaY: number):
+ }
+ 
+ function nativeViewerDriver(cdp: CdpConnection, workerObserver?: CdpConnection): NativeViewerDriver {
++  const serverFramePhaseEvents = async (): Promise<Record<string, unknown>[]> => {
++    if (!clientOnly) {
++      const phaseGlobal = globalThis as typeof globalThis & {
++        __cloudChromeTestFramePhaseEvents?: Record<string, unknown>[];
++      };
++      return [...phaseGlobal.__cloudChromeTestFramePhaseEvents ?? []];
++    }
++    const output = Bun.spawnSync(["ssh", "-F", process.env.CLOUD_CHROME_TEST_SSH_CONFIG!,
++      process.env.CLOUD_CHROME_TEST_SSH_TARGET!,
++      "grep '^CLOUD_CHROME_TEST_FRAME_PHASE ' ~/ci-fixture/native-login/logs/control-plane.log || true"], {
++      stdout: "pipe", stderr: "ignore", timeout: 15_000,
++    });
++    if (output.exitCode !== 0) throw new Error("Could not retrieve private JPEG phase timing records");
++    return output.stdout.toString().split("\n").flatMap(line => {
++      const prefix = "CLOUD_CHROME_TEST_FRAME_PHASE ";
++      if (!line.startsWith(prefix)) return [];
++      try { return [JSON.parse(line.slice(prefix.length)) as Record<string, unknown>]; }
++      catch { return []; }
++    });
++  };
+   return {
+     evaluate: <T>(expression: string) => evaluate<T>(cdp, expression),
++    ...(framePhaseProbeEnabled ? {
++      sameKernelClock: process.platform === "linux" && (!clientOnly ||
++        process.env.CLOUD_CHROME_TEST_SHARED_KERNEL_CLOCK === "1"),
++      serverFramePhaseEvents,
++    } : {}),
+     ...(workerObserver === undefined ? {} : {
+       workerTitle: () => evaluate<string>(workerObserver, "document.title"),
+       armWorkerTitleProbe: async (suffix: string) => {
+@@ -636,6 +748,14 @@ https://127.0.0.1:${caddyPort} {
+   assert(firstPage);
+   const viewer = await connectCdp(firstPage.webSocketDebuggerUrl);
+   sockets.push(viewer.socket);
++  if (framePhaseProbeEnabled) {
++    await viewer.call("Page.enable");
++    await viewer.call("Page.addScriptToEvaluateOnNewDocument", { source: viewerFramePhaseProbe });
++    // Install into the already loaded native viewer as well as future
++    // documents. Reloading this privileged page can reset its Mojo handler and
++    // disturb the authenticated pairing/session path being measured.
++    await evaluate(viewer, viewerFramePhaseProbe);
++  }
+   if (firstPage.url !== "chrome://cloud-chrome-remote/") {
+     await viewer.call("Page.enable");
+     await viewer.call("Page.navigate", { url: "chrome://cloud-chrome-remote/" });
+@@ -643,6 +763,11 @@ https://127.0.0.1:${caddyPort} {
+   const viewerPage = await waitFor(async () =>
+     (await pages()).find(page => page.url === "chrome://cloud-chrome-remote/"), "native viewer page");
+   assert(viewerPage);
++  if (framePhaseProbeEnabled) {
++    await waitFor(() => evaluate<boolean>(viewer,
++      `document.readyState === 'complete' && !!window.__cloudChromeFramePhaseProbe`),
++    "native viewer frame phase probe");
++  }
+   nativeCommandGateControl = clientOnly
+     ? sshNativeCommandGate(process.env.CLOUD_CHROME_TEST_SSH_CONFIG!,
+       process.env.CLOUD_CHROME_TEST_SSH_TARGET!)
+@@ -944,9 +1069,37 @@ https://127.0.0.1:${caddyPort} {
+     document.querySelector('#connection').requestSubmit();
+     return true;
+   })()`);
+-  await waitFor(() => evaluate<boolean>(viewer,
+-    `!document.querySelector('#controls').hidden && !document.querySelector('#surface').hidden`),
+-  "authenticated remote surface", 25_000);
++  try {
++    await waitFor(() => evaluate<boolean>(viewer,
++      `!document.querySelector('#controls').hidden && !document.querySelector('#surface').hidden`),
++    "authenticated remote surface", 25_000);
++  } catch (error) {
++    const state = await evaluate<{
++      signedIn: boolean; connectVisible: boolean; connectDisabled: boolean;
++      controlsHidden: boolean; surfaceHidden: boolean; status: string;
++    }>(viewer, `(() => ({
++      signedIn: document.querySelector('#account-status').textContent.startsWith('Signed in'),
++      connectVisible: !document.querySelector('#connect').hidden,
++      connectDisabled: document.querySelector('#connect').disabled,
++      controlsHidden: document.querySelector('#controls').hidden,
++      surfaceHidden: document.querySelector('#surface').hidden,
++      status: document.querySelector('#status').textContent,
++    }))()`);
++    console.log("Sanitized viewer connection state: " + JSON.stringify({
++      signedIn: state.signedIn, connectVisible: state.connectVisible,
++      connectDisabled: state.connectDisabled, controlsHidden: state.controlsHidden,
++      surfaceHidden: state.surfaceHidden,
++      status: ["Connected", "Connecting…", "The remote tab is disconnected.",
++        "Connect to a worker to see its tab.", "The worker did not confirm the selected surface",
++        "The worker did not confirm the viewing surface in time", "Product session expired or was revoked",
++        "The worker declined this viewing session", "The worker returned a mismatched viewing session",
++        "Could not reach the configured worker", "The configured worker origin is invalid",
++        "Check the connection details", "The worker sent an unexpected frame",
++        "The worker sent an unreadable frame", "The worker ended this viewing session",
++        "The viewing connection closed", "Disconnected"].includes(state.status) ? state.status : "other",
++    }));
++    throw error;
++  }
+   await evaluate(viewer, `(() => {
+     document.querySelector('#remote-url').value = ${JSON.stringify(
+       clientOnly ? process.env.CLOUD_CHROME_TEST_REMOTE_URL : fixture!.url.href)};

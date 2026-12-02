@@ -19,3 +19,29 @@ A second diagnostic compared direct WebRTC to VP8 `VideoEncoder`/`VideoDecoder` 
 The paired test also delivered a trusted 132-pixel scroll on both paths. Its thresholded pixel-mask text check found 12 px monospace precision/recall of 0.897/0.934–0.935 for WebRTC and 0.995–0.997/0.940–0.941 for VP8-over-WSS. For 16 px sans-serif, the corresponding ranges were 0.869–0.872/0.895–0.897 and 0.994–0.995/0.939. This check is not OCR and is separate from the product JPEG text result: the Linux JPEG rendering check measured 0.9848 precision and 0.9734 recall for its own glyph comparison. [JPEG text evidence](R1-worker-render-modes.md#text-in-the-received-jpeg).
 
 The authenticated product JPEG viewer also passed moving the live session onto a second network path in 559 ms. [JPEG network-path evidence](native-login-restart-linux-2026-12-02.md#moving-the-live-viewer-to-a-second-network-path). The paired WSS video result still has no product authorization, lease, registered viewer, external network path, relay, loss or reconnect coverage; it therefore does not replace the JPEG transport or add automatic fallback. Keep `document-jpeg-v1` as the initial transport pending an integrated comparison under those conditions.
+
+## Authenticated JPEG frame timing on Linux
+
+On December 2 the approved Linux x86_64 machine ran the native registered viewer, a separate Chromium worker, a real Go Dex login and a pinned HTTPS gateway. The test sent seven inputs and observed each color change in the presented viewer canvas. The replay measured 741 ms median and 958 ms p95, within the 1000 ms target for this run. An earlier instrumented run measured 808/1474 ms and exited 1. A separate replay measured 774/1005 ms and exited 1. The threshold failures remain part of the result. [Full timing samples for the passing replay](R1-jpeg-phase-linux-2026-12-02.json).
+
+| Measured interval | Samples | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Worker capture and Chromium JPEG encoding, including the CDP round trip | 22 | 204.7 ms | 338.5 ms |
+| Worker base64 decode | 22 | 0.102 ms | 0.159 ms |
+| Worker protocol header and JPEG buffer copy | 22 | 0.068 ms | 0.089 ms |
+| Packet ready to server WebSocket send | 22 | 0 ms | 1 ms |
+| Server send to client renderer message delivery on the same host | 22 | 49 ms | 159 ms |
+| Renderer JPEG image decode | 22 | 30.8 ms | 117.5 ms |
+| Synchronous canvas draw call | 23 | 0.6 ms | 0.8 ms |
+
+Chromium returns the screenshot after JPEG encoding, so capture and encode share an interval. Delivery includes process wake-up and renderer event handling. The send and receive timestamps use the wall clock on one Linux kernel. The independent stage windows can contain different numbers of events. Twenty-two capture/send/receive observations had matching ordered document revisions, surface revisions and packet lengths. The canvas window also contained a draw from an earlier received frame. The draw interval ends when the canvas call returns. The input-to-visible measurement separately observes the changed pixels. The two-machine journey must measure end-to-end delay at the Mac client.
+
+For reproduction, use a clean checkout of outer `1e96a2478a1b0f98c5a11ca6bec461c9cd0d305f`. Apply the [optional measurement patch](R1-jpeg-phase-diagnostic.patch), SHA-256 `9d65df4b3bd9caa78401b5b187fd56f97628cf855ff5e4c876995939fa617fc3`. Run `bun install` and `bun run typecheck`. Set the native browser, Go Dex issuer, CA and private credentials file as in the Linux login fixture. With a short private TMPDIR, run:
+
+```sh
+CLOUD_CHROME_TEST_FRAME_PHASE_TIMING=1 \
+CLOUD_CHROME_TEST_LATENCY_REPORT="$TMPDIR/frame-timing.json" \
+bun tests/integration/native-login-smoke.ts
+```
+
+The corrected patch omits correlated timings when any clock, frame alignment or timestamp check fails. The earlier diagnostic could label the interval omitted while emitting a partial estimate; that estimate was discarded. The published replay used Chromium binary SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`. Typechecking and the journey exited 0. Explicit reconnect took 635 ms and recovery after a gateway restart took 673 ms. The private command log and original report are under `/data/cc-dec02-incremental.XB5RB1/phase-replay.tUD8oM/`. Earlier client-only attempts against a separate SSH-forwarded fixture were declined before authenticated viewing and produced no frame data.
