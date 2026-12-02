@@ -1,0 +1,15 @@
+# Native client Space registration on the hosted product service
+
+On December 2, 2026 UTC, the approved Ubuntu 24.04 x86_64 machine exercised the product gateway at revision `277ca9e`, including binding support at `11d089d`. The client used Bun 1.4.2, a disposable Go Dex issuer and Chromium 155.0.8052.0 with executable SHA-256 `ecf77577bb68fa60c90d59299fd3bd551aafc98b3302a5f0997f1b3f17a766ca`. The service was configured with cloud worker placement and two product principals on separate teams.
+
+With the test issuer, CA, credentials file and fork executable configured, the following commands exited 0:
+
+```sh
+bun run typecheck
+bun test tests/integration/dex-cross-team-space-authorization.test.ts tests/integration/dex-product-identity.test.ts
+env -u CLOUD_CHROME_TEST_DEX_ISSUER -u CLOUD_CHROME_TEST_CHROME_BINARY bun test ./packages/contracts/test ./packages/sdk/test ./packages/identity/test ./services/control-plane/test ./tests/integration ./apps/cli/test ./services/worker/test
+```
+
+Both real Dex tests passed with 154 assertions. Registering a local product record required the configured owner's authenticated session and the native bridge credential. A different team's user with the bridge credential was denied, as was the owner with only the session. Ordinary product Space creation still returned a cloud Space. The new local record accepted profile binding and rejected both hosted runtime startup and worker credential issuance. After restarting the product service it retained local client ownership, remained available for rebind at a higher generation, and had no hosted Chromium runtime. The outer suites passed 217 tests with 1,166 assertions and 21 environment-dependent skips.
+
+The binding requests in this test came from its product HTTP client. Verification of pairing in Chromium's native UI, OS input in A and simultaneous SDK effects in B belongs to the two-window journey.
