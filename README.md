@@ -153,6 +153,13 @@ gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref m
   -f linux_checkpoint_run_id="$LINUX_CHECKPOINT_RUN_ID"
 ```
 
+If Linux needs another build while the Mac job is still running, start Linux independently. The runner restores the checkpoint on a matching Ubuntu image and starts from clean source after an image change.
+
+```sh
+gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main \
+  -f build_only=true -f linux_build_only=true -f linux_checkpoint_run_id="$LINUX_CHECKPOINT_RUN_ID"
+```
+
 If one platform already passed and uploaded its package, supply its `mac_build_run_id` or `linux_build_run_id` in place of its checkpoint input. Keep the **original package-producing run ID** for each platform. A continuation that reuses a package does not upload a fresh copy or extend its expiry.
 
 Once both packages are available, start a fresh relay using the setup above. Set `MAC_BUILD_RUN_ID` to the completed run that uploaded `chromium-arm64-development` and passed its Mac build job. Set `LINUX_BUILD_RUN_ID` to the completed run that uploaded `linux-fork-worker` and passed its Linux job. These IDs can be the same.
