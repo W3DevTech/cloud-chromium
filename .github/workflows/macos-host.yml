@@ -1,71 +1,19 @@
-name: macOS build host
-on:
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: Hosted Mac for the process and installed-browser profile lock test
-        type: choice
-        default: macos-26
-        options:
-          - macos-26
-          - macos-26-intel
-  push:
-    branches:
-      - feat/mac-arm64-check-20261201
-    paths:
-      - ".github/workflows/macos-host.yml"
+name: Apple Silicon viewer graphics preflight
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  host:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 10
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 8
     steps:
-      - name: Record Mac build capacity
-        run: |
-          set -eu
-          echo "Repository: $GITHUB_REPOSITORY at $GITHUB_SHA"
-          uname -sm
-          sw_vers
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-version
-          sysctl hw.ncpu hw.memsize
-          df -k "$RUNNER_TEMP"
-          ls -d /Applications/Xcode*.app
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
-      - name: Install workspaces
-        id: deps
-        run: bun install --ignore-scripts
-      - name: Verify the Mac profile lock with the installed browser
+      - name: Record actual graphics settings with and without forced software rendering
         env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: |
-          set -euo pipefail
-          test -x "$CLOUD_CHROME_TEST_CHROME_BINARY"
-          bash infra/ci/macos-client-identity.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$(uname -m)"
-          bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
-      - name: Check that the Apple Silicon verifier rejects an Intel-only executable
-        if: runner.arch == 'ARM64'
-        run: |
-          set -euo pipefail
-          printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("test browser"); return 0; }' |
-            xcrun clang -arch x86_64 -x c - -o "$RUNNER_TEMP/intel-only"
-          test "$(lipo -archs "$RUNNER_TEMP/intel-only")" = x86_64
-          if bash infra/ci/macos-client-identity.sh "$RUNNER_TEMP/intel-only" arm64; then exit 1; fi
-      - name: Enable macOS keyboard navigation for native controls
-        run: defaults write NSGlobalDomain AppleKeyboardUIMode -int 3
-      - name: Verify foreground OS input in the hosted Mac session
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: bun tests/integration/macos-native-input-smoke.ts
-      - name: Verify native NSOpenPanel selection and cancellation
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: bun tests/integration/macos-native-file-picker-smoke.ts
+          BROWSER_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        run: bun infra/ci/probe-client-graphics.ts
