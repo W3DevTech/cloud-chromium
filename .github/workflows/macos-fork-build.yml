@@ -127,14 +127,22 @@ jobs:
           "$APP" --headless --disable-gpu --no-first-run --no-default-browser-check \
             --window-size=800,600 --screenshot="$RUNNER_TEMP/chromium-smoke.png" \
             'data:text/html,<title>Cloud Chromium</title><body style="background:navy;color:white"><h1>Cloud Chromium macOS smoke</h1></body>'
-          python3 - "$RUNNER_TEMP/chromium-smoke.png" <<'PYTHON'
-          import struct
+          PYTHONPATH=third_party/catapult/telemetry/third_party/png python3 - "$RUNNER_TEMP/chromium-smoke.png" <<'PYTHON'
           import sys
-          from pathlib import Path
-          image = Path(sys.argv[1]).read_bytes()
-          assert image[:8] == b"\x89PNG\r\n\x1a\n"
-          width, height = struct.unpack(">II", image[16:24])
+          import png
+
+          width, height, rows, _ = png.Reader(filename=sys.argv[1]).asRGBA8()
           assert width >= 800 and height >= 500, (width, height)
+          heading_pixels = 0
+          for y, row in enumerate(rows):
+              if y < 100:
+                  heading_pixels += sum(1 for x in range(0, width * 4, 4)
+                                        if min(row[x:x + 4]) >= 240)
+              if y == height // 2:
+                  offset = (width // 2) * 4
+                  assert tuple(row[offset:offset + 4]) == (0, 0, 128, 255), "Missing navy page background"
+                  break
+          assert heading_pixels >= 100, "Missing visible heading on the smoke page"
           PYTHON
 
       - name: Package the development app
