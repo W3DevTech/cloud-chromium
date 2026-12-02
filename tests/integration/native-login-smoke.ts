@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
 import { createStandaloneControlPlaneAsync } from "../../services/control-plane/src/standalone-server";
 import {
   createNativeBridgeSecretFile, readNativeBridgeSecretFile,
@@ -12,7 +13,8 @@ import { OpenIdLoginProvider, type LoginStart, type ProductSession } from "../..
 import { authorizeDex, dexCallback, redirectUri, type FixtureLogin } from "../fixtures/dex-login";
 import { serveNativeViewerFixture } from "../fixtures/native-viewer-server";
 import {
-  exerciseNativeViewerPage, type NativeViewerDriver, type NativeViewerLatencyReport,
+  exerciseNativeViewerPage, measureNativeViewerInputLatency,
+  type NativeViewerDriver, type NativeViewerLatencyReport, type NativeViewerNetworkProfileReport,
 } from "../fixtures/native-viewer-page";
 import {
   sshNativeCommandGate, serveNativeCommandGate,
@@ -448,7 +450,7 @@ type NativeLatencyPhase = NativeViewerLatencyReport | {
   recoveryMs: number;
   thresholdMs: null;
   passed: null;
-};
+} | NativeViewerNetworkProfileReport;
 const nativeLatencyPhases: NativeLatencyPhase[] = [];
 async function writeNativeLatencyReport(report: NativeLatencyPhase): Promise<void> {
   const reportPath = process.env.CLOUD_CHROME_TEST_LATENCY_REPORT;
@@ -979,6 +981,45 @@ https://127.0.0.1:${caddyPort} {
     latencyFailure = failure;
     console.error("FAIL", failure.message);
   }, writeNativeLatencyReport);
+  if (process.argv.includes("--bandwidth-loss-check")) {
+    assert(!legacyViewerTestAdapter, "Network-profile latency requires the authenticated product viewer");
+    const profile = { egressRateKbit: 1024, addedDelayMs: 50, lossPercent: 0.5 };
+    const controlBefore = await measureNativeViewerInputLatency(
+      nativeViewerDriver(viewer, workerObserver), "network-profile-control-before");
+    await resetViewerFixtureForLatency(viewer);
+    runViewerNetworkProfile("apply");
+    let shaped: NativeViewerLatencyReport;
+    let traffic: { bytes: number; packets: number; drops: number };
+    try {
+      shaped = await measureNativeViewerInputLatency(
+        nativeViewerDriver(viewer, workerObserver), "bandwidth-loss-visible-input");
+      traffic = JSON.parse(runViewerNetworkProfile("stats"));
+    } finally {
+      runViewerNetworkProfile("clear");
+    }
+    await resetViewerFixtureForLatency(viewer);
+    const controlAfter = await measureNativeViewerInputLatency(
+      nativeViewerDriver(viewer, workerObserver), "network-profile-control-after");
+    await writeNativeLatencyReport({
+      phase: "bandwidth-loss-visible-input",
+      window: "registered-viewer",
+      ...profile,
+      traffic,
+      controlBeforeP50Ms: controlBefore.p50Ms,
+      controlBeforeP95Ms: controlBefore.p95Ms,
+      p50Ms: shaped.p50Ms,
+      p95Ms: shaped.p95Ms,
+      samplesMs: shaped.samples.map((sample) => sample.visibleFrameMs),
+      controlAfterP50Ms: controlAfter.p50Ms,
+      controlAfterP95Ms: controlAfter.p95Ms,
+      recoverySamplesMs: controlAfter.samples.map((sample) => sample.visibleFrameMs),
+    });
+    console.log(`Measured authenticated viewer under egress rate ${profile.egressRateKbit} kbit/s, ` +
+      `${profile.addedDelayMs} ms delay, ${profile.lossPercent}% loss: p50/p95 ` +
+      `${shaped.p50Ms}/${shaped.p95Ms} ms; adjacent control p50/p95 ` +
+      `${controlBefore.p50Ms}/${controlBefore.p95Ms} ms before and ` +
+      `${controlAfter.p50Ms}/${controlAfter.p95Ms} ms after (diagnostic; ordinary latency gate unchanged)`);
+  }
   if (legacyViewerTestAdapter) {
     if (latencyFailure) throw latencyFailure;
     console.log("PASS isolated renderer controls journey using the compiled legacy viewer control surface");
@@ -1592,4 +1633,39 @@ async function restartFixture(): Promise<Record<string, string>> {
     values.CLOUD_CHROME_TEST_EPOCH && values.CLOUD_CHROME_TEST_RUNTIME_GENERATION,
   "Restarted guest scope file was incomplete");
   return values;
+}
+
+function runViewerNetworkProfile(action: "apply" | "stats" | "clear"): string {
+  let command: string[];
+  if (clientOnly) {
+    const sshConfig = process.env.CLOUD_CHROME_TEST_SSH_CONFIG;
+    const sshTarget = process.env.CLOUD_CHROME_TEST_SSH_TARGET;
+    assert(sshConfig && sshTarget, "Viewer network profile requires the private worker connection");
+    assert.equal(process.env.CLOUD_CHROME_TEST_WORKER_NETWORK, "native-wireguard",
+      "Viewer network profile requires the direct private WireGuard worker link");
+    command = ["ssh", "-F", sshConfig, sshTarget,
+      `sudo -n bash ~/project/infra/ci/native-viewer-netem.sh ${action} ccworker`];
+  } else {
+    assert.equal(process.platform, "linux", "Local viewer network profile is available only on Linux");
+    const script = fileURLToPath(new URL("../../infra/ci/native-viewer-netem.sh", import.meta.url));
+    command = process.getuid?.() === 0
+      ? ["bash", script, action, "lo"]
+      : ["sudo", "-n", "bash", script, action, "lo"];
+  }
+  const result = Bun.spawnSync(command, { stdout: "pipe", stderr: "ignore", timeout: 15_000 });
+  const expected = action === "apply" ? "viewer network profile applied" : "viewer network profile cleared";
+  const stdout = result.stdout?.toString().trim();
+  assert.equal(result.exitCode, 0, `Could not ${action} the isolated viewer network profile`);
+  if (action !== "stats") assert.equal(stdout, expected, `Unexpected network profile ${action} result`);
+  return stdout;
+}
+
+async function resetViewerFixtureForLatency(viewer: CdpConnection): Promise<void> {
+  await click(viewer, "reload");
+  await waitFor(() => evaluate<boolean>(viewer,
+    `document.querySelector('#stage').dataset.interactive === 'true' &&
+      document.querySelector('#remote-title').textContent === 'Native login fixture' &&
+      document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data[2] > 140 &&
+      document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data[1] < 95`),
+  "original blue fixture before adjacent latency sample", 15_000);
 }

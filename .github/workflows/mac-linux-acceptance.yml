@@ -17,6 +17,10 @@ on:
         description: Switch the Mac client from its first to second private WireGuard route during the live viewer test
         type: boolean
         default: false
+      viewer_network_profile_check:
+        description: Measure authenticated viewer input latency over a bandwidth-limited, lossy WireGuard link
+        type: boolean
+        default: false
       mac_build_run_id:
         description: Optional macOS fork build run on main with the same native source patch
         required: false
@@ -352,6 +356,7 @@ jobs:
         env:
           CLOUD_CHROME_TEST_EPHEMERAL_RUNNER: "1"
           CLOUD_CHROME_TEST_NETWORK_CHANGE: ${{ inputs.network_change_check }}
+          CLOUD_CHROME_TEST_NETWORK_PROFILE: ${{ inputs.viewer_network_profile_check }}
           CLOUD_CHROME_TEST_WORKER_NETWORK: ${{ inputs.worker_network }}
           CLOUD_CHROME_TEST_JOURNEY_REPORT: ${{ runner.temp }}/mac-linux-journeys.tsv
           CLOUD_CHROME_TEST_LATENCY_REPORT: ${{ runner.temp }}/native-viewer-latency.json

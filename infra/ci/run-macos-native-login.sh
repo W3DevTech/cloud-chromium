@@ -82,6 +82,13 @@ export CLOUD_CHROME_TEST_SSH_TARGET="$ssh_target"
 export CLOUD_CHROME_TEST_FIXTURE_DIR="$scratch"
 
 viewer_checks=(--client-only --restart-checks --sidebar-tab-check)
+if [[ "${CLOUD_CHROME_TEST_NETWORK_PROFILE:-false}" == true ]]; then
+  [[ "${CLOUD_CHROME_TEST_WORKER_NETWORK:-}" == native-wireguard ]] || {
+    echo 'The bandwidth/loss viewer profile requires worker_network=native-wireguard' >&2
+    exit 2
+  }
+  viewer_checks+=(--bandwidth-loss-check)
+fi
 if [[ "${CLOUD_CHROME_TEST_NETWORK_CHANGE:-false}" == true ]]; then
   [[ -f "$RUNNER_TEMP/cloud-chromium-guest/ccworker-alt.conf" ]] || {
     echo 'Network-change check requested, but the relay did not provide the alternate peer' >&2

@@ -56,3 +56,15 @@ On December 2, the installed Linux fork rendered the synthetic worker text insid
 | Signed-in client in separate network namespace with SSH forwards and worker restart | 1507 / 1491 / 1467 | 98.39% | 97.35% | 47.33% / 46.98% | 768 ms | 0 |
 
 The successful command was `dbus-run-session -- bun tests/integration/native-login-smoke.ts --client-only --restart-checks --sidebar-tab-check`. Both runs used Go Dex and Linux x86_64 fork SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`. The two fixture files had combined Git diff SHA-256 `bf8f28f75cc6ed3d9bc7dee69d3bac3d30df899781b20bf3633db209bc3cab4f` on public revision `4539299`. TypeScript checking passed. The fixture returned to its original page and matched the original blue pixels before upload, download and sidebar selection continued. The forwarded run completed gateway recovery in 641 ms, rejected the old generation after worker restart, accepted trusted input on reopen, and revoked the final session. Its private log SHA-256 was `52329fc17a1f556428fadf451a2c1dde5e555ecba9aae80131860c1483c55e37`. The hosted Mac job runs the same comparison and still needs its own measurements.
+
+### Authenticated input with constrained bandwidth and packet loss
+
+On December 2, the approved Linux machine ran `bun tests/integration/native-login-smoke.ts --bandwidth-loss-check` against Chromium 155.0.8052.0 (executable SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`) and Go Dex. The test candidate was based on `45bfcefb`, with bandwidth-profile patch SHA-256 `7867d5abf9fa9534fc05e85c50965f0b7fabea3c5322bf531aae4f51217c2d35`. Linux netem limited loopback to 1,024 kbit/s with 50 ms delay and 0.5% configured loss. The authenticated viewer measured seven trusted inputs by waiting for their corresponding change in the decoded canvas.
+
+| Phase | p50 | p95 |
+| --- | ---: | ---: |
+| Adjacent unshaped control before | 488 ms | 593 ms |
+| Constrained link | 2,125 ms | 2,828 ms |
+| Adjacent unshaped control after | 505 ms | 542 ms |
+
+The ordinary acceptance sample earlier in this run measured 653/1,284 ms and exceeded its 1,000 ms p95 budget. The full smoke therefore exited 1. The shaped samples are diagnostic. Typechecking passed, duplicate shaping was rejected, and the original queue configuration was restored. The public workflow applies the profile to the worker's WireGuard interface and records traffic counters. Standalone runs require loopback in a separate test network namespace. The packaged Mac result is pending.

@@ -142,7 +142,7 @@ Once both build jobs succeed, start a fresh relay using the setup above. Set `BU
 
 ```sh
 gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main \
-  -f build_only=false -f worker_network=native-wireguard -f network_change_check=true \
+  -f build_only=false -f worker_network=native-wireguard -f network_change_check=true -f viewer_network_profile_check=true \
   -f mac_build_run_id="$BUILD_RUN_ID" -f linux_build_run_id="$BUILD_RUN_ID"
 ```
 

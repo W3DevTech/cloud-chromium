@@ -146,6 +146,33 @@ export interface NativeViewerLatencyReport {
   }>;
 }
 
+export interface NativeViewerNetworkProfileReport {
+  phase: string;
+  window: "registered-viewer";
+  traffic: { bytes: number; packets: number; drops: number };
+  egressRateKbit: number;
+  addedDelayMs: number;
+  lossPercent: number;
+  controlBeforeP50Ms: number;
+  controlBeforeP95Ms: number;
+  p50Ms: number;
+  p95Ms: number;
+  samplesMs: number[];
+  controlAfterP50Ms: number;
+  controlAfterP95Ms: number;
+  recoverySamplesMs: number[];
+}
+
+async function waitForValue<T>(read: () => Promise<T | null>, description: string): Promise<T> {
+  const deadline = Date.now() + 30_000;
+  do {
+    const value = await read();
+    if (value !== null) return value;
+    await Bun.sleep(125);
+  } while (Date.now() < deadline);
+  throw new Error("Timed out waiting for " + description);
+}
+
 export async function exerciseNativeViewerPage(
   driver: NativeViewerDriver,
   recordLatencyFailure: (failure: Error) => void,
@@ -156,147 +183,13 @@ export async function exerciseNativeViewerPage(
   const ready = "!document.querySelector('#go').disabled";
   const interactive = "document.querySelector('#stage').dataset.interactive === 'true'";
   const pixel = "document.querySelector('#surface').getContext('2d').getImageData(4, 4, 1, 1).data";
-  async function waitFor(expression: string, description: string) {
-    const deadline = Date.now() + 30_000;
-    do {
-      if (await evaluateViewer(expression)) return;
-      await Bun.sleep(125);
-    } while (Date.now() < deadline);
-    throw new Error("Timed out waiting for " + description);
-  }
-  async function waitForValue<T>(read: () => Promise<T | null>, description: string): Promise<T> {
-    const deadline = Date.now() + 30_000;
-    do {
-      const value = await read();
-      if (value !== null) return value;
-      await Bun.sleep(125);
-    } while (Date.now() < deadline);
-    throw new Error("Timed out waiting for " + description);
-  }
+  const waitFor = (expression: string, description: string) =>
+    waitForValue(async () => await evaluateViewer(expression) ? true : null, description);
 
-  await waitFor(`${interactive} && ${pixel}[2] > 140 && ${pixel}[1] < 95`, "current interactive blue fixture frame");
-  const viewportText = await evaluateViewer<string>("document.querySelector('#remote-viewport').textContent");
-  const [remoteWidth, remoteHeight] = viewportText.split(" × ").map(Number);
-  if (!remoteWidth || !remoteHeight) throw new Error("Missing remote viewport size");
-  await driver.clickRemotePoint(remoteWidth / 2, remoteHeight / 2);
-  await waitFor(`${ready} && ${title} === "Fixture field focused [trusted true]"`,
-    "trusted click focused the remote input");
-
-  // Measure routed keyboard text through visible worker pixel changes, not the
-  // immediate DevTools response. Each input toggles the fixture color.
-  const dispatchLatencies: number[] = [];
-  const rendererTitleLatencies: number[] = [];
-  const viewerTitleLatencies: number[] = [];
-  const visibleFrameLatencies: number[] = [];
-  const longestViewerFrameGaps: number[] = [];
-  const p95Limit = Number(Bun.env.CLOUD_CHROME_TEST_INPUT_P95_LIMIT_MS ?? "1000");
-  if (!Number.isFinite(p95Limit) || p95Limit <= 0) throw new Error("Invalid input p95 limit");
-  for (let sample = 0; sample < 7; sample++) {
-    const text = `v${sample}x${Date.now().toString().slice(-3)}${sample % 2 === 0 ? "z" : "zz"}`;
-    await driver.clickElement("#remote-text");
-    await driver.selectAll();
-    await driver.typeText(text);
-    const suffix = `${text} [trusted true]`;
-    const viewerTitleBefore = await evaluateViewer<string>(title);
-    const workerTitleBefore = driver.workerTitle ? await driver.workerTitle() : undefined;
-    const priorPixel = await evaluateViewer<number[]>(
-      "Array.from(document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data)");
-    const expectGreen = sample % 2 === 0;
-    const baselineIsBlue = priorPixel[2]! > 140 && priorPixel[1]! < 95;
-    const baselineIsGreen = priorPixel[1]! > 140 && priorPixel[2]! < 95;
-    if ((expectGreen ? !baselineIsBlue : !baselineIsGreen) || viewerTitleBefore.endsWith(suffix) ||
-        workerTitleBefore?.endsWith(suffix)) {
-      throw new Error("Text/pixel latency probe was already in its target state before dispatch");
-    }
-    // Arm observers inside the renderers before dispatch. This avoids repeated
-    // DevTools polling competing with the input command or missing a fast frame.
-    await evaluateViewer(`(() => {
-      const state = window.__nativeViewerLatency = {titleAt: null, frameAt: null, longestFrameGap: 0};
-      let previousFrame = performance.now();
-      const matchesTitle = () => document.querySelector('#remote-title').textContent.endsWith(${JSON.stringify(suffix)});
-      const titleObserver = new MutationObserver(() => {
-        if (matchesTitle()) {
-          state.titleAt = Date.now();
-          titleObserver.disconnect();
-        }
-      });
-      titleObserver.observe(document.querySelector('#remote-title'), {childList:true, characterData:true, subtree:true});
-      const expectedGreen = ${expectGreen};
-      const sample = () => {
-        const now = performance.now();
-        state.longestFrameGap = Math.max(state.longestFrameGap, now - previousFrame);
-        previousFrame = now;
-        if (state.frameAt === null) {
-          const color = document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data;
-          if (expectedGreen ? color[1] > 140 && color[2] < 95 : color[2] > 140 && color[1] < 95) {
-            state.frameAt = Date.now();
-          }
-        }
-        if (state.frameAt === null) requestAnimationFrame(sample);
-      };
-      requestAnimationFrame(sample);
-      return true;
-    })()`);
-    await driver.armWorkerTitleProbe?.(suffix);
-    const started = Date.now();
-    await driver.clickElement("#insert-text");
-    dispatchLatencies.push(Date.now() - started);
-    const viewerTitleAt = await waitForValue(async () => evaluateViewer<number | null>(
-      "window.__nativeViewerLatency.titleAt"), "viewer title observation");
-    const frameAt = await waitForValue(async () => evaluateViewer<number | null>(
-      "window.__nativeViewerLatency.frameAt"), "visible frame observation");
-    const workerTitleAt = driver.workerTitleProbe
-      ? await waitForValue(() => driver.workerTitleProbe!(), "worker title observation")
-      : undefined;
-    if (frameAt < started || viewerTitleAt < started ||
-        (typeof workerTitleAt === "number" && workerTitleAt < started)) {
-      throw new Error("A latency probe recorded its target before the input was dispatched");
-    }
-    viewerTitleLatencies.push(viewerTitleAt - started);
-    visibleFrameLatencies.push(frameAt - started);
-    longestViewerFrameGaps.push(Math.round(await evaluateViewer<number>(
-      "window.__nativeViewerLatency.longestFrameGap")));
-    if (typeof workerTitleAt === "number") rendererTitleLatencies.push(workerTitleAt - started);
-  }
-  const percentile = (values: number[], fraction: number) => {
-    const ordered = [...values].sort((a, b) => a - b);
-    return ordered[Math.ceil(ordered.length * fraction) - 1]!;
-  };
-  const p50 = percentile(visibleFrameLatencies, 0.5);
-  const p95 = percentile(visibleFrameLatencies, 0.95);
-  const latencyReport: NativeViewerLatencyReport = {
-    phase: "initial-visible-input",
-    window: "registered-viewer",
-    thresholdMs: p95Limit,
-    p50Ms: p50,
-    p95Ms: p95,
-    passed: p95 <= p95Limit,
-    samples: visibleFrameLatencies.map((visibleFrameMs, index) => ({
-      index: index + 1,
-      dispatchMs: dispatchLatencies[index]!,
-      ...(rendererTitleLatencies.length > 0 ? { rendererTitleMs: rendererTitleLatencies[index]! } : {}),
-      viewerTitleMs: viewerTitleLatencies[index]!,
-      visibleFrameMs,
-      longestAnimationFrameGapMs: longestViewerFrameGaps[index]!,
-    })),
-  };
-  console.log(`Input latency ms (p50/p95, n=${visibleFrameLatencies.length}): ` +
-    `dispatch ${percentile(dispatchLatencies, 0.5).toFixed(1)}/${percentile(dispatchLatencies, 0.95).toFixed(1)}, ` +
-    (rendererTitleLatencies.length > 0
-      ? `renderer-title ${percentile(rendererTitleLatencies, 0.5).toFixed(1)}/${percentile(rendererTitleLatencies, 0.95).toFixed(1)}, `
-      : "") +
-    `viewer-title ${percentile(viewerTitleLatencies, 0.5).toFixed(1)}/${percentile(viewerTitleLatencies, 0.95).toFixed(1)}, ` +
-    `visible-frame ${p50.toFixed(1)}/${p95.toFixed(1)} ms`);
-  console.log(`Input latency samples ms: ${JSON.stringify({
-    dispatch: dispatchLatencies,
-    rendererTitle: rendererTitleLatencies,
-    viewerTitle: viewerTitleLatencies,
-    visibleFrame: visibleFrameLatencies,
-    longestViewerAnimationFrameGap: longestViewerFrameGaps,
-  })}`);
+  const latencyReport = await measureNativeViewerInputLatency(driver, "initial-visible-input");
   await recordLatencyReport?.(latencyReport);
-  if (p95 > p95Limit) {
-    recordLatencyFailure(new Error(`Input-to-visible-update p95 ${p95.toFixed(1)} ms exceeded ${p95Limit} ms`));
+  if (latencyReport.p95Ms > latencyReport.thresholdMs) {
+    recordLatencyFailure(new Error(`Input-to-visible-update p95 ${latencyReport.p95Ms.toFixed(1)} ms exceeded ${latencyReport.thresholdMs} ms`));
   }
   // Drive Blink's composition path and observe input on the remote fixture separately.
   const beforeComposition = await evaluateViewer<string>(title);
@@ -527,6 +420,139 @@ export async function exerciseNativeViewerPage(
   console.log("PASS trusted canvas click, keyboard typing, scroll, resize, and synchronized history");
   console.log("PASS explicit copy wrote the selected bytes to the device clipboard; typed paste left it unchanged");
   console.log("PASS worker page received no host clipboard copy/paste events");
+}
+
+export async function measureNativeViewerInputLatency(
+  driver: NativeViewerDriver,
+  phase: string,
+): Promise<NativeViewerLatencyReport> {
+  const evaluateViewer = driver.evaluate;
+  const title = "document.querySelector('#remote-title').textContent";
+  const ready = "!document.querySelector('#go').disabled";
+  const interactive = "document.querySelector('#stage').dataset.interactive === 'true'";
+  const pixel = "document.querySelector('#surface').getContext('2d').getImageData(4, 4, 1, 1).data";
+  const waitFor = (expression: string, description: string) =>
+    waitForValue(async () => await evaluateViewer(expression) ? true : null, description);
+
+  await waitFor(`${interactive} && ${pixel}[2] > 140 && ${pixel}[1] < 95`, "current interactive blue fixture frame");
+  const viewportText = await evaluateViewer<string>("document.querySelector('#remote-viewport').textContent");
+  const [remoteWidth, remoteHeight] = viewportText.split(" × ").map(Number);
+  if (!remoteWidth || !remoteHeight) throw new Error("Missing remote viewport size");
+  await driver.clickRemotePoint(remoteWidth / 2, remoteHeight / 2);
+  await waitFor(`${ready} && ${title} === "Fixture field focused [trusted true]"`,
+    "trusted click focused the remote input");
+
+  const dispatchLatencies: number[] = [];
+  const rendererTitleLatencies: number[] = [];
+  const viewerTitleLatencies: number[] = [];
+  const visibleFrameLatencies: number[] = [];
+  const longestViewerFrameGaps: number[] = [];
+  const p95Limit = Number(Bun.env.CLOUD_CHROME_TEST_INPUT_P95_LIMIT_MS ?? "1000");
+  if (!Number.isFinite(p95Limit) || p95Limit <= 0) throw new Error("Invalid input p95 limit");
+  for (let sample = 0; sample < 7; sample++) {
+    const text = `v${sample}x${Date.now().toString().slice(-3)}${sample % 2 === 0 ? "z" : "zz"}`;
+    await driver.clickElement("#remote-text");
+    await driver.selectAll();
+    await driver.typeText(text);
+    const suffix = `${text} [trusted true]`;
+    const viewerTitleBefore = await evaluateViewer<string>(title);
+    const workerTitleBefore = driver.workerTitle ? await driver.workerTitle() : undefined;
+    const priorPixel = await evaluateViewer<number[]>(
+      "Array.from(document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data)");
+    const expectGreen = sample % 2 === 0;
+    const baselineIsBlue = priorPixel[2]! > 140 && priorPixel[1]! < 95;
+    const baselineIsGreen = priorPixel[1]! > 140 && priorPixel[2]! < 95;
+    if ((expectGreen ? !baselineIsBlue : !baselineIsGreen) || viewerTitleBefore.endsWith(suffix) ||
+        workerTitleBefore?.endsWith(suffix)) {
+      throw new Error("Text/pixel latency probe was already in its target state before dispatch");
+    }
+    // Arm observers inside the renderers before dispatch. This avoids repeated
+    // DevTools polling competing with the input command or missing a fast frame.
+    await evaluateViewer(`(() => {
+      const state = window.__nativeViewerLatency = {titleAt: null, frameAt: null, longestFrameGap: 0};
+      let previousFrame = performance.now();
+      const matchesTitle = () => document.querySelector('#remote-title').textContent.endsWith(${JSON.stringify(suffix)});
+      const titleObserver = new MutationObserver(() => {
+        if (matchesTitle()) {
+          state.titleAt = Date.now();
+          titleObserver.disconnect();
+        }
+      });
+      titleObserver.observe(document.querySelector('#remote-title'), {childList:true, characterData:true, subtree:true});
+      const expectedGreen = ${expectGreen};
+      const sample = () => {
+        const now = performance.now();
+        state.longestFrameGap = Math.max(state.longestFrameGap, now - previousFrame);
+        previousFrame = now;
+        if (state.frameAt === null) {
+          const color = document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data;
+          if (expectedGreen ? color[1] > 140 && color[2] < 95 : color[2] > 140 && color[1] < 95) {
+            state.frameAt = Date.now();
+          }
+        }
+        if (state.frameAt === null) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      return true;
+    })()`);
+    await driver.armWorkerTitleProbe?.(suffix);
+    const started = Date.now();
+    await driver.clickElement("#insert-text");
+    dispatchLatencies.push(Date.now() - started);
+    const viewerTitleAt = await waitForValue(async () => evaluateViewer<number | null>(
+      "window.__nativeViewerLatency.titleAt"), "viewer title observation");
+    const frameAt = await waitForValue(async () => evaluateViewer<number | null>(
+      "window.__nativeViewerLatency.frameAt"), "visible frame observation");
+    const workerTitleAt = driver.workerTitleProbe
+      ? await waitForValue(() => driver.workerTitleProbe!(), "worker title observation")
+      : undefined;
+    if (frameAt < started || viewerTitleAt < started ||
+        (typeof workerTitleAt === "number" && workerTitleAt < started)) {
+      throw new Error("A latency probe recorded its target before the input was dispatched");
+    }
+    viewerTitleLatencies.push(viewerTitleAt - started);
+    visibleFrameLatencies.push(frameAt - started);
+    longestViewerFrameGaps.push(Math.round(await evaluateViewer<number>(
+      "window.__nativeViewerLatency.longestFrameGap")));
+    if (typeof workerTitleAt === "number") rendererTitleLatencies.push(workerTitleAt - started);
+  }
+  const percentile = (values: number[], fraction: number) => {
+    const ordered = [...values].sort((a, b) => a - b);
+    return ordered[Math.ceil(ordered.length * fraction) - 1]!;
+  };
+  const p50 = percentile(visibleFrameLatencies, 0.5);
+  const p95 = percentile(visibleFrameLatencies, 0.95);
+  const latencyReport: NativeViewerLatencyReport = {
+    phase,
+    window: "registered-viewer",
+    thresholdMs: p95Limit,
+    p50Ms: p50,
+    p95Ms: p95,
+    passed: p95 <= p95Limit,
+    samples: visibleFrameLatencies.map((visibleFrameMs, index) => ({
+      index: index + 1,
+      dispatchMs: dispatchLatencies[index]!,
+      ...(rendererTitleLatencies.length > 0 ? { rendererTitleMs: rendererTitleLatencies[index]! } : {}),
+      viewerTitleMs: viewerTitleLatencies[index]!,
+      visibleFrameMs,
+      longestAnimationFrameGapMs: longestViewerFrameGaps[index]!,
+    })),
+  };
+  console.log(`Input latency ms (p50/p95, n=${visibleFrameLatencies.length}): ` +
+    `dispatch ${percentile(dispatchLatencies, 0.5).toFixed(1)}/${percentile(dispatchLatencies, 0.95).toFixed(1)}, ` +
+    (rendererTitleLatencies.length > 0
+      ? `renderer-title ${percentile(rendererTitleLatencies, 0.5).toFixed(1)}/${percentile(rendererTitleLatencies, 0.95).toFixed(1)}, `
+      : "") +
+    `viewer-title ${percentile(viewerTitleLatencies, 0.5).toFixed(1)}/${percentile(viewerTitleLatencies, 0.95).toFixed(1)}, ` +
+    `visible-frame ${p50.toFixed(1)}/${p95.toFixed(1)} ms`);
+  console.log(`Input latency samples ms: ${JSON.stringify({
+    dispatch: dispatchLatencies,
+    rendererTitle: rendererTitleLatencies,
+    viewerTitle: viewerTitleLatencies,
+    visibleFrame: visibleFrameLatencies,
+    longestViewerAnimationFrameGap: longestViewerFrameGaps,
+  })}`);
+  return latencyReport;
 }
 
 function verifyGlyphQuality(reference: Uint8Array, raster: number[]): void {
