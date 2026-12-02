@@ -64,7 +64,7 @@ run_check() {
 run_check typecheck "TypeScript checking passes" bun run typecheck
 run_check outer "Outer package and integration suites pass" \
   env -u CLOUD_CHROME_TEST_CHROME_BINARY bun test ./packages/contracts/test ./packages/sdk/test \
-  ./packages/identity/test ./services/control-plane/test ./tests/integration ./apps/cli/test ./services/worker/test
+  ./packages/identity/test ./services/control-plane/test ./tests/integration ./tests/fixtures/native-command-gate.test.ts ./apps/cli/test ./services/worker/test
 
 if [[ -n ${CLOUD_CHROME_TEST_CHROME_BINARY:-} ]]; then
   chrome="$(realpath "$CLOUD_CHROME_TEST_CHROME_BINARY")"
