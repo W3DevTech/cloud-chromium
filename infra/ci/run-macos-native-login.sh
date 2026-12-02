@@ -109,6 +109,8 @@ run_journey "product HTTPS acceptance" env CLOUD_CHROME_TEST_SYSTEM_STORE=1 \
   bun "$repo/infra/worker-image/product-https-client.ts" verify
 scp -F "$ssh_config" "$ssh_target:$remote_fixture/native-bridge.token" "$scratch/native-bridge.token"
 chmod 0600 "$scratch/native-bridge.token"
+run_journey "native cross-Space drag cancel and reopen" env CLOUD_CHROME_TEST_BRIDGE_FILE="$scratch/native-bridge.token" \
+  bun "$repo/tests/integration/native-login-smoke.ts" --client-only --cross-space-drag-smoke
 run_journey "two native Spaces and browser restart" env CLOUD_CHROME_TEST_BRIDGE_FILE="$scratch/native-bridge.token" \
   bun "$repo/tests/integration/native-login-smoke.ts" --client-only --two-space-smoke
 exit "$journey_status"

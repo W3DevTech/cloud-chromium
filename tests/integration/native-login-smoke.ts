@@ -20,6 +20,7 @@ import { spaceWindowInput } from "../fixtures/space-window-input";
 import { macosBrowserInput } from "../fixtures/macos-input";
 import {
   createLocalSpaceFromSidebar, exerciseNativeTwoSpaceJourney, signInAndPairNativeProfile,
+  exerciseNativeCrossSpaceDrag,
 } from "../fixtures/native-two-space-journey";
 
 const browserBinary = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
@@ -29,6 +30,7 @@ const credentialsPath = process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS;
 const issuerCertificate = process.env.CLOUD_CHROME_TEST_DEX_CA;
 const clientOnly = process.argv.includes("--client-only");
 const twoSpaceSmoke = process.argv.includes("--two-space-smoke");
+const crossSpaceDragSmoke = process.argv.includes("--cross-space-drag-smoke");
 const legacyViewerTestAdapter = process.env.CLOUD_CHROME_TEST_LEGACY_VIEWER_ADAPTER === "1";
 assert(!legacyViewerTestAdapter || (process.platform === "linux" && !clientOnly),
   "Legacy bearer test adapter is restricted to the disposable Linux renderer harness");
@@ -85,6 +87,14 @@ if (twoSpaceSmoke) {
   if (clientOnly) assert(process.env.CLOUD_CHROME_TEST_BRIDGE_FILE,
     "Hosted native pairing requires its private SSH-provisioned bridge-token file");
 }
+if (crossSpaceDragSmoke) {
+  assert(clientOnly && process.platform === "darwin" && process.env.GITHUB_ACTIONS === "true",
+    "Native cross-Space drag acceptance requires the packaged fork on an ephemeral hosted Mac");
+  assert(credentials[1], "Cross-Space acceptance requires a distinct Dex agent fixture");
+  assert(process.env.CLOUD_CHROME_TEST_BRIDGE_FILE,
+    "Hosted native pairing requires its private SSH-provisioned bridge-token file");
+}
+const nativeSpaceJourney = twoSpaceSmoke || crossSpaceDragSmoke;
 
 function openssl(args: string[], stdin?: Uint8Array): Buffer {
   const result = Bun.spawnSync(["openssl", ...args], { stdin });
@@ -445,7 +455,7 @@ try {
     const displayNumber = displayText.split("\n", 1)[0];
     assert(/^\d+$/.test(displayNumber), "Xvfb returned an invalid display number");
     browserEnv = { ...process.env, DISPLAY: `:${displayNumber}` };
-    if (twoSpaceSmoke) browserEnv.ACCESSIBILITY_ENABLED = "1";
+    if (nativeSpaceJourney) browserEnv.ACCESSIBILITY_ENABLED = "1";
     process.env.DISPLAY = browserEnv.DISPLAY;
     console.log("Using an isolated Xvfb display for device clipboard verification");
   }
@@ -494,7 +504,7 @@ https://127.0.0.1:${caddyPort} {
     const preflight = await productProvider.beginLogin({ redirectUri: redirectUri.href });
     const ownerSession = await productProvider.completeLogin(dexCallback(
       preflight, await authorizeDex(preflight, credentials[0], issuer)));
-    if (twoSpaceSmoke) bridgeSecret = createNativeBridgeSecretFile();
+    if (nativeSpaceJourney) bridgeSecret = createNativeBridgeSecretFile();
 
     fixture = serveNativeViewerFixture(0);
 
@@ -507,7 +517,7 @@ https://127.0.0.1:${caddyPort} {
       startupTimeoutMs: 20_000,
       productIdentityProvider: productProvider,
       principalId: ownerSession.subjectId,
-      ...(twoSpaceSmoke ? { nativeBridgeToken: readNativeBridgeSecretFile(bridgeSecret!.path) } : {}),
+      ...(nativeSpaceJourney ? { nativeBridgeToken: readNativeBridgeSecretFile(bridgeSecret!.path) } : {}),
     });
     const controlPort = new URL(server.commandUrl).port;
     nativeCommandGate = await serveNativeCommandGate(0, server.commandUrl.href,
@@ -552,19 +562,19 @@ https://127.0.0.1:${caddyPort} {
 
   const profile = join(scratch, "viewer-profile");
   const bridgeFile = bridgeSecret?.path ?? process.env.CLOUD_CHROME_TEST_BRIDGE_FILE;
-  if (twoSpaceSmoke) assert(bridgeFile, "Native pairing needs its private bridge-token file");
+  if (nativeSpaceJourney) assert(bridgeFile, "Native pairing needs its private bridge-token file");
   const browserArgs = [
     browserBinary, ...(!clientOnly ? ["--no-sandbox"] : []), "--disable-gpu",
     "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*",
     ...(process.platform === "linux" ? ["--ozone-platform=x11"] : []),
-    ...(process.platform === "linux" && twoSpaceSmoke ? ["--force-renderer-accessibility"] : []),
+    ...(process.platform === "linux" && nativeSpaceJourney ? ["--force-renderer-accessibility"] : []),
     "--enable-features=CloudChromeRemoteViewer", "--allow-chrome-scheme-url",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0",
     ...(process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES
       ? [`--host-resolver-rules=${process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES}`]
       : []),
     ...(pins ? [`--ignore-certificate-errors-spki-list=${pins}`] : []),
-    ...(twoSpaceSmoke ? [`--cloud-chrome-native-bridge-token-file=${bridgeFile!}`] : []),
+    ...(nativeSpaceJourney ? [`--cloud-chrome-native-bridge-token-file=${bridgeFile!}`] : []),
     `--cloud-chrome-remote-worker-origin=${gatewayOrigin}`,
     `--cloud-chrome-product-origin=${gatewayOrigin}`,
     `--cloud-chrome-product-issuer=${issuer.href.replace(/\/$/, "")}`,
@@ -714,7 +724,7 @@ https://127.0.0.1:${caddyPort} {
   }
   await selectViewerAfterLogin();
 
-  if (twoSpaceSmoke) {
+  if (nativeSpaceJourney) {
     assert(browser?.pid, "Native browser process is unavailable for OS input acceptance");
     const device = spaceWindowInput(scratch, browser.pid);
     const site = fixture?.url.href ?? process.env.CLOUD_CHROME_TEST_REMOTE_URL;
@@ -814,6 +824,23 @@ https://127.0.0.1:${caddyPort} {
     assert.equal(pairB.epoch, productB.lease.epoch);
     assert.equal(pairB.runtimeGeneration, productB.lease.runtimeGeneration);
 
+    if (crossSpaceDragSmoke) {
+      assert.equal(process.platform, "darwin",
+        "Cross-Space physical drag is validated only by the hosted Mac accessibility driver");
+      await exerciseNativeCrossSpaceDrag({
+        browserUserDataDir: profile,
+        browserPid: browser.pid,
+        chromeBinary: browserBinary!,
+        fixtureUrl: site,
+        windows: [pairA, pairB],
+        pages,
+        connect: connectCdp,
+        track: cdp => sockets.push(cdp.socket),
+        device,
+      });
+      console.log("PASS hosted packaged-fork native cross-Space drag journey");
+      throw new RendererControlsOnlyComplete();
+    }
     await exerciseNativeTwoSpaceJourney({
       browserUserDataDir: profile,
       productOrigin: gatewayOrigin!,

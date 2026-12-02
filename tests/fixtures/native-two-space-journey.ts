@@ -556,6 +556,128 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   });
 }
 
+/**
+ * Physically drags an ordinary tab chip from A onto B's Space button, then
+ * verifies both cancellation and affirmative URL reopen in B's real profile.
+ */
+export async function exerciseNativeCrossSpaceDrag(input: {
+  browserUserDataDir: string;
+  browserPid: number;
+  chromeBinary: string;
+  fixtureUrl: string;
+  windows: readonly [NativePairWindow, NativePairWindow];
+  pages(): Promise<NativePairPageTarget[]>;
+  connect(url: string): Promise<CdpConnection>;
+  track(cdp: CdpConnection): void;
+  device: SpaceWindowInput;
+}): Promise<void> {
+  const [a, b] = input.windows;
+  assert.notEqual(a.localSpaceId, b.localSpaceId,
+    "Cross-Space drag requires two distinct native profiles");
+  const device = input.device as SpaceWindowInput & {
+    tabCenter(name: string): { x: number; y: number } | undefined;
+    drag(x: number, y: number, endX: number, endY: number): void;
+    dialogState(sourceTitle: string): {
+      promptVisible: boolean; cancelVisible: boolean; yesVisible: boolean; visited: number;
+    };
+  };
+  assert(typeof device.tabCenter === "function" && typeof device.drag === "function" &&
+    typeof device.dialogState === "function",
+  "Physical cross-Space drag acceptance requires the hosted Mac accessibility input driver");
+
+  const fixture = new URL("/local-space", input.fixtureUrl).href;
+  a.localTabCdp = await openOrdinaryTabFromNativeUi(a.cdp, input.pages, input.connect,
+    fixture, input.device);
+  b.localTabCdp = await openOrdinaryTabFromNativeUi(b.cdp, input.pages, input.connect,
+    fixture, input.device);
+  input.track(a.localTabCdp);
+  input.track(b.localTabCdp);
+  await assertRealNativeProfiles(input.browserUserDataDir, input.browserPid,
+    input.chromeBinary, input.windows, fixture);
+
+  const sourceUrl = new URL(`/second?cross-space=${crypto.randomUUID()}`, input.fixtureUrl).href;
+  const sourceTitle = "Second document";
+  await a.localTabCdp.call("Page.navigate", { url: sourceUrl });
+  await waitFor(async () => (await evaluate<string>(a.localTabCdp!, "document.title")) === sourceTitle,
+    "ordinary A source document before native drag");
+  const sourceTarget = await waitFor(async () => (await input.pages()).find(page =>
+    page.type === "page" && page.url === sourceUrl), "A source tab target before native drag");
+  assert(sourceTarget, "A's local HTTP source tab was not present in the browser");
+  const catalog = await readLocalSpaces(input.browserUserDataDir);
+  const destinationName = catalog.get(b.localSpaceId);
+  assert(destinationName, "B's native Space name is missing from Chromium's local catalog");
+  const destinationLabels = [destinationName + " (human control)", destinationName];
+
+  async function locateDragEndpoints() {
+    await a.cdp.call("Page.bringToFront");
+    const source = await waitFor(async () => device.tabCenter(sourceTitle),
+      "accessible native source tab chip in A");
+    const destination = await waitFor(async () => device.buttonCenter(...destinationLabels),
+      "accessible native B Space button in A's sidebar");
+    assert(source && destination,
+      "Native source tab chip or B Space button is not available through accessibility");
+    return { source, destination };
+  }
+  async function performDropAndWaitForPrompt() {
+    const { source, destination } = await locateDragEndpoints();
+    device.drag(source.x, source.y, destination.x, destination.y);
+    const prompt = await waitFor(async () => {
+      const state = device.dialogState(sourceTitle);
+      return state.promptVisible && state.cancelVisible && state.yesVisible ? state : undefined;
+    }, "native cross-Space URL confirmation with accessible Cancel and Yes buttons", 15_000);
+    assert(prompt);
+    assert(prompt.visited > 0);
+  }
+  async function clickPromptButton(label: "Cancel" | "Yes") {
+    const center = await waitFor(async () => device.buttonCenter(label),
+      `accessible native confirmation ${label} button`);
+    assert(center);
+    device.click(center.x, center.y);
+    await waitFor(async () => !device.dialogState(sourceTitle).promptVisible,
+      `native confirmation ${label} dismissal`);
+  }
+
+  await performDropAndWaitForPrompt();
+  await clickPromptButton("Cancel");
+  const afterCancel = await input.pages();
+  assert(afterCancel.some(page => page.id === sourceTarget.id && page.url === sourceUrl),
+    "Cancel did not retain A's original local tab");
+  assert(afterCancel.filter(page => page.type === "page" && page.url === sourceUrl).length === 1,
+    "Cancel copied or moved A's URL into another native tab");
+
+  await performDropAndWaitForPrompt();
+  await clickPromptButton("Yes");
+  const reopenedTarget = await waitFor(async () => (await input.pages()).find(page =>
+    page.type === "page" && page.id !== sourceTarget.id && page.url === sourceUrl),
+  "affirmatively reopened B tab with A's source URL", 15_000);
+  assert(reopenedTarget, "Yes did not open the URL in B as a separate native tab");
+  const afterAccept = await input.pages();
+  assert(afterAccept.some(page => page.id === sourceTarget.id && page.url === sourceUrl),
+    "Accept moved or closed A's original source tab");
+  assert.equal(afterAccept.filter(page => page.type === "page" && page.url === sourceUrl).length, 2,
+    "Accept did not preserve the source while opening one destination copy");
+
+  const moved = await input.connect(reopenedTarget.webSocketDebuggerUrl);
+  input.track(moved);
+  await moved.call("Page.enable");
+  await moved.call("Page.navigate", { url: "chrome://version/" });
+  const movedProfilePath = await waitFor(async () => {
+    const path = await evaluate<string | undefined>(moved,
+      "document.querySelector('#profile_path')?.textContent?.trim()");
+    return path || undefined;
+  }, "destination tab's native Chrome profile path after URL reopen");
+  assert(movedProfilePath);
+  const expectedBProfile = expectedProfilePath(input.browserUserDataDir, b.localSpaceId);
+  assert(await realpath(movedProfilePath) === await realpath(expectedBProfile),
+    "Accepted URL was not reopened inside B's distinct native profile");
+  await moved.call("Page.navigate", { url: sourceUrl });
+  await waitFor(async () => (await evaluate<string>(moved, "document.title")) === sourceTitle,
+    "accepted source URL restored in B's ordinary website tab");
+  assert.equal(await evaluate<string>(a.localTabCdp, "document.title"), sourceTitle,
+    "A's source document did not remain open after affirmative reopen");
+  console.log("PASS native cross-Space drag: Cancel retained A without a B copy; Yes reopened the URL in B's isolated profile while A remained");
+}
+
 async function exerciseNativeBrowserProcessRestart(input: {
   browserUserDataDir: string;
   productOrigin: string;

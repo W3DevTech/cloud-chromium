@@ -24,6 +24,14 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
   return {
     buttonCenter(...names: string[]) { return centerOf("button-center", names); },
     tabCenter(name: string) { return centerOf("tab-center", [name]); },
+    dialogState(sourceTitle: string) {
+      return JSON.parse(run("dialog-state", sourceTitle)) as {
+        promptVisible: boolean;
+        cancelVisible: boolean;
+        yesVisible: boolean;
+        visited: number;
+      };
+    },
     pickerState(expectedPath: string) {
       return JSON.parse(run("picker-state", expectedPath)) as {
         focusedRole: string;

@@ -133,6 +133,41 @@ case "picker-state" where args.count == 3:
     print("{\"focusedRole\":\"\(systemRole)\",\"browserFrontmost\":\(browserFrontmost)," +
           "\"openButtons\":\(openButtons),\"textFields\":\(textFields),\"sheets\":\(sheets)," +
           "\"expectedPathField\":\(expectedPathField),\"visited\":\(visited)}")
+case "dialog-state" where args.count == 3:
+    guard AXIsProcessTrusted() else {
+        fputs("The hosted GUI session denied accessibility inspection.\n", stderr)
+        exit(3)
+    }
+    func attribute(_ element: AXUIElement, _ name: CFString) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name, &value) == .success ? value : nil
+    }
+    guard let focused = attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString),
+          CFGetTypeID(focused) == AXUIElementGetTypeID() else { exit(5) }
+    let prompt = "Reopen the URL from \(args[2]) in the selected Space? The source tab will stay here."
+    var nodes = [focused as! AXUIElement]
+    var visited = 0
+    var promptVisible = false
+    var cancelVisible = false
+    var yesVisible = false
+    while let element = nodes.popLast() {
+        visited += 1
+        guard visited <= 10000 else { exit(5) }
+        let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
+        let labels = [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].compactMap {
+            attribute(element, $0 as CFString) as? String
+        }
+        if labels.contains(where: { $0.contains(prompt) }) { promptVisible = true }
+        if role == (kAXButtonRole as String) {
+            cancelVisible = cancelVisible || labels.contains("Cancel")
+            yesVisible = yesVisible || labels.contains("Yes")
+        }
+        if let children = attribute(element, kAXChildrenAttribute as CFString) as? [AXUIElement] {
+            nodes.append(contentsOf: children)
+        }
+    }
+    print("{\"promptVisible\":\(promptVisible),\"cancelVisible\":\(cancelVisible)," +
+          "\"yesVisible\":\(yesVisible),\"visited\":\(visited)}")
 case "button-center", "tab-center":
     guard args.count >= 3 else { exit(2) }
     guard AXIsProcessTrusted() else {
