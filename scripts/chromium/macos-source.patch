@@ -15035,10 +15035,10 @@ index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c40b7835974caf2abbe17844ac47f4127b2b0e2
+index 0000000000000000000000000000000000000000..e6f3f629d50bce3e6c203e797cd18be328a6509d
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
-@@ -0,0 +1,1726 @@
+@@ -0,0 +1,1743 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -15715,8 +15715,7 @@ index 0000000000000000000000000000000000000000..2c40b7835974caf2abbe17844ac47f41
 +  }
 +  native_control_poll_timer_.Stop();
 +  native_control_poll_in_flight_ = false;
-+  ++loader_generation_;
-+  loader_.reset();
++  CancelJsonRequests();
 +  base::DictValue body;
 +  PostJson("/product/logout", std::move(body),
 +           base::BindOnce(&CloudChromeLoginHandler::OnLogout,
@@ -15783,14 +15782,15 @@ index 0000000000000000000000000000000000000000..2c40b7835974caf2abbe17844ac47f41
 +
 +void CloudChromeLoginHandler::ListNativeSpaces(
 +    ListNativeSpacesCallback callback) {
-+  if (session_id_.empty() || list_spaces_callback_) {
++  if (session_id_.empty() || sign_out_callback_ || list_spaces_callback_) {
 +    std::move(callback).Run({});
 +    return;
 +  }
 +  list_spaces_callback_ = std::move(callback);
 +  RequestJson("GET", "/product/spaces", base::DictValue(), 200,
 +              base::BindOnce(&CloudChromeLoginHandler::OnListSpaces,
-+                             weak_factory_.GetWeakPtr()));
++                             weak_factory_.GetWeakPtr()),
++              0, JsonRequestKind::kSidebarList);
 +}
 +
 +void CloudChromeLoginHandler::OnListSpaces(
@@ -16670,18 +16670,31 @@ index 0000000000000000000000000000000000000000..2c40b7835974caf2abbe17844ac47f41
 +              std::move(callback));
 +}
 +
++void CloudChromeLoginHandler::CancelJsonRequests() {
++  ++loader_generation_;
++  loader_.reset();
++  sidebar_list_loader_.reset();
++  if (list_spaces_callback_) {
++    std::move(list_spaces_callback_).Run({});
++  }
++}
++
 +void CloudChromeLoginHandler::RequestJson(
 +    std::string method,
 +    std::string path,
 +    base::DictValue body,
 +    int expected_status,
 +    base::OnceCallback<void(std::optional<std::string>)> callback,
-+    int alternate_status) {
-+  if (loader_) {
++    int alternate_status,
++    JsonRequestKind kind) {
++  // A read of the sidebar catalog can overlap an authenticated native poll.
++  auto& loader =
++      kind == JsonRequestKind::kSidebarList ? sidebar_list_loader_ : loader_;
++  if (loader) {
 +    std::move(callback).Run(std::nullopt);
 +    return;
 +  }
-+  const uint64_t request_generation = ++loader_generation_;
++  const uint64_t request_generation = loader_generation_;
 +  std::string body_json;
 +  if (method != "GET" && !base::JSONWriter::Write(body, &body_json)) {
 +    std::move(callback).Run(std::nullopt);
@@ -16708,49 +16721,53 @@ index 0000000000000000000000000000000000000000..2c40b7835974caf2abbe17844ac47f41
 +  if (method != "GET") {
 +    request->headers.SetHeader("Content-Type", "application/json");
 +  }
-+  loader_ = network::SimpleURLLoader::Create(std::move(request),
++  loader = network::SimpleURLLoader::Create(std::move(request),
 +                                             kLoginTrafficAnnotation);
-+  loader_->SetAllowHttpErrorResults(true);
++  loader->SetAllowHttpErrorResults(true);
 +  if (method != "GET") {
-+    loader_->AttachStringForUpload(std::move(body_json), "application/json");
++    loader->AttachStringForUpload(std::move(body_json), "application/json");
 +  }
 +  auto factory = web_ui_->GetWebContents()
 +                     ->GetBrowserContext()
 +                     ->GetDefaultStoragePartition()
 +                     ->GetURLLoaderFactoryForBrowserProcess();
 +  auto* factory_ptr = factory.get();
-+  loader_->DownloadToString(
++  loader->DownloadToString(
 +      factory_ptr,
 +      base::BindOnce(
 +          [](base::WeakPtr<CloudChromeLoginHandler> handler,
-+             uint64_t request_generation,
++             uint64_t request_generation, JsonRequestKind kind,
 +             scoped_refptr<network::SharedURLLoaderFactory> keep_factory,
 +             int expected_status, int alternate_status,
 +             base::OnceCallback<void(std::optional<std::string>)> callback,
 +             std::optional<std::string> body) {
 +            // A newer request may replace this one after cancellation. Ignore
 +            // stale callbacks so they cannot reset its loader or alter state.
-+            if (!handler || handler->loader_generation_ != request_generation ||
-+                !handler->loader_) {
++            if (!handler || handler->loader_generation_ != request_generation) {
 +              return;
 +            }
-+            const auto* response = handler->loader_->ResponseInfo();
++            auto& current_loader = kind == JsonRequestKind::kSidebarList
++                                       ? handler->sidebar_list_loader_
++                                       : handler->loader_;
++            if (!current_loader) {
++              return;
++            }
++            const auto* response = current_loader->ResponseInfo();
 +            if (!response || !response->headers ||
 +                (response->headers->response_code() != expected_status &&
 +                 response->headers->response_code() != alternate_status)) {
 +              body.reset();
 +            }
-+            handler->loader_.reset();
++            current_loader.reset();
 +            std::move(callback).Run(std::move(body));
 +          },
-+          weak_factory_.GetWeakPtr(), request_generation, std::move(factory),
++          weak_factory_.GetWeakPtr(), request_generation, kind, std::move(factory),
 +          expected_status, alternate_status, std::move(callback)),
 +      64 * 1024);
 +}
 +
 +void CloudChromeLoginHandler::RejectLogin(const std::string& reason) {
-+  ++loader_generation_;
-+  loader_.reset();
++  CancelJsonRequests();
 +  if (callback_cancelled_) {
 +    callback_cancelled_->store(true);
 +  }
@@ -16767,10 +16784,10 @@ index 0000000000000000000000000000000000000000..2c40b7835974caf2abbe17844ac47f41
 +}  // namespace cloud_chrome::remote
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6901a11d4d90c10fef0324dca3589b97944b2361
+index 0000000000000000000000000000000000000000..26fb35c378d8c53ce6698427a99711d216abdc02
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,159 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16838,13 +16855,16 @@ index 0000000000000000000000000000000000000000..6901a11d4d90c10fef0324dca3589b97
 +                base::DictValue body,
 +                base::OnceCallback<void(std::optional<std::string>)> callback);
 +  void OnListSpaces(std::optional<std::string> response_body);
++  enum class JsonRequestKind { kSession, kSidebarList };
++  void CancelJsonRequests();
 +  void RequestJson(
 +      std::string method,
 +      std::string path,
 +      base::DictValue body,
 +      int expected_status,
 +      base::OnceCallback<void(std::optional<std::string>)> callback,
-+      int alternate_status = 0);
++      int alternate_status = 0,
++      JsonRequestKind kind = JsonRequestKind::kSession);
 +  void OnPairSpaceList(std::string product_space_id,
 +                       std::optional<std::string> response_body);
 +  void OnCreateNativeSpace(std::optional<std::string> response_body);
@@ -16894,6 +16914,7 @@ index 0000000000000000000000000000000000000000..6901a11d4d90c10fef0324dca3589b97
 +  ListNativeSpacesCallback list_spaces_callback_;
 +  std::string pairing_product_space_id_;
 +  std::unique_ptr<network::SimpleURLLoader> loader_;
++  std::unique_ptr<network::SimpleURLLoader> sidebar_list_loader_;
 +  std::unique_ptr<base::ScopedFD> callback_listener_;
 +  std::shared_ptr<std::atomic_bool> callback_cancelled_;
 +  std::string flow_id_;
