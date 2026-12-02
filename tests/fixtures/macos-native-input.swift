@@ -49,14 +49,26 @@ case "new-tab", "address":
     deliver(down, up)
 case "type" where args.count == 3:
     let text = args[2]
-    let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._:/?&=-")
-    guard !text.isEmpty, text.utf16.count <= 256,
-          text.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { exit(2) }
-    for var unit in text.utf16 {
-        guard app.isActive, let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { exit(5) }
-        down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
-        up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+    // The hosted Mac uses the US keyboard layout. Native omnibox controls
+    // resolve physical keys differently from ordinary web text inputs.
+    let keys: [Character: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7,
+        "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+        "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22,
+        "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+        "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40,
+        ";": 41, "/": 44, "n": 45, "m": 46, ".": 47, " ": 49,
+    ]
+    let shifted: [Character: Character] = [":": ";", "?": "/", "&": "7", "_": "-"]
+    guard !text.isEmpty, text.utf8.count <= 256, text.utf8.allSatisfy({ $0 < 128 }) else { exit(2) }
+    for character in text {
+        let base = shifted[character] ?? Character(character.lowercased())
+        guard let code = keys[base], app.isActive,
+              let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { exit(2) }
+        let flags: CGEventFlags = character != base ? .maskShift : []
+        down.flags = flags
+        up.flags = flags
         deliver(down, up)
     }
 case "click" where args.count == 4:
