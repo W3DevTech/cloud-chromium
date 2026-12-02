@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The corrected drag and keyboard resize candidate compiled all six changed native translation units on hosted Apple Silicon. The linked browser still needs to demonstrate both interactions. [Mac compiler evidence](evidence/native-client-linux-2026-12-02.md#corrected-drag-and-keyboard-source-on-apple-silicon).
+
 The hosted Apple Silicon Mac and separate Ubuntu runner independently signed in to the same loopback Go Dex issuer across the WireGuard route. Both jobs passed the identity comparison. Packaged browser sign-in remains open. [Hosted sign-in evidence](evidence/native-worker-network/README.md#apple-silicon-sign-in-through-the-native-worker-tunnel).
 
 The documented CLI example returned a bounded accessibility snapshot from the real Linux worker. It preserved the requested page identity and excluded editable values, iframe contents and the other tab. [Linux SDK snapshot evidence](evidence/native-client-linux-2026-12-02.md#worker-sdk-accessibility-snapshots).
