@@ -91,16 +91,15 @@ export class SpaceAclService {
     subject: AuthenticatedSubject,
     spaceId: string,
     nowMs: number
-  ): { actor: AuthorizationActor; teamId: string } {
+  ): AuthorizationActor {
     const membership = this.requireMembership(subject, { spaceId, nowMs, capability: "observe" });
-    const space = this.authorization.getSpace(spaceId, {
-      subjectId: subject.subjectId, teamId: membership.teamId
-    }, "observe");
+    const actor = { subjectId: subject.subjectId, teamId: membership.teamId };
+    const space = this.authorization.getSpace(spaceId, actor, "observe");
     if (membership.role !== "owner" || space.ownerId !== subject.subjectId ||
         space.teamId !== membership.teamId || space.location !== "cloud") {
       throw new ContractErrorException("NOT_AUTHORIZED", "Owner observation is unavailable for this Space");
     }
-    return { actor: { subjectId: subject.subjectId, teamId: membership.teamId }, teamId: membership.teamId };
+    return actor;
   }
 
   listSpaces(subject: AuthenticatedSubject, nowMs: number): Space[] {

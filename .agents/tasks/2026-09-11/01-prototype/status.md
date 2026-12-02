@@ -9,6 +9,8 @@ All six changed native files, including the final keyboard test, compiled on App
 
 Both hosted package builds restored their first checkpoints and resumed native build actions. The Apple Silicon retry passed the Xcode SDK link check that stopped the previous Mac job. Both packages still await build and launch results. [Checkpoint results and retry](evidence/native-build-cache-2026-12-02.md#restoring-the-first-checkpoints).
 
+On Linux, the signed-in owner watched the same cloud page change while an SDK agent held control. Owner takeover fenced the former agent and restored human control. The run exceeded the visible-frame budget at 1,660 ms p95. [Owner observation and takeover](evidence/V1.5-owner-observer-linux-2026-12-02.md).
+
 On Linux, B remained signed out after A signed into the fixture origin. Both Spaces then retained their separate accounts across browser restart. [Account isolation evidence](evidence/native-client-linux-2026-12-02.md#space-b-starts-signed-out-after-space-a-signs-in).
 
 The authenticated Linux restart journey passed the former agent’s snapshot denial and rejected both page evaluation and raw protocol commands after takeover. [SDK scope result](evidence/native-client-linux-2026-12-02.md#signed-in-sdk-access-after-a-space-takeover).

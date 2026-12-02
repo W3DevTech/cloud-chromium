@@ -671,7 +671,7 @@ export class ProductGateway {
     const session = await this.authenticate(request);
     const lease = this.leases.get(spaceId);
     if (lease?.holder === "agent" && lease.principalId !== session.session.subjectId) {
-      const { actor } = this.acl.requireOwningHumanObserver(session.session, spaceId, this.now());
+      const actor = this.acl.requireOwningHumanObserver(session.session, spaceId, this.now());
       return new LocalCommandTransport(this.leases, actor, {
         nativeRuntime: this.runtime,
         nowMs: this.now,
