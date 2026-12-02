@@ -108,9 +108,12 @@ try {
   browser = Bun.spawn([binary, "--user-data-dir=" + scratch + "/profile", "--no-first-run",
     "--no-default-browser-check", new URL(route, server.url).href],
     { stdout: "ignore", stderr: "ignore" });
+  console.log("Launched the disposable Mac browser and requested the input fixture");
   await Promise.race([ready.promise, browser.exited.then(() => { throw Error("Browser exited before focus"); }),
     Bun.sleep(45_000).then(() => { throw Error("Hosted browser did not focus the fixture"); })]);
+  console.log("The fixture has focus. Compiling the Quartz input helper");
   const input = macosBrowserInput(scratch, browser.pid);
+  console.log("Quartz input helper compiled");
   const window = input.focusedWindow();
   input.click(200, 180);
   input.type("s2-human-a");
@@ -176,10 +179,12 @@ try {
   console.log("PASS Return activated the accessibility-focused fixture button");
   console.log("PASS foreground Mac browser retained focus and received trusted pointer and text input, then opened an ordinary tab using the native shortcut and omnibox");
 } finally {
-  if (browser) {
-    browser.kill();
+  server.stop(true);
+  if (browser && browser.exitCode === null) {
+    browser.kill("SIGTERM");
+    await Promise.race([browser.exited, Bun.sleep(5_000)]);
+    if (browser.exitCode === null) browser.kill("SIGKILL");
     await browser.exited;
   }
-  server.stop(true);
   await rm(scratch, { recursive: true, force: true });
 }

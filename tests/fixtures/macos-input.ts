@@ -35,10 +35,14 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
     "Quartz input requires an isolated hosted Mac");
   const executable = join(scratch, "mac-input");
   const source = fileURLToPath(new URL("./macos-native-input.swift", import.meta.url));
-  const compiled = Bun.spawnSync(["xcrun", "swiftc", source, "-o", executable], { stderr: "inherit" });
+  const compiled = Bun.spawnSync(["xcrun", "swiftc", source, "-o", executable], {
+    stderr: "inherit", timeout: 180_000, killSignal: "SIGKILL",
+  });
   assert.equal(compiled.exitCode, 0, "Quartz test helper failed to compile");
   function run(action: string, ...args: string[]) {
-    const result = Bun.spawnSync([executable, String(browserPid), action, ...args], { stderr: "inherit" });
+    const result = Bun.spawnSync([executable, String(browserPid), action, ...args], {
+      stderr: "inherit", timeout: 20_000, killSignal: "SIGKILL",
+    });
     assert.equal(result.exitCode, 0, "Quartz browser input failed: " + action);
     return result.stdout.toString().trim();
   }
