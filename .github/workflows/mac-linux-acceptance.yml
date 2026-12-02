@@ -385,6 +385,11 @@ jobs:
           bun tests/integration/macos-native-input-smoke.ts
           ssh_config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
           ssh -F "$ssh_config" linux-worker 'cd "$HOME/project" && bash infra/ci/start-native-login-fixture.sh'
+          # Keep only digests of the disposable worker secrets. Evidence can still
+          # be checked locally if the network-change test loses its SSH route.
+          (umask 077; ssh -F "$ssh_config" linux-worker \
+            'python3 "$HOME/project/infra/ci/check-acceptance-reports.py" --fixture-fingerprints' \
+            > "$RUNNER_TEMP/worker-credential-fingerprints.json")
           samples="$RUNNER_TEMP/guest-resources.tsv"
           printf 'utc\tchrome_processes\tchrome_sum_rss_kib\tmem_total_kib\tmem_available_kib\troot_used_kib\tchrome_sum_cpu_seconds\n' > "$samples"
           sample='bash "$HOME/project/infra/ci/worker-resource-sample.sh"'
@@ -412,17 +417,16 @@ jobs:
             ssh -o ConnectTimeout=10 -F "$config" linux-worker 'bash -s' \
               < infra/ci/guest-startup-diagnostics.sh > "$RUNNER_TEMP/guest-diagnostics.txt"
           fi
-      - name: Save guest resource measurements
+      - name: Check acceptance reports before publication
+        id: check_reports
         if: always()
+        run: python3 infra/ci/check-acceptance-reports.py
+      - name: Save checked guest and client reports
+        if: always() && steps.check_reports.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: mac-linux-guest-resources
-          path: |
-            ${{ runner.temp }}/guest-resources.tsv
-            ${{ runner.temp }}/mac-linux-journeys.tsv
-            ${{ runner.temp }}/native-viewer-latency.json
-            ${{ runner.temp }}/mac-tested-package.json
-            ${{ runner.temp }}/guest-diagnostics.txt
+          path: ${{ runner.temp }}/checked-acceptance-reports/
           if-no-files-found: ignore
           retention-days: 7
       - name: Release the native worker
