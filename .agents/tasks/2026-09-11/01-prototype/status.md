@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The hosted Apple Silicon Mac and separate Ubuntu runner independently signed in to the same loopback Go Dex issuer across the WireGuard route. Both jobs passed the identity comparison. Packaged browser sign-in remains open. [Hosted sign-in evidence](evidence/native-worker-network/README.md#apple-silicon-sign-in-through-the-native-worker-tunnel).
+
 The documented CLI example returned a bounded accessibility snapshot from the real Linux worker. It preserved the requested page identity and excluded editable values, iframe contents and the other tab. [Linux SDK snapshot evidence](evidence/native-client-linux-2026-12-02.md#worker-sdk-accessibility-snapshots).
 
 A Linux worker screenshot could undo a concurrent resize. The old size returned in eight of eight direct checks after both operations had replied successfully. The viewer test now distinguishes content width from window width and measures the requested size at the actual click. With the corrected Linux component, all eight resizes retained the requested dimensions. The new native regression test failed against the original component and passed with the correction. [Resize evidence](evidence/native-client-linux-2026-12-02.md#worker-resize-during-frame-capture).

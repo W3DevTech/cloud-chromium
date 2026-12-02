@@ -20,6 +20,10 @@ At `d194a85e076047d7ef5f2dfbd4b7ad9ffc77130e` the macOS 26 Apple Silicon job acq
 
 The preceding attempt received GitHub’s annotation that its hosted Mac job could not acquire a runner after multiple attempts. No product assertion ran in that attempt. Its relay and both peer secrets were removed before the successful retry. [Capacity-limited attempt](https://github.com/W3DevTech/cloud-chromium/actions/runs/46759002012).
 
+## Apple Silicon sign-in through the native worker tunnel
+
+On December 2, 2026, revision `edf9ce7dd38bed6234a3ab4837dd2b12aa034a37` ran the native network workflow on GitHub-hosted macOS 26 Apple Silicon and Ubuntu 24.04 x86_64. The Ubuntu job started a fresh Go Dex issuer on loopback. The Mac established pinned SSH over WireGuard at 12:08:39 UTC and verified the issuer's discovery document through a local port forward. Both hosts independently invoked `bun services/auth-server/fixture-owner.ts` with that issuer and the disposable fixture account. Each client completed the PKCE flow and revoked its session. The Mac required a nonempty subject and compared the two identifiers with `cmp -s`, which returned 0 at 12:09:10 UTC. The Linux peer received the completion marker. Both jobs succeeded. After the run, the approved relay host removed the temporary container and both GitHub environment secrets. This exercises the identity client through the private network. The packaged browser UI has its own acceptance run. [Hosted run and job logs](https://github.com/W3DevTech/cloud-chromium/actions/runs/46878007549).
+
 ## Worker resource measurement validation
 
 On the approved Ubuntu x86_64 host, the product control plane started the existing Chromium 155.0.8052.0 fork package from a fresh profile. On December 1, 2026 the revised `infra/ci/worker-resource-sample.sh` counted 10 Chrome processes descended from that service, with a summed RSS of 4,075,692 KiB. Passing the PID file of a separate process while those same Chrome processes were running returned zero processes and zero RSS. Both commands exited 0. RSS sums can count shared pages more than once. Total/available memory and used root disk are host-wide.
