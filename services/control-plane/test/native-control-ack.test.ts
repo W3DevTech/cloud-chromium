@@ -360,7 +360,7 @@ describe("native paired-profile control acknowledgement", () => {
       }]
     });
 
-    await expect(gateway.viewerTransport(request({}), space.id))
+    await expect(gateway.viewerTransport(request({}), space.id, "test-page"))
       .rejects.toThrow("Native profile has not acknowledged the control transition");
     const queuedDuringTakeover = {
       ...nativeCommand,
@@ -544,7 +544,7 @@ describe("native paired-profile control acknowledgement", () => {
       await new Promise((resolve) => setTimeout(resolve, 1));
     }
     expect(nativeControl.isPending(space.id)).toBe(true);
-    await expect(gateway.viewerTransport(request({}), space.id))
+    await expect(gateway.viewerTransport(request({}), space.id, "test-page"))
       .rejects.toThrow("Native profile has not acknowledged the control transition");
     memberships.grant({
       spaceId: space.id,

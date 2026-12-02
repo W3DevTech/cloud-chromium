@@ -33,6 +33,13 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
           : `<input aria-label="Message"><button onclick="parent.document.title=document.querySelector('input').value">Send</button>`;
         return new Response(html, { headers: { "content-type": "text/html" } });
       }
+      if (path === "/agent-observer-one" || path === "/agent-observer-two") {
+        const label = path === "/agent-observer-one" ? "Agent observer one" : "Agent observer two";
+        return new Response(`<!doctype html><title>${label}</title><body style="background:${
+          path.endsWith("one") ? "#f00" : "#00f"};color:white;font-size:48px">${label}</body>`, {
+          headers: { "content-type": "text/html" }
+        });
+      }
       const account = path === "/login-b" ? "B" : path === "/login-a" ? "A" : undefined;
       const cookie = request.headers.get("cookie") ?? "";
       const title = account ?? (cookie.includes("website-account=B") ? "B"
@@ -44,6 +51,8 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     }
   });
   let gateway: ReturnType<typeof Bun.serve> | undefined;
+  let ownerObserverSocket: WebSocket | undefined;
+  let logoutObserverSocket: WebSocket | undefined;
   let server: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>> | undefined;
   try {
     const authorization = crypto.randomUUID();
@@ -170,6 +179,10 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     };
     const agentGrant = { operation: "grant-agent", spaceId: workerSpace, subjectId: bob.subjectId };
     expect((await request("/product/membership", agentGrant, bob.sessionId)).status).toBe(403);
+    expect((await request("/viewer/session", {
+      ...command, spaceId: workerSpace, requestId: "unmembered-viewer", method: "page.stream",
+      pageId: server.pageId
+    }, bob.sessionId)).status).toBe(403);
     expect((await request("/product/membership", agentGrant, alice.sessionId)).status).toBe(200);
     const delegate = {
       ...agentGrant, operation: "delegate", expectedEpoch: lease.epoch, expectedRuntimeGeneration: runtimeGeneration
@@ -201,6 +214,122 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
       params: { url: new URL("/frame-form", website.url).href }
     }, bob.sessionId);
     expect((await agentGoto.json()).status).toBe("applied");
+    const firstObserverPage = await request("/product/commands", {
+      ...agentCommand, requestId: "agent-observer-first-page", method: "page.goto",
+      pageId: server.pageId, params: { url: new URL("/agent-observer-one", website.url).href }
+    }, bob.sessionId);
+    expect((await firstObserverPage.json()).status).toBe("applied");
+    const ownerObserverScope = {
+      ...agentCommand, requestId: "owner-agent-observer-state", method: "page.viewer_state",
+      pageId: server.pageId, params: {}
+    };
+    const ownerObserverState = await request("/viewer/command", ownerObserverScope, alice.sessionId);
+    expect(await ownerObserverState.json()).toMatchObject({
+      status: "applied", result: { canControl: false }
+    });
+    expect(await (await request("/viewer/command", {
+      ...ownerObserverScope, requestId: "owner-agent-observer-input", method: "page.viewer_input",
+      params: { type: "click", x: 0.5, y: 0.5 }
+    }, alice.sessionId)).json()).toMatchObject({ status: "failed", errorCode: "NOT_AUTHORIZED" });
+    expect(await (await request("/viewer/command", {
+      ...ownerObserverScope, requestId: "owner-agent-observer-other-page", pageId: "other-page"
+    }, alice.sessionId)).json()).toMatchObject({ status: "failed", errorCode: "INVALID_ARGUMENT" });
+    for (const [path, method, params] of [
+      ["/product/commands", "pages.list", {}],
+      ["/product/commands", "page.snapshot", {}],
+      ["/product/commands", "page.goto", { url: new URL("/agent-observer-two", website.url).href }],
+      ["/viewer/command", "page.viewer_clipboard", { operation: "copy" }],
+      ["/viewer/command", "page.viewer_file_upload", { fileName: "fixture.txt", data: "dGVzdA==" }],
+    ] as const) {
+      expect(await (await request(path, {
+        ...agentCommand, requestId: `owner-observer-denied-${method}`, method,
+        pageId: server.pageId, params
+      }, alice.sessionId)).json()).toMatchObject({ status: "failed", errorCode: "NOT_AUTHORIZED" });
+    }
+    const ownerViewer = await request("/viewer/session", {
+      ...agentCommand, requestId: "owner-agent-observer-stream", method: "page.stream",
+      pageId: server.pageId, params: {}
+    }, alice.sessionId);
+    expect(ownerViewer.status).toBe(201);
+    expect(await (await request("/viewer/session", {
+      ...agentCommand, requestId: "owner-agent-observer-other-page-stream", method: "page.stream",
+      pageId: "other-page", params: {}
+    }, alice.sessionId)).json()).toMatchObject({ status: "failed", errorCode: "INVALID_ARGUMENT" });
+    const ownerGrant = await ownerViewer.json() as { ticket: string; grant: {
+      subjectId: string; capabilities: string[];
+    } };
+    expect(ownerGrant.grant).toMatchObject({
+      subjectId: alice.subjectId, capabilities: ["observe", "view"]
+    });
+    ownerObserverSocket = new WebSocket(server.viewerWebSocketUrl, "cloud-chrome.viewer." + ownerGrant.ticket);
+    ownerObserverSocket.binaryType = "arraybuffer";
+    const ownerFrames: Uint8Array[] = [];
+    const ownerFrame = () => new Promise<Uint8Array>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Owner observer did not receive a JPEG frame")), 8_000);
+      const onMessage = ({ data }: MessageEvent) => {
+        if (data instanceof ArrayBuffer && new DataView(data).getUint16(0) === 0xffd8) {
+          clearTimeout(timer);
+          ownerObserverSocket!.removeEventListener("message", onMessage);
+          const bytes = new Uint8Array(data);
+          ownerFrames.push(bytes);
+          resolve(bytes);
+        }
+      };
+      ownerObserverSocket!.addEventListener("message", onMessage);
+    });
+    const ownerClosed = new Promise<number>((resolve) => {
+      ownerObserverSocket!.addEventListener("close", (event) => resolve(event.code), { once: true });
+    });
+    const beforeNavigationFrame = await ownerFrame();
+    const changedPage = await request("/product/commands", {
+      ...agentCommand, requestId: "agent-observer-visible-update", method: "page.goto",
+      pageId: server.pageId, params: { url: new URL("/agent-observer-two", website.url).href }
+    }, bob.sessionId);
+    expect(await changedPage.json()).toMatchObject({ status: "applied" });
+    const changedPages = await request("/product/commands", {
+      ...agentCommand, requestId: "agent-observer-visible-list"
+    }, bob.sessionId);
+    expect(await changedPages.json()).toMatchObject({
+      result: { pages: [expect.objectContaining({ pageId: server.pageId, title: "Agent observer two" })] }
+    });
+    let updatedFrame: Uint8Array | undefined;
+    for (let frameNumber = 0; frameNumber < 10; frameNumber++) {
+      const candidate = await ownerFrame();
+      if (Buffer.compare(Buffer.from(beforeNavigationFrame), Buffer.from(candidate)) !== 0) {
+        updatedFrame = candidate;
+        break;
+      }
+    }
+    expect(updatedFrame).toBeDefined();
+    expect(ownerFrames.length).toBeGreaterThanOrEqual(2);
+    const logoutObserver = await login(credentials[0]!);
+    const logoutTicketResponse = await request("/viewer/session", {
+      ...agentCommand, requestId: "owner-logout-observer-stream", method: "page.stream",
+      pageId: server.pageId, params: {}
+    }, logoutObserver.sessionId);
+    expect(logoutTicketResponse.status).toBe(201);
+    const logoutTicket = await logoutTicketResponse.json() as { ticket: string };
+    logoutObserverSocket = new WebSocket(server.viewerWebSocketUrl,
+      "cloud-chrome.viewer." + logoutTicket.ticket);
+    logoutObserverSocket.binaryType = "arraybuffer";
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Second owner observer got no frame")), 8_000);
+      logoutObserverSocket!.addEventListener("message", ({ data }: MessageEvent) => {
+        if (data instanceof ArrayBuffer && new DataView(data).getUint16(0) === 0xffd8) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+    const logoutObserverClosed = new Promise<number>((resolve) => {
+      logoutObserverSocket!.addEventListener("close", (event) => resolve(event.code), { once: true });
+    });
+    expect((await request("/product/logout", {}, logoutObserver.sessionId)).status).toBe(200);
+    expect(await Promise.race([logoutObserverClosed, Bun.sleep(6_000).then(() => 0)])).toBe(1012);
+    expect(await (await request("/product/commands", {
+      ...agentCommand, requestId: "agent-observer-frame-restore", method: "page.goto",
+      pageId: server.pageId, params: { url: new URL("/frame-form", website.url).href }
+    }, bob.sessionId)).json()).toMatchObject({ status: "applied" });
     const agentPages = await (await request("/product/commands", {
       ...agentCommand, requestId: crypto.randomUUID()
     }, bob.sessionId)).json();
@@ -223,6 +352,7 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
       ...delegate, operation: "takeover", expectedEpoch: agentEpoch
     }, alice.sessionId);
     expect(takenOver.status).toBe(200);
+    expect(await Promise.race([ownerClosed, Bun.sleep(6_000).then(() => 0)])).toBe(1012);
     expect(await takenOver.json()).toMatchObject({ holder: "human", epoch: agentEpoch + 1 });
     expect(await (await request("/product/commands", {
       ...agentCommand, requestId: "interrupted-agent-task", expectedEpoch: agentEpoch + 1,
@@ -425,6 +555,8 @@ test.skipIf(!issuerUrl || !credentialsPath || !chrome)("real Dex PKCE sessions e
     });
     expect(opened).toBe(false);
   } finally {
+    ownerObserverSocket?.close();
+    logoutObserverSocket?.close();
     gateway?.stop(true);
     await server?.stop();
     website.stop(true);

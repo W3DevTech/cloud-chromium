@@ -87,6 +87,22 @@ export class SpaceAclService {
     };
   }
 
+  requireOwningHumanObserver(
+    subject: AuthenticatedSubject,
+    spaceId: string,
+    nowMs: number
+  ): { actor: AuthorizationActor; teamId: string } {
+    const membership = this.requireMembership(subject, { spaceId, nowMs, capability: "observe" });
+    const space = this.authorization.getSpace(spaceId, {
+      subjectId: subject.subjectId, teamId: membership.teamId
+    }, "observe");
+    if (membership.role !== "owner" || space.ownerId !== subject.subjectId ||
+        space.teamId !== membership.teamId || space.location !== "cloud") {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Owner observation is unavailable for this Space");
+    }
+    return { actor: { subjectId: subject.subjectId, teamId: membership.teamId }, teamId: membership.teamId };
+  }
+
   listSpaces(subject: AuthenticatedSubject, nowMs: number): Space[] {
     assertSubjectSessionActive(subject, nowMs);
     const seen = new Set<string>();

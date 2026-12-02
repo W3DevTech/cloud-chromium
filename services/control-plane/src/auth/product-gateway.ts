@@ -666,11 +666,57 @@ export class ProductGateway {
     return json({ ...lease, heldByYou: principalId === actor.subjectId });
   }
 
-  async viewerTransport(request: Request, spaceId: string): Promise<LocalCommandTransport> {
+  async viewerTransport(request: Request, spaceId: string, pageId: string): Promise<LocalCommandTransport> {
     this.assertNoPendingNativeTransition(spaceId);
     const session = await this.authenticate(request);
+    const lease = this.leases.get(spaceId);
+    if (lease?.holder === "agent" && lease.principalId !== session.session.subjectId) {
+      const { actor } = this.acl.requireOwningHumanObserver(session.session, spaceId, this.now());
+      return new LocalCommandTransport(this.leases, actor, {
+        nativeRuntime: this.runtime,
+        nowMs: this.now,
+        assertSessionActive: () => this.assertActive(session),
+        viewerObserver: {
+          spaceId,
+          pageId,
+          assertAuthority: (command) => this.assertViewerObserverAuthority(session, actor, spaceId, pageId, command)
+        }
+      });
+    }
     const actor = this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "control" });
     return this.transport(session, actor);
+  }
+
+  private assertViewerObserverAuthority(
+    session: ActiveDispatch,
+    owner: AuthorizationActor,
+    expectedSpaceId: string,
+    expectedPageId: string,
+    command: CommandEnvelope
+  ): void {
+    this.assertActive(session);
+    const { teamId } = this.acl.requireOwningHumanObserver(session.session, command.spaceId, this.now());
+    if (command.spaceId !== expectedSpaceId || command.pageId !== expectedPageId || teamId !== owner.teamId) {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Owner viewer scope changed");
+    }
+    const lease = this.leases.get(command.spaceId);
+    if (lease === undefined) {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Space lease is unavailable");
+    }
+    if (lease.runtimeGeneration !== command.expectedRuntimeGeneration) {
+      throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
+    }
+    if (lease.epoch !== command.expectedEpoch) {
+      throw new ContractErrorException("LEASE_STALE", "Space control lease changed");
+    }
+    if (lease.expiresAtMs <= this.now() || lease.holder !== "agent" ||
+        lease.principalId === owner.subjectId) {
+      throw new ContractErrorException("LEASE_STALE", "Agent observation lease is no longer active");
+    }
+    const agent = this.management?.memberships.get(command.spaceId, lease.principalId);
+    if (!agent || agent.teamId !== owner.teamId || !agent.capabilities.includes("control")) {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Current agent membership is unavailable");
+    }
   }
 
   async transferAuthority(request: Request, spaceId: string) {

@@ -45,7 +45,7 @@ export class HttpCommandEndpoint {
 
   async handleViewerCommand(
     request: Request,
-    resolveTransport?: (spaceId: string) => Promise<LocalCommandTransport>
+    resolveTransport?: (spaceId: string, pageId: string) => Promise<LocalCommandTransport>
   ): Promise<Response> {
     const body = await parseCommand(request);
     if (body instanceof Response) {
@@ -55,7 +55,7 @@ export class HttpCommandEndpoint {
       return jsonResponse({ errorCode: "INVALID_ARGUMENT" }, 400);
     }
     try {
-      const transport = resolveTransport === undefined ? this.transport : await resolveTransport(body.spaceId);
+      const transport = resolveTransport === undefined ? this.transport : await resolveTransport(body.spaceId, body.pageId);
       const receipt = await transport.send(body, { signal: request.signal });
       return jsonResponse(receipt, 200, { "cache-control": "no-store" });
     } catch {
@@ -144,7 +144,7 @@ export class HttpCommandEndpoint {
   async handleViewerSession(
     request: Request,
     options: { socketPath: string; grantTtlMs: number; ticketTtlMs: number },
-    resolveTransport?: (spaceId: string) => Promise<LocalCommandTransport>
+    resolveTransport?: (spaceId: string, pageId: string) => Promise<LocalCommandTransport>
   ): Promise<Response> {
     const body = await parseCommand(request);
     if (body instanceof Response) {
@@ -160,7 +160,7 @@ export class HttpCommandEndpoint {
     const tagged = requestedFrameProtocol === DOCUMENT_JPEG_PROTOCOL;
     let transport: LocalCommandTransport;
     try {
-      transport = resolveTransport === undefined ? this.transport : await resolveTransport(body.spaceId);
+      transport = resolveTransport === undefined ? this.transport : await resolveTransport(body.spaceId, body.pageId);
     } catch {
       return jsonResponse({ errorCode: "NOT_AUTHORIZED" }, 403);
     }
@@ -733,7 +733,7 @@ export class BunCommandServer {
           (requestPath === viewerSessionPath || requestPath === viewerCommandPath) &&
           presentedBearer?.startsWith("Bearer ") &&
           presentedBearer !== `Bearer ${token}`
-          ? (spaceId: string) => this.options.productGateway!.viewerTransport(request, spaceId)
+          ? (spaceId: string, pageId: string) => this.options.productGateway!.viewerTransport(request, spaceId, pageId)
           : undefined;
         const isNativeViewerSession = token !== undefined &&
           (requestPath === viewerSessionPath || requestPath === viewerCommandPath) &&

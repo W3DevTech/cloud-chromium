@@ -29,6 +29,11 @@ export interface LocalCommandTransportOptions {
   nativeRuntime?: NativeCommandRuntime;
   nowMs?: () => number;
   assertSessionActive?: () => void;
+  viewerObserver?: {
+    spaceId: string;
+    pageId: string;
+    assertAuthority: (command: CommandEnvelope) => void;
+  };
   onApplied?: (command: CommandEnvelope) => void;
   onTaskChanged?: () => Promise<void>;
 }
@@ -323,6 +328,21 @@ export class LocalCommandTransport {
   }
 
   private evaluateDispatchAuthority(command: CommandEnvelope, nowMs: number): Receipt {
+    const observer = this.options.viewerObserver;
+    if (observer !== undefined) {
+      if (command.spaceId !== observer.spaceId ||
+          command.pageId !== observer.pageId ||
+          (command.method !== "page.stream" && command.method !== "page.viewer_state")) {
+        return failedReceipt(command, "NOT_AUTHORIZED", this.leases.get(command.spaceId)?.runtimeGeneration);
+      }
+      try {
+        this.options.assertSessionActive?.();
+        observer.assertAuthority(command);
+      } catch (error) {
+        return failedReceipt(command, errorCode(error), this.leases.get(command.spaceId)?.runtimeGeneration);
+      }
+      return this.leases.evaluate(command, nowMs);
+    }
     try {
       this.options.assertSessionActive?.();
     } catch (error) {

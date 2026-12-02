@@ -10,6 +10,7 @@ import {
   createNativeBridgeSecretFile, readNativeBridgeSecretFile,
 } from "../../services/control-plane/src/native-bridge-secret";
 import { OpenIdLoginProvider, type LoginStart, type ProductSession } from "../../packages/identity/src";
+import { CloudChromeClient, HttpCommandTransport, PageHandle, SpaceHandle } from "../../packages/sdk/src";
 import { authorizeDex, dexCallback, redirectUri, type FixtureLogin } from "../fixtures/dex-login";
 import { serveNativeViewerFixture } from "../fixtures/native-viewer-server";
 import {
@@ -547,6 +548,7 @@ https://127.0.0.1:${caddyPort} {
       runtime: "chromium", hostname: "127.0.0.1", port: 0,
       authToken: workerAccessToken,
       chromeBinary: workerBinary!,
+      workerLocation: "cloud",
       userDataRoot: join(scratch, "worker-profiles"),
       noSandbox: true,
       startupTimeoutMs: 20_000,
@@ -1267,6 +1269,224 @@ https://127.0.0.1:${caddyPort} {
     "Native product session did not exist before logout");
   assert(webSocketHandshakes.some(status => status === 101), "Viewer WebSocket did not connect");
   console.log("PASS product session controls a registered viewer and reaches only its pinned TLS origin");
+
+  if (!legacyViewerTestAdapter) {
+    assert(credentials[1], "Viewer SDK handoff acceptance requires a distinct agent fixture account");
+    const requestProduct = async <T>(path: string, sessionId: string, body?: object): Promise<T> => {
+      const response = await gatewayFetch(new URL(path, gatewayOrigin!), {
+        ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+        headers: {
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+          authorization: `Bearer ${sessionId}`,
+        },
+        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(30_000),
+      });
+      assert.equal(response.status, 200, `Authenticated product request failed for ${path}`);
+      return await response.json() as T;
+    };
+    const authenticateProductUser = async (credential: FixtureLogin, label: string) => {
+      const startResponse = await gatewayFetch(new URL("/product/login/start", gatewayOrigin!), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ redirectUri: redirectUri.href }),
+        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(30_000),
+      });
+      assert.equal(startResponse.status, 201, `Could not start the ${label} product login`);
+      const loginStart = await startResponse.json() as LoginStart;
+      const completeResponse = await gatewayFetch(new URL("/product/login/complete", gatewayOrigin!), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(dexCallback(loginStart, await authorizeDex(loginStart, credential, issuer))),
+        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(30_000),
+      });
+      assert.equal(completeResponse.status, 201, `${label} product login failed`);
+      return await completeResponse.json() as ProductSession;
+    };
+    const ownerIdentity = await authenticateProductUser(credentials[0]!, "owner");
+    const agent = await authenticateProductUser(credentials[1]!, "SDK agent");
+    assert.notEqual(agent.subjectId, ownerIdentity.subjectId,
+      "SDK agent must be a distinct product principal from the browser viewer owner");
+
+    const spaces = await requestProduct<Array<{
+      id: string; lease?: { epoch: number; runtimeGeneration: number; holder: "human" | "agent" };
+    }>>("/product/spaces", nativeSessionId);
+    const viewerSpace = spaces.find(space => space.id === connectionValues["#space-id"]);
+    assert(viewerSpace?.lease, "Authenticated viewer Space is absent from the product catalog");
+    assert.equal(viewerSpace.lease.holder, "human",
+      "The viewer must begin the unified SDK test with an owner-held cloud lease");
+    const pageId = connectionValues["#page-id"]!;
+    const grantResponse = await gatewayFetch(new URL("/product/membership", gatewayOrigin!), {
+      method: "POST", headers: {
+        authorization: `Bearer ${ownerIdentity.sessionId}`, "content-type": "application/json",
+      }, body: JSON.stringify({
+        spaceId: viewerSpace.id, subjectId: agent.subjectId, operation: "grant-agent",
+      }), credentials: "omit", redirect: "error", signal: AbortSignal.timeout(30_000),
+    });
+    assert.equal(grantResponse.status, 200, "Could not authorize the SDK principal for the viewer Space");
+
+    const commandTransport = new HttpCommandTransport({
+      endpoint: new URL("/product/commands", gatewayOrigin!).href,
+      fetch: async (url, init) => gatewayFetch(url, {
+        ...init,
+        headers: { ...init.headers, authorization: `Bearer ${agent.sessionId}` },
+        credentials: "omit", redirect: "error",
+      }),
+    });
+    const sdk = new CloudChromeClient(commandTransport);
+    const delegationResponse = await gatewayFetch(new URL("/product/control", gatewayOrigin!), {
+      method: "POST", headers: {
+        authorization: `Bearer ${ownerIdentity.sessionId}`, "content-type": "application/json",
+      }, body: JSON.stringify({
+        spaceId: viewerSpace.id, operation: "delegate", subjectId: agent.subjectId,
+        expectedEpoch: viewerSpace.lease.epoch,
+        expectedRuntimeGeneration: viewerSpace.lease.runtimeGeneration,
+      }), credentials: "omit", redirect: "error", signal: AbortSignal.timeout(30_000),
+    });
+    assert.equal(delegationResponse.status, 200, "Owner could not delegate the open viewer Space to the SDK agent");
+    const agentLease = await delegationResponse.json() as {
+      epoch: number; runtimeGeneration: number; holder: string;
+    };
+    assert.equal(agentLease.holder, "agent");
+    assert.equal(agentLease.runtimeGeneration, viewerSpace.lease.runtimeGeneration);
+    const reconnectViewerAtLease = async (currentLease: {
+      epoch: number; runtimeGeneration: number;
+    }, description: string) => {
+      if (!await evaluate<boolean>(viewer, "document.querySelector('#connection-actions').hidden")) {
+        await evaluate(viewer, `document.querySelector('#disconnect').click()`);
+        await waitFor(() => evaluate<boolean>(viewer, "document.querySelector('#surface').hidden"),
+          `${description}: close prior viewer stream`);
+      }
+      await evaluate(viewer, `(() => {
+        document.querySelector('#lease-epoch').value = ${JSON.stringify(String(currentLease.epoch))};
+        document.querySelector('#runtime-generation').value = ${JSON.stringify(String(currentLease.runtimeGeneration))};
+        document.querySelector('#connection').requestSubmit();
+        return true;
+      })()`);
+      try {
+        await waitFor(() => evaluate<boolean>(viewer, "!document.querySelector('#surface').hidden"),
+          description, 25_000);
+      } catch (error) {
+        const diagnostics = await evaluate<{ status: string; remoteStatus: string; title: string;
+          surfaceHidden: boolean; reconnectHidden: boolean }>(viewer, `({
+          status: document.querySelector('#status').textContent,
+          remoteStatus: document.querySelector('#remote-status').textContent,
+          title: document.querySelector('#remote-title').textContent,
+          surfaceHidden: document.querySelector('#surface').hidden,
+          reconnectHidden: document.querySelector('#reconnect').hidden
+        })`);
+        throw new Error(`${description} failed (${JSON.stringify(diagnostics)}): ${String(error)}`);
+      }
+    };
+    await reconnectViewerAtLease(agentLease, "owner viewer reattaches as a scoped observer during SDK control");
+    await waitFor(() => evaluate<boolean>(viewer,
+      "document.querySelector('#remote-status').textContent === 'Read-only view'"),
+    "owner viewer exposes the observe-only state during agent control");
+    const agentSpace = new SpaceHandle(sdk, viewerSpace.id, agentLease.epoch,
+      agentLease.runtimeGeneration, pageId);
+    const pageList = await agentSpace.listPages();
+    assert.equal(pageList.status, "applied", "Agent SDK could not list the viewer's cloud Space");
+    const listedPages = (pageList.result as { pages?: Array<{
+      pageId: string; documentGeneration: number; url: string; title: string;
+    }> }).pages;
+    const viewedPage = listedPages?.find(page => page.pageId === pageId);
+    assert(viewedPage, "SDK did not resolve the exact page currently displayed by the authenticated viewer");
+    assert.equal(viewedPage.title, "Native login fixture");
+    const observedFrameDigest = async () => evaluate<string>(viewer, `(() => {
+      const canvas = document.querySelector('#surface');
+      if (!canvas || canvas.hidden || canvas.width === 0 || canvas.height === 0) return '';
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      let hash = 2166136261;
+      for (let index = 0; index < pixels.length; index += 64) {
+        hash = Math.imul(hash ^ pixels[index], 16777619);
+      }
+      return canvas.width + 'x' + canvas.height + ':' + (hash >>> 0);
+    })()`);
+    const initialObservedFrame = await waitFor(async () => {
+      const digest = await observedFrameDigest();
+      return digest || null;
+    }, "registered owner viewer exposes a rendered frame before SDK navigation");
+
+    const fixtureOrigin = clientOnly ? process.env.CLOUD_CHROME_TEST_REMOTE_URL! : fixture!.url.href;
+    const sdkDestination = new URL(`/second?sdk-viewer=${crypto.randomUUID()}`, fixtureOrigin).href;
+    const agentPage = new PageHandle(sdk, viewerSpace.id, agentLease.epoch,
+      agentLease.runtimeGeneration, undefined, pageId, viewedPage.documentGeneration);
+    const sdkNavigation = await agentPage.goto(sdkDestination);
+    assert.equal(sdkNavigation.status, "applied", "SDK navigation on the viewer's page did not apply");
+    await waitFor(() => evaluate<boolean>(viewer,
+      `document.querySelector('#remote-title').textContent === 'Second document'`),
+    "authenticated native viewer reflects SDK navigation on its exact cloud page", 15_000);
+    await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
+      target.title.includes("Second document")),
+    "browser window title reflects the SDK-driven cloud document", 15_000);
+    const navigatedObservedFrame = await waitFor(async () => {
+      const digest = await observedFrameDigest();
+      return digest && digest !== initialObservedFrame ? digest : null;
+    }, "observe-only viewer renders the agent SDK's changed document frame", 15_000);
+    assert.notEqual(navigatedObservedFrame, initialObservedFrame,
+      "Observer frames did not change when the agent navigated the shared page");
+
+    const takeoverResponse = await gatewayFetch(new URL("/product/control", gatewayOrigin!), {
+      method: "POST", headers: {
+        authorization: `Bearer ${ownerIdentity.sessionId}`, "content-type": "application/json",
+      }, body: JSON.stringify({
+        spaceId: viewerSpace.id, operation: "takeover", expectedEpoch: agentLease.epoch,
+        expectedRuntimeGeneration: agentLease.runtimeGeneration,
+      }), credentials: "omit", redirect: "error", signal: AbortSignal.timeout(30_000),
+    });
+    assert.equal(takeoverResponse.status, 200, "Human could not take control of the SDK-driven viewer Space");
+    const humanLease = await takeoverResponse.json() as {
+      epoch: number; runtimeGeneration: number; holder: string;
+    };
+    assert.equal(humanLease.holder, "human");
+    assert(humanLease.epoch > agentLease.epoch, "Human takeover did not advance the viewer lease epoch");
+    connectionValues["#lease-epoch"] = String(humanLease.epoch);
+    connectionValues["#runtime-generation"] = String(humanLease.runtimeGeneration);
+    const staleSdkNavigation = await new SpaceHandle(sdk, viewerSpace.id, agentLease.epoch,
+      agentLease.runtimeGeneration, pageId).goto(new URL("/local-space", fixtureOrigin).href);
+    assert.equal(staleSdkNavigation.status, "failed", "Agent SDK command was not fenced by takeover");
+    assert.equal(staleSdkNavigation.errorCode, "NOT_AUTHORIZED",
+      "Former agent principal should lose authorization after human takeover");
+    const afterStaleAttempt = await new SpaceHandle(new CloudChromeClient(new HttpCommandTransport({
+      endpoint: new URL("/product/commands", gatewayOrigin!).href,
+      fetch: async (url, init) => gatewayFetch(url, {
+        ...init,
+        headers: { ...init.headers, authorization: `Bearer ${nativeSessionId}` },
+        credentials: "omit", redirect: "error",
+      }),
+    })), viewerSpace.id, humanLease.epoch, humanLease.runtimeGeneration, pageId).listPages();
+    assert.equal(afterStaleAttempt.status, "applied");
+    assert.equal((afterStaleAttempt.result as { pages?: Array<{ pageId: string; title: string }> }).pages
+      ?.find(page => page.pageId === pageId)?.title, "Second document",
+    "Rejected former-agent navigation changed the owner's document");
+
+    const ownerTransport = new HttpCommandTransport({
+      endpoint: new URL("/product/commands", gatewayOrigin!).href,
+      fetch: async (url, init) => gatewayFetch(url, {
+        ...init,
+        headers: { ...init.headers, authorization: `Bearer ${nativeSessionId}` },
+        credentials: "omit", redirect: "error",
+      }),
+    });
+    const ownerSpace = new SpaceHandle(new CloudChromeClient(ownerTransport), viewerSpace.id,
+      humanLease.epoch, humanLease.runtimeGeneration, pageId);
+    const currentPages = await ownerSpace.listPages();
+    assert.equal(currentPages.status, "applied", "Owner SDK could not recover control after takeover");
+    const currentPage = (currentPages.result as { pages?: Array<{
+      pageId: string; documentGeneration: number;
+    }> }).pages?.find(page => page.pageId === pageId);
+    assert(currentPage, "Owner SDK could not reattach to the same viewer page after takeover");
+    const ownerPage = new PageHandle(new CloudChromeClient(ownerTransport), viewerSpace.id,
+      humanLease.epoch, humanLease.runtimeGeneration, undefined, pageId, currentPage.documentGeneration);
+    const restored = await ownerPage.goto(fixtureOrigin);
+    assert.equal(restored.status, "applied", "Fresh human SDK command did not recover the viewer page");
+    await reconnectViewerAtLease(humanLease,
+      "authenticated viewer reconnects as the human after SDK takeover");
+    await waitFor(() => evaluate<boolean>(viewer,
+      `!document.querySelector('#surface').hidden &&
+       document.querySelector('#remote-title').textContent === 'Native login fixture'`),
+    "authenticated viewer reconnects on the human lease after SDK takeover", 25_000);
+    await requestProduct<{ status: string }>("/product/logout", ownerIdentity.sessionId, {});
+    await requestProduct<{ status: string }>("/product/logout", agent.sessionId, {});
+    console.log("PASS unified cloud SDK handoff: agent SDK changed the exact page shown in the authenticated viewer; human takeover fenced stale SDK work and the viewer recovered on the new lease");
+  }
 
   await click(viewer, "disconnect");
   await waitFor(() => evaluate<boolean>(viewer,
