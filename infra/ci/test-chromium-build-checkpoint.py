@@ -338,6 +338,30 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                         raise RuntimeError("synthetic full-identity mismatch")
             self.assertEqual((source / "local-edit.txt").read_text(), "must be preserved\n")
 
+    def test_apple_linker_version_requires_matching_source_and_graph(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            source = root / "src"
+            driver = source / MODULE.APPLE_LINKER
+            driver.parent.mkdir(parents=True)
+            driver.write_text("original")
+            expected = MODULE.apple_linker_digest(source)
+            graph = root / "toolchain.ninja"
+            command = "  command = TOOL_VERSION={} ../../build/toolchain/apple/linker_driver.py -Wcrl,driver,clang++"
+            graph.write_text(command.format(1000) + "\n")
+            os.utime(driver, (2000, 2000))
+            MODULE.restore_apple_linker_version(source, root, expected)
+            self.assertEqual(driver.stat().st_mtime_ns, 1000_000_000_000)
+
+            driver.write_text("changed")
+            os.utime(driver, (2000, 2000))
+            MODULE.restore_apple_linker_version(source, root, expected)
+            self.assertEqual(driver.stat().st_mtime_ns, 2000_000_000_000)
+
+            graph.write_text(command.format(1000) + "\n" + command.format(1500) + "\n")
+            MODULE.restore_apple_linker_version(source, root, MODULE.apple_linker_digest(source))
+            self.assertEqual(driver.stat().st_mtime_ns, 2000_000_000_000)
+
     def test_only_exact_cross_space_sidebar_case_is_compatible(self) -> None:
         with tempfile.TemporaryDirectory(prefix="sidebar-recipe-test-") as temp:
             outer = Path(temp)
