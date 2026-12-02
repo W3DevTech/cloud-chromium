@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The hosted Apple Silicon Mac switched between two WireGuard peers. Ubuntu observed the expected source address on each route, and both routes passed pinned SSH, TLS issuer discovery and PKCE sign-in. The packaged viewer still needs to demonstrate stream recovery and trusted input after the switch. [Two-route evidence](evidence/native-worker-network/README.md#two-wireguard-routes-from-the-hosted-apple-silicon-mac).
+
 The authenticated Linux client measured 98.39% precision and 97.35% recall for synthetic text in the decoded viewer canvas. The one-pixel-shifted control failed the 95% threshold as expected. The private-network journey passed through native sidebar selection, worker restart and session revocation. [Canvas text and latency measurements](evidence/R1-transport-decision.md#text-in-the-authenticated-viewer-canvas).
 
 The native vertical sidebar on Linux selected an ordinary local tab and then its signed-in cloud tab. The same browser window retained focus and the restored cloud page accepted trusted input. The full client-only restart journey exited 0. [Local and cloud tab selection](evidence/native-login-restart-linux-2026-12-02.md#selecting-a-local-tab-and-a-connected-cloud-tab-in-the-native-sidebar).
