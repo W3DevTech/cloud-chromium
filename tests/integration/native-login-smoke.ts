@@ -1157,17 +1157,51 @@ https://127.0.0.1:${caddyPort} {
     assert(Math.abs(cloudChip.y - localChip.y) > Math.abs(cloudChip.x - localChip.x),
       "Local and cloud tab controls were not stacked vertically");
     const focusedWindow = input.focusedWindow();
+    const remoteSizeBefore = await evaluate<string>(viewer, "document.querySelector('#remote-viewport').textContent");
+    const [remoteWidthBefore, remoteHeightBefore] = remoteSizeBefore.split(" × ").map(Number);
+    assert(remoteWidthBefore > 0 && remoteHeightBefore > 0, "Cloud fixture has no visible viewport");
+    await clickRemotePoint(viewer, remoteWidthBefore / 2, remoteHeightBefore / 2);
+    const remoteTitleBeforeSwitch = "Fixture field focused [trusted true]";
+    await waitFor(() => evaluate<boolean>(viewer,
+      `document.querySelector('#remote-title').textContent === ${JSON.stringify(remoteTitleBeforeSwitch)}`),
+    "cloud fixture input focused before selecting the local tab");
     input.click(localChip.x, localChip.y);
     await waitFor(async () => await evaluate<boolean>(local, "!document.hidden") &&
       await evaluate<boolean>(viewer, "document.hidden"), "sidebar selected the local tab");
-    const cloud = await waitFor(async () => input.tabCenter(cloudTitle), "background cloud tab in the sidebar");
-    assert(cloud);
-    input.click(cloud.x, cloud.y);
+    const localViewport = await evaluate<{ width: number; height: number }>(local,
+      "({width: innerWidth, height: innerHeight})");
+    assert(localViewport.width > 0 && localViewport.height > 0, "Local tab has no content viewport");
+    await trustedClick(local, { x: Math.round(localViewport.width / 2), y: Math.round(localViewport.height / 2) });
+    await waitFor(() => evaluate<boolean>(local,
+      "document.title === 'Local field focused [trusted true]' && document.activeElement.id === 'human-input'"),
+    "trusted click focused the selected local fixture input");
+    const localMarker = `local-${crypto.randomUUID().slice(0, 8)}`;
+    input.type(localMarker);
+    const localTitleAfterTyping = `Typed ${localMarker} [trusted true]`;
+    await waitFor(async () => await evaluate<boolean>(local,
+      `document.title === ${JSON.stringify(localTitleAfterTyping)} &&
+        document.querySelector('#human-input').value === ${JSON.stringify(localMarker)} && !document.hidden`),
+    "trusted OS text was delivered exactly once to the selected local tab");
+    assert.equal(await evaluate<string>(viewer, "document.querySelector('#remote-title').textContent"),
+      remoteTitleBeforeSwitch, "Local tab OS text was routed to the cloud page");
+    assert.equal(await evaluate<string>(local, "document.querySelector('#human-input').value"), localMarker);
+    assert.equal(await evaluate<string>(viewer, scope), priorScope,
+      "Local tab input changed the cloud Space/page/runtime scope");
+    assert.equal(input.focusedWindow(), focusedWindow,
+      "Local tab native input changed the browser window focus");
+    // The local selection can temporarily remove the background page's AX
+    // name while its WebContents is hidden; the already verified sidebar
+    // button bounds remain stable because no tabs or windows were added.
+    input.click(cloudChip.x, cloudChip.y);
     await waitFor(async () => await evaluate<boolean>(local, "document.hidden") &&
       await evaluate<boolean>(viewer, "!document.hidden && document.querySelector('#stage').dataset.interactive === 'true'"),
       "sidebar restored the interactive cloud viewer");
     assert.equal(await evaluate<string>(viewer, scope), priorScope);
     assert.equal(input.focusedWindow(), focusedWindow, "Local/cloud tab selection changed browser windows");
+    assert.equal(await evaluate<string>(local, "document.querySelector('#human-input').value"), localMarker,
+      "Returning to the cloud tab changed the local input");
+    assert.equal(await evaluate<string>(viewer, "document.querySelector('#remote-title').textContent"),
+      remoteTitleBeforeSwitch, "Delayed local input was duplicated into the cloud page");
     const remoteSize = await evaluate<string>(viewer, "document.querySelector('#remote-viewport').textContent");
     const [width, height] = remoteSize.split(" × ").map(Number);
     assert(width > 0 && height > 0);
@@ -1175,6 +1209,26 @@ https://127.0.0.1:${caddyPort} {
     await waitFor(() => evaluate<boolean>(viewer,
       "document.querySelector('#remote-title').textContent === 'Fixture field focused [trusted true]'"),
       "trusted input routed to the original cloud page after sidebar selection");
+    const cloudMarker = `cloud-${crypto.randomUUID().slice(0, 8)}`;
+    await click(viewer, "remote-text");
+    await typeViewerText(viewer, cloudMarker);
+    await click(viewer, "insert-text");
+    const cloudTitleAfterTyping = `Typed ${cloudMarker} [trusted true]`;
+    await waitFor(() => evaluate<boolean>(viewer,
+      `document.querySelector('#remote-title').textContent === ${JSON.stringify(cloudTitleAfterTyping)}`),
+    "a fresh cloud edit was received after the local input");
+    assert.equal(await evaluate<string>(local, "document.querySelector('#human-input').value"), localMarker,
+      "Cloud edit was duplicated into the local tab");
+    if (workerObserver) {
+      assert.equal(await evaluate<string>(workerObserver, "document.querySelector('#remote-text')?.value ?? document.querySelector('input')?.value"),
+        cloudMarker, "Cloud fixture did not receive the exact post-switch edit");
+    }
+    assert.equal(await evaluate<string>(viewer, scope), priorScope,
+      "Post-switch cloud edit changed the authenticated Space/page/runtime scope");
+    assert.equal(input.focusedWindow(), focusedWindow,
+      "Post-switch cloud edit changed browser window focus");
+    console.log("PASS sidebar stale-input isolation: trusted OS text stayed in the local tab; " +
+      "a later cloud edit reached only the remote field with the same Space scope and window focus");
     await click(viewer, "go");
     await waitFor(() => evaluate<boolean>(viewer,
       "document.querySelector('#remote-title').textContent === 'Native login fixture'"), "restored remote fixture");
