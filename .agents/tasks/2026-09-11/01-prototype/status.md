@@ -110,6 +110,8 @@ The hosted Apple Silicon session delivered a trusted keystroke into its foregrou
 The Mac input tests set the native lease directly. A signed-in SDK takeover updating the same sidebar window's native lease still needs end-to-end proof. The packaged Linux fork passed the strict two-browser CLI handoff and conditional source closure. A headed Linux source and separate sandboxed worker also verified independent accounts, idempotent retry and cancellation during destination navigation. The Mac-to-worker journey remains open. [Linux transfer results](evidence/native-client-linux-2026-12-02.md#conditional-tab-closure-and-linux-worker-rendering).
 
 
+The approved Linux worker passed 75 assertions for two sandboxed cloud Spaces belonging to different Go Dex users and teams. The hosted Ubuntu job now runs the same check against the packaged worker after the Mac journeys. [Cloud Space isolation run](evidence/i2-v2-cross-team-linux-2026-12-01/README.md#two-cloud-spaces-on-the-sandboxed-linux-fork).
+
 ### Partial-credit breakdown
 
 Each key result carries one point. Eleven results have full credit on their stated scope. Fourteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.

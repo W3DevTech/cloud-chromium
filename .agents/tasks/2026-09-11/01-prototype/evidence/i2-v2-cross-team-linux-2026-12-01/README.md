@@ -82,3 +82,17 @@ Credentials, certificates, profile data, protocol transcripts, copied page conte
 The original failing baseline and its exit code are preserved. [Transfer outcome fields](transfer-diagnosis.txt).
 
 A second verification against the shared-backend and broad Dex suites together used a new HTTPS issuer on the approved Linux machine. The two suites passed 109 assertions, exit 0. The independent real Chromium external-tab-switch regression and the CLI tests passed 14 assertions, exit 0. The two-tab selection read took 91 ms. TypeScript checking passed with the existing required Boolean `PageSummary.active` wire field preserved.
+
+## Two cloud Spaces on the sandboxed Linux fork
+
+On December 2, 2026 UTC, commit `bd4ffb02745ad8c7735c7ce68344cdbe767b2a00` ran on the approved x86_64 Linux machine with Bun 1.4.2, a private Go Dex TLS fixture and two sandboxed Chromium profiles. The staged fork executable SHA-256 was `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`. The unprivileged test user accessed the staged browser through a read-only private mount. The selected test source SHA-256 was `7b0f783b49f016741170d107c74c6bbd81b543d94a4f033aabde5fffb009f105`.
+
+With the real issuer URL, credential file, CA and browser supplied through the workflow environment, the command was:
+
+```sh
+CLOUD_CHROME_TEST_HOSTED_CLOUD_ISOLATION=1 bun test ./tests/integration/dex-hosted-cloud-space-isolation.test.ts
+```
+
+Expected and observed: each team saw its own cloud Space and kept its fixture account. Both directions rejected foreign page listing, snapshots, navigation, downloads, streaming, runtime access, and worker token issuance. Each team's valid worker token failed against the other team's Space. Replacing D's runtime advanced its generation and preserved its account while C remained accessible under its original account. The selected run passed all 75 assertions in about 50 seconds, exit 0. Typecheck exited 0. Ordinary integration discovery passed 16 tests with 12 fixture-dependent skips.
+
+Earlier trials failed when the unprivileged user could not traverse the private build directory, when the synthetic login cookie expired at browser shutdown, and when lease assertions assumed the initial seed matched the running lease. The final run used the accessible read-only mount, a persistent synthetic cookie and the lease returned by the product. The workflow now selects this check explicitly on the hosted Ubuntu worker after the Mac journeys. Its hosted result is pending.
