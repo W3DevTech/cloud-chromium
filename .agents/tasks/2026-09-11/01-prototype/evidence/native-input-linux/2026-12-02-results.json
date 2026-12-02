@@ -1,0 +1,22 @@
+{
+  "SpaceInputEventHandlerBrowserTest.BlocksPhysicalPageInputButLeavesBrowserChromeAvailable": {
+    "status": "SUCCESS",
+    "elapsed_time_ms": 10244
+  },
+  "SpaceInputEventHandlerBrowserTest.ConcurrentSpacesKeepCapturePopupAndTeardownScoped": {
+    "status": "SUCCESS",
+    "elapsed_time_ms": 28348
+  },
+  "SpaceInputEventHandlerBrowserTest.KeepsHumanPageInputAvailableWhileFencingAgentSpace": {
+    "status": "SUCCESS",
+    "elapsed_time_ms": 26769
+  },
+  "SpaceInputEventHandlerBrowserTest.OSDispatchedInputIsGatedPerSpace": {
+    "status": "SUCCESS",
+    "elapsed_time_ms": 29131
+  },
+  "SpaceInputEventHandlerBrowserTest.SidebarSnapshotSortsAndSelectsExistingSpaceWindow": {
+    "status": "SUCCESS",
+    "elapsed_time_ms": 25724
+  }
+}

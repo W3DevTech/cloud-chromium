@@ -7741,10 +7741,10 @@ index 0000000000000000000000000000000000000000..c557dd7f411dacb0d40075839e7c1082
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956ca7d473f
+index 0000000000000000000000000000000000000000..cde3c05c51f571c7103274c876d886281c552f1d
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
-@@ -0,0 +1,730 @@
+@@ -0,0 +1,824 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -7762,9 +7762,12 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +#include "base/process/launch.h"
 +#include "base/process/process.h"
 +#include "base/run_loop.h"
++#include "base/task/thread_pool.h"
 +#include "base/test/bind.h"
 +#include "base/test/run_until.h"
 +#include "base/test/test_future.h"
++#include "base/threading/scoped_blocking_call.h"
++#include "base/threading/thread_restrictions.h"
 +#include "base/time/time.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_controller.h"
@@ -7881,7 +7884,10 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +  return event.handled();
 +}
 +
-+bool SendXTestInput(const std::vector<std::string>& arguments) {
++bool RunXTestInput(const std::vector<std::string>& arguments) {
++  base::ScopedBlockingCall blocking_call(FROM_HERE,
++                                         base::BlockingType::WILL_BLOCK);
++  base::ScopedAllowBaseSyncPrimitivesForTesting allow_sync_primitives;
 +  const char* helper_path = std::getenv("CLOUD_CHROME_XTEST_HELPER");
 +  if (!helper_path || !*helper_path) {
 +    return false;
@@ -7898,7 +7904,19 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +  return process.WaitForExit(&exit_code) && exit_code == 0;
 +}
 +
++bool SendXTestInput(std::vector<std::string> arguments) {
++  base::test::TestFuture<bool> result;
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
++      base::BindOnce(&RunXTestInput, std::move(arguments)),
++      result.GetCallback());
++  return result.Wait() && result.Get();
++}
++
 +void InstallOsInputFixture(content::WebContents* contents) {
++  ASSERT_TRUE(content::NavigateToURL(
++      contents,
++      GURL("data:text/html,<title>Space input fixture</title><body>")));
 +  ASSERT_TRUE(content::ExecJs(contents, R"(
 +    document.body.innerHTML =
 +        '<button id="target" style="position:fixed;inset:0;' +
@@ -7906,9 +7924,12 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +    window.__osClicks = 0;
 +    window.__osKeys = [];
 +    const target = document.getElementById('target');
-+    target.addEventListener('click', () => ++window.__osClicks);
-+    document.addEventListener(
-+        'keydown', event => window.__osKeys.push(event.key));
++    target.addEventListener('click', event => {
++      if (event.isTrusted) ++window.__osClicks;
++    });
++    document.addEventListener('keydown', event => {
++      if (event.isTrusted) window.__osKeys.push(event.key);
++    });
 +    window.__osInputReport = () =>
 +        window.__osClicks + '|' + window.__osKeys.join(',');
 +  )"));
@@ -7923,9 +7944,18 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +  }
 +  const gfx::Rect bounds = view->GetViewBounds();
 +  const gfx::Point center = bounds.CenterPoint();
++  aura::Window* page_native_window =
++      static_cast<aura::Window*>(contents->GetNativeView());
++  aura::Window* root_window =
++      page_native_window ? page_native_window->GetRootWindow() : nullptr;
++  if (!root_window || !root_window->GetHost()) {
++    return false;
++  }
++  const std::string expected_window =
++      std::to_string(root_window->GetHost()->GetAcceleratedWidget());
 +  return SendXTestInput({"click", std::to_string(center.x()),
-+                         std::to_string(center.y())}) &&
-+         SendXTestInput({"key", "a"});
++                         std::to_string(center.y()), expected_window}) &&
++         SendXTestInput({"key", "a", expected_window});
 +}
 +
 +}  // namespace
@@ -7989,17 +8019,40 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +  content::WebContents* contents_b = WaitForActiveWebContents(window_b);
 +  ASSERT_NE(contents_a, nullptr);
 +  ASSERT_NE(contents_b, nullptr);
++  window_a->GetWindow()->Show();
++  window_b->GetWindow()->Show();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* view_a = contents_a->GetRenderWidgetHostView();
++    auto* view_b = contents_b->GetRenderWidgetHostView();
++    return window_a->GetWindow()->IsVisible() &&
++           window_b->GetWindow()->IsVisible() && view_a && view_b &&
++           view_a->IsShowing() && view_b->IsShowing() &&
++           view_a->IsSurfaceAvailableForCopy() &&
++           view_b->IsSurfaceAvailableForCopy() &&
++           !view_a->GetViewBounds().IsEmpty() &&
++           !view_b->GetViewBounds().IsEmpty();
++  }));
 +  InstallOsInputFixture(contents_a);
 +  InstallOsInputFixture(contents_b);
 +
-+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(window_b));
++  window_b->GetWindow()->Activate();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* view = contents_b->GetRenderWidgetHostView();
++    return window_b->GetWindow()->IsActive() && view && view->IsShowing() &&
++           view->IsSurfaceAvailableForCopy();
++  }));
 +  contents_b->GetRenderWidgetHostView()->Focus();
 +  ASSERT_TRUE(ClickAndTypeInActiveWindow(contents_b));
 +  EXPECT_EQ(
 +      "0|",
 +      content::EvalJs(contents_b, "window.__osInputReport()").ExtractString());
 +
-+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(window_a));
++  window_a->GetWindow()->Activate();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* view = contents_a->GetRenderWidgetHostView();
++    return window_a->GetWindow()->IsActive() && view && view->IsShowing() &&
++           view->IsSurfaceAvailableForCopy();
++  }));
 +  contents_a->GetRenderWidgetHostView()->Focus();
 +  ASSERT_TRUE(ClickAndTypeInActiveWindow(contents_a));
 +  EXPECT_EQ(
@@ -8122,6 +8175,29 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +  BrowserWindowInterface* agent_window = agent_window_future.Get();
 +  ASSERT_NE(agent_window, nullptr);
 +  EXPECT_NE(human_window, agent_window);
++  human_window->GetWindow()->Show();
++  agent_window->GetWindow()->Show();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return human_window->GetWindow()->IsVisible() &&
++           agent_window->GetWindow()->IsVisible();
++  }));
++  content::WebContents* human_contents = WaitForActiveWebContents(human_window);
++  content::WebContents* agent_contents = WaitForActiveWebContents(agent_window);
++  ASSERT_NE(human_contents, nullptr);
++  ASSERT_NE(agent_contents, nullptr);
++  ASSERT_TRUE(content::NavigateToURL(
++      human_contents, GURL("data:text/html,<title>Human input</title><body>")));
++  ASSERT_TRUE(content::NavigateToURL(
++      agent_contents, GURL("data:text/html,<title>Agent input</title><body>")));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* human_view = human_contents->GetRenderWidgetHostView();
++    auto* agent_view = agent_contents->GetRenderWidgetHostView();
++    return human_view && agent_view && human_view->IsShowing() &&
++           agent_view->IsShowing() && human_view->GetNativeView() &&
++           agent_view->GetNativeView() &&
++           human_view->GetNativeView()->GetRootWindow() &&
++           agent_view->GetNativeView()->GetRootWindow();
++  }));
 +
 +  const base::Time lease_expiry = base::Time::Now() + base::Minutes(5);
 +  ASSERT_EQ(SpaceControlLeaseRegistry::ApplyResult::kApplied,
@@ -8149,6 +8225,11 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +    if (!contents) {
 +      return false;
 +    }
++    content::RenderWidgetHostView* view = contents->GetRenderWidgetHostView();
++    EXPECT_TRUE(base::test::RunUntil([&] {
++      return window->GetWindow()->IsVisible() && view && view->IsShowing() &&
++             view->GetNativeView() && view->GetNativeView()->GetRootWindow();
++    }));
 +
 +    auto* page_window = static_cast<aura::Window*>(contents->GetNativeView());
 +    auto* browser_native_window =
@@ -8210,6 +8291,12 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +                                          space_b_window_future.GetCallback());
 +  BrowserWindowInterface* space_b_window = space_b_window_future.Get();
 +  ASSERT_NE(space_b_window, nullptr);
++  space_a_window->GetWindow()->Show();
++  space_b_window->GetWindow()->Show();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return space_a_window->GetWindow()->IsVisible() &&
++           space_b_window->GetWindow()->IsVisible();
++  }));
 +
 +  const base::Time lease_expiry = base::Time::Now() + base::Minutes(5);
 +  ASSERT_EQ(SpaceControlLeaseRegistry::ApplyResult::kApplied,
@@ -8237,6 +8324,13 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +      WaitForActiveWebContents(space_b_window);
 +  ASSERT_NE(space_a_contents, nullptr);
 +  ASSERT_NE(space_b_contents, nullptr);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    auto* view_a = space_a_contents->GetRenderWidgetHostView();
++    auto* view_b = space_b_contents->GetRenderWidgetHostView();
++    return view_a && view_b && view_a->IsShowing() && view_b->IsShowing() &&
++           view_a->IsSurfaceAvailableForCopy() &&
++           view_b->IsSurfaceAvailableForCopy();
++  }));
 +  ASSERT_TRUE(content::ExecJs(space_a_contents,
 +                              "document.body.innerHTML = '<h1>Space A</h1>';"));
 +  ASSERT_TRUE(content::ExecJs(space_b_contents,
@@ -15035,10 +15129,10 @@ index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..29084de466666726125f60e4c4f4bddee5a4d032
+index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961d8b890cb
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
-@@ -0,0 +1,1754 @@
+@@ -0,0 +1,1765 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16586,18 +16680,27 @@ index 0000000000000000000000000000000000000000..29084de466666726125f60e4c4f4bdde
 +  RequestJson("POST", "/product/native-spaces/commands/result", std::move(body),
 +              200,
 +              base::BindOnce(&CloudChromeLoginHandler::OnNativeCommandResult,
-+                             weak_factory_.GetWeakPtr()));
++                             weak_factory_.GetWeakPtr(), std::move(request_id)),
++              409);
 +}
 +
 +void CloudChromeLoginHandler::OnNativeCommandResult(
++    std::string request_id,
 +    std::optional<std::string> response_body) {
++  if (request_id != active_native_request_id_) {
++    return;
++  }
 +  const auto response =
 +      response_body
 +          ? base::JSONReader::ReadDict(*response_body, base::JSON_PARSE_RFC)
 +          : std::nullopt;
 +  const std::string* status =
 +      response ? response->FindString("status") : nullptr;
-+  if (status && *status == "accepted") {
++  const std::string* error = response ? response->FindString("errorCode") : nullptr;
++  // A stale delivery can never regain authority. Retrying its result would
++  // prevent the next holder from issuing any native commands.
++  if ((status && *status == "accepted") ||
++      (error && (*error == "LEASE_STALE" || *error == "RUNTIME_REPLACED"))) {
 +    completed_native_commands_.clear();
 +    completed_native_command_order_.clear();
 +    active_native_request_id_.clear();
@@ -16639,6 +16742,13 @@ index 0000000000000000000000000000000000000000..29084de466666726125f60e4c4f4bdde
 +      service->ClearProductControlLease(profile);
 +    }
 +  }
++  if (g_browser_process && g_browser_process->GetFeatures()) {
++    if (auto* service =
++            g_browser_process->GetFeatures()->space_browser_service()) {
++      service->ReleaseNativeCommandConsumer(paired_local_space_id_,
++                                            native_command_consumer_id_);
++    }
++  }
 +  native_bridge_token_.clear();
 +  paired_local_space_id_.clear();
 +  paired_product_space_id_.clear();
@@ -16650,13 +16760,7 @@ index 0000000000000000000000000000000000000000..29084de466666726125f60e4c4f4bdde
 +  completed_native_command_order_.clear();
 +  active_native_request_id_.clear();
 +  native_command_poll_in_flight_ = false;
-+  if (g_browser_process && g_browser_process->GetFeatures()) {
-+    if (auto* service =
-+            g_browser_process->GetFeatures()->space_browser_service()) {
-+      service->ReleaseNativeCommandConsumer(paired_local_space_id_,
-+                                            native_command_consumer_id_);
-+    }
-+  }
++  native_command_execution_in_flight_ = false;
 +  session_id_.clear();
 +  subject_id_.clear();
 +  std::move(sign_out_callback_).Run(true);
@@ -16676,6 +16780,7 @@ index 0000000000000000000000000000000000000000..29084de466666726125f60e4c4f4bdde
 +  loader_.reset();
 +  sidebar_list_loader_.reset();
 +  command_poll_loader_.reset();
++  native_command_poll_in_flight_ = false;
 +  if (list_spaces_callback_) {
 +    std::move(list_spaces_callback_).Run({});
 +  }
@@ -16795,10 +16900,10 @@ index 0000000000000000000000000000000000000000..29084de466666726125f60e4c4f4bdde
 +}  // namespace cloud_chrome::remote
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f90f24c745ff27b6afd4a7fb0cc8d7b650a244fd
+index 0000000000000000000000000000000000000000..5ff0e6a1b078a4f2aef4a95e63598ce3feb3165a
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,162 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16905,7 +17010,8 @@ index 0000000000000000000000000000000000000000..f90f24c745ff27b6afd4a7fb0cc8d7b6
 +      cloud_chrome::automation::NativePageRuntime::Result result);
 +  void SendNativeCommandResult(std::string request_id,
 +                               base::DictValue result_body);
-+  void OnNativeCommandResult(std::optional<std::string> response_body);
++  void OnNativeCommandResult(std::string request_id,
++                             std::optional<std::string> response_body);
 +  void EnsureNativePageRuntime();
 +  void ResolvePairing(std::string status,
 +                      bool success,
