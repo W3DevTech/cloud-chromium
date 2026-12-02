@@ -128,10 +128,12 @@ export async function serveNativeCommandGate(
           await appendEntry(paths.sessions, session.sessionId);
         }
       }
-      const payload = decodeNextPayload(responseBytes);
+      const payload = decodeJson(responseBytes) as {
+        command?: { command?: { requestId?: unknown } } | null;
+      } | null | undefined;
       const armedId = await readMarker(paths.armed);
       if (requestUrl.pathname === NEXT_ROUTE && armedId !== undefined &&
-          payload?.command?.requestId === armedId) {
+          payload?.command?.command?.requestId === armedId) {
         await writeMarker(paths.delivered, armedId);
         if (!await waitForMarker(paths.released, armedId, CONTROL_TIMEOUT_MS)) {
           await clearGate(paths, armedId);
@@ -309,17 +311,6 @@ async function clearGate(paths: ReturnType<typeof gatePaths>, requestId: string)
   await rm(paths.armed, { force: true });
   await rm(paths.delivered, { force: true });
   await rm(paths.released, { force: true });
-}
-
-function decodeNextPayload(bytes: ArrayBuffer): { command?: { requestId?: unknown } | null } | undefined {
-  try {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    return parsed !== null && typeof parsed === "object"
-      ? parsed as { command?: { requestId?: unknown } | null }
-      : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function decodeJson(bytes: ArrayBuffer): unknown {

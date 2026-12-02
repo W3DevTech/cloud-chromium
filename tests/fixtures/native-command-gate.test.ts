@@ -25,7 +25,7 @@ describe("native command gate fixture", () => {
       port: 0,
       async fetch(request) {
         if (new URL(request.url).pathname === "/product/native-spaces/commands/next") {
-          return Response.json({ command: { requestId: "request-gated-1", command: { method: "page.goto" } } });
+          return Response.json({ command: { requestId: "bridge-delivery-1", command: { method: "page.goto", requestId: "request-gated-1" } } });
         }
         if (new URL(request.url).pathname === "/product/login/complete") {
           return Response.json({ sessionId: "private-synthetic-session" }, { status: 201 });
@@ -62,7 +62,7 @@ describe("native command gate fixture", () => {
     await gate.release("request-gated-1");
     const response = await poll;
     expect(await response.json()).toEqual({
-      command: { requestId: "request-gated-1", command: { method: "page.goto" } },
+      command: { requestId: "bridge-delivery-1", command: { method: "page.goto", requestId: "request-gated-1" } },
     });
 
     const foreignHost = await fetch(`http://127.0.0.1:${gate.port}/product/spaces`, {
