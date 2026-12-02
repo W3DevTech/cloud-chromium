@@ -249,12 +249,9 @@ export async function exerciseNativeViewerPage(driver: NativeViewerDriver): Prom
       if (remoteSelection !== "COPYME") await Bun.sleep(75);
     }
     if (remoteSelection !== "COPYME") {
-      const surfacePng = await evaluateViewer<string>("document.querySelector('#surface').toDataURL('image/png')");
-      await Bun.write("/tmp/native-viewer-surface-debug.png", Buffer.from(surfacePng.split(",")[1]!, "base64"));
       console.error("Remote selection diagnostics", {
-        title: await evaluateViewer(title), status: await evaluateViewer("document.querySelector('#clipboard-status').textContent"),
-        clipboardValue: await evaluateViewer("document.querySelector('#clipboard-text').value"),
-        remoteViewport: await evaluateViewer("document.querySelector('#remote-viewport').textContent"),
+        copySourceFocused: await evaluateViewer(`${title} === "Copy source clicked [trusted true]"`),
+        clipboardBufferEmpty: await evaluateViewer("document.querySelector('#clipboard-text').value.length === 0"),
         canvas: await evaluateViewer("(() => {const e=document.querySelector('#surface'); const r=e.getBoundingClientRect();return {width:e.width,height:e.height,rect:{x:r.x,y:r.y,width:r.width,height:r.height}}})()"),
       });
       throw new Error("Trusted remote drag did not select COPYME in the worker page");
