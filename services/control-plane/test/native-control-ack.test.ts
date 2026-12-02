@@ -265,6 +265,26 @@ describe("native paired-profile control acknowledgement", () => {
       runtimeGeneration: binding.runtimeGeneration
     };
     const bindResponse = await gateway.handle("/product/native-spaces/bind", request(firstBind), firstBind);
+    const rendererAttempt = new Request("https://worker.test/product/native-spaces/bind", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + productSession.sessionId,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        spaceId: space.id,
+        localSpaceId: "renderer-chosen-space",
+        profileRef: "renderer-chosen-profile",
+        runtimeGeneration: binding.runtimeGeneration
+      })
+    });
+    const deniedBind = await gateway.handle("/product/native-spaces/bind", rendererAttempt, {
+      spaceId: space.id,
+      localSpaceId: "renderer-chosen-space",
+      profileRef: "renderer-chosen-profile",
+      runtimeGeneration: binding.runtimeGeneration
+    });
+    expect(deniedBind.status).toBe(403);
     expect(bindResponse.status).toBe(201);
     const paired = await bindResponse.json() as { channelToken: string };
     const workerFallback = await gateway.handle("/product/worker-tokens", request({
