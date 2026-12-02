@@ -14,6 +14,9 @@ const dropped = Promise.withResolvers<void>();
 const observed = Promise.withResolvers<void>();
 const backgrounded = Promise.withResolvers<void>();
 const newDocument = Promise.withResolvers<void>();
+let trackingNewTab = false;
+let trackingClose = false;
+const secondTabRestored = Promise.withResolvers<void>();
 const secondTabHidden = Promise.withResolvers<void>();
 const newTabReached = Promise.withResolvers<void>();
 const route = "/" + crypto.randomUUID();
@@ -26,7 +29,7 @@ const server = Bun.serve({
       newDocument.resolve();
       return new Response(`<title>Hosted second tab</title><script>
         document.addEventListener("visibilitychange", () => {
-          if (document.hidden) fetch(${JSON.stringify(route + "/second-hidden")}, {method:"POST"});
+          fetch(document.hidden ? ${JSON.stringify(route + "/second-hidden")} : ${JSON.stringify(route + "/second-visible")}, {method:"POST"});
         });
         const tabs = new BroadcastChannel(${JSON.stringify(route)});
         tabs.onmessage = ({ data }) => {
@@ -82,7 +85,8 @@ const server = Bun.serve({
         </script>`, { headers: { "content-type": "text/html" } });
     }
     if (request.method === "POST" && request.headers.get("origin") === server.url.origin) {
-      if (path === route + "/second-hidden") secondTabHidden.resolve();
+      if (trackingClose && path === route + "/second-visible") secondTabRestored.resolve();
+      if (trackingNewTab && path === route + "/second-hidden") secondTabHidden.resolve();
       if (path === route + "/hidden") backgrounded.resolve();
       if (path === route + "/both-tabs") newTabReached.resolve();
       if (path === route + "/dropped") dropped.resolve();
@@ -148,10 +152,16 @@ try {
   console.log("PASS a physical Quartz drag reordered two native tab chips in the same window");
   const button = input.buttonCenter("New Tab", "New tab");
   assert(button, "Mac accessibility could not locate Chromium's New Tab button");
+  trackingNewTab = true;
   input.click(button.x, button.y);
   await Promise.race([secondTabHidden.promise, Bun.sleep(10_000).then(() => { throw Error("Named New Tab button did not switch tabs"); })]);
   assert.equal(input.focusedWindow(), window, "Named button opened a different window");
   console.log("PASS a Quartz click on the native New Tab button's accessibility bounds switched tabs");
+  trackingClose = true;
+  input.closeTab();
+  await Promise.race([secondTabRestored.promise, Bun.sleep(10_000).then(() => { throw Error("Closing the new tab did not restore the selected fixture"); })]);
+  assert.equal(input.focusedWindow(), window, "Tab closure changed the active window");
+  console.log("PASS Command+W closed the new tab and restored its opener in the same window");
   console.log("PASS foreground Mac browser retained focus and received trusted pointer and text input, then opened an ordinary tab using the native shortcut and omnibox");
 } finally {
   if (browser) {
