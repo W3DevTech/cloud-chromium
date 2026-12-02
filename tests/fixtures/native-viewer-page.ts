@@ -132,6 +132,7 @@ export async function exerciseNativeViewerPage(
   const rendererTitleLatencies: number[] = [];
   const viewerTitleLatencies: number[] = [];
   const visibleFrameLatencies: number[] = [];
+  const longestViewerFrameGaps: number[] = [];
   const p95Limit = Number(Bun.env.CLOUD_CHROME_TEST_INPUT_P95_LIMIT_MS ?? "1000");
   if (!Number.isFinite(p95Limit) || p95Limit <= 0) throw new Error("Invalid input p95 limit");
   for (let sample = 0; sample < 7; sample++) {
@@ -154,7 +155,8 @@ export async function exerciseNativeViewerPage(
     // Arm observers inside the renderers before dispatch. This avoids repeated
     // DevTools polling competing with the input command or missing a fast frame.
     await evaluateViewer(`(() => {
-      const state = window.__nativeViewerLatency = {titleAt: null, frameAt: null};
+      const state = window.__nativeViewerLatency = {titleAt: null, frameAt: null, longestFrameGap: 0};
+      let previousFrame = performance.now();
       const matchesTitle = () => document.querySelector('#remote-title').textContent.endsWith(${JSON.stringify(suffix)});
       const titleObserver = new MutationObserver(() => {
         if (matchesTitle()) {
@@ -165,6 +167,9 @@ export async function exerciseNativeViewerPage(
       titleObserver.observe(document.querySelector('#remote-title'), {childList:true, characterData:true, subtree:true});
       const expectedGreen = ${expectGreen};
       const sample = () => {
+        const now = performance.now();
+        state.longestFrameGap = Math.max(state.longestFrameGap, now - previousFrame);
+        previousFrame = now;
         if (state.frameAt === null) {
           const color = document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data;
           if (expectedGreen ? color[1] > 140 && color[2] < 95 : color[2] > 140 && color[1] < 95) {
@@ -193,6 +198,8 @@ export async function exerciseNativeViewerPage(
     }
     viewerTitleLatencies.push(viewerTitleAt - started);
     visibleFrameLatencies.push(frameAt - started);
+    longestViewerFrameGaps.push(Math.round(await evaluateViewer<number>(
+      "window.__nativeViewerLatency.longestFrameGap")));
     if (typeof workerTitleAt === "number") rendererTitleLatencies.push(workerTitleAt - started);
   }
   const percentile = (values: number[], fraction: number) => {
@@ -213,6 +220,7 @@ export async function exerciseNativeViewerPage(
     rendererTitle: rendererTitleLatencies,
     viewerTitle: viewerTitleLatencies,
     visibleFrame: visibleFrameLatencies,
+    longestViewerAnimationFrameGap: longestViewerFrameGaps,
   })}`);
   if (p95 > p95Limit) {
     recordLatencyFailure(new Error(`Input-to-visible-update p95 ${p95.toFixed(1)} ms exceeded ${p95Limit} ms`));
