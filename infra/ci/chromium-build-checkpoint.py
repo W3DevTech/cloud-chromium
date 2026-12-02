@@ -22,6 +22,10 @@ VERSION = 1
 MAX_ARCHIVE_BYTES = 8 * 1024**3
 MAX_OUTPUT_BYTES = 50 * 1024**3
 REQUIRED = ("build.ninja", "args.gn", ".ninja_log", ".siso_config", ".siso_deps", ".siso_filegroups", ".siso_fs_state")
+SAFE_MISSING_GENERATOR_INPUTS = (
+    "build/write_buildflag_header.py",
+    "base/allocator/partition_allocator/src/partition_alloc/write_buildflag_header.py",
+)
 PATCH = "scripts/chromium/macos-source.patch"
 CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
 SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
@@ -552,8 +556,138 @@ def restore(args: argparse.Namespace) -> None:
     print(f"Restored validated {args.platform} in-progress checkpoint to {output}")
 
 
+def ninja_outputs_for_input(build_ninja: Path, output: Path, source_input: Path) -> list[Path]:
+    """Find outputs consuming a source input in the active Ninja graph."""
+    def scan_file(ninja_file: Path) -> tuple[list[Path], list[Path]]:
+        outputs: list[Path] = []
+        included_files: list[Path] = []
+        if not ninja_file.is_file():
+            return outputs, included_files
+        lines = ninja_file.read_text(errors="replace").splitlines()
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            index += 1
+            if line.startswith(("subninja ", "include ")):
+                include_name = line.split(maxsplit=1)[1].split(" #", maxsplit=1)[0].strip()
+                included = Path(os.path.abspath(output / include_name))
+                if included.is_relative_to(output):
+                    included_files.append(included)
+                continue
+            if not line.startswith("build "):
+                continue
+            statement = line
+            while statement.endswith("$") and index < len(lines):
+                statement = statement[:-1] + lines[index]
+                index += 1
+            if source_input.name not in statement:
+                continue
+            target, separator, rule_and_inputs = statement.partition(":")
+            if not separator:
+                continue
+            tokens = rule_and_inputs.split()
+            if len(tokens) < 2:
+                continue
+            input_paths = [token for token in tokens[1:] if token not in {"|", "||", "|@"}]
+            if not any(Path(os.path.abspath(output / token)) == source_input for token in input_paths):
+                continue
+            for token in target.removeprefix("build ").split():
+                candidate = Path(os.path.abspath(output / token))
+                if candidate.is_relative_to(output) and candidate.is_file():
+                    outputs.append(candidate)
+        return outputs, included_files
+
+    root = Path(os.path.abspath(build_ninja))
+    direct_outputs, direct_includes = scan_file(root)
+    visited = {root}
+    outputs = list(direct_outputs)
+    remaining: list[Path] = []
+    # GN places buildflag-header actions in the output's top-level toolchain.ninja.
+    # Check every direct subninja first; on a hit, avoid parsing thousands of
+    # unrelated target ninjas. If the graph differs, fall back to full traversal.
+    for included in direct_includes:
+        if included in visited or not included.is_relative_to(output):
+            continue
+        visited.add(included)
+        included_outputs, children = scan_file(included)
+        outputs.extend(included_outputs)
+        if included_outputs:
+            return outputs
+        remaining.extend(children)
+
+    while remaining:
+        ninja_file = remaining.pop()
+        ninja_file = Path(os.path.abspath(ninja_file))
+        if ninja_file in visited or not ninja_file.is_relative_to(output):
+            continue
+        visited.add(ninja_file)
+        included_outputs, children = scan_file(ninja_file)
+        outputs.extend(included_outputs)
+        remaining.extend(children)
+    return outputs
+
+
+def retime_missing_generator_inputs(
+    source: Path,
+    output: Path,
+    state: dict,
+    old_tree: str,
+    current_tree: str,
+    changed_paths: set[bytes],
+    git_env: dict[str, str],
+) -> tuple[int, int]:
+    """Normalize only explicitly allowlisted inputs absent from the trusted Siso digest state."""
+    missing_digests = set(state.get("missing_digests", []))
+    entries = {
+        entry.get("name") for entry in state.get("entries", [])
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+    }
+    restored = skipped = 0
+    for relative in SAFE_MISSING_GENERATOR_INPUTS:
+        candidate_path = source / relative
+        path = candidate_path.resolve(strict=False)
+        if str(path) not in missing_digests or str(path) in entries:
+            continue
+        if candidate_path.is_symlink() or not path.is_file() or not path.is_relative_to(source):
+            skipped += 1
+            continue
+        relative_bytes = os.fsencode(relative)
+        try:
+            old_blob = run("git", "rev-parse", f"{old_tree}:{relative}", cwd=source, env=git_env)
+            current_blob = run("git", "rev-parse", f"{current_tree}:{relative}", cwd=source, env=git_env)
+            actual_blob = run("git", "hash-object", "--", relative, cwd=source)
+        except subprocess.CalledProcessError:
+            skipped += 1
+            continue
+        if relative_bytes in changed_paths or old_blob != current_blob or current_blob != actual_blob:
+            skipped += 1
+            continue
+
+        generated_outputs = ninja_outputs_for_input(output / "build.ninja", output, path)
+        output_times = [candidate.stat().st_mtime_ns for candidate in generated_outputs]
+        if not output_times:
+            skipped += 1
+            continue
+        # The generator content is identical in both authenticated patch trees.
+        # Set it just before the oldest extant output from that generator, so
+        # restored outputs remain current without assigning a broad checkout time.
+        safe_mtime_ns = min(output_times) - 1
+        try:
+            stat = path.stat()
+            if safe_mtime_ns < 0 or stat.st_mtime_ns <= safe_mtime_ns:
+                skipped += 1
+                continue
+            os.utime(path, ns=(stat.st_atime_ns, safe_mtime_ns))
+        except OSError:
+            skipped += 1
+            continue
+        restored += 1
+    return restored, skipped
+
+
 def retime(args: argparse.Namespace) -> None:
     source, output = args.source.resolve(), args.output.resolve()
+    checkpoint_value = args.checkpoint or os.environ.get("CLOUD_CHROME_BUILD_CHECKPOINT_DIR")
     siso = source / "third_party/siso/cipd/siso"
     exported = subprocess.check_output([str(siso), "fs", "export", "-C", str(output)], cwd=source)
     state = json.loads(exported)
@@ -601,9 +735,41 @@ def retime(args: argparse.Namespace) -> None:
             continue
         restored += 1
         matched += 1
+    generator_restored = generator_skipped = 0
+    entries = {
+        entry.get("name") for entry in state.get("entries", [])
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+    }
+    missing = set(state.get("missing_digests", []))
+    needs_generator_check = any(str((source / relative).resolve()) in missing and
+                                 str((source / relative).resolve()) not in entries
+                                 for relative in SAFE_MISSING_GENERATOR_INPUTS)
+    if checkpoint_value and needs_generator_check:
+        checkpoint = Path(checkpoint_value).resolve()
+        manifest = json.loads((checkpoint / "checkpoint-manifest.json").read_text())
+        checkpoint_identity = manifest.get("identity", {})
+        if manifest.get("version") != VERSION or manifest.get("state") != "in_progress":
+            raise RuntimeError("timestamp restore requires a trusted in-progress checkpoint")
+        if run("git", "rev-parse", "HEAD", cwd=source) != checkpoint_identity.get("fork_head"):
+            raise RuntimeError("timestamp restore source does not match the checkpoint fork revision")
+        outer, old_head, current_head = verified_transition_heads(manifest)
+        old_patch = committed_bytes(outer, old_head, PATCH)
+        current_patch = committed_bytes(outer, current_head, PATCH)
+        if hashlib.sha256(old_patch).hexdigest() != checkpoint_identity.get("patch_sha256"):
+            raise RuntimeError("timestamp restore old patch differs from the trusted checkpoint")
+        if (outer / PATCH).read_bytes() != current_patch:
+            raise RuntimeError("timestamp restore current patch differs from its committed revision")
+        with tempfile.TemporaryDirectory(prefix="checkpoint-retime-patch-") as scratch:
+            _, old_tree, current_tree, git_env = patch_delta(source, old_patch, current_patch, Path(scratch))
+            changed_paths = tree_change_paths(source, old_tree, current_tree, env=git_env)
+            generator_restored, generator_skipped = retime_missing_generator_inputs(
+                source, output, state, old_tree, current_tree, changed_paths, git_env
+            )
     if not matched:
         raise RuntimeError("Siso exported no matching file timestamps; refusing to continue")
-    print(f"Siso state matches {matched} files; restored {restored} timestamps; skipped={skipped}, missing={missing}")
+    print(f"Siso state matches {matched} files; restored {restored} timestamps; "
+          f"restored_missing_generators={generator_restored}; "
+          f"skipped={skipped}, missing={missing}, skipped_missing_generators={generator_skipped}")
 
 
 def main() -> None:
@@ -620,6 +786,8 @@ def main() -> None:
             cmd.add_argument("--destination", type=Path, required=True)
         elif name == "restore":
             cmd.add_argument("--checkpoint", type=Path, required=True)
+        elif name == "retime":
+            cmd.add_argument("--checkpoint", type=Path)
         cmd.set_defaults(func={"create": create, "restore": restore, "retime": retime}[name])
     args = parser.parse_args()
     args.func(args)

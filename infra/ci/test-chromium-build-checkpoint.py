@@ -80,12 +80,22 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             source, outer = root / "chromium", root / "outer"
             output = source / "out" / "CloudChromeMini"
             init_repo(source)
+            (source / "build").mkdir()
+            buildflag_generator = source / "build/write_buildflag_header.py"
+            buildflag_generator.write_text(
+                "#!/usr/bin/env python3\n"
+                "from pathlib import Path\n"
+                "import sys\n"
+                "output = Path(sys.argv[1])\n"
+                "output.parent.mkdir(parents=True, exist_ok=True)\n"
+                "output.write_text('#define GENERATED_VALUE 42\\n')\n"
+            )
             (source / "header.h").write_text('#define VALUE "base"\n')
             (source / "gclient-managed.txt").write_text("checkout baseline\n")
             (source / "main.cc").write_text(
-                '#include "header.h"\n#include <cstdio>\n'
+                '#include "header.h"\n#include "gen/debugging_buildflags.h"\n#include <cstdio>\n'
                 'int unrelated();\n'
-                'int main() { std::printf("%s %d\\n", VALUE, unrelated()); }\n')
+                'int main() { std::printf("%s %d %d\\n", VALUE, GENERATED_VALUE, unrelated()); }\n')
             (source / "empty.h").touch()
             (source / "unrelated.cc").write_text('#include "empty.h"\nint unrelated() { return 7; }\n')
             (source / ".gitignore").write_text("/out/\n")
@@ -135,28 +145,55 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             subprocess.run(["git", "apply", "--binary"], cwd=source, input=old_patch, check=True)
             output.mkdir(parents=True)
             (output / "args.gn").write_text("is_debug = false\n")
+            (output / "toolchain.ninja").write_text(
+                "rule generate_header\n"
+                "  command = python3 ../../build/write_buildflag_header.py $out\n"
+                "  description = GEN $out\n"
+                "build gen/debugging_buildflags.h: generate_header ../../build/write_buildflag_header.py\n")
             (output / "build.ninja").write_text(
                 f"clang = {source / 'third_party/llvm-build/Release+Asserts/bin/clang++'}\n"
+                "subninja toolchain.ninja\n"
                 "rule cxx\n"
-                "  command = $clang -std=c++17 -c $in -o $out -MD -MF $out.d -MT $out\n"
+                "  command = $clang -I. -std=c++17 -c $in -o $out -MD -MF $out.d -MT $out\n"
                 "  depfile = $out.d\n"
                 "  deps = gcc\n"
                 "  description = CXX $out\n"
                 "rule link\n"
                 "  command = $clang $in -fuse-ld=lld -o $out\n"
                 "  description = LINK $out\n"
-                "build main.o: cxx ../../main.cc\n"
+                "build main.o: cxx ../../main.cc | gen/debugging_buildflags.h\n"
                 "build unrelated.o: cxx ../../unrelated.cc\n"
                 "build mini-browser: link main.o unrelated.o\n")
             siso = str(source / "third_party/siso/cipd/siso")
             first_build = command([siso, "ninja", "-C", str(output), "mini-browser"],
                                   cwd=source, env=env)
             self.assertEqual(first_build.returncode, 0, first_build.stdout)
+            self.assertIn("GEN gen/debugging_buildflags.h", first_build.stdout)
             initial_run = subprocess.check_output([str(output / "mini-browser")], text=True).strip()
-            self.assertEqual(initial_run, "old 7")
+            self.assertEqual(initial_run, "old 42 7")
+            generated_header = output / "gen/debugging_buildflags.h"
+            generated_header_bytes = generated_header.read_bytes()
+            generated_header_hash = MODULE.sha256_file(generated_header)
+            generated_header_mtime = generated_header.stat().st_mtime_ns
             unrelated_object = output / "unrelated.o"
             unrelated_hash = MODULE.sha256_file(unrelated_object)
             unrelated_mtime = unrelated_object.stat().st_mtime_ns
+
+            # Reproduce the checkpoint's missing-digest record for this tracked
+            # generator while preserving its build outputs and all other state.
+            exported_state = json.loads(subprocess.check_output(
+                [siso, "fs", "export", "-C", str(output)], cwd=source, text=True))
+            generator_name = str(buildflag_generator.resolve())
+            exported_state["entries"] = [entry for entry in exported_state.get("entries", [])
+                                         if entry.get("name") != generator_name]
+            missing_digests = exported_state.setdefault("missing_digests", [])
+            if generator_name not in missing_digests:
+                missing_digests.append(generator_name)
+            imported_state = subprocess.run(
+                [siso, "fs", "import", "-C", str(output)], cwd=source, env=env,
+                input=json.dumps(exported_state), text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT)
+            self.assertEqual(imported_state.returncode, 0, imported_state.stdout)
 
             checkpoint = root / "checkpoint"
             create = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "create",
@@ -191,22 +228,80 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             self.assertEqual((source / "gclient-untracked.txt").read_text(),
                              "runner generated untracked state\n")
             self.assertEqual(subprocess.check_output([str(output / "mini-browser")], text=True).strip(),
-                             "old 7")
+                             "old 42 7")
             # A fresh checkout gives unchanged empty headers a new timestamp.
             os.utime(source / "empty.h", None)
+            os.utime(buildflag_generator, ns=(
+                buildflag_generator.stat().st_atime_ns, generated_header_mtime + 5 * 60 * 60 * 1_000_000_000))
+            env["CLOUD_CHROME_BUILD_CHECKPOINT_DIR"] = str(checkpoint)
             retime = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "retime",
                               "--source", str(source), "--output", str(output)], cwd=outer, env=env)
             self.assertEqual(retime.returncode, 0, retime.stdout)
+            self.assertIn("restored_missing_generators=1", retime.stdout)
+            del env["CLOUD_CHROME_BUILD_CHECKPOINT_DIR"]
             resumed = command([siso, "ninja", "-C", str(output), "mini-browser"],
                               cwd=source, env=env)
             self.assertEqual(resumed.returncode, 0, resumed.stdout)
+            self.assertNotIn("GEN gen/debugging_buildflags.h", resumed.stdout)
             self.assertIn("CXX main.o", resumed.stdout)
             self.assertIn("LINK mini-browser", resumed.stdout)
             self.assertNotIn("CXX unrelated.o", resumed.stdout)
             self.assertEqual(MODULE.sha256_file(unrelated_object), unrelated_hash)
             self.assertEqual(unrelated_object.stat().st_mtime_ns, unrelated_mtime)
+            self.assertEqual(generated_header.read_bytes(), generated_header_bytes)
+            self.assertEqual(MODULE.sha256_file(generated_header), generated_header_hash)
+            self.assertEqual(generated_header.stat().st_mtime_ns, generated_header_mtime)
             self.assertEqual(subprocess.check_output([str(output / "mini-browser")], text=True).strip(),
-                             "new 7")
+                             "new 42 7")
+
+            # A changed generator must not inherit the restored timestamp. Build
+            # a trusted patch transition that changes only the generator on top
+            # of the current patch, then verify both the provenance guard and
+            # the real Siso edge regenerate its header.
+            original_generator = buildflag_generator.read_bytes()
+            changed_generator = original_generator.replace(
+                b"GENERATED_VALUE 42", b"GENERATED_VALUE 99")
+            self.assertNotEqual(changed_generator, original_generator)
+            buildflag_generator.write_bytes(changed_generator)
+            changed_generator_patch = subprocess.check_output(
+                ["git", "diff", "--binary", "HEAD"], cwd=source)
+            buildflag_generator.write_bytes(original_generator)
+            with tempfile.TemporaryDirectory(prefix="checkpoint-generator-delta-") as scratch:
+                _, old_tree, changed_tree, git_env = MODULE.patch_delta(
+                    source, current_patch, changed_generator_patch, Path(scratch))
+                changed_paths = MODULE.tree_change_paths(
+                    source, old_tree, changed_tree, env=git_env)
+                self.assertIn(b"build/write_buildflag_header.py", changed_paths)
+
+                buildflag_generator.write_bytes(changed_generator)
+                os.utime(buildflag_generator, None)
+                changed_generator_mtime = buildflag_generator.stat().st_mtime_ns
+                self.assertGreater(changed_generator_mtime, generated_header_mtime)
+                restored_changed, skipped_changed = MODULE.retime_missing_generator_inputs(
+                    source, output,
+                    {"missing_digests": [str(buildflag_generator.resolve())], "entries": []},
+                    old_tree, changed_tree, changed_paths, git_env)
+                self.assertEqual((restored_changed, skipped_changed), (0, 1))
+                self.assertEqual(buildflag_generator.stat().st_mtime_ns, changed_generator_mtime)
+
+                changed_build = command([siso, "ninja", "-C", str(output), "mini-browser"],
+                                        cwd=source, env=env)
+                self.assertEqual(changed_build.returncode, 0, changed_build.stdout)
+                self.assertIn("GEN gen/debugging_buildflags.h", changed_build.stdout)
+                self.assertNotEqual(MODULE.sha256_file(generated_header), generated_header_hash)
+                self.assertEqual(generated_header.read_text(), "#define GENERATED_VALUE 99\n")
+                self.assertEqual(subprocess.check_output([str(output / "mini-browser")],
+                                                        text=True).strip(), "new 99 7")
+
+                buildflag_generator.write_bytes(original_generator)
+                os.utime(buildflag_generator, None)
+                restored_build = command([siso, "ninja", "-C", str(output), "mini-browser"],
+                                         cwd=source, env=env)
+                self.assertEqual(restored_build.returncode, 0, restored_build.stdout)
+                self.assertIn("GEN gen/debugging_buildflags.h", restored_build.stdout)
+                self.assertEqual(generated_header.read_bytes(), generated_header_bytes)
+                self.assertEqual(subprocess.check_output([str(output / "mini-browser")],
+                                                        text=True).strip(), "new 42 7")
 
             try:
                 old_reader = subprocess.check_output(
@@ -252,7 +347,7 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             self.assertNotIn("LINK ", no_op.stdout)
             self.assertEqual(unrelated_object.stat().st_mtime_ns, unrelated_mtime_after_restore)
             self.assertEqual(subprocess.check_output([str(output / "mini-browser")], text=True).strip(),
-                             "new 7")
+                             "new 42 7")
 
             shutil.rmtree(output)
             unrelated = source / "unrelated-local-edit.cc"
