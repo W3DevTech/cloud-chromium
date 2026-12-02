@@ -53,6 +53,8 @@ done
 docker exec "$container" wg show ccwg >/dev/null
 for role in linux mac; do
   secret=$(tr '[:lower:]' '[:upper:]' <<<"${role}_tunnel")
+  # Record cleanup before the remote write, which can finish as a signal arrives.
+  created+=("$secret")
   python3 - "$scratch" "$role" "$address" "$port" <<'PY' | gh secret set --repo "$repo" --env "$environment" "$secret"
 from pathlib import Path
 import ipaddress,json,sys
@@ -65,7 +67,6 @@ if mac: config.update(ssh_client_private=read('client.ssh'),ssh_host_public=read
 else: config.update(ssh_host_private=read('host.ssh'),ssh_client_public=read('client.ssh.pub'))
 print(json.dumps(config))
 PY
-  created+=("$secret")
 done
 echo 'The acceptance relay is ready. Stop this process after the run to revoke its peer secrets.'
 while docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null | grep -qx true; do sleep 2; done
