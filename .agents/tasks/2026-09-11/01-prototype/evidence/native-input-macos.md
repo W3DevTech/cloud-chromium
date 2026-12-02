@@ -10,3 +10,5 @@ The December 1, 2026 UTC run used a GitHub-hosted arm64 runner with macOS 26.7.2
 [First hosted run](https://github.com/W3DevTech/cloud-chromium/actions/runs/46774199143) · [Passing hosted run](https://github.com/W3DevTech/cloud-chromium/actions/runs/46774560479).
 
 This establishes OS keyboard input on the hosted Mac. Per-Space input fencing and focus continuity still require the packaged fork with the native product lease integration.
+
+On December 2, 2026 UTC, `7efdb5b` also passed the pointer and window-focus check using the same installed browser version on macOS 26.7.2 arm64. The Quartz process recorded the browser window ID, clicked within that window and posted Return. The focused input acknowledged both trusted events in order, and the same window ID was still frontmost afterward. The command above exited 0. The Mac-to-Linux workflow runs this check on its downloaded fork before testing sign-in and the worker connection. [Pointer, keyboard and focus result](https://github.com/W3DevTech/cloud-chromium/actions/runs/46775147390).

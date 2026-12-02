@@ -245,6 +245,7 @@ jobs:
           set -euo pipefail
           bun install --ignore-scripts
           bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
+          bun tests/integration/macos-native-input-smoke.ts
           ssh_config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
           ssh -F "$ssh_config" linux-worker 'cd "$HOME/project" && bash infra/ci/start-native-login-fixture.sh'
           samples="$RUNNER_TEMP/guest-resources.tsv"
