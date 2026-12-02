@@ -138,12 +138,29 @@ For a cold build, start the package and verification jobs first.
 gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main -f build_only=true
 ```
 
-Once both build jobs succeed, start a fresh relay using the setup above. Set `BUILD_RUN_ID` to that successful run and start the full product test while its artifacts are available.
+If a build reaches its time limit, check which artifacts its completed run actually uploaded:
+
+```sh
+gh api "repos/W3DevTech/cloud-chromium/actions/runs/$RUN_ID/artifacts" \
+  --jq '.artifacts[] | [.name, .expired, .expires_at] | @tsv'
+```
+
+Continue each unfinished platform from its latest unexpired checkpoint. The two checkpoints can come from different runs. For example, to resume both:
+
+```sh
+gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main \
+  -f build_only=true -f mac_checkpoint_run_id="$MAC_CHECKPOINT_RUN_ID" \
+  -f linux_checkpoint_run_id="$LINUX_CHECKPOINT_RUN_ID"
+```
+
+If one platform already passed and uploaded its package, supply its `mac_build_run_id` or `linux_build_run_id` in place of its checkpoint input. Keep the **original package-producing run ID** for each platform. A continuation that reuses a package does not upload a fresh copy or extend its expiry.
+
+Once both packages are available, start a fresh relay using the setup above. Set `MAC_BUILD_RUN_ID` to the completed run that uploaded `chromium-arm64-development` and passed its Mac build job. Set `LINUX_BUILD_RUN_ID` to the completed run that uploaded `linux-fork-worker` and passed its Linux job. These IDs can be the same.
 
 ```sh
 gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main \
   -f build_only=false -f worker_network=native-wireguard -f network_change_check=true -f viewer_network_profile_check=true \
-  -f mac_build_run_id="$BUILD_RUN_ID" -f linux_build_run_id="$BUILD_RUN_ID"
+  -f mac_build_run_id="$MAC_BUILD_RUN_ID" -f linux_build_run_id="$LINUX_BUILD_RUN_ID"
 ```
 
 The workflow checks artifact provenance against the selected native source and build recipes, runs the Linux suite with a fresh Dex issuer, then connects the Mac. The `mac-linux-guest-resources` artifact records the tested arm64 executable and archive digests, the five journey outcomes, and worker CPU and memory samples. The `mac-linux-host-location` artifact records both hosts’ provider, region, revision and job URL. A standalone network probe verifies Dex discovery and cross-host PKCE sign-in before the packaged client is available. The optional `runner-vm` route boots a Debian guest on the Mac. Software-emulated Linux timed out during fresh browser startup in preflight. [Native connectivity probe](.github/workflows/native-worker-network.yml) · [Guest preflight](.agents/tasks/2026-09-11/01-prototype/evidence/WP-06-private-worker-preflight-2026-12-01.md).
