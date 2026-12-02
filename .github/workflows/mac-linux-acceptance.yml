@@ -280,6 +280,22 @@ jobs:
       - name: Stop the disposable Linux WireGuard interface
         if: always() && inputs.worker_network == 'native-wireguard'
         run: bash infra/ci/stop-worker-tunnel.sh linux
+      - name: Verify cloud Space and team isolation on the hosted Linux worker
+        env:
+          CLOUD_CHROME_TEST_HOSTED_CLOUD_ISOLATION: "1"
+          CLOUD_CHROME_TEST_DEX_ISSUER: https://127.0.0.1:19443/dex
+          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
+        run: |
+          set -euo pipefail
+          dex="$HOME/ci-fixture/native-login/dex"
+          test -r "$dex/credentials.json"
+          test -r "$dex/issuer.crt"
+          test -x /opt/cloud-chromium/chrome
+          curl --silent --show-error --fail --cacert "$dex/issuer.crt" \
+            https://127.0.0.1:19443/dex/.well-known/openid-configuration >/dev/null
+          export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
+          export NODE_EXTRA_CA_CERTS="$dex/issuer.crt"
+          bun test ./tests/integration/dex-hosted-cloud-space-isolation.test.ts
       - name: Compare packaged worker rendering modes after the Mac journey
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
