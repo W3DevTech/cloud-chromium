@@ -388,3 +388,17 @@ The bundle's provenance JSON has SHA-256 `109ab32d75c57e9c7d6803ff1579a365efb500
 The freshly linked `browser_tests` ran under Xvfb/Openbox on the approved Linux machine at 22:02–22:07 UTC on December 2. The command selected `SpaceSidebarBrowserTest.*:SpaceInputEventHandlerBrowserTest.*` with `--test-launcher-jobs=1 --test-launcher-retry-limit=0`. It ran ten cases including the restart setup. Nine passed, including URL-only cross-Space drop handling, persistent local Space creation/reopening, restart presentation and all five per-Space input cases. This native drop-controller check has separate coverage from the continuous physical drag.
 
 `SpaceSidebarBrowserTest.SpaceWindowsUseVerticalTabNavigationByDefault` failed at line 261. After requesting keyboard focus, the native window's focus manager still reported a different view. The following Right key did not expand the sidebar. The suite exited 1 after 303 seconds; summary SHA-256 `fee52a2e165a22c934dfcb4352c4e565881e2e39ee659e85d55e68e810a50655`. The resize area was configured as accessibility-only. Ordinary keyboard focus in Views requires the always-focusable setting. The required correction and its verification remain open for this result.
+
+### Continuous cross-Space pointer drag on Linux
+
+On December 2, 2026, the approved Linux x86-64 host ran the staged Chromium executable with SHA-256 `f9c88b81ec971eac61ae9b817f616e573e550f18409c078733b4da9e02566373`. The test used Xvfb, Openbox and XTest pointer events. Two local Spaces were created in the product sidebar and loaded distinct local fixture pages. With the pointer button held, 35 successive movements spaced 35 ms apart crossed the gap from the source tab chip to the destination Space row before release. Expected outcomes were an explicit confirmation, no destination change on Cancel and a separate reopened URL on Yes. The original source tab should remain intact.
+
+| Gesture | Observed outcome |
+| --- | --- |
+| Sole-tab source, Cancel | The confirmation appeared and the original source tab and URL survived. In one overlapping-window trial the source moved from (20, 20) to (−18, −340) and stayed there after Cancel. With destination origin (350, 20), the same gesture preserved both window positions. The intermittent displacement remains open. |
+| Sole-tab source, Yes | The destination gained a separate tab at the fixture URL. The original tab remained in its source window at (20, 20). |
+| Two-tab source, Cancel and Yes | Cancel preserved both source pages and the destination page. Yes added the URL in the destination while retaining both source pages. The source window stayed at (20, 20). |
+| Drag to reorder within the source Space | The two visible tab chips exchanged order. No confirmation appeared and the window stayed in place. |
+| External drag in an ordinary profile | A sole tab moved its window. With two tabs, dragging the fixture page out created a distinct window and left the other tab in the original window. |
+
+These observations came from a graphical session with explicit pointer input, window bounds and page-target checks. There was no aggregate test exit code. The private evidence includes pointer paths and before/after screenshots. This run covers Linux and uses the build preceding the keyboard-focus fix. The packaged Mac gesture and account-isolation checks remain separate.

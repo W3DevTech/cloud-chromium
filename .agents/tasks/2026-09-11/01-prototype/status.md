@@ -124,6 +124,8 @@ The approved Linux machine linked both final drag-fix targets and staged Chromiu
 
 On that build, nine of ten focused native executions passed. Keyboard resize failed because the slider did not receive ordinary keyboard focus. [Native results and expected behavior](evidence/native-client-linux-2026-12-02.md#keyboard-resize-failure-on-the-final-drag-fix-build).
 
+The physical Linux pointer gesture reached the cross-Space confirmation for both single-tab and two-tab sources. Cancel preserved the source and Yes reopened the URL in the destination. One overlapping-window trial displaced the source partly offscreen. [Gesture results and window geometry](evidence/native-client-linux-2026-12-02.md#continuous-cross-space-pointer-drag-on-linux).
+
 ### Partial-credit breakdown
 
 Each key result carries one point. Eleven results have full credit on their stated scope. Fourteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
