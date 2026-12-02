@@ -86,8 +86,8 @@ test.skipIf(!executablePath)("tagged viewer JPEGs follow real document and viewp
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
-      const blue = new URL(request.url).pathname === "/b";
-      const title = blue ? "blue" : "red";
+      const path = new URL(request.url).pathname;
+      const title = path === "/b" ? "blue" : path === "/other" ? "green" : "red";
       return new Response(
         `<!doctype html><title>${title}</title>
         <style>html {background: ${title};} body {margin: 0; height: 100vh;}</style>
@@ -147,6 +147,12 @@ test.skipIf(!executablePath)("tagged viewer JPEGs follow real document and viewp
       .toMatchObject({ status: "applied" });
     const red = await observe((state) => state.title === "red");
 
+    const other = await (await send(worker.commandUrl, "pages.create", { url: url("/other") })).json();
+    expect(other.status).toBe("applied");
+    const selected = async () => (await (await send(worker.commandUrl, "pages.list", {})).json()).result.activePageId;
+    const foreground = await selected();
+    expect(typeof foreground).toBe("string");
+    expect(foreground).not.toBe(worker.pageId);
     expect((await send(worker.viewerSessionUrl, "page.stream", { frameProtocol: "unknown" })).status).toBe(400);
     const offered = await send(worker.viewerSessionUrl, "page.stream", { frameProtocol: "document-jpeg-v1" });
     expect(offered.status).toBe(201);
@@ -176,6 +182,7 @@ test.skipIf(!executablePath)("tagged viewer JPEGs follow real document and viewp
       throw new Error("No scoped JPEG matched the latest viewer metadata");
     };
     const redFrame = await displayed(red);
+    expect(await selected()).toBe(foreground);
     const redRgb = meanRgb(redFrame.jpeg);
     expect(redRgb[0]).toBeGreaterThan(redRgb[2]! + 100);
 
@@ -190,6 +197,8 @@ test.skipIf(!executablePath)("tagged viewer JPEGs follow real document and viewp
     const blueRgb = meanRgb(blueFrame.jpeg);
     expect(blueRgb[2]).toBeGreaterThan(blueRgb[0]! + 100);
 
+    expect(await selected()).toBe(foreground);
+    expect((await (await send(worker.commandUrl, "page.activate", {})).json()).status).toBe("applied");
     expect((await receipt("page.viewer_resize", { width: 620, height: 430 }, blueFrame)).status)
       .toBe("applied");
     const resized = await observe((state) => state.viewportWidth === 620 && state.viewportHeight === 430);
@@ -207,7 +216,7 @@ test.skipIf(!executablePath)("tagged viewer JPEGs follow real document and viewp
     site.stop(true);
     await rm(root, { recursive: true, force: true });
   }
-}, 30_000);
+}, 60_000);
 
 function meanRgb(jpeg: Uint8Array): Uint8Array {
   const result = Bun.spawnSync(["ffmpeg", "-v", "error", "-threads", "1",

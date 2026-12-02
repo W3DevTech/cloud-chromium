@@ -879,7 +879,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     try {
       paint = await send("Runtime.evaluate", {
         contextId, awaitPromise: true, returnByValue: true,
-        expression: "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
+        // Hidden tabs suspend animation frames. The screenshot command itself
+        // samples the addressed surface without activating another user's tab.
+        expression: "document.hidden || new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"
       });
     } catch {
       if (page.viewerCaptureContext?.executionContextId === contextId) {
