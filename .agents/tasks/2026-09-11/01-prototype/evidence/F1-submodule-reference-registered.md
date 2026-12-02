@@ -52,3 +52,17 @@ Register Chromium as a git submodule pointer in this repository at `deps/chromiu
 
 - This records submodule metadata and pinning only; full checkout/sync and native builds remain separate M01 tasks.
 - The submodule is now initialized locally with a shallow clone at the pinned commit; Chromium dependency sync/build steps are still pending under M01.
+
+### Public native patch round trip on December 2
+
+On the approved x86_64 Linux host, the public checkout at `ef22391` contained a 711,756-byte native patch against `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`. Replaying it in a sparse checkout of all affected paths exposed a packaging defect. The original regeneration command produced only 711,111 bytes and `cmp` exited 1. Its tracked paths excluded the profile metrics enum that assigns `kCloudChromeSpace` its value.
+
+The revised helper includes that enum. A separate full checkout of the exact pinned Chromium commit, using local Git objects and a clean working tree, ran the commands below. Both applications exited 0, regeneration and `cmp` exited 0, and the Chromium index tree was identical before and after the checks. The regenerated patch SHA-256 was `b0976a0b766670cc4a98d0aab5e40514def5fb7642145b68cdeff1234b5ef56b`. This check covered the source patch handoff without downloading dependencies or building a browser.
+
+```sh
+bash scripts/chromium/apply-source-patch.sh
+bash scripts/chromium/apply-source-patch.sh
+bash scripts/chromium/macos-source-patch.sh > "$candidate_patch"
+cmp scripts/chromium/macos-source.patch "$candidate_patch"
+git -C deps/chromium diff --check
+```

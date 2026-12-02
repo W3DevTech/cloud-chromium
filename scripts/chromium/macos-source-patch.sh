@@ -9,7 +9,8 @@ trap 'rm -f -- "$scratch/index" "$scratch/index.lock" "$scratch/source.patch"; r
 export GIT_INDEX_FILE="$scratch/index"
 git -C "$fork" read-tree HEAD
 # Only Chromium product paths and the source/build dependencies they touch.
-git -C "$fork" add -u -- chrome content third_party/blink/public/devtools_protocol tools/gritsettings
+git -C "$fork" add -u -- chrome content third_party/blink/public/devtools_protocol tools/gritsettings \
+  tools/metrics/histograms/metadata/profile/enums.xml
 # An applied public patch leaves newly created native source files untracked.
 # Include project sources in those directories on both a fork and a clean replay.
 product_sources=()
