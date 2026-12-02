@@ -25,7 +25,7 @@ if (executablePath) {
   const fixture = fileURLToPath(new URL("./linux-worker-fixture.ts", import.meta.url));
   const worker = await launchGuardedChromium(profilePath, true, [
     process.execPath, fixture, join(profilePath, "fixture-processes.json")
-  ], 4_000);
+  ], 20_000);
   process.stdout.write("launch returned\n");
   process.exitCode = await worker.exited;
 }

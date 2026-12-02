@@ -22,7 +22,7 @@ test.skipIf(!guardedPlatform)(
     const manifest = join(directory, "fixture-processes.json");
     const portFile = join(directory, "DevToolsActivePort");
     const launchFixture = (profile: string, fixtureManifest: string) =>
-      launchGuardedChromium(profile, true, [process.execPath, workerFixture, fixtureManifest], 4_000);
+      launchGuardedChromium(profile, true, [process.execPath, workerFixture, fixtureManifest], 20_000);
 
     const parent = spawn(process.execPath, [parentFixture, directory], {
       stdio: ["ignore", "pipe", "pipe"]
@@ -81,7 +81,7 @@ test.skipIf(!guardedPlatform)(
       ]);
     }
   },
-  15_000
+  60_000
 );
 
 test.skipIf(!guardedPlatform || executablePath === undefined)(

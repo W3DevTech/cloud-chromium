@@ -38,6 +38,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
+      - name: Install workspaces
+        id: deps
+        run: bun install --ignore-scripts
       - name: Verify the Mac profile lock with the installed browser
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
@@ -45,7 +48,6 @@ jobs:
           set -euo pipefail
           test -x "$CLOUD_CHROME_TEST_CHROME_BINARY"
           bash infra/ci/macos-client-identity.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$(uname -m)"
-          bun install --ignore-scripts
           bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
       - name: Check that the Apple Silicon verifier rejects an Intel-only executable
         if: runner.arch == 'ARM64'
@@ -56,10 +58,12 @@ jobs:
           test "$(lipo -archs "$RUNNER_TEMP/intel-only")" = x86_64
           if bash infra/ci/macos-client-identity.sh "$RUNNER_TEMP/intel-only" arm64; then exit 1; fi
       - name: Verify foreground OS input in the hosted Mac session
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
         run: bun tests/integration/macos-native-input-smoke.ts
       - name: Verify native NSOpenPanel selection and cancellation
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
         run: bun tests/integration/macos-native-file-picker-smoke.ts
