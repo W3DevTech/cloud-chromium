@@ -139,6 +139,7 @@ export interface NativeViewerLatencyReport {
   samples: Array<{
     index: number;
     dispatchMs: number;
+    trustedClickToVisibleMs: number;
     rendererTitleMs?: number;
     viewerTitleMs: number;
     visibleFrameMs: number;
@@ -443,6 +444,7 @@ export async function measureNativeViewerInputLatency(
     "trusted click focused the remote input");
 
   const dispatchLatencies: number[] = [];
+  const trustedClickToVisibleLatencies: number[] = [];
   const rendererTitleLatencies: number[] = [];
   const viewerTitleLatencies: number[] = [];
   const visibleFrameLatencies: number[] = [];
@@ -469,7 +471,12 @@ export async function measureNativeViewerInputLatency(
     // Arm observers inside the renderers before dispatch. This avoids repeated
     // DevTools polling competing with the input command or missing a fast frame.
     await evaluateViewer(`(() => {
-      const state = window.__nativeViewerLatency = {titleAt: null, frameAt: null, longestFrameGap: 0};
+      const state = window.__nativeViewerLatency = {
+        titleAt: null, frameAt: null, clickTime: null, frameTime: null, longestFrameGap: 0
+      };
+      document.querySelector('#insert-text').addEventListener('click', event => {
+        if (event.isTrusted) state.clickTime = performance.now();
+      }, {capture: true, once: true});
       let previousFrame = performance.now();
       const matchesTitle = () => document.querySelector('#remote-title').textContent.endsWith(${JSON.stringify(suffix)});
       const titleObserver = new MutationObserver(() => {
@@ -487,6 +494,7 @@ export async function measureNativeViewerInputLatency(
         if (state.frameAt === null) {
           const color = document.querySelector('#surface').getContext('2d').getImageData(4,4,1,1).data;
           if (expectedGreen ? color[1] > 140 && color[2] < 95 : color[2] > 140 && color[1] < 95) {
+            state.frameTime = performance.now();
             state.frameAt = Date.now();
           }
         }
@@ -512,8 +520,14 @@ export async function measureNativeViewerInputLatency(
     }
     viewerTitleLatencies.push(viewerTitleAt - started);
     visibleFrameLatencies.push(frameAt - started);
-    longestViewerFrameGaps.push(Math.round(await evaluateViewer<number>(
-      "window.__nativeViewerLatency.longestFrameGap")));
+    const timing = await evaluateViewer<{
+      clickTime: number | null; frameTime: number | null; longestFrameGap: number;
+    }>("window.__nativeViewerLatency");
+    if (timing.clickTime === null || timing.frameTime === null || timing.frameTime < timing.clickTime) {
+      throw new Error("Missing ordered trusted click and visible frame in the client renderer");
+    }
+    trustedClickToVisibleLatencies.push(Math.round(timing.frameTime - timing.clickTime));
+    longestViewerFrameGaps.push(Math.round(timing.longestFrameGap));
     if (typeof workerTitleAt === "number") rendererTitleLatencies.push(workerTitleAt - started);
   }
   const percentile = (values: number[], fraction: number) => {
@@ -532,6 +546,7 @@ export async function measureNativeViewerInputLatency(
     samples: visibleFrameLatencies.map((visibleFrameMs, index) => ({
       index: index + 1,
       dispatchMs: dispatchLatencies[index]!,
+      trustedClickToVisibleMs: trustedClickToVisibleLatencies[index]!,
       ...(rendererTitleLatencies.length > 0 ? { rendererTitleMs: rendererTitleLatencies[index]! } : {}),
       viewerTitleMs: viewerTitleLatencies[index]!,
       visibleFrameMs,
@@ -547,6 +562,7 @@ export async function measureNativeViewerInputLatency(
     `visible-frame ${p50.toFixed(1)}/${p95.toFixed(1)} ms`);
   console.log(`Input latency samples ms: ${JSON.stringify({
     dispatch: dispatchLatencies,
+    trustedClickToVisible: trustedClickToVisibleLatencies,
     rendererTitle: rendererTitleLatencies,
     viewerTitle: viewerTitleLatencies,
     visibleFrame: visibleFrameLatencies,
