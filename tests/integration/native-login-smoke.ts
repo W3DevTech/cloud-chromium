@@ -93,8 +93,9 @@ if (twoSpaceSmoke) {
     "Hosted native pairing requires its private SSH-provisioned bridge-token file");
 }
 if (crossSpaceDragSmoke) {
-  assert(clientOnly && process.platform === "darwin" && process.env.GITHUB_ACTIONS === "true",
-    "Cross-Space confirmation acceptance requires the hosted packaged-fork Mac journey");
+  assert((clientOnly && process.platform === "darwin" && process.env.GITHUB_ACTIONS === "true") ||
+    (!clientOnly && process.platform === "linux"),
+  "Cross-Space confirmation acceptance requires an isolated Linux journey or hosted packaged-fork Mac journey");
   assert(credentials[1], "Cross-Space acceptance requires a distinct Dex agent fixture");
   if (clientOnly) assert(process.env.CLOUD_CHROME_TEST_BRIDGE_FILE,
     "Hosted native pairing requires its private SSH-provisioned bridge-token file");
@@ -441,6 +442,7 @@ let workerAccessToken: string | undefined;
 let browser: ReturnType<typeof Bun.spawn> | undefined;
 let macNativePicker: ReturnType<typeof macosBrowserInput> | undefined;
 let xvfb: ReturnType<typeof Bun.spawn> | undefined;
+let x11WindowManager: ReturnType<typeof Bun.spawn> | undefined;
 let browserEnv: Record<string, string | undefined> = process.env;
 let caddyStarted = false;
 let fixture: ReturnType<typeof Bun.serve> | undefined;
@@ -495,6 +497,15 @@ try {
     browserEnv = { ...process.env, DISPLAY: `:${displayNumber}` };
     if (nativeSpaceJourney || sidebarTabCheck) browserEnv.ACCESSIBILITY_ENABLED = "1";
     process.env.DISPLAY = browserEnv.DISPLAY;
+    if (crossSpaceDragSmoke) {
+      const manager = process.env.CLOUD_CHROME_TEST_X11_WINDOW_MANAGER ?? "openbox";
+      x11WindowManager = Bun.spawn([manager], {
+        stdin: "ignore", stdout: "ignore", stderr: "ignore", env: browserEnv,
+      });
+      await Bun.sleep(250);
+      assert.equal(x11WindowManager.exitCode, null,
+        "The isolated X11 window manager exited before native cross-Space acceptance started");
+    }
     console.log("Using an isolated Xvfb display for device clipboard verification");
   }
   const caddyFile = join(scratch, "Caddyfile");
@@ -888,7 +899,11 @@ https://127.0.0.1:${caddyPort} {
         track: cdp => sockets.push(cdp.socket),
         device,
       });
-      if (process.platform === "darwin") console.log("PASS hosted packaged-fork native cross-Space drag journey");
+      if (process.platform === "darwin") {
+        console.log("PASS hosted packaged-fork native cross-Space drag journey");
+      } else {
+        console.log("PASS Linux authenticated physical cross-Space drag journey");
+      }
       throw new RendererControlsOnlyComplete();
     }
     if (registeredTabSmoke) {
@@ -1779,6 +1794,8 @@ https://127.0.0.1:${caddyPort} {
   for (const socket of sockets) socket.close();
   browser?.kill();
   await browser?.exited;
+  x11WindowManager?.kill();
+  await x11WindowManager?.exited;
   xvfb?.kill();
   await xvfb?.exited;
   if (caddyStarted) Bun.spawnSync(["docker", "rm", "--force", caddyName], { stdout: "ignore", stderr: "ignore" });

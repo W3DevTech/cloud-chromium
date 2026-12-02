@@ -609,6 +609,8 @@ export async function exerciseNativeCrossSpaceDrag(input: {
     dialogState(sourceTitle: string): {
       promptVisible: boolean; cancelVisible: boolean; yesVisible: boolean; visited: number;
     };
+    dialogButtonCenter?(sourceTitle: string, label: "Cancel" | "Yes"):
+      { x: number; y: number } | undefined;
     closeTab(): void;
     focusButton?(...names: string[]): string;
   };
@@ -618,6 +620,14 @@ export async function exerciseNativeCrossSpaceDrag(input: {
   const { sourceUrl, sourceTitle, sourceTarget } = await exerciseNativeRegisteredSpaceTabReorderAndClose({
     ...input, device,
   });
+  assert.equal(await seedFixtureAccount(a.localTabCdp!, "a"), "Fixture account a",
+    "Could not seed A's fixture-origin account without navigating its source tab");
+  assert.equal(await seedFixtureAccount(b.localTabCdp!, "b"), "Fixture account b",
+    "Could not seed B's fixture-origin account without navigating its ordinary tab");
+  assert.equal(await fixtureAccountTitle(a.localTabCdp!), "Fixture account a",
+    "A's ordinary source tab did not retain A's fixture-origin account before drag");
+  assert.equal(await fixtureAccountTitle(b.localTabCdp!), "Fixture account b",
+    "B's ordinary tab did not retain B's fixture-origin account before drag");
   const catalog = await readLocalSpaces(input.browserUserDataDir);
   const destinationName = catalog.get(b.localSpaceId);
   assert(destinationName, "B's native Space name is missing from Chromium's local catalog");
@@ -676,7 +686,9 @@ export async function exerciseNativeCrossSpaceDrag(input: {
     assert(prompt.visited > 0);
   }
   async function clickPromptButton(label: "Cancel" | "Yes") {
-    const center = await waitFor(async () => device.buttonCenter(label),
+    const center = await waitFor(async () => device.dialogButtonCenter
+      ? device.dialogButtonCenter(sourceTitle, label)
+      : device.buttonCenter(label),
       `accessible native confirmation ${label} button`);
     assert(center);
     device.click(center.x, center.y);
@@ -725,10 +737,14 @@ export async function exerciseNativeCrossSpaceDrag(input: {
   await moved.call("Page.navigate", { url: sourceUrl });
   await waitFor(async () => (await evaluate<string>(moved, "document.title")) === sourceTitle,
     "accepted source URL restored in B's ordinary website tab");
+  assert.equal(await fixtureAccountTitle(moved), "Fixture account b",
+    "Reopened B tab did not use B's existing fixture-origin account");
   const survivingSource = a.localTabCdp;
   assert(survivingSource, "A's surviving local tab connection was lost");
   assert.equal(await evaluate<string>(survivingSource, "document.title"), sourceTitle,
     "A's source document did not remain open after affirmative reopen");
+  assert.equal(await fixtureAccountTitle(survivingSource), "Fixture account a",
+    "A's surviving source tab lost A's fixture-origin account during B's reopen");
   console.log("PASS native cross-Space drag: Cancel retained A without a B copy; Yes reopened the URL in B's isolated profile while A remained");
 }
 
@@ -1263,6 +1279,18 @@ async function assertCookieIsolation(a: CdpConnection, b: CdpConnection, fixture
   await visit(b, "/account/b", "Fixture account b");
   await visit(a, "/account", "Fixture account a");
   await visit(b, "/account", "Fixture account b");
+}
+
+async function fixtureAccountTitle(cdp: CdpConnection): Promise<string> {
+  return evaluate<string>(cdp, `fetch("/account", {cache:"no-store", credentials:"include"})
+    .then(response => response.text())
+    .then(html => new DOMParser().parseFromString(html, "text/html").title)`);
+}
+
+async function seedFixtureAccount(cdp: CdpConnection, account: "a" | "b"): Promise<string> {
+  return evaluate<string>(cdp, `fetch("/account/${account}", {cache:"no-store", credentials:"include"})
+    .then(response => response.text())
+    .then(html => new DOMParser().parseFromString(html, "text/html").title)`);
 }
 
 async function assertRealNativeProfiles(
