@@ -7,6 +7,8 @@ the Linux fork worker is still required.
 
 Both hosted package builds restored their first checkpoints and resumed native build actions. The Apple Silicon retry passed the Xcode SDK link check that stopped the previous Mac job. Both packages still await build and launch results. [Checkpoint results and retry](evidence/native-build-cache-2026-12-02.md#restoring-the-first-checkpoints).
 
+The authenticated Linux restart journey passed the former agent’s snapshot denial and rejected both page evaluation and raw protocol commands after takeover. [SDK scope result](evidence/native-client-linux-2026-12-02.md#signed-in-sdk-access-after-a-space-takeover).
+
 On Linux, two registered Spaces retained separate targets, windows and profiles while a physical drag reordered tabs in A and Ctrl+W closed the disposable tab. The authenticated run exited 0. [Registered-Space tab evidence](evidence/native-client-linux-2026-12-02.md#reordering-and-closing-tabs-inside-a-registered-space).
 
 The Linux candidate passed its native cross-Space drop test and both confirmation choices with a direct pointer move. A continuous 35-step drag detached the tab while crossing an empty section of the sidebar. Physical drag acceptance remains open. [Gesture results](evidence/native-client-linux-2026-12-02.md#continuous-pointer-motion-during-a-cross-space-drag).
