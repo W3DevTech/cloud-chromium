@@ -23,6 +23,7 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
     click(x: number, y: number) { run("click", String(x), String(y)); },
     enter() { run("enter"); },
     newTab() { run("new-tab"); },
+    address() { run("address"); },
     type(text: string) { run("type", text); },
   };
 }

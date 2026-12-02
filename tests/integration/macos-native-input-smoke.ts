@@ -11,6 +11,8 @@ assert(binary, "Select a test browser executable");
 const scratch = await mkdtemp(join(tmpdir(), "cloud-chromium-input-"));
 const ready = Promise.withResolvers<void>();
 const observed = Promise.withResolvers<void>();
+const backgrounded = Promise.withResolvers<void>();
+const newDocument = Promise.withResolvers<void>();
 const newTabReached = Promise.withResolvers<void>();
 const route = "/" + crypto.randomUUID();
 const server = Bun.serve({
@@ -19,6 +21,7 @@ const server = Bun.serve({
   fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === route + "/new-tab" && request.method === "GET" && request.headers.get("sec-fetch-dest") === "document") {
+      newDocument.resolve();
       return new Response(`<script>
         const tabs = new BroadcastChannel(${JSON.stringify(route)});
         tabs.onmessage = ({ data }) => {
@@ -30,6 +33,9 @@ const server = Bun.serve({
     if (path === route && request.method === "GET") {
       return new Response(`<!DOCTYPE html><title>Hosted input fixture</title><style>input { position: fixed; inset: 0; width: 100%; height: 100%; }</style><input autofocus>
         <script>
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) fetch(location.pathname + "/hidden", {method:"POST"});
+        });
         const tabs = new BroadcastChannel(location.pathname);
         tabs.onmessage = ({ data }) => {
           if (data === "check-original-tab" && document.hidden)
@@ -52,6 +58,7 @@ const server = Bun.serve({
         </script>`, { headers: { "content-type": "text/html" } });
     }
     if (request.method === "POST" && request.headers.get("origin") === server.url.origin) {
+      if (path === route + "/hidden") backgrounded.resolve();
       if (path === route + "/both-tabs") newTabReached.resolve();
       if (path === route + "/ready") ready.resolve();
       if (path === route + "/received") observed.resolve();
@@ -74,8 +81,11 @@ try {
   assert.equal(input.focusedWindow(), window, "Browser focus changed during input");
   await Promise.race([observed.promise, Bun.sleep(10_000).then(() => { throw Error("Page did not receive trusted click and Return"); })]);
   input.newTab();
+  await Promise.race([backgrounded.promise, Bun.sleep(10_000).then(() => { throw Error("New-tab shortcut did not background original tab"); })]);
+  input.address();
   input.type(new URL(route + "/new-tab", server.url).href);
   input.enter();
+  await Promise.race([newDocument.promise, Bun.sleep(10_000).then(() => { throw Error("Omnibox did not navigate to the fixture URL"); })]);
   await Promise.race([newTabReached.promise, Bun.sleep(10_000).then(() => { throw Error("Native shortcut and omnibox did not open the fixture"); })]);
   assert.equal(input.focusedWindow(), window, "New tab was opened in a different window");
   console.log("PASS foreground Mac browser retained focus and received trusted pointer and text input, then opened an ordinary tab using the native shortcut and omnibox");
