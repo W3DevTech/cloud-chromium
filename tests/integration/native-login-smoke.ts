@@ -343,6 +343,11 @@ function nativeViewerDriver(cdp: CdpConnection, workerObserver?: CdpConnection):
     }),
     clickElement: selector => clickViewerElement(cdp, selector),
     typeText: text => typeViewerText(cdp, text),
+    setComposition: async text => {
+      await cdp.call("Input.imeSetComposition", {
+        text, selectionStart: text.length, selectionEnd: text.length,
+      });
+    },
     selectAll: () => selectViewerText(cdp),
     clearSelectedText: () => clearSelectedViewerText(cdp),
     clickRemotePoint: async (x, y) => trustedClick(cdp, await viewerPointForRemotePixel(cdp, x, y)),

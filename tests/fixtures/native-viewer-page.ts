@@ -86,6 +86,7 @@ export interface NativeViewerDriver {
   workerTitleProbe?(): Promise<number | null>;
   clickElement(selector: string): Promise<void>;
   typeText(text: string): Promise<void>;
+  setComposition(text: string): Promise<void>;
   selectAll(): Promise<void>;
   clearSelectedText(): Promise<void>;
   clickRemotePoint(x: number, y: number): Promise<void>;
@@ -263,6 +264,28 @@ export async function exerciseNativeViewerPage(
   if (p95 > p95Limit) {
     recordLatencyFailure(new Error(`Input-to-visible-update p95 ${p95.toFixed(1)} ms exceeded ${p95Limit} ms`));
   }
+  // Drive Blink's composition path and observe input on the remote fixture separately.
+  const beforeComposition = await evaluateViewer<string>(title);
+  const titleSuffix = " [trusted true]";
+  if (!beforeComposition.startsWith("Typed ") || !beforeComposition.endsWith(titleSuffix)) {
+    throw new Error("Missing trusted remote text before composition");
+  }
+  await driver.clickElement("#remote-text");
+  await driver.setComposition("かり");
+  await waitFor("document.querySelector('#remote-text').value === 'かり'", "marked input text");
+  await driver.setComposition("");
+  await waitFor("document.querySelector('#remote-text').value === ''", "cancelled composition");
+  await driver.setComposition("にほん");
+  await driver.typeText("日本");
+  await waitFor("document.querySelector('#remote-text').value === '日本'", "committed local text");
+  if (await evaluateViewer<string>(title) !== beforeComposition) {
+    throw new Error("Composing text changed the remote page before Send");
+  }
+  await driver.clickElement("#insert-text");
+  const expectedTitle = beforeComposition.slice(0, -titleSuffix.length) + "日本" + titleSuffix;
+  await waitFor(title + " === " + JSON.stringify(expectedTitle), "exact committed text in the remote input");
+  console.log("PASS cancelled composition stayed local and the remote field received the committed text once");
+
   await waitFor(ready, "clipboard controls");
   await driver.clickElement("#clipboard-controls summary");
   const firstUrlForClipboard = await evaluateViewer<string>("document.querySelector('#remote-url').value");
