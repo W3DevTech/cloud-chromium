@@ -21,3 +21,9 @@ The same checks were repeated at `f97feda` with the native command broker integr
 The Linux HTTP test used two real Chromium profiles and verified each owner's pages before pairing. It then exercised the paired product HTTP handoff with an explicit protocol peer standing in for the native consumer. The peer received the caller's request ID and authenticated principal, returned a result, and retried its acknowledgment. A foreign authenticated user was denied before and after the valid acknowledgment. Invalid event cursors and error messages were rejected. Focused tests also verified that waiting for an undelivered command expires at the caller's deadline and that loss of a result after delivery returns an unknown outcome without replaying the effect.
 
 Native browser-process restart without a product service restart still needs its own instance fence and end-to-end verification.
+
+## Linux browser regression after integrating the command broker
+
+At 2026-12-02 00:31:59 UTC the approved Linux x86_64 worker ran `scripts/verify-linux.sh` on clean public revision `aeedd2545fd29ddcf2123a672f3e539ca012ab6c` with Bun 1.4.2, `CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE=1`, and `CLOUD_CHROME_TEST_CHROME_BINARY` pointing to the fork executable with SHA-256 `ecf77577bb68fa60c90d59299fd3bd551aafc98b3302a5f0997f1b3f17a766ca`. The expected outcome was successful typechecking, passing outer tests and a passing real-browser suite with atomic moves required.
+
+All three stages exited 0. The outer suite passed 221 tests with 1,186 assertions and 21 skips. The browser suite passed all 34 tests across 15 files with 464 assertions in 357.51 seconds. This run covers the existing Linux fork executable. The newly developed native consumer and viewer changes still require fresh binaries and their own authenticated acceptance run.
