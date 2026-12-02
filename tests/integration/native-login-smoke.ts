@@ -19,7 +19,7 @@ import {
   type NativeCommandGateControl, type NativeCommandGateServer,
 } from "../fixtures/native-command-gate";
 import { spaceWindowInput } from "../fixtures/space-window-input";
-import { macosBrowserInput, promptForMacDownloads } from "../fixtures/macos-input";
+import { cancelMacSavePanel, macosBrowserInput, promptForMacDownloads } from "../fixtures/macos-input";
 import {
   createLocalSpaceFromSidebar, exerciseNativeTwoSpaceJourney, signInAndPairNativeProfile,
   exerciseNativeCrossSpaceDrag,
@@ -1046,6 +1046,11 @@ https://127.0.0.1:${caddyPort} {
   if (macNativePicker) {
     const picker = macNativePicker;
     await waitFor(async () => picker.pickerState(downloadDirectory).sheets > 0, "visible native Save panel");
+    await cancelMacSavePanel(picker, defaultDownloads, downloadDirectory);
+    assert.equal(await evaluate<string>(viewer, "document.querySelector('#file-save').href"), blobUrl,
+      "Canceling the Save panel discarded the prepared download");
+    await trustedClick(viewer, savePoint);
+    await waitFor(async () => picker.pickerState(downloadDirectory).sheets > 0, "native Save panel after retry");
     picker.saveInDirectory(downloadDirectory);
   }
   const downloadedBytes = await waitFor(async () =>

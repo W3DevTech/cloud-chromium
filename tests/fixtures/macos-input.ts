@@ -12,6 +12,24 @@ export async function promptForMacDownloads(profile: string, defaultDirectory: s
   }), { flag: "wx", mode: 0o600 });
 }
 
+/** Cancel the visible Save panel, then verify the fixture file is still unsaved. */
+export async function cancelMacSavePanel(
+  input: ReturnType<typeof macosBrowserInput>, defaultDirectory: string, selectedDirectory: string,
+) {
+  input.cancelFilePicker();
+  const deadline = Date.now() + 10_000;
+  while (true) {
+    const state = input.pickerState(selectedDirectory);
+    if (state.browserFrontmost && state.sheets === 0) break;
+    assert(Date.now() < deadline, "Native Save panel did not close on cancellation");
+    await Bun.sleep(100);
+  }
+  for (const directory of [defaultDirectory, selectedDirectory]) {
+    assert.equal(await Bun.file(join(directory, "fixture.bin")).exists(), false,
+      "Canceling the native Save panel wrote the fixture file");
+  }
+}
+
 export function macosBrowserInput(scratch: string, browserPid: number) {
   assert(process.platform === "darwin" && process.env.GITHUB_ACTIONS === "true",
     "Quartz input requires an isolated hosted Mac");

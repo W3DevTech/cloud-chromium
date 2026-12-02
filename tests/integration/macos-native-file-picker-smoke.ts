@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { macosBrowserInput, promptForMacDownloads } from "../fixtures/macos-input";
+import { cancelMacSavePanel, macosBrowserInput, promptForMacDownloads } from "../fixtures/macos-input";
 
 assert.equal(process.platform, "darwin", "This probe exercises the native macOS file panel");
 assert.equal(process.env.GITHUB_ACTIONS, "true", "Run this probe on the isolated hosted Mac");
@@ -262,13 +262,16 @@ try {
   assert(saveButton);
   input.click(saveButton.x, saveButton.y);
   await waitFor(async () => input.pickerState(selectedDownloads).sheets > 0, "native Save panel");
+  await cancelMacSavePanel(input, defaultDownloads, selectedDownloads);
+  input.click(saveButton.x, saveButton.y);
+  await waitFor(async () => input.pickerState(selectedDownloads).sheets > 0, "native Save panel after retry");
   input.saveInDirectory(selectedDownloads);
   const saved = await waitFor(() => readFile(join(selectedDownloads, "fixture.bin")).catch(() => undefined),
     "file saved to selected folder");
   assert(saved);
   assert.deepEqual(new Uint8Array(saved), uploadBytes);
   assert.equal(await Bun.file(join(defaultDownloads, "fixture.bin")).exists(), false);
-  console.log("PASS native Save panel wrote the five fixture bytes to the selected folder");
+  console.log("PASS canceling the native Save panel left the fixture unsaved and retry wrote the five fixture bytes to the selected folder");
 } finally {
   cdp?.close();
   server.stop(true);
