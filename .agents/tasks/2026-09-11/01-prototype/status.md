@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The sidebar drag fix compiled on Apple Silicon. Release candidate `41bc432` is building both packages with the updated keyboard test and mandatory cross-Space result check. The continuous gesture and packaged journeys remain open. [Compiler and build evidence](evidence/native-client-linux-2026-12-02.md#sidebar-drag-controller-and-geometry-assertion-on-apple-silicon).
+
 Both hosted package builds restored their first checkpoints and resumed native build actions. The Apple Silicon retry passed the Xcode SDK link check that stopped the previous Mac job. Both packages still await build and launch results. [Checkpoint results and retry](evidence/native-build-cache-2026-12-02.md#restoring-the-first-checkpoints).
 
 The authenticated Linux restart journey passed the former agent’s snapshot denial and rejected both page evaluation and raw protocol commands after takeover. [SDK scope result](evidence/native-client-linux-2026-12-02.md#signed-in-sdk-access-after-a-space-takeover).
