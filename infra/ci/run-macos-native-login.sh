@@ -71,17 +71,33 @@ export CLOUD_CHROME_TEST_SSH_CONFIG="$ssh_config"
 export CLOUD_CHROME_TEST_SSH_TARGET="$ssh_target"
 export CLOUD_CHROME_TEST_FIXTURE_DIR="$scratch"
 
-bun "$repo/tests/integration/native-login-smoke.ts" --client-only --restart-checks
-# The native restart check retrieved the replacement worker scope over pinned SSH.
+# Each journey has its own browser and product session. Preserve every failure
+# while still collecting independent evidence from the other journeys.
+journey_status=0
+run_journey() {
+  local name=$1
+  shift
+  if "$@"; then
+    printf 'PASS %s\n' "$name"
+  else
+    printf 'FAIL %s (exit %d)\n' "$name" "$?" >&2
+    journey_status=1
+  fi
+}
+run_journey "native viewer and worker restart" \
+  bun "$repo/tests/integration/native-login-smoke.ts" --client-only --restart-checks
+
+# The first journey can fail either side of the restart. Read the worker's
+# current published scope before starting another independent client.
+scp -F "$ssh_config" "$ssh_target:$remote_fixture/client.env" "$scratch/current-client.env"
 set -a
-source "$scratch/restarted-client.env"
+source "$scratch/current-client.env"
 set +a
-bun "$repo/tests/integration/local-source-move-smoke.ts"
-CLOUD_CHROME_TEST_SYSTEM_STORE=1 bun "$repo/infra/worker-image/product-https-client.ts" verify
-# The two-Space pass creates fresh native local Spaces through the authenticated
-# native bridge route. Only the private test token is copied over pinned SSH.
+run_journey "atomic local-to-worker move" bun "$repo/tests/integration/local-source-move-smoke.ts"
+run_journey "product HTTPS acceptance" env CLOUD_CHROME_TEST_SYSTEM_STORE=1 \
+  bun "$repo/infra/worker-image/product-https-client.ts" verify
 scp -F "$ssh_config" "$ssh_target:$remote_fixture/native-bridge.token" "$scratch/native-bridge.token"
 chmod 0600 "$scratch/native-bridge.token"
-CLOUD_CHROME_TEST_BRIDGE_FILE="$scratch/native-bridge.token" \
+run_journey "two native Spaces and browser restart" env CLOUD_CHROME_TEST_BRIDGE_FILE="$scratch/native-bridge.token" \
   bun "$repo/tests/integration/native-login-smoke.ts" --client-only --two-space-smoke
-printf 'PASS macOS Chromium native browser sign-in, pinned origin, atomic local-to-guest tab move, sign-out, and navigation teardown\n'
+exit "$journey_status"
