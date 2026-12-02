@@ -98,6 +98,20 @@ async function waitFor<T>(condition: () => Promise<T>, description: string,
   throw new Error(`Timed out: ${description}`);
 }
 
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, description: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Timed out: ${description}`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 interface CdpConnection {
   socket: WebSocket;
   call(method: string, params?: object): Promise<Record<string, any>>;
@@ -488,7 +502,7 @@ https://worker.test:${caddyPort} {
   const profile = join(scratch, "viewer-profile");
   const bridgeFile = bridgeSecret?.path ?? process.env.CLOUD_CHROME_TEST_BRIDGE_FILE;
   if (twoSpaceSmoke) assert(bridgeFile, "Native pairing needs its private bridge-token file");
-  browser = Bun.spawn([
+  const browserArgs = [
     browserBinary, ...(!clientOnly ? ["--no-sandbox"] : []), "--disable-gpu",
     "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*",
     ...(process.platform === "linux" ? ["--ozone-platform=x11"] : []),
@@ -503,13 +517,21 @@ https://worker.test:${caddyPort} {
     `--cloud-chrome-product-origin=${gatewayOrigin}`,
     `--cloud-chrome-product-issuer=${issuer.href.replace(/\/$/, "")}`,
     "chrome://cloud-chrome-remote/",
-  ], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: browserEnv });
+  ];
+  const launchBrowser = () => Bun.spawn(browserArgs, {
+    stdin: "ignore", stdout: "ignore", stderr: "ignore", env: browserEnv,
+  });
+  browser = launchBrowser();
 
-  const debugPortText = await waitFor(async () => {
+  const readDebugPort = async () => {
+    const debugPortText = await waitFor(async () => {
     const file = Bun.file(join(profile, "DevToolsActivePort"));
     return await file.exists() ? (await file.text()).split("\n")[0] : undefined;
-  }, "viewer DevTools port");
-  const debugPort = Number(debugPortText);
+    }, "viewer DevTools port");
+    assert(debugPortText && /^\d+$/.test(debugPortText), "Browser wrote an invalid DevTools port");
+    return Number(debugPortText);
+  };
+  let debugPort = await readDebugPort();
   const pages = () => fetch(`http://127.0.0.1:${debugPort}/json/list`)
     .then(response => response.json()) as Promise<Array<{
       id: string; title: string; url: string; webSocketDebuggerUrl: string; type: string;
@@ -691,28 +713,40 @@ https://worker.test:${caddyPort} {
       target.url === "chrome://cloud-chrome-remote/"), "B local Space native UI");
     await cdpB.call("Runtime.enable");
 
-    const pairA = await signInAndPairNativeProfile({
-      cdp: cdpA, connect: connectCdp, pages, issuer, credential: credentials[0]!,
-      productSpaceId: productA.spaceId,
-    });
-    const pairB = await signInAndPairNativeProfile({
-      cdp: cdpB, connect: connectCdp, pages, issuer, credential: credentials[0]!,
-      productSpaceId: productB.spaceId,
-    });
-    assert.equal(pairA.epoch, productA.lease.epoch);
-    assert.equal(pairA.runtimeGeneration, productA.lease.runtimeGeneration);
-    assert.equal(pairB.epoch, productB.lease.epoch);
-    assert.equal(pairB.runtimeGeneration, productB.lease.runtimeGeneration);
-
     const commandGate = clientOnly
       ? sshNativeCommandGate(process.env.CLOUD_CHROME_TEST_SSH_CONFIG!,
         process.env.CLOUD_CHROME_TEST_SSH_TARGET!)
       : nativeCommandGate;
     assert(commandGate, "Native queued-command test gate is unavailable");
     nativeCommandGateControl = commandGate;
+    const pairASessionIndex = await commandGate.sessionCount();
+    const pairA = await signInAndPairNativeProfile({
+      cdp: cdpA, connect: connectCdp, pages, issuer, credential: credentials[0]!,
+      productSpaceId: productA.spaceId,
+    });
+    const pairASessionId = await waitFor(async () => commandGate.sessionAt(pairASessionIndex),
+      "owner session created in native Space A");
+    assert(pairASessionId);
+    const pairBSessionIndex = await commandGate.sessionCount();
+    const pairB = await signInAndPairNativeProfile({
+      cdp: cdpB, connect: connectCdp, pages, issuer, credential: credentials[0]!,
+      productSpaceId: productB.spaceId,
+    });
+    const pairBSessionId = await waitFor(async () => commandGate.sessionAt(pairBSessionIndex),
+      "owner session created in native Space B");
+    assert(pairBSessionId);
+    assert.equal(pairA.epoch, productA.lease.epoch);
+    assert.equal(pairA.runtimeGeneration, productA.lease.runtimeGeneration);
+    assert.equal(pairB.epoch, productB.lease.epoch);
+    assert.equal(pairB.runtimeGeneration, productB.lease.runtimeGeneration);
+
+    assert.equal(localA.createButtonY, localB.createButtonY,
+      "Native sidebar Create local Space action moved during profile creation");
     await exerciseNativeTwoSpaceJourney({
       browserUserDataDir: profile,
       productOrigin: gatewayOrigin!,
+      issuer,
+      ownerCredential: credentials[0]!,
       connect: connectCdp,
       pages,
       browserPid: browser.pid,
@@ -724,6 +758,37 @@ https://worker.test:${caddyPort} {
       chromeBinary: browserBinary!,
       device,
       commandGate,
+      bridgeToken: nativeBridgeToken,
+      sidebarCreateY: localA.createButtonY,
+      initialUiSessionIds: [pairASessionId, pairBSessionId],
+      restartBrowser: async () => {
+        const previousBrowser = browser!;
+        const previousPid = previousBrowser.pid;
+        assert(previousPid);
+        for (const socket of sockets) {
+          if (socket !== browserControl.socket) socket.close();
+        }
+        try { await browserControl.call("Browser.close"); } catch { /* close may drop its own CDP socket */ }
+        browserControl.socket.close();
+        try {
+          await withTimeout(previousBrowser.exited, 10_000, "native browser orderly shutdown");
+        } catch {
+          previousBrowser.kill("SIGTERM");
+          await withTimeout(previousBrowser.exited, 20_000, "native browser graceful process exit");
+        }
+        browser = undefined;
+        await rm(join(profile, "DevToolsActivePort"), { force: true });
+        assert.equal((await fetch(new URL("/healthz", gatewayOrigin!))).status, 200,
+          "Product/worker gateway did not remain up across the browser restart");
+        browser = launchBrowser();
+        const newPid = browser.pid;
+        assert(newPid, "Browser relaunch did not create a process");
+        debugPort = await readDebugPort();
+        assert.equal((await fetch(new URL("/healthz", gatewayOrigin!))).status, 200,
+          "Product/worker stopped responding after browser relaunch");
+        return { browserPid: newPid, device: spaceWindowInput(scratch, newPid) };
+      },
+      track: cdp => sockets.push(cdp.socket),
     });
     if (pairA.localTabCdp) sockets.push(pairA.localTabCdp.socket);
     if (pairB.localTabCdp) sockets.push(pairB.localTabCdp.socket);

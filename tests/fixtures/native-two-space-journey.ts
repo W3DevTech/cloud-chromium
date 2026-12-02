@@ -31,13 +31,14 @@ export async function createLocalSpaceFromSidebar(input: {
   cdp: CdpConnection;
   pages(): Promise<NativePairPageTarget[]>;
   device: SpaceWindowInput;
-}): Promise<{ id: string; page: NativePairPageTarget }> {
+}): Promise<{ id: string; page: NativePairPageTarget; createButtonY: number }> {
   await input.cdp.call("Page.bringToFront");
   const before = await readLocalSpaces(input.browserUserDataDir);
   const targetsBefore = new Set((await input.pages()).map(page => page.id));
   // The Create local Space button is in the left native sidebar. Probe only
   // its narrow column and verify the durable catalog changed after each click.
   let createdId: string | undefined;
+  let createButtonY: number | undefined;
   for (const y of [65, 95, 125, 155, 185, 215, 245]) {
     input.device.click(38, y);
     try {
@@ -45,17 +46,21 @@ export async function createLocalSpaceFromSidebar(input: {
         const after = await readLocalSpaces(input.browserUserDataDir);
         return after.find(id => !before.includes(id));
       }, "native sidebar Create local Space action", 700);
-      if (createdId) break;
+      if (createdId) {
+        createButtonY = y;
+        break;
+      }
     } catch {
       // The next point remains within the native sidebar column; no browser
       // service or Local State write is used to create the profile.
     }
   }
   assert(createdId, "Native sidebar click did not create a durable local Space");
+  assert(createButtonY !== undefined);
   const page = await waitFor(async () => (await input.pages()).find(target =>
     !targetsBefore.has(target.id) && target.type === "page"), "new native Space browser window", 20_000);
   assert(page, "Native local Space creation did not open a browser window");
-  return { id: createdId, page };
+  return { id: createdId, page, createButtonY };
 }
 
 async function readLocalSpaces(userDataDir: string): Promise<string[]> {
@@ -143,6 +148,8 @@ export async function signInAndPairNativeProfile(input: {
 export async function exerciseNativeTwoSpaceJourney(input: {
   browserUserDataDir: string;
   productOrigin: string;
+  issuer: URL;
+  ownerCredential: FixtureLogin;
   connect(url: string): Promise<CdpConnection>;
   pages(): Promise<NativePairPageTarget[]>;
   browserPid: number;
@@ -154,6 +161,11 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   windows: readonly [NativePairWindow, NativePairWindow];
   device: SpaceWindowInput;
   commandGate: NativeCommandGateControl;
+  bridgeToken: string;
+  sidebarCreateY: number;
+  initialUiSessionIds: readonly [string, string];
+  restartBrowser(): Promise<{ browserPid: number; device: SpaceWindowInput }>;
+  track(cdp: CdpConnection): void;
 }): Promise<void> {
   const [a, b] = input.windows;
   assert.notEqual(a.productSpaceId, b.productSpaceId, "A and B must be different product Spaces");
@@ -356,6 +368,339 @@ export async function exerciseNativeTwoSpaceJourney(input: {
     "Native AX observation read a different page URL");
   assert.equal(input.device.focusedWindow(), focusBefore,
     "B regrant/AX observation stole OS focus from A");
+
+  await exerciseNativeBrowserProcessRestart({
+    ...input,
+    client,
+    expectedAgentEpoch: renewedLease.epoch,
+    expectedRuntimeGeneration: b.runtimeGeneration,
+    expectedPageId: refreshedPage.pageId,
+    expectedDocumentGeneration: refreshedPage.documentGeneration,
+    agentSessionId: input.agentSessionId,
+    agentSubjectId: input.agentSubjectId,
+  });
+}
+
+async function exerciseNativeBrowserProcessRestart(input: {
+  browserUserDataDir: string;
+  productOrigin: string;
+  issuer: URL;
+  ownerCredential: FixtureLogin;
+  client: CloudChromeClient;
+  connect(url: string): Promise<CdpConnection>;
+  pages(): Promise<NativePairPageTarget[]>;
+  browserPid: number;
+  chromeBinary: string;
+  ownerSessionId: string;
+  agentSessionId: string;
+  agentSubjectId: string;
+  fixtureUrl: string;
+  windows: readonly [NativePairWindow, NativePairWindow];
+  device: SpaceWindowInput;
+  commandGate: NativeCommandGateControl;
+  bridgeToken: string;
+  sidebarCreateY: number;
+  initialUiSessionIds: readonly [string, string];
+  restartBrowser(): Promise<{ browserPid: number; device: SpaceWindowInput }>;
+  track(cdp: CdpConnection): void;
+  expectedAgentEpoch: number;
+  expectedRuntimeGeneration: number;
+  expectedPageId: string;
+  expectedDocumentGeneration: number;
+}): Promise<void> {
+  const [a, b] = input.windows;
+  const oldBindings = await readNativeBindings(input.browserUserDataDir);
+  const oldBindingA = oldBindings.find(binding => binding.productSpaceId === a.productSpaceId);
+  const oldBindingB = oldBindings.find(binding => binding.productSpaceId === b.productSpaceId);
+  assert(oldBindingA && oldBindingB, "Paired bindings were not persisted before browser restart");
+  assert.equal(oldBindingB.localSpaceId, b.localSpaceId);
+  assert.equal(oldBindingB.runtimeGeneration, input.expectedRuntimeGeneration);
+  assert.equal(oldBindingA.nativeInstanceId, oldBindingB.nativeInstanceId,
+    "A and B were not owned by the same browser process before restart");
+  const oldBChannel = oldBindingB.channelToken;
+  const oldNativeInstance = oldBindingB.nativeInstanceId;
+  const localSpaceIds = (await readLocalSpaces(input.browserUserDataDir)).sort();
+  assert.deepEqual(new Set(localSpaceIds), new Set([a.localSpaceId, b.localSpaceId]));
+
+  const gatewayBefore = await fetch(new URL("/healthz", input.productOrigin));
+  assert.equal(gatewayBefore.status, 200, "Product/worker was not healthy before browser restart");
+  const restarted = await input.restartBrowser();
+  const gatewayAfter = await fetch(new URL("/healthz", input.productOrigin));
+  assert.equal(gatewayAfter.status, 200,
+    "Browser restart unexpectedly restarted or interrupted the product/worker gateway");
+
+  const profilePaths = new Map(localSpaceIds.map(id => [id, expectedProfilePath(input.browserUserDataDir, id)]));
+  const profileWindows = new Map<string, CdpConnection>();
+  const inspectedTargets = new Set<string>();
+  let sidebarPage: CdpConnection | undefined;
+
+  async function inspectTargets(): Promise<void> {
+    for (const target of await input.pages()) {
+      if (target.type !== "page" || inspectedTargets.has(target.id)) continue;
+      inspectedTargets.add(target.id);
+      const cdp = await input.connect(target.webSocketDebuggerUrl);
+      input.track(cdp);
+      await cdp.call("Page.enable");
+      await cdp.call("Runtime.enable");
+      const originalUrl = target.url;
+      await cdp.call("Page.navigate", { url: "chrome://version/" });
+      const actualProfilePath = await waitFor(async () => {
+        const path = await evaluate<string | undefined>(cdp,
+          "document.querySelector('#profile_path')?.textContent?.trim()");
+        return path || undefined;
+      }, "profile path after native browser restart");
+      assert(actualProfilePath);
+      const actualPath = await realpath(actualProfilePath);
+      const matchingSpaceId = await matchingLocalSpace(profilePaths, actualPath);
+      await cdp.call("Page.navigate", { url: originalUrl });
+      if (matchingSpaceId) {
+        profileWindows.set(matchingSpaceId, cdp);
+      } else if (originalUrl === "chrome://cloud-chrome-remote/") {
+        sidebarPage = cdp;
+      } else {
+        cdp.socket.close();
+      }
+    }
+  }
+
+  await inspectTargets();
+  if (!sidebarPage) {
+    const rootTarget = (await input.pages()).find(target => target.type === "page");
+    assert(rootTarget, "Restarted browser has no native browser window");
+    sidebarPage = await input.connect(rootTarget.webSocketDebuggerUrl);
+    input.track(sidebarPage);
+    await sidebarPage.call("Page.enable");
+    await sidebarPage.call("Page.navigate", { url: "chrome://cloud-chrome-remote/" });
+    await sidebarPage.call("Runtime.enable");
+  }
+
+  for (const localSpaceId of localSpaceIds) {
+    if (profileWindows.has(localSpaceId)) continue;
+    const rowIndex = localSpaceIds.indexOf(localSpaceId);
+    const baseY = input.sidebarCreateY + (rowIndex + 1) * 32;
+    let reopened = false;
+    for (const offset of [-5, 0, 5]) {
+      await sidebarPage.call("Page.bringToFront");
+      const catalogBefore = await readLocalSpaces(input.browserUserDataDir);
+      restarted.device.click(38, baseY + offset);
+      try {
+        await waitFor(async () => {
+          await inspectTargets();
+          const catalogAfter = await readLocalSpaces(input.browserUserDataDir);
+          assert.deepEqual(catalogAfter.sort(), catalogBefore.sort(),
+            "Restart recovery sidebar click created a new local Space");
+          return profileWindows.has(localSpaceId);
+        }, "native sidebar reopened a persisted local Space profile", 2_500);
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.startsWith("Timed out:")) throw error;
+      }
+      if (profileWindows.has(localSpaceId)) {
+        reopened = true;
+        break;
+      }
+    }
+    assert(reopened, "The native sidebar could not reopen a persisted local Space after browser restart");
+  }
+
+  const cdpA = profileWindows.get(a.localSpaceId);
+  const cdpB = profileWindows.get(b.localSpaceId);
+  assert(cdpA && cdpB, "Restarted browser did not reopen both paired local profiles");
+  for (const cdp of [cdpA, cdpB]) {
+    await cdp.call("Page.bringToFront");
+    await cdp.call("Page.navigate", { url: "chrome://cloud-chrome-remote/" });
+    await cdp.call("Runtime.enable");
+    await waitFor(async () => evaluate<boolean>(cdp,
+      "document.readyState === 'complete' && !!document.querySelector('#sign-in')"),
+    "restarted paired-profile native viewer UI");
+  }
+
+  const reauthAIndex = await input.commandGate.sessionCount();
+  const pairA = await signInAndPairNativeProfile({
+    cdp: cdpA, connect: input.connect, pages: input.pages, issuer: input.issuer,
+    credential: input.ownerCredential, productSpaceId: a.productSpaceId,
+  });
+  const reauthASession = await waitFor(async () => input.commandGate.sessionAt(reauthAIndex),
+    "reauthenticated owner session in local Space A");
+  assert(reauthASession);
+  const reauthBIndex = await input.commandGate.sessionCount();
+  const pairB = await signInAndPairNativeProfile({
+    cdp: cdpB, connect: input.connect, pages: input.pages, issuer: input.issuer,
+    credential: input.ownerCredential, productSpaceId: b.productSpaceId,
+  });
+  const reauthBSession = await waitFor(async () => input.commandGate.sessionAt(reauthBIndex),
+    "reauthenticated owner session in local Space B");
+  assert(reauthBSession);
+  assert.notEqual(reauthASession, input.initialUiSessionIds[0]);
+  assert.notEqual(reauthBSession, input.initialUiSessionIds[1]);
+  assert.equal(pairA.localSpaceId, a.localSpaceId, "A profile identity changed after browser restart");
+  assert.equal(pairB.localSpaceId, b.localSpaceId, "B profile identity changed after browser restart");
+
+  const newBindings = await readNativeBindings(input.browserUserDataDir);
+  const newBindingA = newBindings.find(binding => binding.productSpaceId === a.productSpaceId);
+  const newBindingB = newBindings.find(binding => binding.productSpaceId === b.productSpaceId);
+  assert(newBindingA && newBindingB);
+  assert.notEqual(newBindingB.nativeInstanceId, oldNativeInstance,
+    "Browser restart reused the old native instance ID");
+  assert.equal(newBindingA.nativeInstanceId, newBindingB.nativeInstanceId,
+    "Reattached Spaces do not belong to the relaunched browser process");
+  assert.notEqual(newBindingA.nativeInstanceId, oldBindingA.nativeInstanceId,
+    "A reattachment retained the old browser instance identity");
+  assert.notEqual(newBindingB.channelToken, oldBChannel,
+    "Browser restart did not rotate B's native channel token");
+  assert(newBindingB.runtimeGeneration > input.expectedRuntimeGeneration,
+    "Browser restart did not advance B's runtime generation");
+  assert.equal(newBindingB.runtimeGeneration, pairB.runtimeGeneration);
+
+  const staleChannel = await fetch(new URL("/product/native-spaces/pending", input.productOrigin), {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${reauthBSession}`,
+      "content-type": "application/json",
+      "x-cloud-chrome-native-bridge": input.bridgeToken,
+    },
+    body: JSON.stringify({
+      channelToken: oldBChannel,
+      localSpaceId: newBindingB.localSpaceId,
+      profileRef: newBindingB.profileRef,
+      nativeInstanceId: newBindingB.nativeInstanceId,
+    }),
+    credentials: "omit", redirect: "error", signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(staleChannel.status, 403, "Prior browser channel remained authorized after process restart");
+  assert.equal((await staleChannel.json() as { errorCode?: string }).errorCode, "NOT_AUTHORIZED");
+
+  const oldAgentSpace = new SpaceHandle(input.client, b.productSpaceId,
+    input.expectedAgentEpoch, input.expectedRuntimeGeneration);
+  const staleAgentReceipt = await oldAgentSpace.page(input.expectedPageId,
+    input.expectedDocumentGeneration).goto(new URL("/stale-after-browser-restart-b", input.fixtureUrl).href);
+  assert.equal(staleAgentReceipt.status, "failed",
+    "Old agent epoch remained able to control B after browser process restart");
+  assert(["LEASE_STALE", "RUNTIME_REPLACED", "NOT_AUTHORIZED"].includes(String(staleAgentReceipt.errorCode)),
+    "Old agent request did not fail with an authority or runtime fence");
+  const staleBrowserRestartRequests = await (await fetch(new URL("/observations", input.fixtureUrl), {
+    cache: "no-store", credentials: "omit", redirect: "error",
+  })).json() as { stalePathRequests?: Record<string, number> };
+  assert.equal(staleBrowserRestartRequests.stalePathRequests?.["/stale-after-browser-restart-b"], undefined,
+    "A stale agent navigation reached B's ordinary website after browser restart");
+  const oldOwnerSpaces = await productJson(input.productOrigin, "/product/spaces", reauthBSession) as Array<{
+    id: string; location?: string; lease?: { holder: string; epoch: number; runtimeGeneration: number };
+  }>;
+  const aSpace = oldOwnerSpaces.find(space => space.id === a.productSpaceId);
+  const bSpaceAfterRestart = oldOwnerSpaces.find(space => space.id === b.productSpaceId);
+  assert(aSpace && bSpaceAfterRestart, "Browser restart removed a product Space membership");
+  assert.equal(aSpace.location, "local");
+  assert.equal(bSpaceAfterRestart.location, "local");
+  assert.equal(aSpace.lease?.holder, "human", "A's owner membership or human lease was lost");
+  assert.equal(bSpaceAfterRestart.lease?.holder, "human",
+    "Native process reattach did not restore B to its owner human lease");
+  assert(bSpaceAfterRestart.lease!.epoch > input.expectedAgentEpoch);
+  assert.equal(bSpaceAfterRestart.lease!.runtimeGeneration, newBindingB.runtimeGeneration);
+
+  const agentSpaces = await productJson(input.productOrigin, "/product/spaces", input.agentSessionId) as Array<{
+    id: string;
+  }>;
+  assert(agentSpaces.some(space => space.id === b.productSpaceId),
+    "B's agent membership did not survive the browser process restart");
+  assert(!agentSpaces.some(space => space.id === a.productSpaceId),
+    "A's private local Space was unexpectedly granted to the agent");
+
+  const localFixtureUrl = new URL("/local-space", input.fixtureUrl).href;
+  const tabA = await openOrdinaryTabFromNativeUi(cdpA, input.pages, input.connect,
+    localFixtureUrl, restarted.device);
+  input.track(tabA);
+  const tabB = await openOrdinaryTabFromNativeUi(cdpB, input.pages, input.connect,
+    localFixtureUrl, restarted.device);
+  input.track(tabB);
+  await tabA.call("Page.navigate", { url: new URL("/account", input.fixtureUrl).href });
+  await tabB.call("Page.navigate", { url: new URL("/account", input.fixtureUrl).href });
+  assert.equal(await waitFor(async () => {
+    const title = await evaluate<string>(tabA, "document.title");
+    return title === "Fixture account a" ? title : undefined;
+  }, "A's browser profile account cookie after process restart"), "Fixture account a");
+  assert.equal(await waitFor(async () => {
+    const title = await evaluate<string>(tabB, "document.title");
+    return title === "Fixture account b" ? title : undefined;
+  }, "B's browser profile account cookie after process restart"), "Fixture account b");
+
+  await tabB.call("Page.navigate", { url: new URL("/second", input.fixtureUrl).href });
+  await waitFor(async () => (await evaluate<string>(tabB, "document.title")) === "Second document",
+    "actual ordinary B page after browser process restart");
+  pairA.localTabCdp = tabA;
+  pairB.localTabCdp = tabB;
+  await assertRealNativeProfiles(input.browserUserDataDir, restarted.browserPid,
+    input.chromeBinary, [pairA, pairB], localFixtureUrl);
+  await tabA.call("Page.navigate", { url: new URL("/account", input.fixtureUrl).href });
+  await tabB.call("Page.navigate", { url: new URL("/second", input.fixtureUrl).href });
+  assert.equal(await waitFor(async () => {
+    const title = await evaluate<string>(tabA, "document.title");
+    return title === "Fixture account a" ? title : undefined;
+  }, "A account restored after profile identity verification"), "Fixture account a");
+  await waitFor(async () => (await evaluate<string>(tabB, "document.title")) === "Second document",
+    "B document restored after profile identity verification");
+  await tabA.call("Page.bringToFront");
+  const focusedWindowBefore = restarted.device.focusedWindow();
+  const currentHumanLease = bSpaceAfterRestart.lease!;
+  const delegate = await postProductReceipt(input.productOrigin, "/product/control", reauthBSession, {
+    spaceId: b.productSpaceId,
+    operation: "delegate",
+    subjectId: input.agentSubjectId,
+    expectedEpoch: currentHumanLease.epoch,
+    expectedRuntimeGeneration: newBindingB.runtimeGeneration,
+    transitionId: crypto.randomUUID(),
+  });
+  assert.equal(delegate.status, 200, "Owner could not explicitly regrant B after browser restart");
+  const regrantedLease = await delegate.json() as {
+    holder: string; epoch: number; runtimeGeneration: number;
+  };
+  assert.equal(regrantedLease.holder, "agent");
+  assert(regrantedLease.epoch > currentHumanLease.epoch);
+  assert.equal(regrantedLease.runtimeGeneration, newBindingB.runtimeGeneration);
+
+  const regrantedSpace = new SpaceHandle(input.client, b.productSpaceId,
+    regrantedLease.epoch, regrantedLease.runtimeGeneration);
+  const refreshed = await regrantedSpace.listPages();
+  assert.equal(refreshed.status, "applied",
+    "Regranted agent could not refresh native B tabs after process restart");
+  const summaries = (refreshed.result as { pages?: Array<{
+    pageId: string; documentGeneration: number; url: string;
+  }> }).pages;
+  const bPage = summaries?.find(page => page.url === new URL("/second", input.fixtureUrl).href);
+  assert(bPage, "Fresh native observation did not include B's real ordinary tab");
+  const reattachedObservation = await regrantedSpace.page(bPage.pageId,
+    bPage.documentGeneration).waitFor("text:Native B page marker", { timeoutMs: 10_000 });
+  assert.equal(reattachedObservation.status, "applied");
+  const observedPage = reattachedObservation.result as {
+    matched?: unknown; text?: unknown;
+    page?: { pageId?: unknown; documentGeneration?: unknown; url?: unknown };
+  } | undefined;
+  assert.equal(observedPage?.matched, true);
+  assert.equal(observedPage?.text, "Native B page marker");
+  assert.equal(observedPage?.page?.pageId, bPage.pageId);
+  assert.equal(observedPage?.page?.documentGeneration, bPage.documentGeneration);
+  assert.equal(observedPage?.page?.url, new URL("/second", input.fixtureUrl).href);
+
+  const nextUrl = new URL("/after-browser-restart", input.fixtureUrl).href;
+  const nextNavigation = await regrantedSpace.page(bPage.pageId,
+    bPage.documentGeneration).goto(nextUrl);
+  assert.equal(nextNavigation.status, "applied",
+    "Regranted SDK navigation after fresh native B observation was not applied");
+  await waitFor(async () => (await evaluate<string>(tabB, "document.title")) === "After browser restart",
+    "SDK's post-restart navigation in B's ordinary local tab");
+  assert.equal(await evaluate<string>(tabA, "document.title"), "Fixture account a",
+    "Post-restart B navigation affected A's persisted account state");
+  assert.equal(restarted.device.focusedWindow(), focusedWindowBefore,
+    "Post-restart SDK navigation in B stole OS focus from A");
+
+  const finalBPages = await regrantedSpace.listPages();
+  assert.equal(finalBPages.status, "applied");
+  const finalSummary = (finalBPages.result as { pages?: Array<{
+    pageId: string; documentGeneration: number; url: string;
+  }> }).pages?.find(page => page.pageId === bPage.pageId);
+  assert(finalSummary && finalSummary.url === nextUrl &&
+    finalSummary.documentGeneration > bPage.documentGeneration,
+  "Post-restart navigation did not publish a fresh B document generation");
+
+  console.log("PASS native browser-only restart: persisted A/B profiles and memberships, reauthenticated binding, old channel/agent denied, B reset to human lease, explicit regrant, fresh native AX observation, and next SDK navigation");
 }
 
 async function expectLeaseFenced(command: Promise<{
@@ -458,6 +803,51 @@ async function assertRealNativeProfiles(
     join(userDataDir, "CloudSpace-" + createHash("sha256").update(windows[0].localSpaceId).digest("hex").toUpperCase()),
     join(userDataDir, "CloudSpace-" + createHash("sha256").update(windows[1].localSpaceId).digest("hex").toUpperCase()),
   );
+}
+
+interface PersistedNativeBinding {
+  localSpaceId: string;
+  productSpaceId: string;
+  profileRef: string;
+  runtimeGeneration: number;
+  channelToken: string;
+  nativeInstanceId: string;
+}
+
+async function readNativeBindings(userDataDir: string): Promise<PersistedNativeBinding[]> {
+  const state = JSON.parse(await readFile(join(userDataDir, "Local State"), "utf8")) as {
+    cloud_chrome?: { native_space_bindings?: Array<Record<string, unknown>> };
+  };
+  return (state.cloud_chrome?.native_space_bindings ?? []).flatMap(binding => {
+    if (typeof binding.localSpaceId !== "string" || typeof binding.productSpaceId !== "string" ||
+        typeof binding.profileRef !== "string" || typeof binding.runtimeGeneration !== "number" ||
+        typeof binding.channelToken !== "string" || typeof binding.nativeInstanceId !== "string") {
+      return [];
+    }
+    return [{
+      localSpaceId: binding.localSpaceId,
+      productSpaceId: binding.productSpaceId,
+      profileRef: binding.profileRef,
+      runtimeGeneration: binding.runtimeGeneration,
+      channelToken: binding.channelToken,
+      nativeInstanceId: binding.nativeInstanceId,
+    }];
+  });
+}
+
+function expectedProfilePath(userDataDir: string, localSpaceId: string): string {
+  return join(userDataDir, "CloudSpace-" +
+    createHash("sha256").update(localSpaceId).digest("hex").toUpperCase());
+}
+
+async function matchingLocalSpace(
+  profilePaths: ReadonlyMap<string, string>, actualProfilePath: string,
+): Promise<string | undefined> {
+  const actual = await realpath(actualProfilePath);
+  for (const [spaceId, profilePath] of profilePaths) {
+    if (await realpath(profilePath) === actual) return spaceId;
+  }
+  return undefined;
 }
 
 async function openOrdinaryTabFromNativeUi(
