@@ -53,11 +53,21 @@ const caddyImage = "caddy@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda
 const caddyPort = clientOnly ? undefined : await freePort();
 const configuredOrigin = process.env.CLOUD_CHROME_TEST_PRODUCT_ORIGIN ??
   process.env.CLOUD_CHROME_TEST_WORKER_ORIGIN;
+let localWorkerCertificate: Bun.BunFile | undefined;
+let localWorkerCertificatePath: string | undefined;
 const gatewayOrigin = clientOnly
   ? configuredOrigin
-  : `https://worker.test:${caddyPort}`;
+  : `https://127.0.0.1:${caddyPort}`;
 assert(gatewayOrigin && new URL(gatewayOrigin).origin === gatewayOrigin,
   "Product/worker origin must be an origin with no path");
+const localWorkerOrigin = clientOnly ? undefined : gatewayOrigin;
+const gatewayFetch = Object.assign((input: RequestInfo | URL, init?: RequestInit | BunFetchRequestInit) => {
+  const requestUrl = input instanceof Request ? input.url : String(input);
+  const localTlsRequest = localWorkerOrigin !== undefined && new URL(requestUrl).origin === localWorkerOrigin;
+  return fetch(input, localTlsRequest && localWorkerCertificate
+    ? { ...init, tls: { ca: localWorkerCertificate } }
+    : init);
+}, { preconnect: fetch.preconnect });
 if (clientOnly) {
   assert.equal(new URL(gatewayOrigin!).protocol, "https:",
     "Client-only mode requires a configured HTTPS product/worker origin");
@@ -407,17 +417,19 @@ try {
     .map(pin => pin.trim()).filter(Boolean) ?? [];
   if (!clientOnly) {
     const certPath = join(scratch, "worker.crt");
+    localWorkerCertificatePath = certPath;
     const keyPath = join(scratch, "worker.key");
     openssl(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
-      "-subj", "/CN=worker.test", "-addext", "subjectAltName=DNS:worker.test",
+      "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
       "-keyout", keyPath, "-out", certPath]);
+    localWorkerCertificate = Bun.file(certPath);
     suppliedPins.push(spki(issuerCertificate!));
     suppliedPins.push(spki(certPath));
     await writeFile(caddyFile, `{
   admin off
   auto_https disable_redirects
 }
-https://worker.test:${caddyPort} {
+https://127.0.0.1:${caddyPort} {
   bind 127.0.0.1
   tls /run/fixture/worker.crt /run/fixture/worker.key
   @product_or_viewer path /product/* /viewer/session
@@ -476,8 +488,9 @@ https://worker.test:${caddyPort} {
       `Could not start temporary local TLS gateway (${caddy.exitCode}): ${caddy.stderr.toString().slice(0, 512)}`);
     caddyStarted = true;
     await waitFor(async () => {
-      const probe = Bun.spawn(["curl", "--silent", "--show-error", "--insecure", "--max-time", "2",
-        "--resolve", `worker.test:${caddyPort}:127.0.0.1`, `${gatewayOrigin}/healthz`], {
+    assert(localWorkerCertificatePath);
+    const probe = Bun.spawn(["curl", "--silent", "--show-error", "--cacert", localWorkerCertificatePath, "--max-time", "2",
+        `${gatewayOrigin}/healthz`], {
         stdout: "pipe", stderr: "ignore",
       });
       const [exitCode, output] = await Promise.all([
@@ -510,7 +523,7 @@ https://worker.test:${caddyPort} {
     `--user-data-dir=${profile}`, "--remote-debugging-port=0",
     ...(process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES
       ? [`--host-resolver-rules=${process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES}`]
-      : clientOnly ? [] : ["--host-resolver-rules=MAP worker.test 127.0.0.1"]),
+      : []),
     ...(pins ? [`--ignore-certificate-errors-spki-list=${pins}`] : []),
     ...(twoSpaceSmoke ? [`--cloud-chrome-native-bridge-token-file=${bridgeFile!}`] : []),
     `--cloud-chrome-remote-worker-origin=${gatewayOrigin}`,
@@ -644,6 +657,13 @@ https://worker.test:${caddyPort} {
     console.log("PASS browser sign-in uses Dex, state-checked loopback callback, and no pasted bearer");
   }
 
+  async function selectViewerAfterLogin() {
+    await viewer.call("Page.bringToFront");
+    await waitFor(() => evaluate<boolean>(viewer, "document.visibilityState === 'visible'"),
+      "selected native viewer after returning from Dex");
+  }
+  await selectViewerAfterLogin();
+
   if (twoSpaceSmoke) {
     assert(browser?.pid, "Native browser process is unavailable for OS input acceptance");
     const device = spaceWindowInput(scratch, browser.pid);
@@ -655,7 +675,7 @@ https://worker.test:${caddyPort} {
     async function productRequest<T>(
       path: string, body: object, status: number, sessionId?: string, nativeBridge = false,
     ): Promise<T> {
-      const response = await fetch(new URL(path, gatewayOrigin!), {
+      const response = await gatewayFetch(new URL(path, gatewayOrigin!), {
         method: "POST", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(60_000),
         headers: {
           "content-type": "application/json",
@@ -745,6 +765,7 @@ https://worker.test:${caddyPort} {
     await exerciseNativeTwoSpaceJourney({
       browserUserDataDir: profile,
       productOrigin: gatewayOrigin!,
+      gatewayFetch,
       issuer,
       ownerCredential: credentials[0]!,
       connect: connectCdp,
@@ -778,13 +799,13 @@ https://worker.test:${caddyPort} {
         }
         browser = undefined;
         await rm(join(profile, "DevToolsActivePort"), { force: true });
-        assert.equal((await fetch(new URL("/healthz", gatewayOrigin!))).status, 200,
+        assert.equal((await gatewayFetch(new URL("/healthz", gatewayOrigin!))).status, 200,
           "Product/worker gateway did not remain up across the browser restart");
         browser = launchBrowser();
         const newPid = browser.pid;
         assert(newPid, "Browser relaunch did not create a process");
         debugPort = await readDebugPort();
-        assert.equal((await fetch(new URL("/healthz", gatewayOrigin!))).status, 200,
+        assert.equal((await gatewayFetch(new URL("/healthz", gatewayOrigin!))).status, 200,
           "Product/worker stopped responding after browser relaunch");
         return { browserPid: newPid, device: spaceWindowInput(scratch, newPid) };
       },
@@ -1041,6 +1062,7 @@ https://worker.test:${caddyPort} {
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#account-status').textContent.startsWith('Signed in')`),
   "second native sign-in", 25_000);
+  await selectViewerAfterLogin();
   await evaluate(viewer, `(() => {
     for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
       document.querySelector(selector).value = value;
@@ -1073,6 +1095,7 @@ https://worker.test:${caddyPort} {
     await waitFor(() => evaluate<boolean>(viewer,
       `document.querySelector('#account-status').textContent.startsWith('Signed in')`),
     "fresh product session after restart", 25_000);
+    await selectViewerAfterLogin();
 
     for (const [selector, key] of Object.entries({
       "#space-id": "CLOUD_CHROME_TEST_SPACE_ID",
@@ -1214,7 +1237,7 @@ async function isSessionActive(
   origin: string,
 ): Promise<boolean> {
   if (provider) return provider.getSession(sessionId) !== undefined;
-  const response = await fetch(`${origin}/product/spaces`, {
+  const response = await gatewayFetch(new URL("/product/spaces", origin), {
     headers: { authorization: `Bearer ${sessionId}` },
     credentials: "omit",
     redirect: "error",
@@ -1236,7 +1259,7 @@ async function getProductSpaces(
   origin: string,
   sessionId: string,
 ): Promise<Array<{ id: string; lease?: { epoch: number; runtimeGeneration: number } }>> {
-  const response = await fetch(`${origin}/product/spaces`, {
+  const response = await gatewayFetch(new URL("/product/spaces", origin), {
     headers: { authorization: `Bearer ${sessionId}` },
     credentials: "omit",
     redirect: "error",
@@ -1254,7 +1277,7 @@ async function postProduct(
   sessionId: string,
   body: object,
 ): Promise<void> {
-  const response = await fetch(`${origin}${path}`, {
+  const response = await gatewayFetch(new URL(path, origin), {
     method: "POST",
     headers: {
       authorization: `Bearer ${sessionId}`,

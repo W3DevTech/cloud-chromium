@@ -148,6 +148,7 @@ export async function signInAndPairNativeProfile(input: {
 export async function exerciseNativeTwoSpaceJourney(input: {
   browserUserDataDir: string;
   productOrigin: string;
+  gatewayFetch: typeof fetch;
   issuer: URL;
   ownerCredential: FixtureLogin;
   connect(url: string): Promise<CdpConnection>;
@@ -191,12 +192,12 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   await assertRealNativeProfiles(input.browserUserDataDir,
     input.browserPid, input.chromeBinary, input.windows, localFixtureUrl);
 
-  const ownerSpaces = await productJson(input.productOrigin, "/product/spaces", input.ownerSessionId) as Array<{
+  const ownerSpaces = await productJson(input.gatewayFetch, input.productOrigin, "/product/spaces", input.ownerSessionId) as Array<{
     id: string; lease?: { epoch: number; runtimeGeneration: number; holder: string };
   }>;
   const bLease = ownerSpaces.find(space => space.id === b.productSpaceId)?.lease;
   assert(bLease && bLease.holder === "human", "B must start with an active human lease");
-  await postProduct(input.productOrigin, "/product/membership", input.ownerSessionId, {
+  await postProduct(input.gatewayFetch, input.productOrigin, "/product/membership", input.ownerSessionId, {
     spaceId: b.productSpaceId, subjectId: input.agentSubjectId, operation: "grant-agent",
   });
 
@@ -219,7 +220,7 @@ export async function exerciseNativeTwoSpaceJourney(input: {
     "Typed s2-human-a [trusted true]", "trusted operating-system input in A's local website tab");
   const focusBefore = input.device.focusedWindow();
 
-  const delegateResponse = await fetch(new URL("/product/control", input.productOrigin), {
+  const delegateResponse = await input.gatewayFetch(new URL("/product/control", input.productOrigin), {
     method: "POST",
     headers: { authorization: `Bearer ${input.ownerSessionId}`, "content-type": "application/json" },
     body: JSON.stringify({
@@ -244,8 +245,9 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   const gatedNavigationUrl = new URL("/stale-queued-b", input.fixtureUrl).href;
   const transport = new HttpCommandTransport({
     endpoint: new URL("/product/commands", input.productOrigin).href,
-    fetch: async (url, init) => {
-      const command = JSON.parse(init.body) as {
+    fetch: Object.assign(async (url: RequestInfo | URL, init?: RequestInit | BunFetchRequestInit) => {
+      assert(init?.body, "SDK command transport omitted its command body");
+      const command = JSON.parse(init.body as string) as {
         requestId: string; method: string; params?: { url?: string };
       };
       if (command.method === "page.goto" && command.params?.url === gatedNavigationUrl) {
@@ -254,8 +256,8 @@ export async function exerciseNativeTwoSpaceJourney(input: {
       }
       const headers = new Headers(init?.headers);
       headers.set("authorization", `Bearer ${input.agentSessionId}`);
-      return fetch(url, { ...init, headers, credentials: "omit", redirect: "error" });
-    },
+      return input.gatewayFetch(url, { ...init, headers, credentials: "omit", redirect: "error" });
+    }, { preconnect: fetch.preconnect }),
   });
   const client = new CloudChromeClient(transport);
   const bSpace = new SpaceHandle(client, b.productSpaceId, agentLease.epoch,
@@ -299,7 +301,7 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   }, "page.goto", { url: gatedNavigationUrl }, { timeoutMs: 60_000 }));
   const queuedRequestId = await gatedRequestId.promise;
   await input.commandGate.waitUntilDelivered(queuedRequestId);
-  const takeoverResponse = await fetch(new URL("/product/control", input.productOrigin), {
+  const takeoverResponse = await input.gatewayFetch(new URL("/product/control", input.productOrigin), {
     method: "POST",
     headers: { authorization: `Bearer ${input.ownerSessionId}`, "content-type": "application/json" },
     body: JSON.stringify({
@@ -330,7 +332,7 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   assert.deepEqual(fixtureObservations.stalePathRequests ?? {}, {},
     "A stale SDK navigation reached the ordinary website fixture");
 
-  const redelegate = await postProductReceipt(input.productOrigin, "/product/control", input.ownerSessionId, {
+  const redelegate = await postProductReceipt(input.gatewayFetch, input.productOrigin, "/product/control", input.ownerSessionId, {
     spaceId: b.productSpaceId,
     operation: "delegate",
     subjectId: input.agentSubjectId,
@@ -384,6 +386,7 @@ export async function exerciseNativeTwoSpaceJourney(input: {
 async function exerciseNativeBrowserProcessRestart(input: {
   browserUserDataDir: string;
   productOrigin: string;
+  gatewayFetch: typeof fetch;
   issuer: URL;
   ownerCredential: FixtureLogin;
   client: CloudChromeClient;
@@ -422,10 +425,10 @@ async function exerciseNativeBrowserProcessRestart(input: {
   const localSpaceIds = (await readLocalSpaces(input.browserUserDataDir)).sort();
   assert.deepEqual(new Set(localSpaceIds), new Set([a.localSpaceId, b.localSpaceId]));
 
-  const gatewayBefore = await fetch(new URL("/healthz", input.productOrigin));
+  const gatewayBefore = await input.gatewayFetch(new URL("/healthz", input.productOrigin));
   assert.equal(gatewayBefore.status, 200, "Product/worker was not healthy before browser restart");
   const restarted = await input.restartBrowser();
-  const gatewayAfter = await fetch(new URL("/healthz", input.productOrigin));
+  const gatewayAfter = await input.gatewayFetch(new URL("/healthz", input.productOrigin));
   assert.equal(gatewayAfter.status, 200,
     "Browser restart unexpectedly restarted or interrupted the product/worker gateway");
 
@@ -551,7 +554,7 @@ async function exerciseNativeBrowserProcessRestart(input: {
     "Browser restart did not advance B's runtime generation");
   assert.equal(newBindingB.runtimeGeneration, pairB.runtimeGeneration);
 
-  const staleChannel = await fetch(new URL("/product/native-spaces/pending", input.productOrigin), {
+  const staleChannel = await input.gatewayFetch(new URL("/product/native-spaces/pending", input.productOrigin), {
     method: "POST",
     headers: {
       authorization: `Bearer ${reauthBSession}`,
@@ -582,7 +585,7 @@ async function exerciseNativeBrowserProcessRestart(input: {
   })).json() as { stalePathRequests?: Record<string, number> };
   assert.equal(staleBrowserRestartRequests.stalePathRequests?.["/stale-after-browser-restart-b"], undefined,
     "A stale agent navigation reached B's ordinary website after browser restart");
-  const oldOwnerSpaces = await productJson(input.productOrigin, "/product/spaces", reauthBSession) as Array<{
+  const oldOwnerSpaces = await productJson(input.gatewayFetch, input.productOrigin, "/product/spaces", reauthBSession) as Array<{
     id: string; location?: string; lease?: { holder: string; epoch: number; runtimeGeneration: number };
   }>;
   const aSpace = oldOwnerSpaces.find(space => space.id === a.productSpaceId);
@@ -596,7 +599,7 @@ async function exerciseNativeBrowserProcessRestart(input: {
   assert(bSpaceAfterRestart.lease!.epoch > input.expectedAgentEpoch);
   assert.equal(bSpaceAfterRestart.lease!.runtimeGeneration, newBindingB.runtimeGeneration);
 
-  const agentSpaces = await productJson(input.productOrigin, "/product/spaces", input.agentSessionId) as Array<{
+  const agentSpaces = await productJson(input.gatewayFetch, input.productOrigin, "/product/spaces", input.agentSessionId) as Array<{
     id: string;
   }>;
   assert(agentSpaces.some(space => space.id === b.productSpaceId),
@@ -640,7 +643,7 @@ async function exerciseNativeBrowserProcessRestart(input: {
   await tabA.call("Page.bringToFront");
   const focusedWindowBefore = restarted.device.focusedWindow();
   const currentHumanLease = bSpaceAfterRestart.lease!;
-  const delegate = await postProductReceipt(input.productOrigin, "/product/control", reauthBSession, {
+  const delegate = await postProductReceipt(input.gatewayFetch, input.productOrigin, "/product/control", reauthBSession, {
     spaceId: b.productSpaceId,
     operation: "delegate",
     subjectId: input.agentSubjectId,
@@ -911,8 +914,10 @@ async function clickElement(cdp: CdpConnection, selector: string): Promise<void>
   await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });
 }
 
-async function productJson(origin: string, path: string, sessionId: string): Promise<unknown> {
-  const response = await fetch(new URL(path, origin), {
+async function productJson(
+  gatewayFetch: typeof fetch, origin: string, path: string, sessionId: string,
+): Promise<unknown> {
+  const response = await gatewayFetch(new URL(path, origin), {
     headers: { authorization: `Bearer ${sessionId}` }, credentials: "omit", redirect: "error",
     signal: AbortSignal.timeout(8_000),
   });
@@ -920,8 +925,10 @@ async function productJson(origin: string, path: string, sessionId: string): Pro
   return response.json();
 }
 
-async function postProduct(origin: string, path: string, sessionId: string, body: object): Promise<void> {
-  const response = await fetch(new URL(path, origin), {
+async function postProduct(
+  gatewayFetch: typeof fetch, origin: string, path: string, sessionId: string, body: object,
+): Promise<void> {
+  const response = await gatewayFetch(new URL(path, origin), {
     method: "POST", headers: { authorization: `Bearer ${sessionId}`, "content-type": "application/json" },
     body: JSON.stringify(body), credentials: "omit", redirect: "error", signal: AbortSignal.timeout(30_000),
   });
@@ -929,9 +936,9 @@ async function postProduct(origin: string, path: string, sessionId: string, body
 }
 
 async function postProductReceipt(
-  origin: string, path: string, sessionId: string, body: object,
+  gatewayFetch: typeof fetch, origin: string, path: string, sessionId: string, body: object,
 ): Promise<Response> {
-  return fetch(new URL(path, origin), {
+  return gatewayFetch(new URL(path, origin), {
     method: "POST", headers: { authorization: `Bearer ${sessionId}`, "content-type": "application/json" },
     body: JSON.stringify(body), credentials: "omit", redirect: "error", signal: AbortSignal.timeout(30_000),
   });
