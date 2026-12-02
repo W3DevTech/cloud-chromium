@@ -1259,6 +1259,7 @@ async function assertCookieIsolation(a: CdpConnection, b: CdpConnection, fixture
       `ordinary local profile reached ${title}`);
   }
   await visit(a, "/account/a", "Fixture account a");
+  await visit(b, "/account", "Fixture account none");
   await visit(b, "/account/b", "Fixture account b");
   await visit(a, "/account", "Fixture account a");
   await visit(b, "/account", "Fixture account b");
