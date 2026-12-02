@@ -5,6 +5,8 @@ umask 077
 state="$HOME/ci-fixture/native-login"
 repo="$HOME/project"
 
+bash "$state/native-command-gate-control.sh" clear
+
 pid="$(cat "$state/control-plane.pid")"
 kill -TERM "$pid"
 for _ in $(seq 1 60); do

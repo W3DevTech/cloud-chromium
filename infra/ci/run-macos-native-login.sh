@@ -78,4 +78,10 @@ source "$scratch/restarted-client.env"
 set +a
 bun "$repo/tests/integration/local-source-move-smoke.ts"
 CLOUD_CHROME_TEST_SYSTEM_STORE=1 bun "$repo/infra/worker-image/product-https-client.ts" verify
+# The two-Space pass creates fresh native local Spaces through the authenticated
+# native bridge route. Only the private test token is copied over pinned SSH.
+scp -F "$ssh_config" "$ssh_target:$remote_fixture/native-bridge.token" "$scratch/native-bridge.token"
+chmod 0600 "$scratch/native-bridge.token"
+CLOUD_CHROME_TEST_BRIDGE_FILE="$scratch/native-bridge.token" \
+  bun "$repo/tests/integration/native-login-smoke.ts" --client-only --two-space-smoke
 printf 'PASS macOS Chromium native browser sign-in, pinned origin, atomic local-to-guest tab move, sign-out, and navigation teardown\n'

@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "bun:test";
+import { serveNativeCommandGate, type NativeCommandGateServer } from "./native-command-gate";
+
+describe("native command gate fixture", () => {
+  let upstream: ReturnType<typeof Bun.serve> | undefined;
+  let gate: NativeCommandGateServer | undefined;
+  let stateDirectory: string | undefined;
+
+  afterEach(async () => {
+    await gate?.stop(true);
+    gate = undefined;
+    await upstream?.stop(true);
+    upstream = undefined;
+    if (stateDirectory) await rm(stateDirectory, { recursive: true, force: true });
+    stateDirectory = undefined;
+  });
+
+  test("captures private session metadata and holds only the matching real next response", async () => {
+    upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        if (new URL(request.url).pathname === "/product/native-spaces/commands/next") {
+          return Response.json({ command: { requestId: "request-gated-1", command: { method: "page.goto" } } });
+        }
+        return Response.json({ accepted: true }, { status: 201 });
+      },
+    });
+    stateDirectory = await mkdtemp(join(tmpdir(), "native-command-gate-test-"));
+    gate = await serveNativeCommandGate(0, `http://127.0.0.1:${upstream.port}`,
+      stateDirectory, "https://worker.test");
+
+    const auth = await fetch(`http://127.0.0.1:${gate.port}/product/login/complete`, {
+      method: "POST",
+      headers: { authorization: "Bearer private-synthetic-session", "x-forwarded-host": "worker.test" },
+      body: "{}",
+    });
+    expect(auth.status).toBe(201);
+    expect(await gate.sessionCount()).toBe(1);
+    expect(await gate.sessionAt(0)).toBe("private-synthetic-session");
+    expect(await gate.authorizationObservations()).toEqual([{
+      host: "worker.test", method: "POST", path: "/product/login/complete", status: 201,
+    }]);
+
+    await gate.arm("request-gated-1");
+    const poll = fetch(`http://127.0.0.1:${gate.port}/product/native-spaces/commands/next`, {
+      method: "POST", headers: { "x-forwarded-host": "worker.test" }, body: "{}",
+    });
+    await gate.waitUntilDelivered("request-gated-1");
+    await gate.release("request-gated-1");
+    const response = await poll;
+    expect(await response.json()).toEqual({
+      command: { requestId: "request-gated-1", command: { method: "page.goto" } },
+    });
+
+    const foreignHost = await fetch(`http://127.0.0.1:${gate.port}/product/spaces`, {
+      headers: { "x-forwarded-host": "attacker.test" },
+    });
+    expect(foreignHost.status).toBe(421);
+    expect(await gate.sessionAt(0)).toBe("private-synthetic-session");
+  });
+});

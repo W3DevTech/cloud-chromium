@@ -12,7 +12,7 @@ if [[ ! -f "$repo/services/auth-server/start-local.sh" || ! -x /opt/cloud-chromi
 fi
 mkdir -m 700 -p "$root"
 chmod 0700 "$root"
-for port in 19443 18443 18888 8787; do
+for port in 19443 18443 18888 8787 8788; do
   if ss -H -ltn "sport = :$port" | grep -q .; then
     echo "Required fixture port $port is already in use" >&2
     exit 2
@@ -20,7 +20,8 @@ for port in 19443 18443 18888 8787; do
 done
 mkdir -m 700 "$state"
 chmod 0700 "$state"
-mkdir -m 700 "$state/logs" "$state/profiles"
+mkdir -m 700 "$state/logs" "$state/profiles" "$state/command-gate"
+install -m 0700 infra/ci/native-command-gate-control.sh "$state/native-command-gate-control.sh"
 
 cd "$repo"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
@@ -49,7 +50,15 @@ cat > "$state/Caddyfile" <<CADDY
 https://127.0.0.1:18443 {
   bind 127.0.0.1
   tls /run/fixture/worker.crt /run/fixture/worker.key
-  reverse_proxy 127.0.0.1:8787
+  @product_or_viewer path /product/* /viewer/session
+  handle @product_or_viewer {
+    reverse_proxy 127.0.0.1:8788 {
+      header_up X-Forwarded-Host {http.request.hostport}
+    }
+  }
+  handle {
+    reverse_proxy 127.0.0.1:8787
+  }
 }
 CADDY
 caddy_image='caddy@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648'
@@ -61,7 +70,17 @@ docker run --rm --detach --name cloud-chromium-native-login-gateway \
   "$caddy_image" caddy run --config /etc/caddy/Caddyfile \
   > "$state/logs/gateway-start.log" 2>&1
 
+export CLOUD_CHROME_NATIVE_GATE_PORT=8788
+export CLOUD_CHROME_NATIVE_GATE_UPSTREAM=http://127.0.0.1:8787
+export CLOUD_CHROME_NATIVE_GATE_STATE_DIR="$state/command-gate"
+export CLOUD_CHROME_NATIVE_GATE_ORIGIN=https://127.0.0.1:18443
+nohup bun infra/ci/native-command-gate-entry.ts \
+  > "$state/logs/native-command-gate.log" 2>&1 < /dev/null &
+echo "$!" > "$state/native-command-gate.pid"
+
 auth_token="$(openssl rand -hex 32)"
+openssl rand -hex 32 | tr -d '\n' > "$state/native-bridge.token"
+chmod 0600 "$state/native-bridge.token"
 export CLOUD_CHROME_AUTH_TOKEN="$auth_token"
 export CLOUD_CHROME_RUNTIME=chromium
 export CLOUD_CHROME_CONTROL_HOST=127.0.0.1
@@ -80,6 +99,7 @@ export CLOUD_CHROME_PRINCIPAL_ID="$(cat "$state/dex/owner-subject")"
 export NODE_EXTRA_CA_CERTS="$state/dex/issuer.crt"
 cat > "$state/server.env" <<ENV
 CLOUD_CHROME_AUTH_TOKEN=$auth_token
+CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE=$state/native-bridge.token
 CLOUD_CHROME_RUNTIME=chromium
 CLOUD_CHROME_CONTROL_HOST=127.0.0.1
 CLOUD_CHROME_CONTROL_PORT=8787
@@ -107,6 +127,7 @@ ready=0
 for _ in $(seq 1 120); do
   if curl --silent --fail http://127.0.0.1:8787/healthz >/dev/null && \
      curl --silent --show-error --cacert "$state/worker.crt" --fail https://127.0.0.1:18443/healthz >/dev/null && \
+     curl --silent --fail http://127.0.0.1:8788/healthz | grep -q '^ok' && \
      curl --silent --show-error --cacert "$state/dex/issuer.crt" --fail \
        https://127.0.0.1:19443/dex/.well-known/openid-configuration >/dev/null && \
      curl --silent --fail http://127.0.0.1:18888/ | grep -q 'Native login fixture'; then

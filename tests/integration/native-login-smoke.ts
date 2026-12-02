@@ -5,10 +5,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { createStandaloneControlPlaneAsync } from "../../services/control-plane/src/standalone-server";
-import { OpenIdLoginProvider } from "../../packages/identity/src";
+import {
+  createNativeBridgeSecretFile, readNativeBridgeSecretFile,
+} from "../../services/control-plane/src/native-bridge-secret";
+import { OpenIdLoginProvider, type LoginStart, type ProductSession } from "../../packages/identity/src";
 import { authorizeDex, dexCallback, redirectUri, type FixtureLogin } from "../fixtures/dex-login";
 import { serveNativeViewerFixture } from "../fixtures/native-viewer-server";
 import { exerciseNativeViewerPage, type NativeViewerDriver } from "../fixtures/native-viewer-page";
+import {
+  sshNativeCommandGate, serveNativeCommandGate,
+  type NativeCommandGateControl, type NativeCommandGateServer,
+} from "../fixtures/native-command-gate";
+import { spaceWindowInput } from "../fixtures/space-window-input";
+import {
+  createLocalSpaceFromSidebar, exerciseNativeTwoSpaceJourney, signInAndPairNativeProfile,
+} from "../fixtures/native-two-space-journey";
 
 const browserBinary = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 const workerBinary = process.env.CLOUD_CHROME_TEST_WORKER_BINARY ?? browserBinary;
@@ -16,6 +27,7 @@ const issuerText = process.env.CLOUD_CHROME_TEST_DEX_ISSUER;
 const credentialsPath = process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS;
 const issuerCertificate = process.env.CLOUD_CHROME_TEST_DEX_CA;
 const clientOnly = process.argv.includes("--client-only");
+const twoSpaceSmoke = process.argv.includes("--two-space-smoke");
 const legacyViewerTestAdapter = process.env.CLOUD_CHROME_TEST_LEGACY_VIEWER_ADAPTER === "1";
 assert(!legacyViewerTestAdapter || (process.platform === "linux" && !clientOnly),
   "Legacy bearer test adapter is restricted to the disposable Linux renderer harness");
@@ -55,6 +67,13 @@ if (clientOnly) {
 const issuer = new URL(issuerText);
 const credentials = await Bun.file(credentialsPath).json() as FixtureLogin[];
 assert(credentials[0], "Dex owner fixture is missing");
+if (twoSpaceSmoke) {
+  assert((!clientOnly && process.platform === "linux") || (clientOnly && process.platform === "darwin" &&
+    process.env.GITHUB_ACTIONS === "true"), "Two-Space acceptance requires isolated Linux or a hosted Mac");
+  assert(credentials[1], "Two-Space acceptance requires a distinct Dex agent fixture");
+  if (clientOnly) assert(process.env.CLOUD_CHROME_TEST_BRIDGE_FILE,
+    "Hosted native pairing requires its private SSH-provisioned bridge-token file");
+}
 
 function openssl(args: string[], stdin?: Uint8Array): Buffer {
   const result = Bun.spawnSync(["openssl", ...args], { stdin });
@@ -328,7 +347,6 @@ async function clickRemotePoint(
 
 const sockets: WebSocket[] = [];
 const webSocketHandshakes: number[] = [];
-const authorizationHeaders: Array<{ origin: string; token: string }> = [];
 const localDownloadEvents: string[] = [];
 const uploadBytes = new Uint8Array([128, 0, 1, 3, 255]);
 const downloadBytes = new Uint8Array([0, 33, 255, 64, 128]);
@@ -342,6 +360,9 @@ let xvfb: ReturnType<typeof Bun.spawn> | undefined;
 let browserEnv: Record<string, string | undefined> = process.env;
 let caddyStarted = false;
 let fixture: ReturnType<typeof Bun.serve> | undefined;
+let bridgeSecret: ReturnType<typeof createNativeBridgeSecretFile> | undefined;
+let nativeCommandGate: NativeCommandGateServer | undefined;
+let nativeCommandGateControl: NativeCommandGateControl | undefined;
 
 class RendererControlsOnlyComplete extends Error {}
 
@@ -363,6 +384,7 @@ try {
     const displayNumber = displayText.split("\n", 1)[0];
     assert(/^\d+$/.test(displayNumber), "Xvfb returned an invalid display number");
     browserEnv = { ...process.env, DISPLAY: `:${displayNumber}` };
+    process.env.DISPLAY = browserEnv.DISPLAY;
     console.log("Using an isolated Xvfb display for device clipboard verification");
   }
   const caddyFile = join(scratch, "Caddyfile");
@@ -384,7 +406,15 @@ try {
 https://worker.test:${caddyPort} {
   bind 127.0.0.1
   tls /run/fixture/worker.crt /run/fixture/worker.key
-  reverse_proxy 127.0.0.1:__CONTROL_PORT__
+  @product_or_viewer path /product/* /viewer/session
+  handle @product_or_viewer {
+    reverse_proxy 127.0.0.1:__GATE_PORT__ {
+      header_up X-Forwarded-Host {http.request.hostport}
+    }
+  }
+  handle {
+    reverse_proxy 127.0.0.1:__CONTROL_PORT__
+  }
 }
 `, { mode: 0o600 });
   }
@@ -400,6 +430,7 @@ https://worker.test:${caddyPort} {
     const preflight = await productProvider.beginLogin({ redirectUri: redirectUri.href });
     const ownerSession = await productProvider.completeLogin(dexCallback(
       preflight, await authorizeDex(preflight, credentials[0], issuer)));
+    if (twoSpaceSmoke) bridgeSecret = createNativeBridgeSecretFile();
 
     fixture = serveNativeViewerFixture(0);
 
@@ -412,10 +443,14 @@ https://worker.test:${caddyPort} {
       startupTimeoutMs: 20_000,
       productIdentityProvider: productProvider,
       principalId: ownerSession.subjectId,
+      ...(twoSpaceSmoke ? { nativeBridgeToken: readNativeBridgeSecretFile(bridgeSecret!.path) } : {}),
     });
     const controlPort = new URL(server.commandUrl).port;
-    await writeFile(caddyFile, (await Bun.file(caddyFile).text()).replace(
-      "__CONTROL_PORT__", controlPort), { mode: 0o600 });
+    nativeCommandGate = await serveNativeCommandGate(0, server.commandUrl.href,
+      join(scratch, "native-command-gate"), gatewayOrigin!);
+    await writeFile(caddyFile, (await Bun.file(caddyFile).text())
+      .replace("__CONTROL_PORT__", controlPort)
+      .replace("__GATE_PORT__", String(nativeCommandGate.port)), { mode: 0o600 });
     const caddy = Bun.spawnSync([
       "docker", "run", "--rm", "--detach", "--name", caddyName,
       "--network", "host",
@@ -437,9 +472,22 @@ https://worker.test:${caddyPort} {
       ]);
       return exitCode === 0 && output.includes("ok");
     }, "TLS gateway health route");
+    await waitFor(async () => {
+        const probe = Bun.spawn(["curl", "--silent", "--show-error", "--max-time", "2",
+          `http://127.0.0.1:${nativeCommandGate!.port}/healthz`], {
+          stdout: "pipe", stderr: "ignore",
+        });
+        const [exitCode, output] = await Promise.all([
+          probe.exited,
+          new Response(probe.stdout).text(),
+        ]);
+        return exitCode === 0 && output.includes("ok");
+      }, "private native command gate");
   }
 
   const profile = join(scratch, "viewer-profile");
+  const bridgeFile = bridgeSecret?.path ?? process.env.CLOUD_CHROME_TEST_BRIDGE_FILE;
+  if (twoSpaceSmoke) assert(bridgeFile, "Native pairing needs its private bridge-token file");
   browser = Bun.spawn([
     browserBinary, ...(!clientOnly ? ["--no-sandbox"] : []), "--disable-gpu",
     "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*",
@@ -450,6 +498,7 @@ https://worker.test:${caddyPort} {
       ? [`--host-resolver-rules=${process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES}`]
       : clientOnly ? [] : ["--host-resolver-rules=MAP worker.test 127.0.0.1"]),
     ...(pins ? [`--ignore-certificate-errors-spki-list=${pins}`] : []),
+    ...(twoSpaceSmoke ? [`--cloud-chrome-native-bridge-token-file=${bridgeFile!}`] : []),
     `--cloud-chrome-remote-worker-origin=${gatewayOrigin}`,
     `--cloud-chrome-product-origin=${gatewayOrigin}`,
     `--cloud-chrome-product-issuer=${issuer.href.replace(/\/$/, "")}`,
@@ -463,7 +512,7 @@ https://worker.test:${caddyPort} {
   const debugPort = Number(debugPortText);
   const pages = () => fetch(`http://127.0.0.1:${debugPort}/json/list`)
     .then(response => response.json()) as Promise<Array<{
-      url: string; webSocketDebuggerUrl: string; type: string;
+      id: string; title: string; url: string; webSocketDebuggerUrl: string; type: string;
     }>>;
   const firstPage = await waitFor(async () =>
     (await pages()).find(page => page.type === "page"), "initial browser page");
@@ -477,6 +526,11 @@ https://worker.test:${caddyPort} {
   const viewerPage = await waitFor(async () =>
     (await pages()).find(page => page.url === "chrome://cloud-chrome-remote/"), "native viewer page");
   assert(viewerPage);
+  nativeCommandGateControl = clientOnly
+    ? sshNativeCommandGate(process.env.CLOUD_CHROME_TEST_SSH_CONFIG!,
+      process.env.CLOUD_CHROME_TEST_SSH_TARGET!)
+    : nativeCommandGate;
+  assert(nativeCommandGateControl, "Private product observation proxy is unavailable");
   await viewer.call("Page.bringToFront");
   const browserVersion = await fetch(`http://127.0.0.1:${debugPort}/json/version`).then(response => response.json()) as {
     webSocketDebuggerUrl: string;
@@ -491,43 +545,17 @@ https://worker.test:${caddyPort} {
   await viewer.call("Log.enable");
   await viewer.call("Page.enable");
   await viewer.call("Runtime.enable");
-  const requestUrls = new Map<string, string>();
-  const extraHeaders = new Map<string, Record<string, string>>();
-  let observeStaleSession = false;
-  let staleRequest: { method: string; expectedRuntimeGeneration: number; spaceId: string; pageId: string } | undefined;
+  let rendererAuthorizationHeaderSeen = false;
   const downloadDirectory = join(scratch, "downloads");
   const uploadPath = join(scratch, "viewer-upload.bin");
   const oversizedPath = join(scratch, "viewer-upload-oversized.bin");
   await mkdir(downloadDirectory);
   await writeFile(uploadPath, uploadBytes);
   await writeFile(oversizedPath, new Uint8Array(256 * 1024 + 1));
-  const recordAuthorization = (requestId: string) => {
-    const url = requestUrls.get(requestId);
-    const headers = extraHeaders.get(requestId);
-    if (!url || !headers) return;
-    const authorization = Object.entries(headers)
-      .find(([name]) => name.toLowerCase() === "authorization")?.[1];
-    if (!authorization) return;
-    assert(url.startsWith(gatewayOrigin + "/"),
-      "A product bearer was sent outside the configured product and worker origin");
-    authorizationHeaders.push({
-      origin: gatewayOrigin,
-      token: authorization.replace(/^Bearer\s+/i, ""),
-    });
-    requestUrls.delete(requestId);
-    extraHeaders.delete(requestId);
-  };
   viewer.onEvent((method, params) => {
-    if (method === "Network.requestWillBeSent") {
-      if (observeStaleSession && params.request.url === gatewayOrigin + "/viewer/session" &&
-          params.request.method === "POST") {
-        staleRequest = JSON.parse(params.request.postData);
-      }
-      requestUrls.set(params.requestId, params.request.url);
-      recordAuthorization(params.requestId);
-    } else if (method === "Network.requestWillBeSentExtraInfo") {
-      extraHeaders.set(params.requestId, params.headers ?? {});
-      recordAuthorization(params.requestId);
+    if (method === "Network.requestWillBeSentExtraInfo") {
+      rendererAuthorizationHeaderSeen ||= Object.keys(params.headers ?? {})
+        .some(name => name.toLowerCase() === "authorization");
     } else if (method === "Network.webSocketHandshakeResponseReceived") {
       webSocketHandshakes.push(params.response.status);
     } else if (method === "Page.fileChooserOpened") {
@@ -546,6 +574,7 @@ https://worker.test:${caddyPort} {
   await viewer.call("Browser.setDownloadBehavior", {
     behavior: "allow", downloadPath: downloadDirectory, eventsEnabled: true,
   });
+  const browserSessionStart = await nativeCommandGateControl.sessionCount();
 
   if (legacyViewerTestAdapter) {
     await waitFor(() => evaluate<boolean>(viewer,
@@ -593,6 +622,115 @@ https://worker.test:${caddyPort} {
     console.log("PASS browser sign-in uses Dex, state-checked loopback callback, and no pasted bearer");
   }
 
+  if (twoSpaceSmoke) {
+    assert(browser?.pid, "Native browser process is unavailable for OS input acceptance");
+    const device = spaceWindowInput(scratch, browser.pid);
+    const site = fixture?.url.href ?? process.env.CLOUD_CHROME_TEST_REMOTE_URL;
+    assert(site, "Ordinary native profile website fixture is required");
+    assert(bridgeFile, "Native pairing needs its private bridge-token file");
+    const nativeBridgeToken = readNativeBridgeSecretFile(bridgeFile);
+
+    async function productRequest<T>(
+      path: string, body: object, status: number, sessionId?: string, nativeBridge = false,
+    ): Promise<T> {
+      const response = await fetch(new URL(path, gatewayOrigin!), {
+        method: "POST", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(60_000),
+        headers: {
+          "content-type": "application/json",
+          ...(sessionId ? { authorization: `Bearer ${sessionId}` } : {}),
+          ...(nativeBridge ? { "x-cloud-chrome-native-bridge": nativeBridgeToken } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, status, `Product test request failed for ${path}`);
+      return await response.json() as T;
+    }
+    async function authenticate(user: FixtureLogin): Promise<ProductSession> {
+      const flow = await productRequest<LoginStart>("/product/login/start",
+        { redirectUri: redirectUri.href }, 201);
+      return productRequest<ProductSession>("/product/login/complete",
+        dexCallback(flow, await authorizeDex(flow, user, issuer)), 201);
+    }
+    const owner = await authenticate(credentials[0]!);
+    const agent = await authenticate(credentials[1]!);
+    assert.notEqual(owner.subjectId, agent.subjectId,
+      "Distinct owner and agent Dex accounts are required for the two-Space journey");
+    async function createLocalProductSpace() {
+      const space = await productRequest<{
+        spaceId: string; location: string; lease: { epoch: number; runtimeGeneration: number };
+      }>("/product/native-spaces/create", {}, 201, owner.sessionId, true);
+      assert(space.spaceId && space.location === "local", "Native Space route did not create a local Space");
+      assert(Number.isSafeInteger(space.lease.epoch) && space.lease.epoch > 0);
+      assert(Number.isSafeInteger(space.lease.runtimeGeneration) && space.lease.runtimeGeneration > 0);
+      return space;
+    }
+    const productA = await createLocalProductSpace();
+    const productB = await createLocalProductSpace();
+    assert.notEqual(productA.spaceId, productB.spaceId,
+      "A and B must be two freshly created product Spaces");
+
+    const localA = await createLocalSpaceFromSidebar({
+      browserUserDataDir: profile, cdp: viewer, pages, device,
+    });
+    const cdpA = await connectCdp(localA.page.webSocketDebuggerUrl);
+    sockets.push(cdpA.socket);
+    await cdpA.call("Page.enable");
+    await cdpA.call("Page.navigate", { url: "chrome://cloud-chrome-remote/" });
+    await waitFor(async () => (await pages()).some(target => target.id === localA.page.id &&
+      target.url === "chrome://cloud-chrome-remote/"), "A local Space native UI");
+    await cdpA.call("Runtime.enable");
+
+    const localB = await createLocalSpaceFromSidebar({
+      browserUserDataDir: profile, cdp: cdpA, pages, device,
+    });
+    const cdpB = await connectCdp(localB.page.webSocketDebuggerUrl);
+    sockets.push(cdpB.socket);
+    await cdpB.call("Page.enable");
+    await cdpB.call("Page.navigate", { url: "chrome://cloud-chrome-remote/" });
+    await waitFor(async () => (await pages()).some(target => target.id === localB.page.id &&
+      target.url === "chrome://cloud-chrome-remote/"), "B local Space native UI");
+    await cdpB.call("Runtime.enable");
+
+    const pairA = await signInAndPairNativeProfile({
+      cdp: cdpA, connect: connectCdp, pages, issuer, credential: credentials[0]!,
+      productSpaceId: productA.spaceId,
+    });
+    const pairB = await signInAndPairNativeProfile({
+      cdp: cdpB, connect: connectCdp, pages, issuer, credential: credentials[0]!,
+      productSpaceId: productB.spaceId,
+    });
+    assert.equal(pairA.epoch, productA.lease.epoch);
+    assert.equal(pairA.runtimeGeneration, productA.lease.runtimeGeneration);
+    assert.equal(pairB.epoch, productB.lease.epoch);
+    assert.equal(pairB.runtimeGeneration, productB.lease.runtimeGeneration);
+
+    const commandGate = clientOnly
+      ? sshNativeCommandGate(process.env.CLOUD_CHROME_TEST_SSH_CONFIG!,
+        process.env.CLOUD_CHROME_TEST_SSH_TARGET!)
+      : nativeCommandGate;
+    assert(commandGate, "Native queued-command test gate is unavailable");
+    nativeCommandGateControl = commandGate;
+    await exerciseNativeTwoSpaceJourney({
+      browserUserDataDir: profile,
+      productOrigin: gatewayOrigin!,
+      connect: connectCdp,
+      pages,
+      browserPid: browser.pid,
+      ownerSessionId: owner.sessionId,
+      agentSessionId: agent.sessionId,
+      agentSubjectId: agent.subjectId,
+      fixtureUrl: site,
+      windows: [pairA, pairB],
+      chromeBinary: browserBinary!,
+      device,
+      commandGate,
+    });
+    if (pairA.localTabCdp) sockets.push(pairA.localTabCdp.socket);
+    if (pairB.localTabCdp) sockets.push(pairB.localTabCdp.socket);
+    console.log("PASS native S2/A3: two fresh local product Spaces, two browser-created profiles, isolated cookies, OS input in A, SDK navigation in B, controlled queued-delivery/takeover fence, regrant with AX observation, and focus continuity");
+    throw new RendererControlsOnlyComplete();
+  }
+
   const connectionValues: Record<string, string> = clientOnly ? {
     "#space-id": process.env.CLOUD_CHROME_TEST_SPACE_ID!,
     "#page-id": process.env.CLOUD_CHROME_TEST_PAGE_ID!,
@@ -627,6 +765,9 @@ https://worker.test:${caddyPort} {
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#remote-title').textContent === 'Native login fixture'`),
   "remote page after product sign-in", 15_000);
+  await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
+    target.title === "Cloud tab · Control available · Native login fixture"),
+  "browser target exposes the signed-in Cloud tab title");
   let workerObserver: CdpConnection | undefined;
   if (!clientOnly) {
     const workerCdpPort = server?.runtime?.cdpPort;
@@ -699,6 +840,9 @@ https://worker.test:${caddyPort} {
     `document.querySelector('#remote-title').textContent === 'Second document' &&
       document.querySelector('#file-save').hidden && document.querySelector('#local-file').files.length === 0`),
   "document change clears native file state");
+  await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
+    target.title === "Cloud tab · Control available · Second document"),
+  "browser target follows the remote document title");
   assert.equal(await evaluate<boolean>(viewer,
     `fetch(${JSON.stringify(blobUrl)}).then(() => true, () => false)`), false,
   "Prepared download URL survived the remote document change");
@@ -710,11 +854,21 @@ https://worker.test:${caddyPort} {
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#remote-title').textContent === 'Native login fixture'`),
   "original file fixture restored");
+  await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
+    target.title === "Cloud tab · Control available · Native login fixture"),
+  "browser target restores the remote title after navigation");
   console.log("PASS document change cleared file chooser state and revoked prepared download URL");
 
-  await waitFor(async () => authorizationHeaders.length > 0, "session bearer sent to pinned origin");
-  const nativeSessionId = authorizationHeaders[0]!.token;
-  assert(await isSessionActive(nativeSessionId, productProvider, gatewayOrigin),
+  const nativeSessionId = await waitFor(async () =>
+    nativeCommandGateControl!.sessionAt(browserSessionStart), "browser-owned product session at pinned gateway");
+  assert(nativeSessionId);
+  assert.equal(rendererAuthorizationHeaderSeen, false,
+    "A product Authorization header was exposed to the WebUI renderer");
+  const observedAuthRequests = await nativeCommandGateControl.authorizationObservations();
+  assert(observedAuthRequests.length > 0, "Private gateway proxy saw no authenticated product requests");
+  assert(observedAuthRequests.every(observation => observation.host === new URL(gatewayOrigin).host),
+    "An authenticated product request reached an origin outside the configured product origin");
+  assert(await isSessionActive(nativeSessionId, undefined, gatewayOrigin),
     "Native product session did not exist before logout");
   assert(webSocketHandshakes.some(status => status === 101), "Viewer WebSocket did not connect");
   console.log("PASS product session controls a registered viewer and reaches only its pinned TLS origin");
@@ -723,6 +877,8 @@ https://worker.test:${caddyPort} {
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#surface').hidden && !document.querySelector('#connection').elements.namedItem('space-id').disabled`),
   "viewer disconnect");
+  await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
+    target.title === "Cloud tab · Disconnected"), "browser title clears remote state on disconnect");
   await evaluate(viewer, `(() => {
     for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
       document.querySelector(selector).value = value;
@@ -733,7 +889,10 @@ https://worker.test:${caddyPort} {
   await waitFor(() => evaluate<boolean>(viewer,
     `!document.querySelector('#surface').hidden && document.querySelector('#remote-title').textContent === 'Native login fixture'`),
   "same-runtime viewer reconnect", 25_000);
-  assert(await isSessionActive(nativeSessionId, productProvider, gatewayOrigin),
+  await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
+    target.title === "Cloud tab · Control available · Native login fixture"),
+  "browser title restores remote state on reconnect");
+  assert(await isSessionActive(nativeSessionId, undefined, gatewayOrigin),
     "Disconnect/reconnect unexpectedly revoked the product session");
   console.log("PASS viewer disconnect and reconnect reuse the same runtime and product session");
 
@@ -750,6 +909,8 @@ https://worker.test:${caddyPort} {
     await waitFor(() => evaluate<boolean>(viewer,
       `document.querySelector('#surface').hidden && !document.querySelector('#reconnect').hidden &&
         document.querySelector('#settings').disabled`), "viewer detected loss of the worker connection");
+    await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
+      target.title === "Cloud tab · Disconnected"), "browser title clears on gateway loss");
     await waitFor(async () => isSessionActive(nativeSessionId, undefined, gatewayOrigin).catch(() => false),
       "worker TLS gateway recovered with the original session");
     const started = performance.now();
@@ -757,6 +918,9 @@ https://worker.test:${caddyPort} {
     await waitFor(() => evaluate<boolean>(viewer,
       `!document.querySelector('#surface').hidden && document.querySelector('#remote-title').textContent === 'Native login fixture'`),
     "live pixels and restored title after worker network loss", 25_000);
+    await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
+      target.title === "Cloud tab · Control available · Native login fixture"),
+    "browser title restores after gateway recovery");
     const recoveryMs = Math.round(performance.now() - started);
     assert(webSocketHandshakes.filter(status => status === 101).length > handshakesBeforeLoss,
       "The reconnected surface did not establish a fresh WebSocket");
@@ -769,12 +933,18 @@ https://worker.test:${caddyPort} {
   await click(viewer, "sign-out");
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#account-status').textContent === 'Not signed in'`), "explicit sign-out");
+  const signedOutTarget = await waitFor(async () => (await pages()).find(target => target.id === viewerPage.id),
+    "signed-out browser target");
+  assert(signedOutTarget, "Signed-out browser target disappeared");
+  assert(!signedOutTarget.title.includes("Native login fixture") &&
+    !signedOutTarget.title.includes("Second document"),
+  "Remote page title remained visible in the native browser after logout");
   assert.equal(await isSessionActive(nativeSessionId, productProvider, gatewayOrigin), false,
     "Explicit sign-out did not revoke the product session");
   assert.equal(await evaluate<boolean>(viewer, `document.querySelector('#surface').hidden`), true);
   console.log("PASS explicit sign-out revokes the session and closes the remote surface");
 
-  const secondSessionRequestStart = authorizationHeaders.length;
+  const secondSessionRequestStart = await nativeCommandGateControl.sessionCount();
   await click(viewer, "sign-in");
   await Bun.sleep(250);
   const secondAuthPage = (await pages()).find(page =>
@@ -816,10 +986,9 @@ https://worker.test:${caddyPort} {
   await waitFor(() => evaluate<boolean>(viewer,
     `!document.querySelector('#controls').hidden && !document.querySelector('#surface').hidden`),
   "second authenticated remote surface", 25_000);
-  await waitFor(async () => authorizationHeaders.length > secondSessionRequestStart,
-    "second session bearer");
-  const teardownSessionId = authorizationHeaders.slice(secondSessionRequestStart)
-    .map(header => header.token).find(token => token !== nativeSessionId);
+  const teardownSessionId = await waitFor(async () =>
+    nativeCommandGateControl!.sessionAt(secondSessionRequestStart), "second browser product session");
+  assert(teardownSessionId);
   assert(teardownSessionId, "Second browser login did not use a new product session");
   assert(await isSessionActive(teardownSessionId, productProvider, gatewayOrigin));
   let finalSessionId = teardownSessionId;
@@ -839,7 +1008,7 @@ https://worker.test:${caddyPort} {
       `document.querySelector('#account-status').textContent.startsWith('Signed in')`),
     "fresh product session after restart", 25_000);
 
-    const freshSessionRequestStart = authorizationHeaders.length;
+    const freshSessionRequestStart = await nativeCommandGateControl.sessionCount();
     for (const [selector, key] of Object.entries({
       "#space-id": "CLOUD_CHROME_TEST_SPACE_ID",
       "#page-id": "CLOUD_CHROME_TEST_PAGE_ID",
@@ -848,7 +1017,8 @@ https://worker.test:${caddyPort} {
     })) connectionValues[selector] = newScope[key]!;
     const freshGeneration = connectionValues["#runtime-generation"];
     connectionValues["#runtime-generation"] = String(oldGeneration);
-    observeStaleSession = true;
+    const viewerObservationsBeforeStaleRequest =
+      (await nativeCommandGateControl.viewerSessionObservations()).length;
     await evaluate(viewer, `(() => {
       for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
         document.querySelector(selector).value = value;
@@ -860,32 +1030,27 @@ https://worker.test:${caddyPort} {
       `document.querySelector('#surface').hidden &&
         document.querySelector('#status').textContent === 'The worker declined this viewing session'`),
     "viewer declined the stale runtime", 15_000);
-    observeStaleSession = false;
-    assert(staleRequest, "The viewer did not request a stream");
-    assert.equal(staleRequest.method, "page.stream");
-    assert.equal(staleRequest.expectedRuntimeGeneration, oldGeneration);
-    assert.equal(staleRequest.spaceId, connectionValues["#space-id"]);
-    assert.equal(staleRequest.pageId, connectionValues["#page-id"]);
-    const foundFreshSessionId = await waitFor(async () => authorizationHeaders
-      .slice(freshSessionRequestStart).map(header => header.token)
-      .find(token => token !== teardownSessionId), "fresh session authorization", 15_000);
-    assert(foundFreshSessionId);
-    const freshSessionId = foundFreshSessionId;
+    const staleObservation = await waitFor(async () => {
+      const observations = await nativeCommandGateControl!.viewerSessionObservations();
+      return observations.slice(viewerObservationsBeforeStaleRequest).find(observation =>
+        observation.request.method === "page.stream" &&
+        observation.request.expectedRuntimeGeneration === oldGeneration);
+    }, "private product proxy observed the actual stale viewer request and response", 15_000);
+    assert(staleObservation, "The private product proxy did not capture the stale viewer response");
+    assert.equal(staleObservation.status, 409);
+    assert.equal(staleObservation.request.spaceId, connectionValues["#space-id"]);
+    assert.equal(staleObservation.request.pageId, connectionValues["#page-id"]);
+    assert.equal(staleObservation.request.expectedEpoch, Number(connectionValues["#lease-epoch"]));
+    assert.equal(staleObservation.errorCode, "RUNTIME_REPLACED");
+    assert.equal(staleObservation.requestStatus, "failed");
+    assert.equal(staleObservation.runtimeGeneration, Number(freshGeneration));
+    assert.equal(staleObservation.ticketPresent, false,
+      "A stale runtime response must not contain a viewer ticket");
+    const freshSessionId = await waitFor(async () =>
+      nativeCommandGateControl!.sessionAt(freshSessionRequestStart), "fresh product session after restart", 15_000);
+    assert(freshSessionId);
+    assert.notEqual(freshSessionId, teardownSessionId);
     assert(await isSessionActive(freshSessionId, undefined, gatewayOrigin));
-    // The viewer discards the body of a declined session. Reissue its observed
-    // request with a fresh deadline to verify the server's precise rejection.
-    const probeId = crypto.randomUUID();
-    const rejectedResponse = await fetch(new URL("/viewer/session", gatewayOrigin), {
-      method: "POST", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(8_000),
-      headers: { authorization: "Bearer " + freshSessionId, "content-type": "application/json" },
-      body: JSON.stringify({ ...staleRequest, requestId: probeId, deadlineMs: Date.now() + 8_000 })
-    });
-    const rejected = await rejectedResponse.json();
-    assert.equal(rejected.requestId, probeId);
-    assert.equal(rejected.status, "failed");
-    assert.equal(rejected.errorCode, "RUNTIME_REPLACED");
-    assert.equal(rejected.runtimeGeneration, Number(freshGeneration));
-    assert(!Object.hasOwn(rejected, "ticket"), "A stale runtime received a viewer ticket");
     finalSessionId = freshSessionId;
     console.log("PASS product API rejects the prior runtime generation after restart");
     await postProduct(gatewayOrigin, "/product/runtime", freshSessionId, {
@@ -935,13 +1100,18 @@ https://worker.test:${caddyPort} {
     "native session revocation on WebUI navigation", 10_000);
   console.log("PASS leaving the trusted viewer revokes its in-memory product session");
 
+  const finalAuthObservations = await nativeCommandGateControl.authorizationObservations();
+  const configuredProductHost = new URL(gatewayOrigin).host;
+  assert(finalAuthObservations.every(observation => observation.host === configuredProductHost),
+    "A product Authorization request reached a non-configured product host");
   console.log(JSON.stringify({
     browser: process.platform === "darwin" ? "macOS Chromium" : "Linux Chromium",
     dexIssuer: issuer.href,
-    workerOrigin: gatewayOrigin,
-    bearerRequests: authorizationHeaders.length,
-    authOrigins: [...new Set(authorizationHeaders.map(header => header.origin))],
-    allAuthRequestsPinned: authorizationHeaders.every(header => header.origin === gatewayOrigin),
+    productHost: configuredProductHost,
+    authenticatedProductRequests: finalAuthObservations.length,
+    allAuthRequestsPinned: finalAuthObservations.every(observation => observation.host === configuredProductHost),
+    rendererSawProductAuthorization: rendererAuthorizationHeaderSeen,
+    observedViewerSessionRequests: (await nativeCommandGateControl.viewerSessionObservations()).length,
     webSocketStatuses: webSocketHandshakes,
   }));
 } catch (error) {
@@ -954,6 +1124,9 @@ https://worker.test:${caddyPort} {
   await xvfb?.exited;
   if (caddyStarted) Bun.spawnSync(["docker", "rm", "--force", caddyName], { stdout: "ignore", stderr: "ignore" });
   await server?.stop();
+  try { await nativeCommandGateControl?.cleanup(); } catch { /* cleanup must not mask the acceptance failure */ }
+  await nativeCommandGate?.stop(true);
+  bridgeSecret?.dispose();
   await fixture?.stop(true);
   await rm(scratch, { recursive: true, force: true });
 }

@@ -4,6 +4,7 @@ import { nativeViewerFixtureHtml } from "./native-viewer-page";
 export function serveNativeViewerFixture(port: number) {
   let uploaded: ArrayBuffer | undefined;
   const clipboardEvents = { ready: false, copy: 0, paste: 0, selection: "" };
+  const stalePathRequests = new Map<string, number>();
   const heldTransfers = new Map<string, () => void>();
   let releaseResource: (() => void) | undefined;
   const html = (body: string) => new Response(body, {
@@ -14,6 +15,9 @@ export function serveNativeViewerFixture(port: number) {
     async fetch(request) {
       if (request.headers.has("authorization")) return new Response(null, { status: 400 });
       const { pathname } = new URL(request.url);
+      if (pathname === "/stale-queued-b" || pathname === "/stale-after-takeover-b") {
+        stalePathRequests.set(pathname, (stalePathRequests.get(pathname) ?? 0) + 1);
+      }
       const move = /^\/move-cancel\/([0-9a-f-]{36})\/(page|status|release)$/.exec(pathname);
       if (move) {
         const [, id, action] = move;
@@ -57,20 +61,32 @@ export function serveNativeViewerFixture(port: number) {
         return new Response(null, { status: 204 });
       }
       if (request.method !== "GET") return new Response(null, { status: 405 });
-      if (pathname === "/account/c" || pathname === "/account/d" || pathname === "/account") {
+      if (/^\/account\/[abcd]$/.test(pathname) || pathname === "/account") {
         const selected = pathname === "/account" ? undefined : pathname.at(-1);
-        const stored = /(?:^|; )fixture_account=([cd])(?:;|$)/.exec(request.headers.get("cookie") ?? "");
+        const stored = /(?:^|; )fixture_account=([abcd])(?:;|$)/.exec(request.headers.get("cookie") ?? "");
         const account = selected ?? stored?.[1] ?? "none";
         const response = html("<!doctype html><title>Fixture account " + account + "</title>");
         if (selected) response.headers.set("set-cookie", "fixture_account=" + selected + "; Path=/; Max-Age=600; HttpOnly; SameSite=Lax");
         return response;
       }
       switch (pathname) {
+        case "/observations": return Response.json({
+          stalePathRequests: Object.fromEntries(stalePathRequests),
+        }, { headers: { "cache-control": "no-store" } });
         case "/clipboard-events": return Response.json(clipboardEvents, {
           headers: { "cache-control": "no-store" },
         });
         case "/": return html(nativeViewerFixtureHtml);
-        case "/second": return html("<!doctype html><title>Second document</title>");
+        case "/local-space": return html(`<!doctype html><meta charset="utf-8"><title>Local profile input fixture</title>
+          <style>html,body{margin:0;width:100%;height:100%;overflow:hidden}#human-input{
+            position:fixed;inset:0;box-sizing:border-box;width:100vw;height:100vh;padding:48px;
+            border:0;font:32px monospace;opacity:.82;background:#d9ebff}</style>
+          <input id="human-input" aria-label="Native profile human input" autocomplete="off">
+          <script>const input=document.querySelector('#human-input');
+            input.onfocus=event=>document.title='Local field focused [trusted '+event.isTrusted+']';
+            input.oninput=event=>document.title='Typed '+input.value+' [trusted '+event.isTrusted+']';
+          </script>`);
+        case "/second": return html("<!doctype html><meta charset=\"utf-8\"><title>Second document</title><main><h1>Native B page marker</h1></main>");
         case "/loading": return html('<!doctype html><title>Loading fixture</title><link rel="stylesheet" href="/held.css">');
         case "/held.css": {
           if (releaseResource) return new Response(null, { status: 409 });
