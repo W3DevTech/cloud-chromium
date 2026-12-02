@@ -86,7 +86,8 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                 '#include "header.h"\n#include <cstdio>\n'
                 'int unrelated();\n'
                 'int main() { std::printf("%s %d\\n", VALUE, unrelated()); }\n')
-            (source / "unrelated.cc").write_text("int unrelated() { return 7; }\n")
+            (source / "empty.h").touch()
+            (source / "unrelated.cc").write_text('#include "empty.h"\nint unrelated() { return 7; }\n')
             (source / ".gitignore").write_text("/out/\n")
             for relative, target in required_tools.items():
                 destination = source / relative
@@ -191,6 +192,8 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                              "runner generated untracked state\n")
             self.assertEqual(subprocess.check_output([str(output / "mini-browser")], text=True).strip(),
                              "old 7")
+            # A fresh checkout gives unchanged empty headers a new timestamp.
+            os.utime(source / "empty.h", None)
             retime = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "retime",
                               "--source", str(source), "--output", str(output)], cwd=outer, env=env)
             self.assertEqual(retime.returncode, 0, retime.stdout)

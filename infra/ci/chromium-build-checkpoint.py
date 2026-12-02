@@ -25,6 +25,7 @@ PATCH = "scripts/chromium/macos-source.patch"
 CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
 SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
 KNOWN_OLD_READER_DIGESTS = {
+    "0f8d0942741bb16a4b686ffbb6c5157938ec2ffc3a2b25c55a9052cbcebcfed4",
     "4715f1bccd5ed1788c87ef142d73a92f15d65da3371f22a1f05de69aae4dc7cf",
     "34a9980c722044eab06cbbca2e5d1a56ba040b50f4a9ae064d6dc87645bec2af",
 }
@@ -544,7 +545,8 @@ def retime(args: argparse.Namespace) -> None:
             skipped += 1
             continue
         expected_hash = digest.get("hash")
-        expected_size = digest.get("size_bytes")
+        # Siso omits zero-valued protobuf fields when exporting its JSON state.
+        expected_size = digest.get("size_bytes", 0)
         if not isinstance(expected_hash, str) or not isinstance(expected_size, int) or stat.st_size != expected_size:
             skipped += 1
             continue
