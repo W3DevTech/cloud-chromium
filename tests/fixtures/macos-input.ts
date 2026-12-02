@@ -15,6 +15,13 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
     return result.stdout.toString().trim();
   }
   return {
+    buttonCenter(...accessibleNames: string[]) {
+      const center = run("button-center", ...accessibleNames);
+      if (!center) return undefined;
+      const coords = center.split(" ").map(Number);
+      assert(coords.length === 2 && coords.every(Number.isSafeInteger), "Invalid Mac accessibility bounds");
+      return { x: coords[0], y: coords[1] };
+    },
     focusedWindow() {
       const window = run("focus");
       assert(/^[1-9][0-9]*$/.test(window), "Mac browser has no focused window");

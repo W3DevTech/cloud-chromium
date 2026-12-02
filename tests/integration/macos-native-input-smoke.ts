@@ -10,6 +10,7 @@ const binary = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 assert(binary, "Select a test browser executable");
 const scratch = await mkdtemp(join(tmpdir(), "cloud-chromium-input-"));
 const ready = Promise.withResolvers<void>();
+const buttonClicked = Promise.withResolvers<void>();
 const observed = Promise.withResolvers<void>();
 const backgrounded = Promise.withResolvers<void>();
 const newDocument = Promise.withResolvers<void>();
@@ -31,7 +32,7 @@ const server = Bun.serve({
       </script>`, { headers: { "content-type": "text/html" } });
     }
     if (path === route && request.method === "GET") {
-      return new Response(`<!DOCTYPE html><title>Hosted input fixture</title><style>input { position: fixed; inset: 0; width: 100%; height: 100%; }</style><input autofocus>
+      return new Response(`<!DOCTYPE html><title>Hosted input fixture</title><style>input { position: fixed; inset: 0; width: 100%; height: 100%; }</style><input autofocus><button style="position:fixed;right:12px;top:12px">Sidebar input probe</button>
         <script>
         document.addEventListener("visibilitychange", () => {
           if (document.hidden) fetch(location.pathname + "/hidden", {method:"POST"});
@@ -40,6 +41,9 @@ const server = Bun.serve({
         tabs.onmessage = ({ data }) => {
           if (data === "check-original-tab" && document.hidden)
             tabs.postMessage("original-tab-still-open");
+        };
+        document.querySelector("button").onclick = event => {
+          if (event.isTrusted) fetch(location.pathname + "/button", {method:"POST"});
         };
         const input = document.querySelector("input");
         function announce() {
@@ -60,6 +64,7 @@ const server = Bun.serve({
     if (request.method === "POST" && request.headers.get("origin") === server.url.origin) {
       if (path === route + "/hidden") backgrounded.resolve();
       if (path === route + "/both-tabs") newTabReached.resolve();
+      if (path === route + "/button") buttonClicked.resolve();
       if (path === route + "/ready") ready.resolve();
       if (path === route + "/received") observed.resolve();
     }
@@ -75,6 +80,14 @@ try {
     Bun.sleep(45_000).then(() => { throw Error("Hosted browser did not focus the fixture"); })]);
   const input = macosBrowserInput(scratch, browser.pid);
   const window = input.focusedWindow();
+  let button = input.buttonCenter("Sidebar input probe");
+  for (let attempt = 0; !button && attempt < 10; attempt++) {
+    await Bun.sleep(300);
+    button = input.buttonCenter("Sidebar input probe");
+  }
+  assert(button, "Mac accessibility could not locate the named button");
+  input.click(button.x, button.y);
+  await Promise.race([buttonClicked.promise, Bun.sleep(10_000).then(() => { throw Error("Named button missed the trusted click"); })]);
   input.click(200, 180);
   input.type("s2-human-a");
   input.enter();

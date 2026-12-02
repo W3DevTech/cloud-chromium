@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -34,6 +35,51 @@ func deliver(_ down: CGEvent?, _ up: CGEvent?) {
 }
 
 switch args[1] {
+case "button-center" where args.count >= 3:
+    guard AXIsProcessTrusted() else {
+        fputs("The hosted GUI session denied accessibility inspection.\n", stderr)
+        exit(3)
+    }
+    func attribute(_ element: AXUIElement, _ name: CFString) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name, &value) == .success ? value : nil
+    }
+    let browser = AXUIElementCreateApplication(pid)
+    guard let focused = attribute(browser, kAXFocusedWindowAttribute as CFString),
+          CFGetTypeID(focused) == AXUIElementGetTypeID(),
+          let frame = window[kCGWindowBounds as String] as? [String: NSNumber],
+          let left = frame["X"], let top = frame["Y"] else { exit(5) }
+    var nodes = [focused as! AXUIElement]
+    let names = Set(args.dropFirst(2))
+    var centers: [CGPoint] = []
+    var visited = 0
+    while let element = nodes.popLast() {
+        visited += 1
+        guard visited <= 30000 else { exit(5) }
+        let role = attribute(element, kAXRoleAttribute as CFString) as? String
+        if role == (kAXButtonRole as String) {
+            let labels = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap {
+                attribute(element, $0 as CFString) as? String
+            }
+            if labels.contains(where: names.contains),
+               let pos = attribute(element, kAXPositionAttribute as CFString),
+               let size = attribute(element, kAXSizeAttribute as CFString),
+               CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() {
+                var point = CGPoint.zero
+                var extent = CGSize.zero
+                if AXValueGetValue(pos as! AXValue, .cgPoint, &point),
+                   AXValueGetValue(size as! AXValue, .cgSize, &extent),
+                   extent.width > 0, extent.height > 0 {
+                    centers.append(CGPoint(x: point.x + extent.width / 2 - left.doubleValue,
+                                           y: point.y + extent.height / 2 - top.doubleValue))
+                }
+            }
+        }
+        if let children = attribute(element, kAXChildrenAttribute as CFString) as? [AXUIElement] {
+            nodes.append(contentsOf: children)
+        }
+    }
+    if centers.count == 1 { print(Int(centers[0].x), Int(centers[0].y)) }
 case "focus" where args.count == 2:
     print(windowId.uint32Value)
 case "enter" where args.count == 2:
