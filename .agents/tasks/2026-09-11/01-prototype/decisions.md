@@ -29,7 +29,7 @@
   container on IPv4 loopback with TLS and a public S256 PKCE client. The test
   issuer is `https://127.0.0.1:19443/dex`. See the [local setup](../../../../services/auth-server/README.md).
 - The current Linux machine is approved for the worker and test issuer.
-- GitHub Actions hosts the full integration test. The arm64 Mac application connects to an isolated Debian worker VM running on that runner. SSH forwards the test issuer, HTTPS/WSS gateway and fixture page over loopback. The workflow records runtime acceptance separately from the local Linux suite.
+- GitHub Actions hosts the full integration test. The packaged arm64 app runs on a GitHub-hosted Mac. Its worker and Go Dex issuer run on a separate GitHub-hosted Ubuntu runner. Both runners connect outbound to a temporary WireGuard relay on the approved Linux machine. The Mac uses pinned SSH to forward the issuer, HTTPS/WSS gateway and fixture page over loopback. The workflow records both hosts’ locations and the worker’s resource use. A Debian guest on the Mac remains available through the optional `runner-vm` configuration. [Acceptance workflow](../../../../.github/workflows/mac-linux-acceptance.yml).
 
 On December 1 the user selected **one profile window per Space** for D6.
 Explicit sidebar selection must show and activate the chosen Space's existing
@@ -40,7 +40,7 @@ window. Background agent work and lease changes must preserve human focus.
 | ID | Missing input / evidence | Work that can proceed |
 | --- | --- | --- |
 | D1 | Production issuer hostname, account directory and durable storage | Dex integration issuer and real public-client PKCE smoke |
-| D2 | Production deployment provider, region and budget | GitHub-hosted Mac and private Debian guest for acceptance, plus the approved Linux host |
+| D2 | Production deployment provider, region and budget | GitHub-hosted Mac and Ubuntu worker connected through the approved Linux relay for acceptance |
 | D3 | macOS signing/team-distribution identity | Unsigned development build; packaging design |
 | D4 | Exact supported session export categories | URL-only move with explicit login fallback |
 | D5 | Team Space sharing policy: personal by default vs shared sessions | Deny-by-default membership ACL; explicit grants |
