@@ -158,3 +158,9 @@ After terminating and restarting Chromium, the shell's sidebar measured 240 pixe
 The authenticated two-Space Linux run subsequently selected both persisted entries using accessibility bounds on the native sidebar. The catalog stayed unchanged. A completed reauthentication and pairing. B signed in, then the harness timed out waiting for B's product Space in the pairing selector. Rejection of stale authority and explicit regrant after restart have yet to pass in the same run.
 
 The checked-in Linux lookup helper also passed a separate process-restart check on the release candidate with bare Xvfb and a private D-Bus session. It located Create local Space by name, then located the persisted Space button in the active shell window after restart. A trusted click activated the correct profile, as verified through the focused browser's reported on-disk profile path. Exit 0.
+
+### Chromium tab dragging across ordinary profile windows
+
+The staged release candidate (Chrome SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`) ran with Xvfb at 1680 × 1050 and Openbox on December 2. Two ordinary profiles, Default and Profile 1, opened distinct windows and synthetic local documents. XTest dragged a second tab from the first profile toward the second profile's tab strip. Chromium detached the source tab into a new window belonging to the first profile. The source document, target ID and browser context stayed the same. The destination tab and its context stayed unchanged. No confirmation or URL-reopen flow appeared.
+
+A same-profile control drag reversed the order of two tabs, preserving both target IDs, their browser context and their window. Clicking either row selected the corresponding document, which then reported focus. These results establish Chromium's behavior for ordinary profiles. An equivalent gesture between product-created Spaces requires separate verification.
