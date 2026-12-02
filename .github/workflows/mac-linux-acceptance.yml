@@ -6,6 +6,10 @@ on:
         description: Build and verify both packages for a later acceptance run
         type: boolean
         default: false
+      linux_build_only:
+        description: With build_only, build the Linux package while a separate Mac build is running
+        type: boolean
+        default: false
       worker_network:
         description: Linux worker used for the Mac product journey
         type: choice
@@ -45,7 +49,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mac:
-    if: inputs.mac_build_run_id == ''
+    if: inputs.mac_build_run_id == '' && !inputs.linux_build_only
     uses: ./.github/workflows/macos-fork-build.yml
     with:
       checkpoint_run_id: ${{ inputs.mac_checkpoint_run_id }}
@@ -68,12 +72,18 @@ jobs:
           persist-credentials: false
       - name: Validate artifact and checkpoint inputs
         env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+          LINUX_ONLY: ${{ inputs.linux_build_only }}
           PRIOR_LINUX_BUILD: ${{ inputs.linux_build_run_id }}
           LINUX_CHECKPOINT: ${{ inputs.linux_checkpoint_run_id }}
           PRIOR_MAC_BUILD: ${{ inputs.mac_build_run_id }}
           MAC_CHECKPOINT: ${{ inputs.mac_checkpoint_run_id }}
         run: |
           set -euo pipefail
+          if [[ "$LINUX_ONLY" == true && ( "$BUILD_ONLY" != true || -n "$PRIOR_MAC_BUILD" || -n "$MAC_CHECKPOINT" || -n "$PRIOR_LINUX_BUILD" ) ]]; then
+            echo 'A Linux-only build requires build_only and accepts only a Linux checkpoint.' >&2
+            exit 2
+          fi
           if [[ -n "$PRIOR_LINUX_BUILD" && -n "$LINUX_CHECKPOINT" ]]; then
             echo 'Choose either a completed Linux package or an in-progress checkpoint.' >&2
             exit 2
@@ -154,6 +164,13 @@ jobs:
           CLOUD_CHROME_EXPECTED_CHECKPOINT_RUN_ID: ${{ inputs.linux_checkpoint_run_id }}
           CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD: ${{ steps.verify_linux_checkpoint.outputs.head_sha }}
         run: |
+          if [[ -n "$CLOUD_CHROME_BUILD_CHECKPOINT_DIR" ]]; then
+            previous_image=$(jq -er '.runner_image | strings | select(length > 0)' "$CLOUD_CHROME_BUILD_CHECKPOINT_DIR/checkpoint-manifest.json")
+            if [[ "$previous_image" != "${ImageVersion:?}" ]]; then
+              echo "Ubuntu runner image changed from $previous_image to $ImageVersion. Starting a clean Linux build."
+              unset CLOUD_CHROME_BUILD_CHECKPOINT_DIR
+            fi
+          fi
           python3 infra/ci/run-with-checkpoint-budget.py \
             --job-start-epoch "$CLOUD_CHROME_JOB_START_EPOCH" --reserve-seconds 3600 \
             --incomplete-marker "$RUNNER_TEMP/chromium-build-incomplete.json" -- \
