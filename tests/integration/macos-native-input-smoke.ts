@@ -118,9 +118,17 @@ try {
   await Promise.race([newDocument.promise, Bun.sleep(10_000).then(() => { throw Error("Omnibox did not navigate to the fixture URL"); })]);
   await Promise.race([newTabReached.promise, Bun.sleep(10_000).then(() => { throw Error("Native shortcut and omnibox did not open the fixture"); })]);
   assert.equal(input.focusedWindow(), window, "New tab was opened in a different window");
-  const first = input.tabCenter("Hosted input fixture");
-  const second = input.tabCenter("Hosted second tab");
-  assert(first && second, "Mac accessibility could not locate both native tab chips");
+  async function waitForTab(title: string) {
+    const deadline = Date.now() + 10_000;
+    do {
+      const center = input.tabCenter(title);
+      if (center) return center;
+      await Bun.sleep(200);
+    } while (Date.now() < deadline);
+    throw Error("Accessibility did not expose the native tab for " + title);
+  }
+  const first = await waitForTab("Hosted input fixture");
+  const second = await waitForTab("Hosted second tab");
   const horizontal = Math.abs(first.x - second.x) > Math.abs(first.y - second.y);
   const axis = horizontal ? "x" : "y";
   const direction = Math.sign(first[axis] - second[axis]);

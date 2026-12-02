@@ -166,7 +166,12 @@ case "button-center", "tab-center":
             let labels = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap {
                 attribute(element, $0 as CFString) as? String
             }
-            if labels.contains(where: names.contains),
+            // Chromium can append status or memory information to a tab title.
+            // Admit a decorated tab only when its requested title is unique.
+            let matchesName = labels.contains { label in
+                names.contains(label) || (action == "tab-center" && names.contains { label.contains($0) })
+            }
+            if matchesName,
                let pos = attribute(element, kAXPositionAttribute as CFString),
                let size = attribute(element, kAXSizeAttribute as CFString),
                CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() {
