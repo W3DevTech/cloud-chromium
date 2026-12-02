@@ -106,3 +106,18 @@ A Bun 1.4.2 probe called `ChromiumRuntime.launch` with that binary, a fresh prof
 With the staged browser selected through `CLOUD_CHROME_TEST_CHROME_BINARY`, `bun test ./services/control-plane/test/linux-chromium-launcher.test.ts` passed three tests and 21 assertions, exit 0. The suite covered premature worker exit with an absent port file, a fixed-port HTTP response that never completes, concurrent writer exclusion, and recovery after killing the control plane with a real browser. `bun run typecheck` exited 0.
 
 At `8030358`, the outer suite command from `scripts/verify-linux.sh` (with the browser environment unset) passed 231 tests and 1,241 assertions, with 23 environment-dependent skips and zero failures in 21.72 seconds.
+
+## Atomic transfer after another browser target closes
+
+On December 2, 2026 UTC, the approved Linux x86_64 machine exercised a user closing a tab after its target had been identified. Chromium returned a target-specific error when asked for the closed tab's document identity. At `b539584`, the next source read on a different live tab lost its identity as well, so future transfers in that runtime could no longer close their source atomically.
+
+Using Bun 1.4.2 and the staged fork SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`, the command was:
+
+```sh
+CLOUD_CHROME_TEST_CHROME_BINARY="$STAGED_FORK" CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE=1 \
+  bun test ./services/control-plane/test/chromium-transfer-real.test.ts -t 'closed target'
+```
+
+The regression expected the surviving tab to return its original document identity. On the baseline it got an absent identity, exit 1. At `ae121064f67c6cbef12e120009bfc10926809460` the real browser emitted the tab destruction event, the stale lookup returned no identity, and the surviving tab retained its identity, exit 0. Only CDP's method-not-found error now disables future queries for that runtime. The real transfer scenario in the same suite passed its 27 assertions for atomic close, correct accounts, retry, navigation and takeover, exit 0.
+
+A separate two-read probe on the older fork (SHA-256 `d82389eab03a3e113c1b83b96a9081c01a52794942d7ee1461017617ad5279a3`) observed one unsupported protocol call and two live source reads without an identity, exit 0. Typecheck passed.

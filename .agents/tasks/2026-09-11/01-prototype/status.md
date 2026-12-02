@@ -114,6 +114,8 @@ The approved Linux worker passed 75 assertions for two sandboxed cloud Spaces be
 
 An exited worker now ends DevTools startup discovery on both fixed and ephemeral ports. The real Linux fork reproduced the startup failure and passed the writer recovery suite. [Worker exit evidence](evidence/i2-v2-cross-team-linux-2026-12-01/README.md#worker-exit-during-startup).
 
+Linux also verified that closing one target during a document-identity lookup preserves atomic transfer support on the other live tabs. [Two-fork regression](evidence/i2-v2-cross-team-linux-2026-12-01/README.md#atomic-transfer-after-another-browser-target-closes).
+
 ### Partial-credit breakdown
 
 Each key result carries one point. Eleven results have full credit on their stated scope. Fourteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.

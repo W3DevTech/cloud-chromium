@@ -142,3 +142,14 @@ On December 2, 2026 UTC, the approved Linux machine ran `dbus-run-session -- bun
 | Private renderer sample | 855, 877, 922, 1043, 1070, 770, 810 | 877 / 1070 | 1 |
 
 Both exceeded the 1,000 ms p95 gate and completed the same-page SDK handoff. One pair did not establish a repeatable performance gain. The candidate remains experimental. Earlier setup attempts with a long TMPDIR exited before measuring any input. [Worker startup diagnosis](i2-v2-cross-team-linux-2026-12-01/README.md#worker-exit-during-startup).
+
+### Timing from a trusted renderer click
+
+A second pair reversed the order of the previous trial and added measurement patch SHA-256 `23cefb41209da917853c269e348f39f45154909b0e61b165aaf2cd5d02289102` to both test fixtures. It observed the trusted click on the insert-text control in the Mac/Linux viewer test and measured elapsed time on the same renderer's monotonic clock until the expected canvas pixel appeared. The original timer still starts before the automation locates the control and delivers the input. Both timers ran on the approved Linux fork in these trials.
+
+| Run order | Full input p50 / p95 (ms) | Renderer click to target pixel, in order (ms) | Full exit |
+| --- | --- | --- | --- |
+| Private renderer sample first | 869 / 1149 | 714, 929, 729, 934, 627, 611, 559 | 1 |
+| Public baseline second | 870 / 2633 | 1030, 1656, 2457, 656, 519, 640, 594 | 1 |
+
+The baseline's slowest pixel appeared 2,457 ms after the renderer received the trusted click. Automation setup explains only part of the full 2,633 ms observation. The private candidate again exceeded the full 1,000 ms budget. Both runs completed the remaining authenticated journeys. The fixture at `95b9c65` records the additional timing for the packaged Mac run. The production capture path still uses both browser-observed boundaries.
