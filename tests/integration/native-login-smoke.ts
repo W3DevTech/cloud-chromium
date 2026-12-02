@@ -451,6 +451,7 @@ let nativeCommandGateControl: NativeCommandGateControl | undefined;
 class RendererControlsOnlyComplete extends Error {}
 
 let latencyFailure: Error | undefined;
+let clientGraphics: { gpuCompositing: string; rasterization: string } | undefined;
 type NativeLatencyPhase = NativeViewerLatencyReport | {
   phase: string;
   window: "registered-viewer";
@@ -467,6 +468,7 @@ async function writeNativeLatencyReport(report: NativeLatencyPhase): Promise<voi
   const artifact = {
     schemaVersion: 1,
     platform: process.platform,
+    clientGraphics,
     phases: nativeLatencyPhases,
   };
   await writeFile(reportPath, `${JSON.stringify(artifact, null, 2)}\n`, { mode: 0o600 });
@@ -603,9 +605,9 @@ https://127.0.0.1:${caddyPort} {
   const bridgeFile = bridgeSecret?.path ?? process.env.CLOUD_CHROME_TEST_BRIDGE_FILE;
   if (nativeSpaceJourney) assert(bridgeFile, "Native pairing needs its private bridge-token file");
   const browserArgs = [
-    browserBinary, ...(!clientOnly ? ["--no-sandbox"] : []), "--disable-gpu",
+    browserBinary, ...(!clientOnly ? ["--no-sandbox"] : []),
     "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*",
-    ...(process.platform === "linux" ? ["--ozone-platform=x11"] : []),
+    ...(process.platform === "linux" ? ["--ozone-platform=x11", "--disable-gpu"] : []),
     ...(process.platform === "linux" && (nativeSpaceJourney || sidebarTabCheck) ? ["--force-renderer-accessibility"] : []),
     "--enable-features=CloudChromeRemoteViewer", "--allow-chrome-scheme-url",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0",
@@ -667,6 +669,15 @@ https://127.0.0.1:${caddyPort} {
     webSocketDebuggerUrl: string;
   };
   const browserControl = await connectCdp(browserVersion.webSocketDebuggerUrl);
+  if (process.env.CLOUD_CHROME_TEST_LATENCY_REPORT) {
+    // Record only the effective Chromium feature states, excluding device and driver details.
+    const info = await browserControl.call("SystemInfo.getInfo").catch(() => undefined);
+    const features = info?.gpu?.featureStatus;
+    clientGraphics = {
+      gpuCompositing: features?.gpu_compositing ?? "unavailable",
+      rasterization: features?.rasterization ?? "unavailable",
+    };
+  }
   sockets.push(browserControl.socket);
   await browserControl.call("Browser.grantPermissions", {
     origin: "chrome://cloud-chrome-remote",
