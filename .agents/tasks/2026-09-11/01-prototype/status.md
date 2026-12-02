@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The authenticated Linux client measured 98.39% precision and 97.35% recall for synthetic text in the decoded viewer canvas. The one-pixel-shifted control failed the 95% threshold as expected. The private-network journey passed through native sidebar selection, worker restart and session revocation. [Canvas text and latency measurements](evidence/R1-transport-decision.md#text-in-the-authenticated-viewer-canvas).
+
 The native vertical sidebar on Linux selected an ordinary local tab and then its signed-in cloud tab. The same browser window retained focus and the restored cloud page accepted trusted input. The full client-only restart journey exited 0. [Local and cloud tab selection](evidence/native-login-restart-linux-2026-12-02.md#selecting-a-local-tab-and-a-connected-cloud-tab-in-the-native-sidebar).
 
 The signed-in Linux client now opened a previously stopped worker Space before attaching. The full journey passed after checking that the intended service actually restarted. The old session and runtime generation were rejected and the recovered viewer accepted trusted input. [Stopped worker and restart evidence](evidence/native-login-restart-linux-2026-12-02.md#opening-a-persisted-stopped-worker-from-the-signed-in-client).

@@ -1,9 +1,10 @@
-import { nativeViewerFixtureHtml } from "./native-viewer-page";
+import { nativeViewerFixtureHtml, nativeViewerGlyphFixtureHtml } from "./native-viewer-page";
 
 /** Loopback page, file endpoints and controlled subresource for the native viewer journey. */
 export function serveNativeViewerFixture(port: number) {
   let uploaded: ArrayBuffer | undefined;
   let uploadCount = 0;
+  const glyphReferences = new Map<string, Uint8Array>();
   const clipboardEvents = { ready: false, copy: 0, paste: 0, selection: "" };
   const stalePathRequests = new Map<string, number>();
   const heldTransfers = new Map<string, () => void>();
@@ -16,7 +17,34 @@ export function serveNativeViewerFixture(port: number) {
     hostname: "127.0.0.1", port, idleTimeout: 60, maxRequestBodySize: 256 * 1024,
     async fetch(request) {
       if (request.headers.has("authorization")) return new Response(null, { status: 400 });
-      const { pathname } = new URL(request.url);
+      const requestUrl = new URL(request.url);
+      const { pathname } = requestUrl;
+      if (pathname === "/glyph-reference") {
+        const runId = requestUrl.searchParams.get("runId") ?? "";
+        if (!/^[0-9a-f-]{36}$/.test(runId)) return new Response(null, { status: 400 });
+        if (request.method === "POST") {
+          const pixels = new Uint8Array(await request.arrayBuffer());
+          if (pixels.length !== 320 * 40) return new Response(null, { status: 400 });
+          if (!glyphReferences.has(runId) && glyphReferences.size >= 16) {
+            const oldestRunId = glyphReferences.keys().next().value;
+            if (oldestRunId) glyphReferences.delete(oldestRunId);
+          }
+          glyphReferences.set(runId, pixels);
+          return new Response(null, { status: 204 });
+        }
+        if (request.method === "GET") {
+          const pixels = glyphReferences.get(runId);
+          if (!pixels) return new Response(null, { status: 404 });
+          return new Response(pixels.slice(), { headers: {
+            "cache-control": "no-store",
+            "content-type": "application/octet-stream",
+            "x-glyph-reference-run-id": runId,
+            "x-glyph-reference-width": "320",
+            "x-glyph-reference-height": "40",
+          } });
+        }
+        return new Response(null, { status: 405 });
+      }
       if (pathname === "/stale-queued-b" || pathname === "/stale-after-takeover-b" ||
           pathname === "/stale-after-browser-restart-b") {
         stalePathRequests.set(pathname, (stalePathRequests.get(pathname) ?? 0) + 1);
@@ -106,6 +134,11 @@ export function serveNativeViewerFixture(port: number) {
           headers: { "cache-control": "no-store" },
         });
         case "/": return html(nativeViewerFixtureHtml);
+        case "/glyph-test": {
+          const runId = requestUrl.searchParams.get("glyphRun") ?? "";
+          if (!/^[0-9a-f-]{36}$/.test(runId)) return new Response(null, { status: 400 });
+          return html(nativeViewerGlyphFixtureHtml.replace("__GLYPH_RUN_ID__", runId));
+        }
         case "/local-space": return html(`<!doctype html><meta charset="utf-8"><title>Local profile input fixture</title>
           <style>html,body{margin:0;width:100%;height:100%;overflow:hidden}#human-input{
             position:fixed;inset:0;box-sizing:border-box;width:100vw;height:100vh;padding:48px;

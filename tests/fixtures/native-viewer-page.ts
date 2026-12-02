@@ -79,6 +79,40 @@ export const nativeViewerFixtureHtml = `<!doctype html>
   };
 </script>`;
 
+export const nativeViewerGlyphFixtureHtml = `<!doctype html>
+<meta charset="utf-8">
+<title>R1 glyph fixture</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:white}
+  #glyph-test{position:fixed;top:0;left:0;width:321px;height:48px;display:block}</style>
+<canvas id="glyph-test" width="321" height="48"></canvas>
+<script>
+  const glyphRun = "__GLYPH_RUN_ID__";
+  if (/^[0-9a-f-]{36}$/.test(glyphRun)) {
+    const canvas = document.querySelector("#glyph-test");
+    const context = canvas.getContext("2d", {willReadFrequently: true});
+    context.fillStyle = "white";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "black";
+    context.textBaseline = "alphabetic";
+    context.font = "12px monospace";
+    context.fillText("Il1O0 / [] {} 0123456789 " + glyphRun.slice(0, 6), 2, 14);
+    context.font = "16px sans-serif";
+    context.fillText("Cloud Chromium AaBb 0123456789 " + glyphRun.slice(6, 12), 2, 35);
+    const nonce = glyphRun.replaceAll("-", "").slice(0, 8);
+    for (let index = 0; index < 32; index++) {
+      const nibble = Number.parseInt(nonce[Math.floor(index / 4)], 16);
+      const bit = (nibble >> (3 - index % 4)) & 1;
+      context.fillStyle = bit ? "white" : "black";
+      context.fillRect(index * 4, 40, 4, 8);
+    }
+    const rgba = context.getImageData(0, 0, 320, 40).data;
+    const luma = Uint8Array.from({length: rgba.length / 4}, (_, index) => rgba[index * 4]);
+    fetch("/glyph-reference?runId=" + encodeURIComponent(glyphRun), {
+      method: "POST", body: luma, cache: "no-store", credentials: "omit"
+    }).then(response => { if (response.ok) document.title = "Glyph reference ready"; });
+  }
+</script>`;
+
 export interface NativeViewerDriver {
   evaluate<T>(expression: string): Promise<T>;
   workerTitle?(): Promise<string>;
@@ -454,8 +488,66 @@ export async function exerciseNativeViewerPage(
   await driver.clickElement("#back");
   await waitFor(`${ready} && ${url} === ${JSON.stringify(firstUrl)} && ${title} === "Native login fixture"`,
     "restored fixture after loading check");
+  const runId = crypto.randomUUID();
+  const glyphUrl = new URL("/glyph-test", firstUrl);
+  glyphUrl.searchParams.set("glyphRun", runId);
+  await driver.clickElement("#remote-url");
+  await driver.selectAll();
+  await driver.typeText(glyphUrl.href);
+  await driver.clickElement("#go");
+  await waitFor(`${interactive} && ${url} === ${JSON.stringify(glyphUrl.href)} && ${title} === "Glyph reference ready"`,
+    "worker published its synthetic text raster");
+  const referenceUrl = new URL("/glyph-reference", firstUrl);
+  referenceUrl.searchParams.set("runId", runId);
+  const response = await fetch(referenceUrl, {
+    credentials: "omit", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok || response.headers.get("x-glyph-reference-run-id") !== runId) {
+    throw new Error("Missing worker glyph reference for the current document");
+  }
+  const reference = new Uint8Array(await response.arrayBuffer());
+  const nonce = Number.parseInt(runId.slice(0, 8), 16);
+  const raster = await waitForValue(() => evaluateViewer<number[] | null>(`(() => {
+    const surface = document.querySelector('#surface');
+    if (surface.hidden || surface.width < 321 || surface.height < 48) return null;
+    const rgba = surface.getContext('2d').getImageData(0, 0, 321, 48).data;
+    let marker = 0;
+    for (let bit = 0; bit < 32; bit++) {
+      const sample = rgba[(44 * 321 + 4 * bit + 2) * 4];
+      marker = marker * 2 + Number(sample >= 128);
+    }
+    if (marker !== ${nonce}) return null;
+    return Array.from({length: 321 * 40}, (_, index) => rgba[index * 4]);
+  })()`), "registered viewer pixels from the current glyph document");
+  verifyGlyphQuality(reference, raster);
+  await driver.clickElement("#back");
+  await waitFor(`${interactive} && ${url} === ${JSON.stringify(firstUrl)} && ${title} === "Native login fixture" &&
+    ${pixel}[2] > 140 && ${pixel}[1] < 95`, "original interactive fixture after measuring text");
   console.log("PASS in-flight worker loading state disables viewer commands until the resource completes");
   console.log("PASS trusted canvas click, keyboard typing, scroll, resize, and synchronized history");
   console.log("PASS explicit copy wrote the selected bytes to the device clipboard; typed paste left it unchanged");
   console.log("PASS worker page received no host clipboard copy/paste events");
+}
+
+function verifyGlyphQuality(reference: Uint8Array, raster: number[]): void {
+  if (reference.length !== 320 * 40 || raster.length !== 321 * 40) throw new Error("Invalid glyph crop dimensions");
+  const sourceInk = reference.reduce((count, value) => count + Number(value < 128), 0);
+  if (sourceInk < 200) throw new Error("Worker glyph reference is blank");
+  function compare(horizontalOffset: number) {
+    let decodedInk = 0;
+    let match = 0;
+    for (let y = 0; y < 40; y++) {
+      for (let x = 0; x < 320; x++) {
+        if (raster[y * 321 + x + horizontalOffset]! >= 128) continue;
+        decodedInk++;
+        if (reference[y * 320 + x]! < 128) match++;
+      }
+    }
+    return {decodedInk, match, precision: match / Math.max(1, decodedInk), recall: match / sourceInk};
+  }
+  const normal = compare(0);
+  const shifted = compare(1);
+  console.log("Registered viewer glyph comparison", JSON.stringify({sourceInk, normal, shifted}));
+  if (normal.precision < 0.95 || normal.recall < 0.95) throw new Error("Decoded viewer text failed its 95% threshold");
+  if (shifted.precision >= 0.95 && shifted.recall >= 0.95) throw new Error("One-pixel offset passed the text threshold");
 }

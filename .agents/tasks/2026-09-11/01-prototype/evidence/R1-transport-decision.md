@@ -45,3 +45,14 @@ bun tests/integration/native-login-smoke.ts
 ```
 
 The corrected patch omits correlated timings when any clock, frame alignment or timestamp check fails. The earlier diagnostic could label the interval omitted while emitting a partial estimate; that estimate was discarded. The published replay used Chromium binary SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`. Typechecking and the journey exited 0. Explicit reconnect took 635 ms and recovery after a gateway restart took 673 ms. The private command log and original report are under `/data/cc-dec02-incremental.XB5RB1/phase-replay.tUD8oM/`. Earlier client-only attempts against a separate SSH-forwarded fixture were declined before authenticated viewing and produced no frame data.
+
+## Text in the authenticated viewer canvas
+
+On December 2, the installed Linux fork rendered the synthetic worker text inside its signed-in viewer. After the seven latency inputs and navigation checks, the viewer opened a dedicated fixture with 12 px monospace and 16 px sans-serif text. The worker published the original 320 × 40 grayscale canvas through the forwarded fixture endpoint. The client waited until 32 visible marker cells in the decoded viewer canvas matched the current document's random 32-bit value. It compared dark pixels below intensity 128 and used a one-pixel-shifted crop of the same captured image as a negative control. The threshold was the existing 95% precision and 95% recall. This measures the chosen synthetic fonts at the decoded canvas resolution.
+
+| Linux journey | Source / decoded / matching dark pixels | Precision | Recall | One-pixel shift precision / recall | Visible input p95 | Overall exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standalone viewer and worker | 1546 / 1527 / 1507 | 98.69% | 97.48% | 47.68% / 47.09% | 1,032 ms | 1, latency threshold |
+| Signed-in client in separate network namespace with SSH forwards and worker restart | 1507 / 1491 / 1467 | 98.39% | 97.35% | 47.33% / 46.98% | 768 ms | 0 |
+
+The successful command was `dbus-run-session -- bun tests/integration/native-login-smoke.ts --client-only --restart-checks --sidebar-tab-check`. Both runs used Go Dex and Linux x86_64 fork SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`. The two fixture files had combined Git diff SHA-256 `bf8f28f75cc6ed3d9bc7dee69d3bac3d30df899781b20bf3633db209bc3cab4f` on public revision `4539299`. TypeScript checking passed. The fixture returned to its original page and matched the original blue pixels before upload, download and sidebar selection continued. The forwarded run completed gateway recovery in 641 ms, rejected the old generation after worker restart, accepted trusted input on reopen, and revoked the final session. Its private log SHA-256 was `52329fc17a1f556428fadf451a2c1dde5e555ecba9aae80131860c1483c55e37`. The hosted Mac job runs the same comparison and still needs its own measurements.
