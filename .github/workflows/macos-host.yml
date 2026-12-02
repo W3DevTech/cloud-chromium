@@ -44,9 +44,17 @@ jobs:
         run: |
           set -euo pipefail
           test -x "$CLOUD_CHROME_TEST_CHROME_BINARY"
-          "$CLOUD_CHROME_TEST_CHROME_BINARY" --version
+          bash infra/ci/macos-client-identity.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$(uname -m)"
           bun install --ignore-scripts
           bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
+      - name: Check that the Apple Silicon verifier rejects an Intel-only executable
+        if: runner.arch == 'ARM64'
+        run: |
+          set -euo pipefail
+          printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("test browser"); return 0; }' |
+            xcrun clang -arch x86_64 -x c - -o "$RUNNER_TEMP/intel-only"
+          test "$(lipo -archs "$RUNNER_TEMP/intel-only")" = x86_64
+          if bash infra/ci/macos-client-identity.sh "$RUNNER_TEMP/intel-only" arm64; then exit 1; fi
       - name: Verify foreground OS input in the hosted Mac session
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome

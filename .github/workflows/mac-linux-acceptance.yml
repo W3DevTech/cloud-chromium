@@ -235,11 +235,21 @@ jobs:
           path: ${{ runner.temp }}/worker
           run-id: ${{ inputs.linux_build_run_id || github.run_id }}
           github-token: ${{ github.token }}
-      - name: Unpack verified Mac app
+      - name: Verify the packaged Apple Silicon client
+        env:
+          MAC_BUILD_RUN: ${{ inputs.mac_build_run_id || github.run_id }}
         run: |
+          set -euo pipefail
           cd "$RUNNER_TEMP/mac"
           shasum -a 256 -c Chromium-macOS-arm64.sha256
           ditto -x -k Chromium-macOS-arm64.zip .
+          bash "$GITHUB_WORKSPACE/infra/ci/macos-client-identity.sh" "$PWD/Chromium.app/Contents/MacOS/Chromium" arm64 |
+            jq --arg run "$MAC_BUILD_RUN" --arg outer "$GITHUB_SHA" \
+              --arg fork "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:deps/chromium)" \
+              --arg patch "$(shasum -a 256 "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch" | cut -d' ' -f1)" \
+              --arg archive "$(cut -d' ' -f1 Chromium-macOS-arm64.sha256)" \
+              '. + {buildRun:$run, acceptanceRevision:$outer, forkRevision:$fork, patchSha256:$patch, archiveSha256:$archive}' \
+              > "$RUNNER_TEMP/mac-tested-package.json"
       - name: Connect to the native Linux Actions runner
         if: inputs.worker_network == 'native-wireguard'
         env:
@@ -295,6 +305,7 @@ jobs:
           path: |
             ${{ runner.temp }}/guest-resources.tsv
             ${{ runner.temp }}/mac-linux-journeys.tsv
+            ${{ runner.temp }}/mac-tested-package.json
             ${{ runner.temp }}/guest-diagnostics.txt
           if-no-files-found: ignore
           retention-days: 7
