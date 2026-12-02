@@ -30,6 +30,10 @@ Separate page pixels from remote browser-owned dialogs, permission requests and 
 
 Use the same fixtures/viewport/region to compare text clarity, scrolling/video, p50/p95 input latency, frame age/drop rate, bandwidth, worker CPU/GPU/memory and startup/reconnect time. Cover direct connection, blocked UDP with relay or WSS, bandwidth limits, loss and Wi-Fi/network change. Declare usability thresholds before closing R1; no vendor FPS claim substitutes for results.
 
+A local synthetic Linux comparison now includes separate isolated loopback UDP
+and WSS netem queues, actual qdisc counters, and a retained scroll-quality
+failure. See [the WP-07 constrained transport evidence](../evidence/WP-07-webrtc-wss-loopback-netem-linux-2026-12-02.md).
+
 Test viewer expiry while browser survives, explicit runtime expiry, reconnect to warm runtime vs restarted profile, second observe-only viewer, expired grant, stale input after takeover, popup/file chooser/permission flow and tab switching mid-stream. Any fallback must preserve authorization, generations and visible degraded-state reporting; otherwise fail clearly.
 
 Record the selected initial transport and fallback policy (including an explicit no-fallback decision if justified) in `evidence/R1-transport-decision.md`. Keep the native capture seam replaceable without requiring every prototype backend to ship.

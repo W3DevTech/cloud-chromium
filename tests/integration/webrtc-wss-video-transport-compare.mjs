@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 const chrome = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
@@ -15,6 +15,47 @@ assert.equal(
   "This comparison is scoped to the approved Linux host",
 );
 assert(process.env.DISPLAY, "Run under isolated Xvfb");
+const networkProfile = process.env.CLOUD_CHROME_TEST_NETWORK_PROFILE ?? "none";
+assert(
+  ["none", "baseline", "per-transport-netem"].includes(networkProfile),
+  "Unknown network profile",
+);
+const fixturePort = Number(process.env.CLOUD_CHROME_TEST_SERVER_PORT ?? 0);
+assert(
+  Number.isInteger(fixturePort) && fixturePort >= 0 && fixturePort <= 65535,
+  "Fixture server port must be a valid TCP port",
+);
+let networkNamespace = null;
+if (networkProfile !== "none") {
+  assert.equal(process.env.CLOUD_CHROME_TEST_NETWORK_ISOLATED, "1");
+  const namespace = execFileSync("readlink", ["/proc/self/ns/net"], {
+    encoding: "utf8",
+  }).trim();
+  const initNamespace = execFileSync("readlink", ["/proc/1/ns/net"], {
+    encoding: "utf8",
+  }).trim();
+  assert.notEqual(namespace, initNamespace, "Expected a private network namespace");
+  const interfaces = JSON.parse(execFileSync("ip", ["-j", "link", "show"], {
+    encoding: "utf8",
+  }));
+  assert.deepEqual(
+    interfaces.map((item) => item.ifname).sort(),
+    ["dummy0", "lo"],
+  );
+  assert.match(execFileSync("ip", ["route", "get", "192.0.2.2"], {
+    encoding: "utf8",
+  }), /^local 192\.0\.2\.2 dev lo/m);
+  assert.match(execFileSync("ip", ["route", "show", "default"], {
+    encoding: "utf8",
+  }), /^default dev dummy0\b/m);
+  networkNamespace = {
+    inode: namespace,
+    interfaces: ["lo", "dummy0"],
+    syntheticHostCandidate: "192.0.2.2",
+    candidateRoute: "local via lo",
+    defaultRoute: "dummy0 only; no peer or gateway",
+  };
+}
 const expectedSha =
   process.env.CLOUD_CHROME_TEST_CHROME_SHA256 ??
   "c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8";
@@ -62,6 +103,76 @@ const sockets = [];
 const browsers = [];
 const videoSocketPayloadBytes = { text: 0, binary: 0 };
 let server;
+let mediaNetemApplied = false;
+let networkStart = null;
+let qdiscStart = null;
+let networkMetrics = null;
+function readLoopbackCounters() {
+  return JSON.parse(
+    execFileSync("ip", ["-s", "-j", "link", "show", "dev", "lo"], {
+      encoding: "utf8",
+    }),
+  )[0].stats64;
+}
+function readQdiscCounters() {
+  return JSON.parse(
+    execFileSync("tc", ["-s", "-j", "qdisc", "show", "dev", "lo"], {
+      encoding: "utf8",
+    }),
+  );
+}
+function verifyCandidateRoute(address) {
+  assert(address && !address.endsWith(".local"), "Expected a resolved ICE host address");
+  const args = address.includes(":")
+    ? ["-6", "route", "get", address]
+    : ["route", "get", address];
+  const route = execFileSync("ip", args, { encoding: "utf8" });
+  assert.match(route, /\bdev lo\b/, `ICE candidate did not route through loopback: ${route}`);
+  return { family: address.includes(":") ? "ipv6" : "ipv4", routeDevice: "lo" };
+}
+function startMediaNetem(port) {
+  const existing = execFileSync("tc", ["qdisc", "show", "dev", "lo"], {
+    encoding: "utf8",
+  });
+  assert.match(existing, /^qdisc noqueue .* root/m);
+  const prioMap = Array(16).fill("2");
+  execFileSync("tc", [
+    "qdisc", "add", "dev", "lo", "root", "handle", "1:", "prio",
+    "bands", "3", "priomap", ...prioMap,
+  ]);
+  mediaNetemApplied = true;
+  execFileSync("tc", [
+    "qdisc", "add", "dev", "lo", "parent", "1:1", "handle", "10:",
+    "netem", "rate", "1024kbit", "delay", "50ms", "loss", "0.5%",
+  ]);
+  execFileSync("tc", [
+    "qdisc", "add", "dev", "lo", "parent", "1:2", "handle", "20:",
+    "netem", "rate", "1024kbit", "delay", "50ms", "loss", "0.5%",
+  ]);
+  for (const protocol of ["ip", "ipv6"]) {
+    const priority = protocol === "ip" ? 10 : 20;
+    execFileSync("tc", [
+      "filter", "add", "dev", "lo", "parent", "1:", "protocol", protocol,
+      "prio", String(priority), "flower", "ip_proto", "udp", "flowid", "1:1",
+    ]);
+    execFileSync("tc", [
+      "filter", "add", "dev", "lo", "parent", "1:", "protocol", protocol,
+      "prio", String(priority + 1), "flower", "ip_proto", "tcp", "src_port",
+      String(port), "flowid", "1:2",
+    ]);
+    execFileSync("tc", [
+      "filter", "add", "dev", "lo", "parent", "1:", "protocol", protocol,
+      "prio", String(priority + 2), "flower", "ip_proto", "tcp", "dst_port",
+      String(port), "flowid", "1:2",
+    ]);
+  }
+  return readQdiscCounters();
+}
+function stopMediaNetem() {
+  if (!mediaNetemApplied) return;
+  execFileSync("tc", ["qdisc", "del", "dev", "lo", "root"]);
+  mediaNetemApplied = false;
+}
 function makeCertificate() {
   const key = join(scratch, "fixture-key.pem");
   const cert = join(scratch, "fixture-cert.pem");
@@ -441,6 +552,12 @@ function htmlFor(kind) {
                 iceServers: [],
                 iceCandidatePoolSize: 0,
               });
+              window.connectionDiagnostics = () => ({
+                iceState: pc.iceConnectionState,
+                gatheringState: pc.iceGatheringState,
+                signalingState: pc.signalingState,
+                connectionState: pc.connectionState,
+              });
               const rtcTrack = track.clone();
               const rtcStream = new MediaStream([rtcTrack]);
               const rtcSender = pc.addTrack(rtcTrack, rtcStream);
@@ -501,7 +618,8 @@ function htmlFor(kind) {
                 };
               };
             } catch (error) {
-              window.startError = error?.name || "capture-error";
+              window.startError =
+                (error?.name || "capture-error") + ": " + (error?.message || "");
               ui("error");
             }
           });
@@ -964,7 +1082,47 @@ function htmlFor(kind) {
                     local: local?.candidateType || null,
                     remote: remote?.candidateType || null,
                   },
+                  selectedCandidatePair: pair
+                    ? {
+                        localAddress:
+                          local?.address || local?.ip || null,
+                        remoteAddress:
+                          remote?.address || remote?.ip || null,
+                        localProtocol: local?.protocol || null,
+                        remoteProtocol: remote?.protocol || null,
+                        localNetworkType: local?.networkType || null,
+                        remoteNetworkType: remote?.networkType || null,
+                      }
+                    : null,
                   iceState: pc.iceConnectionState,
+                };
+              };
+              window.diagnoseRtc = async () => {
+                const reports = await pc.getStats();
+                return {
+                  iceState: pc.iceConnectionState,
+                  gatheringState: pc.iceGatheringState,
+                  signalingState: pc.signalingState,
+                  connectionState: pc.connectionState,
+                  candidates: [...reports.values()]
+                    .filter((report) => report.type.endsWith("-candidate"))
+                    .map((report) => ({
+                      type: report.type,
+                      address: report.address || report.ip || null,
+                      protocol: report.protocol || null,
+                      candidateType: report.candidateType || null,
+                      networkType: report.networkType || null,
+                    })),
+                  pairs: [...reports.values()]
+                    .filter((report) => report.type === "candidate-pair")
+                    .map((report) => ({
+                      state: report.state,
+                      nominated: report.nominated || report.selected || false,
+                      bytesSent: report.bytesSent || 0,
+                      bytesReceived: report.bytesReceived || 0,
+                      localCandidateId: report.localCandidateId || null,
+                      remoteCandidateId: report.remoteCandidateId || null,
+                    })),
                 };
               };
             } else if (msg.kind === "answer" && pc)
@@ -1079,6 +1237,10 @@ async function launch(profile, urls, position, autoSelect = false) {
     "--remote-allow-origins=*",
     "--window-size=1040,704",
     `--window-position=${position},0`,
+    // Expose only a documentation-range host address inside the no-route netns.
+    ...(networkProfile === "none"
+      ? []
+      : ["--disable-features=WebRtcHideLocalIpsWithMdns"]),
     `--ignore-certificate-errors-spki-list=${tlsFixture.spkiPin}`,
     ...(typeof process.getuid === "function" && process.getuid() === 0
       ? ["--no-sandbox"]
@@ -1157,7 +1319,7 @@ function percentile(values, p) {
 
 server = Bun.serve({
   hostname: "127.0.0.1",
-  port: 0,
+  port: fixturePort,
   tls: {
     key: await readFile(tlsFixture.key),
     cert: await readFile(tlsFixture.cert),
@@ -1268,23 +1430,32 @@ try {
   assert.equal(start.trusted, true);
   assert.equal(start.settings.displaySurface, "browser");
   await source.call("Page.bringToFront");
-  const rtcInitial = await waitFor(
-    async () => {
-      const s = await evaluate(
-        rtc,
-        "({ice:window.receiverState.iceState,w:window.receiverState.videoWidth,h:window.receiverState.videoHeight,initial:window.receiverState.initialColor,error:window.receiverState.error})",
-      );
-      return s.error ||
-        ((s.ice === "connected" || s.ice === "completed") &&
-          s.w > 0 &&
-          s.h > 0 &&
-          s.initial === palette[0])
-        ? s
-        : undefined;
-    },
-    "RTC initial frame",
-    30000,
-  );
+  let rtcInitial;
+  try {
+    rtcInitial = await waitFor(
+      async () => {
+        const s = await evaluate(
+          rtc,
+          "({ice:window.receiverState.iceState,w:window.receiverState.videoWidth,h:window.receiverState.videoHeight,initial:window.receiverState.initialColor,error:window.receiverState.error})",
+        );
+        return s.error ||
+          ((s.ice === "connected" || s.ice === "completed") &&
+            s.w > 0 &&
+            s.h > 0 &&
+            s.initial === palette[0])
+          ? s
+          : undefined;
+      },
+      "RTC initial frame",
+      30000,
+    );
+  } catch (error) {
+    const diagnostics = await Promise.all([
+      evaluate(rtc, "(async()=>({state:window.receiverState,rtc:await window.diagnoseRtc()}))()"),
+      evaluate(controller, "({startError:window.startError,connection:window.connectionDiagnostics?.()})"),
+    ]);
+    throw new Error(`${error.message}:${JSON.stringify(diagnostics)}`);
+  }
   assert.equal(rtcInitial.error, "", "rtc-initial-state-error");
   await waitFor(
     async () => {
@@ -1296,6 +1467,16 @@ try {
     "secure WebCodecs initial frame",
     30000,
   );
+  if (networkProfile !== "none") {
+    networkStart = {
+      loopback: readLoopbackCounters(),
+      cpuPsi: await readFile("/proc/pressure/cpu", "utf8"),
+    };
+    if (networkProfile === "per-transport-netem") {
+      assert(server.port > 0);
+      qdiscStart = startMediaNetem(server.port);
+    }
+  }
   const webrtcMs = [],
     wssMs = [];
   const started = Date.now();
@@ -1411,20 +1592,60 @@ try {
     `window.setReferences(${JSON.stringify(pngBefore.data)},${JSON.stringify(pngAfter.data)})`,
   );
   assert.deepEqual(referenceSetup, { width: 800, height: 600 });
-  const scrollQuality = await waitFor(
-    async () => {
-      const result = await evaluate(rtc, "window.measureScroll()");
-      return result.referenceDelta > 2 &&
-        result.webrtcAfter < 6 &&
-        result.webrtcAfter < result.webrtcBefore &&
-        result.wssAfter < 6 &&
-        result.wssAfter < result.wssBefore
-        ? result
-        : undefined;
-    },
-    "both decoded paths show trusted scrolling",
-    30000,
-  );
+  let scrollQuality;
+  try {
+    scrollQuality = await waitFor(
+      async () => {
+        const result = await evaluate(rtc, "window.measureScroll()");
+        return result.referenceDelta > 2 &&
+          result.webrtcAfter < 6 &&
+          result.webrtcAfter < result.webrtcBefore &&
+          result.wssAfter < 6 &&
+          result.wssAfter < result.wssBefore
+          ? result
+          : undefined;
+      },
+      "both decoded paths show trusted scrolling",
+      30000,
+    );
+  } catch (error) {
+    const [scrollState, rtcState, wssState, senderState] = await Promise.all([
+      evaluate(rtc, "window.measureScroll()"),
+      evaluate(rtc, "window.receiverState"),
+      evaluate(rtc, "window.wssState"),
+      evaluate(controller, "({videoStats:window.videoStats,connection:window.connectionDiagnostics?.()})"),
+    ]);
+    const diagnostic = {
+      status: "scroll-convergence-failed",
+      error: error.message,
+      clickMeasurements: {
+        webrtcMs,
+        wssMs,
+        webrtcP50: percentile(webrtcMs, 0.5),
+        webrtcP95: percentile(webrtcMs, 0.95),
+        wssP50: percentile(wssMs, 0.5),
+        wssP95: percentile(wssMs, 0.95),
+      },
+      scrollState,
+      rtcState,
+      wssState,
+      senderState,
+      loopback: networkStart ? {
+        before: networkStart.loopback,
+        after: readLoopbackCounters(),
+        cpuPsiStart: networkStart.cpuPsi,
+        cpuPsiEnd: await readFile("/proc/pressure/cpu", "utf8"),
+      } : null,
+      qdisc: mediaNetemApplied ? readQdiscCounters() : null,
+      qdiscStart,
+    };
+    await writeFile(
+      join(tempRoot, "network-failure-diagnostic.json"),
+      JSON.stringify(diagnostic, null, 2),
+      { mode: 0o600 },
+    );
+    throw new Error(`${error.message}:${JSON.stringify({ scrollState, counters: diagnostic.qdisc })}`);
+  }
   const textQuality = await evaluate(rtc, "window.measureText()");
   assert(textQuality.font12.referenceGlyphPixels > 0);
   assert(textQuality.font16.referenceGlyphPixels > 0);
@@ -1435,6 +1656,80 @@ try {
       evaluate(controller, "window.videoStats"),
       evaluate(rtc, "window.wssState"),
     ]);
+  if (networkProfile !== "none") {
+    assert.equal(rtcStats.selectedCandidatePair?.localProtocol, "udp");
+    assert.equal(rtcStats.selectedCandidatePair?.remoteProtocol, "udp");
+  }
+  const webrtcCandidateRoutes = networkProfile === "none"
+    ? null
+    : [
+        rtcStats.selectedCandidatePair?.localAddress,
+        rtcStats.selectedCandidatePair?.remoteAddress,
+      ].map(verifyCandidateRoute);
+  if (networkProfile !== "none") {
+    const loopbackEnd = readLoopbackCounters();
+    const cpuPsiEnd = await readFile("/proc/pressure/cpu", "utf8");
+    const qdiscs = mediaNetemApplied ? readQdiscCounters() : null;
+    if (mediaNetemApplied) {
+      const webrtcUdp = qdiscs.find((item) => item.handle === "10:");
+      const wssTcp = qdiscs.find((item) => item.handle === "20:");
+      assert(webrtcUdp?.bytes > 0 && webrtcUdp?.packets > 0);
+      assert(wssTcp?.bytes > 0 && wssTcp?.packets > 0);
+      networkMetrics = {
+        profile: networkProfile,
+        namespace: networkNamespace,
+        webrtcCandidateRoutes,
+        endpoints: { wss: `127.0.0.1:${server.port}`, webrtc: "selected ICE UDP pair" },
+        filters: {
+          webrtc: "IPv4+IPv6 UDP -> netem qdisc 10:",
+          wss: `IPv4+IPv6 TCP src/dst port ${server.port} -> netem qdisc 20:`,
+          other: "default loopback band; unshaped (includes CDP)",
+        },
+        shaping: { rateKbitPerSecond: 1024, delayMs: 50, randomLossPercent: 0.5 },
+        counters: {
+          webrtcUdp: webrtcUdp && {
+            bytes: webrtcUdp.bytes,
+            packets: webrtcUdp.packets,
+            drops: webrtcUdp.drops,
+          },
+          wssTcp: wssTcp && {
+            bytes: wssTcp.bytes,
+            packets: wssTcp.packets,
+            drops: wssTcp.drops,
+          },
+          before: qdiscStart?.map((qdisc) => ({
+            kind: qdisc.kind,
+            handle: qdisc.handle,
+            bytes: qdisc.bytes,
+            packets: qdisc.packets,
+            drops: qdisc.drops,
+          })),
+        },
+        loopback: {
+          before: networkStart.loopback,
+          after: loopbackEnd,
+          cpuPsiStart: networkStart.cpuPsi,
+          cpuPsiEnd,
+        },
+        simultaneousSharedBottleneck: false,
+      };
+      stopMediaNetem();
+    } else {
+      networkMetrics = {
+        profile: networkProfile,
+        namespace: networkNamespace,
+        webrtcCandidateRoutes,
+        endpoints: { wss: `127.0.0.1:${server.port}`, webrtc: "selected ICE UDP pair" },
+        shaping: null,
+        loopback: {
+          before: networkStart.loopback,
+          after: loopbackEnd,
+          cpuPsiStart: networkStart.cpuPsi,
+          cpuPsiEnd,
+        },
+      };
+    }
+  }
   const elapsed = Date.now() - started;
   assert.equal(rtcStats.iceState, "connected");
   assert.equal(senderRtp.trackSettings.displaySurface, "browser");
@@ -1471,8 +1766,10 @@ try {
       signalingOrigin: "127.0.0.1",
       iceServers: 0,
       nominatedCandidateTypes: rtcStats.candidateTypes,
+      selectedCandidatePair: rtcStats.selectedCandidatePair,
       trustedScroll: { top: scrollProof.top },
     },
+    network: networkMetrics,
     webrtc: {
       codec: rtcStats.codec,
       senderEncoding: { maxBitrate: 1000000, maxFramerate: 30 },
@@ -1516,10 +1813,11 @@ try {
     sequenceElapsedMs: elapsed,
     productIntegration: false,
     comparisonLimit:
-      "single host, one 24-click interaction sequence per process; no loss/relay/bandwidth control",
+      "single host, one 24-click interaction sequence per process; the optional private profile shapes WebRTC UDP and fixture-server TCP on separate equal queues after startup; CDP stays unshaped, so this is not a shared-link capacity test",
   };
   console.log(JSON.stringify(output));
 } finally {
+  stopMediaNetem();
   for (const socket of sockets) socket.close();
   for (const child of browsers)
     if (child.exitCode === null && child.signalCode === null)

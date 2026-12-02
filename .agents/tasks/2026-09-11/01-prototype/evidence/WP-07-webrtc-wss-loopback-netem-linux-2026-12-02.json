@@ -1,0 +1,105 @@
+{
+  "date": "2026-12-02",
+  "baseRevision": "4382b40d60cf93d4ece721095f1a19793a738d15",
+  "platform": "Linux x86_64",
+  "browserVersion": "Chromium 155.0.8052.0",
+  "browserSha256": "c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8",
+  "harnessSha256": "a15256b7bb4f6327dfddc6d7d0a4d1c75fd66a37817849bfbc7a45ae1ba8e507",
+  "namespaceRunnerSha256": "c455517f0281c352da5f362c0144363034a6e0200f2a4c5aa3f3552507b718e2",
+  "fixture": {
+    "viewport": { "width": 800, "height": 600 },
+    "trustedClicks": 24,
+    "sameTabCapturedByBothPaths": true,
+    "webrtcIceServers": 0,
+    "selectedCandidate": {
+      "local": "192.0.2.2",
+      "remote": "192.0.2.2",
+      "protocol": "udp",
+      "routeDevice": "lo"
+    },
+    "wssEndpoint": "127.0.0.1:39731"
+  },
+  "isolatedTopology": {
+    "interfaces": ["lo", "dummy0"],
+    "dummyAddress": "192.0.2.2/32",
+    "defaultRoute": "dummy0 without peer or gateway",
+    "dummyCandidateRoute": "local via lo",
+    "hostLoopbackModified": false,
+    "unconditionalUnshare": true,
+    "freshNamespacePreflightRequiresOnlyLoopbackAndNoDefaultRoute": true,
+    "environmentMarkerCannotBypassUnshare": true
+  },
+  "ordinaryDefault": {
+    "exit": 0,
+    "webrtcMs": { "p50": 384, "p95": 487, "max": 1395 },
+    "wssMs": { "p50": 427, "p95": 542, "max": 1446 },
+    "sequenceElapsedMs": 15727
+  },
+  "isolatedBaseline": {
+    "exit": 0,
+    "webrtcMs": { "p50": 340, "p95": 400 },
+    "wssMs": { "p50": 386, "p95": 447 },
+    "webrtc": { "encodedBytes": 207458, "decodedFrames": 56 },
+    "wss": {
+      "encodedBytes": 222825,
+      "applicationPayloadBytes": 225519,
+      "decodedFrames": 57,
+      "decodeErrors": 0,
+      "backpressureSkips": 0
+    },
+    "scrollMae": { "webrtc": 3.1773, "wss": 2.7478 },
+    "loopbackDelta": { "packets": 2302, "bytes": 945980 },
+    "cpuPsiSomeAvg10Percent": { "start": 0.75, "end": 0.46 },
+    "cpuPsiFullAvg10Percent": { "start": 0.0, "end": 0.0 }
+  },
+  "perTransportNetem": {
+    "exit": 1,
+    "failure": "scroll quality threshold <6 not reached within 30 seconds",
+    "webrtcMs": { "p50": 445, "p95": 498 },
+    "wssMs": { "p50": 586, "p95": 671 },
+    "clicksDecoded": { "webrtc": 24, "wss": 24 },
+    "decodedFrames": { "webrtc": 86, "wss": 87 },
+    "decodeErrors": { "wss": 0 },
+    "backpressureSkips": { "webrtc": 0, "wss": 0 },
+    "scrollMae": { "webrtcBefore": 14.2188, "webrtcAfter": 12.8833, "wssBefore": 14.0627, "wssAfter": 12.7204 },
+    "shaping": {
+      "rateKbitPerSecondPerQueue": 1024,
+      "delayMs": 50,
+      "randomLossPercent": 0.5,
+      "sharedBottleneck": false
+    },
+    "qdiscCounters": {
+      "webrtcUdp": { "bytes": 749560, "packets": 2305, "drops": 17 },
+      "wssTcp": { "bytes": 672330, "packets": 453, "drops": 2 }
+    },
+    "loopbackDelta": { "packets": 5732, "bytes": 1792633 },
+    "cpuPsiSomeAvg10Percent": { "start": 0.98, "end": 0.21 },
+    "cpuPsiFullAvg10Percent": { "start": 0.0, "end": 0.0 }
+  },
+  "finalRunnerVerification": {
+    "purpose": "Verify final unconditional-unshare entry point emits one parseable measurement and propagates the scroll verdict; separate runs from the original comparison above.",
+    "ordinaryBaseline": {
+      "exit": 0,
+      "webrtcMs": { "p50": 321, "p95": 1320 },
+      "wssMs": { "p50": 378, "p95": 1355 },
+      "trustedClicks": 24,
+      "scrollPassed": true,
+      "cpuPsiSomeAvg10Percent": { "start": 1.02, "end": 1.65 },
+      "singleParseableMeasurement": true
+    },
+    "perTransportNetem": {
+      "exit": 0,
+      "webrtcMs": { "p50": 368, "p95": 460 },
+      "wssMs": { "p50": 511, "p95": 649 },
+      "trustedClicks": 24,
+      "scrollMae": { "webrtc": 3.1583, "wss": 2.8117 },
+      "qdiscCounters": {
+        "webrtcUdp": { "bytes": 312133, "packets": 683, "drops": 7 },
+        "wssTcp": { "bytes": 455139, "packets": 323, "drops": 1 }
+      },
+      "singleParseableMeasurement": true
+    },
+    "comparisonLimit": "The later baseline had elevated CPU PSI and three approximately 1.3-second samples; do not infer a transport comparison from this pair. It does not erase the earlier shaped scroll-threshold failure."
+  },
+  "scope": "local synthetic transport diagnostic; no product acceptance, relay, blocked-UDP fallback, WAN, or aggregate shared-link claim"
+}
