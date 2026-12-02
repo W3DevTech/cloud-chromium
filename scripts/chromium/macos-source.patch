@@ -6374,10 +6374,10 @@ index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c067
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..523442ececfc7f8f4b903762a1af04172df948e7
+index 0000000000000000000000000000000000000000..7759e008f5de00783036b60ebcc50f702c340dd7
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,499 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -6414,7 +6414,9 @@ index 0000000000000000000000000000000000000000..523442ececfc7f8f4b903762a1af0417
 +SpaceBrowserService::SpaceBrowserService()
 +    : registry_(&control_leases_),
 +      browser_controller_(&registry_),
-+      native_instance_id_(base::Uuid::GenerateRandomV4().AsLowercaseString()) {
++      native_instance_id_(base::Uuid::GenerateRandomV4().AsLowercaseString()) {}
++
++void SpaceBrowserService::InitializeProfiles() {
 +  if (g_browser_process && g_browser_process->profile_manager()) {
 +    profile_manager_ = std::make_unique<SpaceProfileManager>(
 +        g_browser_process->profile_manager());
@@ -6877,10 +6879,10 @@ index 0000000000000000000000000000000000000000..523442ececfc7f8f4b903762a1af0417
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.h b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..193427ab27ca5c949dd3b7d9543b90a8e490274a
+index 0000000000000000000000000000000000000000..d6911fbc285cfa270d1ecab9ef9e18fdaa5c01f4
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,133 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -6920,6 +6922,10 @@ index 0000000000000000000000000000000000000000..193427ab27ca5c949dd3b7d9543b90a8
 +  SpaceBrowserService(const SpaceBrowserService&) = delete;
 +  SpaceBrowserService& operator=(const SpaceBrowserService&) = delete;
 +  ~SpaceBrowserService();
++
++  // Restore persisted profiles after browser thread registration and before
++  // the first browser window opens.
++  void InitializeProfiles();
 +
 +  base::WeakPtr<SpaceBrowserService> GetWeakPtr();
 +
@@ -7741,7 +7747,7 @@ index 0000000000000000000000000000000000000000..c557dd7f411dacb0d40075839e7c1082
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..cde3c05c51f571c7103274c876d886281c552f1d
+index 0000000000000000000000000000000000000000..371030d8ce91ee97cec22d8b79c2b391cb7e807d
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
 @@ -0,0 +1,824 @@
@@ -8324,6 +8330,10 @@ index 0000000000000000000000000000000000000000..cde3c05c51f571c7103274c876d88628
 +      WaitForActiveWebContents(space_b_window);
 +  ASSERT_NE(space_a_contents, nullptr);
 +  ASSERT_NE(space_b_contents, nullptr);
++  ASSERT_TRUE(content::NavigateToURL(
++      space_a_contents, GURL("data:text/html,<h1>Space A</h1>")));
++  ASSERT_TRUE(content::NavigateToURL(
++      space_b_contents, GURL("data:text/html,<h1>Space B</h1>")));
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    auto* view_a = space_a_contents->GetRenderWidgetHostView();
 +    auto* view_b = space_b_contents->GetRenderWidgetHostView();
@@ -8331,10 +8341,6 @@ index 0000000000000000000000000000000000000000..cde3c05c51f571c7103274c876d88628
 +           view_a->IsSurfaceAvailableForCopy() &&
 +           view_b->IsSurfaceAvailableForCopy();
 +  }));
-+  ASSERT_TRUE(content::ExecJs(space_a_contents,
-+                              "document.body.innerHTML = '<h1>Space A</h1>';"));
-+  ASSERT_TRUE(content::ExecJs(space_b_contents,
-+                              "document.body.innerHTML = '<h1>Space B</h1>';"));
 +
 +  constexpr gfx::Size kCaptureMaximumSize(64, 64);
 +  EXPECT_TRUE(CaptureWithinBounds(space_a_contents, kCaptureMaximumSize));
@@ -11634,7 +11640,7 @@ index 0000000000000000000000000000000000000000..29412881d03df383f57f98c0dd25a340
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_SIDEBAR_CONTROLLER_H_
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
-index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..50ba1919437dd0e860b14dcc4143cb5838d22b68 100644
+index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..a939d6305c7ee37e677563ef954119efb5ed95ee 100644
 --- a/chrome/browser/global_features.cc
 +++ b/chrome/browser/global_features.cc
 @@ -14,6 +14,9 @@
@@ -11647,7 +11653,7 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..50ba1919437dd0e860b14dcc4143cb58
  #include "chrome/browser/glic/glic_profile_manager.h"               // nogncheck
  #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"  // nogncheck
  #include "chrome/browser/glic/public/glic_enabling.h"               // nogncheck
-@@ -269,6 +272,10 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
+@@ -269,9 +272,16 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
  
  void GlobalFeatures::Init() {
    global_browser_collection_ = CreateGlobalBrowserCollection();
@@ -11658,7 +11664,13 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..50ba1919437dd0e860b14dcc4143cb58
  }
  
  void GlobalFeatures::PreMainMessageLoopRun() {
-@@ -282,6 +289,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
++#if !BUILDFLAG(IS_ANDROID)
++  space_browser_service_->InitializeProfiles();
++#endif
+ #if BUILDFLAG(IS_MAC)
+   if (features::IsGlassFrameEnabled()) {
+     glass_frame_service_ =
+@@ -282,6 +292,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
  }
  
  void GlobalFeatures::PostMainMessageLoopRun() {
