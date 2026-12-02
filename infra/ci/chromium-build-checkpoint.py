@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -20,10 +21,19 @@ VERSION = 1
 MAX_ARCHIVE_BYTES = 8 * 1024**3
 MAX_OUTPUT_BYTES = 50 * 1024**3
 REQUIRED = ("build.ninja", "args.gn", ".ninja_log", ".siso_config", ".siso_deps", ".siso_filegroups", ".siso_fs_state")
+PATCH = "scripts/chromium/macos-source.patch"
+CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
+SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
+KNOWN_OLD_READER_DIGESTS = {
+    "4715f1bccd5ed1788c87ef142d73a92f15d65da3371f22a1f05de69aae4dc7cf",
+    "34a9980c722044eab06cbbca2e5d1a56ba040b50f4a9ae064d6dc87645bec2af",
+}
+SIDEBAR_CASE_ADDITION = b'    "CrossSpaceDropRequestsUrlReopenWithoutAdoptingTab",\n'
+SIDEBAR_CASE_ANCHOR = b'    "SidebarCreatesAndReopensPersistentLocalSpace",\n'
 
 
-def run(*args: str, cwd: Path | None = None) -> str:
-    return subprocess.check_output(args, cwd=cwd, text=True, stderr=subprocess.STDOUT).strip()
+def run(*args: str, cwd: Path | None = None, env: dict[str, str] | None = None) -> str:
+    return subprocess.check_output(args, cwd=cwd, env=env, text=True, stderr=subprocess.STDOUT).strip()
 
 
 def sha256_file(path: Path) -> str:
@@ -34,13 +44,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def identity(source: Path, output: Path, gn_args: str, platform: str) -> dict:
-    outer = Path(os.environ["GITHUB_WORKSPACE"])
-    fork = run("git", "rev-parse", "HEAD", cwd=source)
-    pinned_fork = run("git", "rev-parse", "HEAD:deps/chromium", cwd=outer)
-    if fork != pinned_fork:
-        raise RuntimeError(f"checked-out fork {fork} does not match outer gitlink {pinned_fork}")
-    patch = outer / "scripts/chromium/macos-source.patch"
+def source_fingerprint(source: Path) -> tuple[str, str]:
     applied_diff = run("git", "diff", "--binary", "HEAD", cwd=source)
     untracked = subprocess.check_output(
         ["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=source
@@ -53,6 +57,25 @@ def identity(source: Path, output: Path, gn_args: str, platform: str) -> dict:
             untracked_hash.update(os.readlink(path).encode())
         elif path.is_file():
             untracked_hash.update(bytes.fromhex(sha256_file(path)))
+    return hashlib.sha256(applied_diff.encode()).hexdigest(), untracked_hash.hexdigest()
+
+
+def identity(
+    source: Path,
+    output: Path,
+    gn_args: str,
+    platform: str,
+    *,
+    outer_head: str = "HEAD",
+    patch_bytes: bytes | None = None,
+) -> dict:
+    outer = Path(os.environ["GITHUB_WORKSPACE"])
+    fork = run("git", "rev-parse", "HEAD", cwd=source)
+    pinned_fork = run("git", "rev-parse", f"{outer_head}:deps/chromium", cwd=outer)
+    if fork != pinned_fork:
+        raise RuntimeError(f"checked-out fork {fork} does not match outer gitlink {pinned_fork}")
+    patch = outer / PATCH
+    applied_diff_sha256, untracked_source_sha256 = source_fingerprint(source)
     depot = Path(os.environ.get("DEPOT_TOOLS", source.parent / "depot_tools"))
     gn = source / ("buildtools/linux64/gn" if platform == "linux" else "buildtools/mac/gn")
     if not gn.is_file():
@@ -100,9 +123,9 @@ def identity(source: Path, output: Path, gn_args: str, platform: str) -> dict:
         "outer_gitlink": pinned_fork,
         "source_root": str(source.resolve()),
         "output_root": str(output.resolve()),
-        "patch_sha256": sha256_file(patch),
-        "applied_source_diff_sha256": hashlib.sha256(applied_diff.encode()).hexdigest(),
-        "untracked_source_sha256": untracked_hash.hexdigest(),
+        "patch_sha256": hashlib.sha256(patch_bytes).hexdigest() if patch_bytes is not None else sha256_file(patch),
+        "applied_source_diff_sha256": applied_diff_sha256,
+        "untracked_source_sha256": untracked_source_sha256,
         "build_recipe_sha256": recipe_hashes,
         "gn_args": gn_args,
         "toolchain": toolchain,
@@ -139,6 +162,164 @@ def expected_gn_args(text: str) -> dict[str, str]:
         if not separator or key in result:
             raise RuntimeError(f"invalid/duplicate expected GN argument: {token}")
         result[key] = value
+    return result
+
+
+def committed_bytes(outer: Path, revision: str, relative: str) -> bytes:
+    return subprocess.check_output(["git", "show", f"{revision}:{relative}"], cwd=outer)
+
+
+def patch_delta(source: Path, old_patch: bytes, current_patch: bytes, scratch: Path) -> tuple[bytes, str, str, dict[str, str]]:
+    """Compute old-tree to current-tree delta using private index/object storage."""
+    objects = Path(run("git", "rev-parse", "--git-path", "objects", cwd=source))
+    if not objects.is_absolute():
+        objects = source / objects
+    private_objects = scratch / "objects"
+    private_objects.mkdir()
+    env_base = dict(os.environ)
+    env_base.pop("GIT_INDEX_FILE", None)
+    env_base["GIT_OBJECT_DIRECTORY"] = str(private_objects)
+    env_base["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(objects.resolve())
+    trees = []
+    for label, patch_bytes in (("old", old_patch), ("current", current_patch)):
+        patch_file = scratch / f"{label}.patch"
+        patch_file.write_bytes(patch_bytes)
+        env = dict(env_base, GIT_INDEX_FILE=str(scratch / f"{label}.index"))
+        run("git", "read-tree", "HEAD", cwd=source, env=env)
+        subprocess.run(["git", "apply", "--cached", "--binary", str(patch_file)], cwd=source, env=env, check=True)
+        trees.append(run("git", "write-tree", cwd=source, env=env))
+    delta = subprocess.check_output(["git", "diff", "--binary", *trees], cwd=source, env=env_base)
+    return delta, trees[0], trees[1], env_base
+
+
+def tree_change_paths(source: Path, base: str, revision: str, *git_args: str,
+                      env: dict[str, str] | None = None) -> set[bytes]:
+    raw = subprocess.check_output(
+        ["git", "diff", "--name-only", "-z", *git_args, base, revision], cwd=source, env=env
+    )
+    return {path for path in raw.split(b"\0") if path}
+
+
+def apply_delta(source: Path, delta: bytes, reverse: bool = False) -> None:
+    if delta:
+        command = ["git", "apply"] + (["--reverse"] if reverse else []) + ["--binary"]
+        subprocess.run(command, cwd=source, input=delta, check=True)
+    subprocess.run(["git", "diff", "--check"], cwd=source, check=True)
+
+
+def snapshot_source_paths(source: Path, paths: set[bytes]) -> dict[bytes, tuple[str, bytes, int] | None]:
+    snapshot = {}
+    for raw_path in paths:
+        path = source / os.fsdecode(raw_path)
+        if path.is_symlink():
+            snapshot[raw_path] = ("symlink", os.readlink(path).encode(), 0)
+        elif path.is_file():
+            snapshot[raw_path] = ("file", path.read_bytes(), path.stat().st_mode & 0o777)
+        elif path.exists():
+            raise RuntimeError(f"patch delta unexpectedly touches a directory: {path}")
+        else:
+            snapshot[raw_path] = None
+    return snapshot
+
+
+def restore_source_paths(source: Path, snapshot: dict[bytes, tuple[str, bytes, int] | None]) -> None:
+    """Recover the exact starting state of patch-touched paths after an apply failure."""
+    for raw_path, state in snapshot.items():
+        path = source / os.fsdecode(raw_path)
+        if path.is_dir() and not path.is_symlink():
+            raise RuntimeError(f"cannot restore patch path over a directory: {path}")
+        if path.exists() or path.is_symlink():
+            path.unlink()
+        if state is None:
+            continue
+        kind, data, mode = state
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if kind == "symlink":
+            path.symlink_to(os.fsdecode(data))
+        else:
+            path.write_bytes(data)
+            path.chmod(mode)
+
+
+@contextmanager
+def checkpoint_source(source: Path, outer: Path, old_head: str,
+                       current_head: str, scratch: Path):
+    """Temporarily put source at the checkpoint patch; always restore current patch."""
+    old_gitlink = run("git", "rev-parse", f"{old_head}:deps/chromium", cwd=outer)
+    current_gitlink = run("git", "rev-parse", f"{current_head}:deps/chromium", cwd=outer)
+    if old_gitlink != current_gitlink or run("git", "rev-parse", "HEAD", cwd=source) != current_gitlink:
+        raise RuntimeError("source transition requires the same pinned Chromium gitlink")
+    old_patch = committed_bytes(outer, old_head, PATCH)
+    current_patch = committed_bytes(outer, current_head, PATCH)
+    if (outer / PATCH).read_bytes() != current_patch:
+        raise RuntimeError("current patch is not the committed main revision's patch")
+    delta, old_tree, current_tree, env = patch_delta(source, old_patch, current_patch, scratch)
+    if hashlib.sha256(old_patch).digest() == hashlib.sha256(current_patch).digest():
+        raise RuntimeError("checkpoint patch is already identical to current main")
+    affected_paths = tree_change_paths(source, old_tree, current_tree, env=env)
+    starting_fingerprint = source_fingerprint(source)
+    source_paths = snapshot_source_paths(source, affected_paths)
+    try:
+        apply_delta(source, delta, reverse=True)
+    except Exception as failure:
+        restore_source_paths(source, source_paths)
+        if source_fingerprint(source) != starting_fingerprint:
+            raise RuntimeError("could not restore source fingerprint after failed reverse delta") from failure
+        raise RuntimeError("source recovered after reverse delta failure; checkpoint was not restored") from failure
+    try:
+        yield old_patch
+    finally:
+        try:
+            apply_delta(source, delta)
+            if source_fingerprint(source) != starting_fingerprint:
+                raise RuntimeError("source fingerprint differs after delta reapplication")
+        except Exception as failure:
+            try:
+                restore_source_paths(source, source_paths)
+                if source_fingerprint(source) != starting_fingerprint:
+                    raise RuntimeError("reconstructed source fingerprint differs from its starting value")
+            except Exception as recovery_failure:
+                raise RuntimeError("failed to restore current source; checkpoint output will not be published") from recovery_failure
+            raise RuntimeError("current source was reconstructed after delta failure; checkpoint output will not be published") from failure
+
+
+def compatible_transition_identity(
+    expected: dict,
+    manifest_identity: dict,
+    *,
+    outer: Path,
+    old_head: str,
+    current_head: str,
+) -> dict:
+    """Allow only the documented old reader and one exact sidebar test addition."""
+    result = json.loads(json.dumps(expected))
+    old_recipes = manifest_identity.get("build_recipe_sha256", {})
+    current_recipes = result.get("build_recipe_sha256", {})
+    if set(old_recipes) != set(current_recipes):
+        raise RuntimeError("checkpoint build recipe file set changed")
+    current_committed = run("git", "rev-parse", "HEAD", cwd=outer)
+    if current_committed != current_head:
+        raise RuntimeError("current recipe checkout differs from the committed revision")
+    for relative, old_digest in old_recipes.items():
+        old_bytes = committed_bytes(outer, old_head, relative)
+        current_bytes = committed_bytes(outer, current_head, relative)
+        if hashlib.sha256(old_bytes).hexdigest() != old_digest:
+            raise RuntimeError(f"checkpoint recipe digest is not from its declared revision: {relative}")
+        if (outer / relative).read_bytes() != current_bytes:
+            raise RuntimeError(f"current build recipe has uncommitted changes: {relative}")
+        current_digest = hashlib.sha256(current_bytes).hexdigest()
+        if current_digest == old_digest:
+            result["build_recipe_sha256"][relative] = old_digest
+        elif relative == CHECKPOINT_READER and old_digest in KNOWN_OLD_READER_DIGESTS:
+            result["build_recipe_sha256"][relative] = old_digest
+        elif relative == SIDEBAR_VERIFIER:
+            expected_current = old_bytes.replace(SIDEBAR_CASE_ANCHOR, SIDEBAR_CASE_ANCHOR + SIDEBAR_CASE_ADDITION, 1)
+            if (old_bytes.count(SIDEBAR_CASE_ANCHOR) != 1 or SIDEBAR_CASE_ADDITION in old_bytes or
+                    current_bytes != expected_current):
+                raise RuntimeError("sidebar verifier changed beyond the single cross-space required case")
+            result["build_recipe_sha256"][relative] = old_digest
+        else:
+            raise RuntimeError(f"checkpoint recipe changed incompatibly: {relative}")
     return result
 
 
@@ -214,11 +395,70 @@ def safe_member(root: Path, member: tarfile.TarInfo) -> Path:
     return target
 
 
+def extract_checkpoint(args: argparse.Namespace, manifest: dict, archive: Path, staging: Path) -> None:
+    if shutil.disk_usage(staging.parent).free < manifest["output_bytes"] + 1024**3:
+        raise RuntimeError("insufficient free disk to restore checkpoint safely")
+    staging.mkdir()
+    with tarfile.open(archive, "r:gz") as tar:
+        members = tar.getmembers()
+        if sum(member.size for member in members if member.isfile()) > MAX_OUTPUT_BYTES:
+            raise RuntimeError("archive expands beyond configured size bound")
+        by_name = {}
+        for index, member in enumerate(members):
+            if member.name in by_name:
+                raise RuntimeError(f"duplicate archive path: {member.name}")
+            by_name[member.name] = (index, member)
+        links = {PurePosixPath(member.name) for member in members if member.issym() or member.islnk()}
+        extractable = []
+        for member in members:
+            member_path = PurePosixPath(member.name)
+            if any(parent in links for parent in member_path.parents):
+                raise RuntimeError(f"archive descends through a symlink: {member.name}")
+            # mac_sdk.gni regenerates these links from the selected local Xcode.
+            if (args.platform == "macos" and member.issym() and
+                    member_path.parent == PurePosixPath("sdk/xcode_links")):
+                continue
+            safe_member(staging, member)
+            extractable.append(member)
+            if member.islnk():
+                link_name = str(PurePosixPath(member.linkname))
+                linked = by_name.get(link_name)
+                if linked is None or not (linked[1].isfile() or linked[1].islnk()) or linked[0] >= by_name[member.name][0]:
+                    raise RuntimeError(f"unsafe or forward hardlink target: {member.name}")
+        for member in extractable:
+            tar.extract(member, staging, set_attrs=True, numeric_owner=False)
+    missing = [name for name in REQUIRED if not (staging / name).exists()]
+    if missing:
+        raise RuntimeError("restored Siso metadata incomplete: " + ", ".join(missing))
+    if parsed_gn_args((staging / "args.gn").read_text()) != expected_gn_args(args.gn_args):
+        raise RuntimeError("restored args.gn differs from the declared build arguments")
+
+
+def verified_transition_heads(manifest: dict) -> tuple[Path, str, str]:
+    outer = Path(os.environ["GITHUB_WORKSPACE"])
+    if os.environ.get("GITHUB_REPOSITORY") != "W3DevTech/cloud-chromium" or os.environ.get("GITHUB_REF") != "refs/heads/main":
+        raise RuntimeError("patch transition is restricted to the canonical main workflow")
+    current_head = run("git", "rev-parse", "HEAD", cwd=outer)
+    if current_head != os.environ.get("GITHUB_SHA"):
+        raise RuntimeError("current source checkout differs from the workflow revision")
+    old_head = os.environ.get("CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD", "")
+    expected_run = os.environ.get("CLOUD_CHROME_EXPECTED_CHECKPOINT_RUN_ID", "")
+    if not expected_run.isdigit() or len(old_head) != 40:
+        raise RuntimeError("patch transition requires verified checkpoint run and head values")
+    if str(manifest.get("run_id")) != expected_run or manifest.get("outer_head") != old_head:
+        raise RuntimeError("checkpoint manifest differs from the verified main run")
+    try:
+        run("git", "cat-file", "-e", f"{old_head}^{{commit}}", cwd=outer)
+    except subprocess.CalledProcessError:
+        run("git", "fetch", "--no-tags", "--depth=1", "origin", old_head, cwd=outer)
+    return outer, old_head, current_head
+
+
 def restore(args: argparse.Namespace) -> None:
     source, output = args.source.resolve(), args.output.resolve()
+    outer = Path(os.environ["GITHUB_WORKSPACE"])
     checkpoint = args.checkpoint.resolve()
-    manifest_path = checkpoint / "checkpoint-manifest.json"
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads((checkpoint / "checkpoint-manifest.json").read_text())
     if manifest.get("version") != VERSION or manifest.get("state") != "in_progress" or manifest.get("platform") != args.platform:
         raise RuntimeError("checkpoint state/version/platform is not resumable")
     expected_run = os.environ.get("CLOUD_CHROME_EXPECTED_CHECKPOINT_RUN_ID")
@@ -227,16 +467,7 @@ def restore(args: argparse.Namespace) -> None:
     expected_outer = os.environ.get("CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD")
     if expected_outer and manifest.get("outer_head") != expected_outer:
         raise RuntimeError("checkpoint manifest outer revision does not match the verified workflow run")
-    expected = identity(source, output, args.gn_args, args.platform)
-    # The first hosted checkpoints used the same compiler recipe and archived
-    # GN's generated Xcode links. Only the archive reader changed for this format.
-    reader = "infra/ci/chromium-build-checkpoint.py"
-    previous_reader = "4715f1bccd5ed1788c87ef142d73a92f15d65da3371f22a1f05de69aae4dc7cf"
-    archived_recipes = manifest.get("identity", {}).get("build_recipe_sha256", {})
-    if archived_recipes.get(reader) == previous_reader:
-        expected["build_recipe_sha256"][reader] = previous_reader
-    if manifest.get("identity") != expected:
-        raise RuntimeError("checkpoint build identity differs from current source, recipe, GN args, or toolchain")
+
     archive_name = manifest.get("archive")
     if not isinstance(archive_name, str) or Path(archive_name).name != archive_name or not archive_name.endswith(".tar.gz"):
         raise RuntimeError("checkpoint manifest contains an unsafe archive filename")
@@ -247,51 +478,31 @@ def restore(args: argparse.Namespace) -> None:
         raise RuntimeError("checkpoint archive size or SHA-256 does not match manifest")
     if archive.stat().st_size > MAX_ARCHIVE_BYTES or manifest.get("output_bytes", MAX_OUTPUT_BYTES + 1) > MAX_OUTPUT_BYTES:
         raise RuntimeError("checkpoint exceeds configured size bound")
-    if output.exists():
+    if output.exists() or output.is_symlink():
         raise RuntimeError(f"refusing to overlay existing output directory: {output}")
+
+    expected = identity(source, output, args.gn_args, args.platform)
+    checkpoint_identity = manifest.get("identity")
     output.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(output.parent).free < manifest["output_bytes"] + 1024**3:
-        raise RuntimeError("insufficient free disk to restore checkpoint safely")
-    staging = Path(tempfile.mkdtemp(prefix=f".{output.name}.restore-", dir=output.parent))
-    try:
-        with tarfile.open(archive, "r:gz") as tar:
-            members = tar.getmembers()
-            if sum(member.size for member in members if member.isfile()) > MAX_OUTPUT_BYTES:
-                raise RuntimeError("archive expands beyond configured size bound")
-            by_name = {}
-            for index, member in enumerate(members):
-                if member.name in by_name:
-                    raise RuntimeError(f"duplicate archive path: {member.name}")
-                by_name[member.name] = (index, member)
-            links = {PurePosixPath(member.name) for member in members if member.issym() or member.islnk()}
-            extractable = []
-            for member in members:
-                member_path = PurePosixPath(member.name)
-                if any(parent in links for parent in member_path.parents):
-                    raise RuntimeError(f"archive descends through a symlink: {member.name}")
-                # mac_sdk.gni runs sdk_info.py during the next gn gen. Let it
-                # recreate these links from the selected local Xcode installation.
-                if (args.platform == "macos" and member.issym() and
-                        member_path.parent == PurePosixPath("sdk/xcode_links")):
-                    continue
-                safe_member(staging, member)
-                extractable.append(member)
-                if member.islnk():
-                    link_name = str(PurePosixPath(member.linkname))
-                    linked = by_name.get(link_name)
-                    if linked is None or not (linked[1].isfile() or linked[1].islnk()) or linked[0] >= by_name[member.name][0]:
-                        raise RuntimeError(f"unsafe or forward hardlink target: {member.name}")
-            for member in extractable:
-                tar.extract(member, staging, set_attrs=True, numeric_owner=False)
-        missing = [name for name in REQUIRED if not (staging / name).exists()]
-        if missing:
-            raise RuntimeError("restored Siso metadata incomplete: " + ", ".join(missing))
-        if parsed_gn_args((staging / "args.gn").read_text()) != expected_gn_args(args.gn_args):
-            raise RuntimeError("restored args.gn differs from the declared build arguments")
-        staging.rename(output)
-    except Exception:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+    with tempfile.TemporaryDirectory(prefix=f".{output.name}.restore-", dir=output.parent) as scratch:
+        if checkpoint_identity != expected:
+            if not isinstance(checkpoint_identity, dict):
+                raise RuntimeError("checkpoint is missing its build identity")
+            outer, old_head, current_head = verified_transition_heads(manifest)
+            if checkpoint_identity.get("patch_sha256") != expected["patch_sha256"]:
+                with checkpoint_source(source, outer, old_head, current_head, Path(scratch)) as old_patch:
+                    expected = identity(source, output, args.gn_args, args.platform,
+                                        outer_head=old_head, patch_bytes=old_patch)
+            expected = compatible_transition_identity(
+                expected, checkpoint_identity, outer=outer, old_head=old_head, current_head=current_head)
+            if checkpoint_identity != expected:
+                raise RuntimeError("checkpoint differs from the verified source or build recipe")
+
+        staged_output = Path(scratch) / "output"
+        extract_checkpoint(args, manifest, archive, staged_output)
+        if output.exists() or output.is_symlink():
+            raise RuntimeError(f"refusing to publish over existing output directory: {output}")
+        staged_output.rename(output)
     print(f"Restored validated {args.platform} in-progress checkpoint to {output}")
 
 

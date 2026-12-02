@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Focused tests for patch-aware checkpoint restoration."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from unittest import mock
+import unittest
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("checkpoint", HERE / "chromium-build-checkpoint.py")
+assert SPEC and SPEC.loader
+MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = MODULE
+SPEC.loader.exec_module(MODULE)
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.check_output(["git", *args], cwd=root, text=True, stderr=subprocess.STDOUT).strip()
+
+
+def init_repo(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    git(path, "init", "-q")
+    git(path, "config", "user.name", "checkpoint test")
+    git(path, "config", "user.email", "checkpoint-test@localhost")
+
+
+def commit(path: Path, message: str, fork: str | None = None) -> str:
+    git(path, "add", "-A")
+    if fork:
+        git(path, "update-index", "--add", "--cacheinfo", f"160000,{fork},deps/chromium")
+    git(path, "commit", "-qm", message)
+    return git(path, "rev-parse", "HEAD")
+
+
+def make_patch(source: Path, base: str, value: str, added: str) -> bytes:
+    (source / "base.txt").write_text(f"value={value}\n")
+    (source / added).write_text(f"{added}\n")
+    git(source, "add", "-N", added)
+    patch = subprocess.check_output(["git", "diff", "--binary", "HEAD"], cwd=source)
+    git(source, "reset", "--hard", base)
+    return patch
+
+
+def command(args: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+    return subprocess.run(args, cwd=cwd, env=env, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+class CheckpointPatchTransitionTest(unittest.TestCase):
+    def test_public_restore_rebuilds_real_siso_target_and_fails_closed(self) -> None:
+        chromium_root = os.environ.get("CLOUD_CHROME_TEST_CHROMIUM_SOURCE")
+        if not chromium_root:
+            self.skipTest("set CLOUD_CHROME_TEST_CHROMIUM_SOURCE to a pinned Chromium checkout")
+        chromium = Path(chromium_root).resolve()
+        required_tools = {
+            "buildtools/linux64/gn": chromium / "buildtools/linux64/gn",
+            "third_party/siso/cipd/siso": chromium / "third_party/siso/cipd/siso",
+            "third_party/llvm-build/Release+Asserts/bin/clang": chromium / "third_party/llvm-build/Release+Asserts/bin/clang",
+            "third_party/llvm-build/Release+Asserts/bin/clang++": chromium / "third_party/llvm-build/Release+Asserts/bin/clang++",
+            "third_party/llvm-build/Release+Asserts/bin/ld.lld": chromium / "third_party/llvm-build/Release+Asserts/bin/ld.lld",
+            "third_party/llvm-build/Release+Asserts/bin/llvm-ar": chromium / "third_party/llvm-build/Release+Asserts/bin/llvm-ar",
+            "third_party/rust-toolchain/bin/rustc": chromium / "third_party/rust-toolchain/bin/rustc",
+        }
+        if any(not path.is_file() for path in required_tools.values()):
+            self.skipTest("pinned Chromium toolchain is unavailable for the real Siso miniature")
+
+        with tempfile.TemporaryDirectory(prefix="checkpoint-siso-restore-",
+                                         dir=os.environ.get("CLOUD_CHROME_TEST_TMPDIR")) as temp:
+            root = Path(temp)
+            source, outer = root / "chromium", root / "outer"
+            output = source / "out" / "CloudChromeMini"
+            init_repo(source)
+            (source / "header.h").write_text('#define VALUE "base"\n')
+            (source / "gclient-managed.txt").write_text("checkout baseline\n")
+            (source / "main.cc").write_text(
+                '#include "header.h"\n#include <cstdio>\n'
+                'int unrelated();\n'
+                'int main() { std::printf("%s %d\\n", VALUE, unrelated()); }\n')
+            (source / "unrelated.cc").write_text("int unrelated() { return 7; }\n")
+            (source / ".gitignore").write_text("/out/\n")
+            for relative, target in required_tools.items():
+                destination = source / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.symlink_to(target)
+            git(source, "add", "-A")
+            git(source, "commit", "-qm", "miniature pinned fork")
+            fork = git(source, "rev-parse", "HEAD")
+            patches = {}
+            for name, value in (("old", '#define VALUE "old"'),
+                                ("current", '#define VALUE "new"')):
+                (source / "header.h").write_text(value + "\n")
+                patches[name] = subprocess.check_output(
+                    ["git", "diff", "--binary", "HEAD", "--", "header.h"], cwd=source)
+                git(source, "reset", "--hard", fork)
+            old_patch, current_patch = patches["old"], patches["current"]
+            self.assertEqual(len('#define VALUE "old"\n'), len('#define VALUE "new"\n'))
+            (source / "gclient-managed.txt").write_text("runner generated tracked state\n")
+            (source / "gclient-untracked.txt").write_text("runner generated untracked state\n")
+
+            init_repo(outer)
+            (outer / "deps").mkdir()
+            (outer / MODULE.PATCH).parent.mkdir(parents=True)
+            (outer / MODULE.PATCH).write_bytes(old_patch)
+            recipe_files = [MODULE.CHECKPOINT_READER, "infra/ci/run-with-checkpoint-budget.py",
+                            "infra/ci/build-linux-fork.sh", "infra/worker-image/stage-fork-browser.py"]
+            for relative in recipe_files:
+                target = outer / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if relative == MODULE.CHECKPOINT_READER:
+                    target.write_bytes((HERE / "chromium-build-checkpoint.py").read_bytes())
+                else:
+                    target.write_text("fixed recipe fixture\n")
+            old_head = commit(outer, "previous main", fork)
+
+            depot = root / "depot_tools"
+            init_repo(depot)
+            (depot / "README").write_text("depot fixture\n")
+            git(depot, "add", "README")
+            git(depot, "commit", "-qm", "depot fixture")
+            env = dict(os.environ)
+            env.update({"GITHUB_WORKSPACE": str(outer), "DEPOT_TOOLS": str(depot),
+                        "GITHUB_RUN_ID": "789456123", "GITHUB_RUN_ATTEMPT": "1"})
+
+            subprocess.run(["git", "apply", "--binary"], cwd=source, input=old_patch, check=True)
+            output.mkdir(parents=True)
+            (output / "args.gn").write_text("is_debug = false\n")
+            (output / "build.ninja").write_text(
+                f"clang = {source / 'third_party/llvm-build/Release+Asserts/bin/clang++'}\n"
+                "rule cxx\n"
+                "  command = $clang -std=c++17 -c $in -o $out -MD -MF $out.d -MT $out\n"
+                "  depfile = $out.d\n"
+                "  deps = gcc\n"
+                "  description = CXX $out\n"
+                "rule link\n"
+                "  command = $clang $in -fuse-ld=lld -o $out\n"
+                "  description = LINK $out\n"
+                "build main.o: cxx ../../main.cc\n"
+                "build unrelated.o: cxx ../../unrelated.cc\n"
+                "build mini-browser: link main.o unrelated.o\n")
+            siso = str(source / "third_party/siso/cipd/siso")
+            first_build = command([siso, "ninja", "-C", str(output), "mini-browser"],
+                                  cwd=source, env=env)
+            self.assertEqual(first_build.returncode, 0, first_build.stdout)
+            initial_run = subprocess.check_output([str(output / "mini-browser")], text=True).strip()
+            self.assertEqual(initial_run, "old 7")
+            unrelated_object = output / "unrelated.o"
+            unrelated_hash = MODULE.sha256_file(unrelated_object)
+            unrelated_mtime = unrelated_object.stat().st_mtime_ns
+
+            checkpoint = root / "checkpoint"
+            create = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "create",
+                              "--source", str(source), "--output", str(output), "--platform", "linux",
+                              "--gn-args", "is_debug=false", "--destination", str(checkpoint)],
+                             cwd=outer, env=env)
+            self.assertEqual(create.returncode, 0, create.stdout)
+            shutil.rmtree(output)
+
+            (outer / MODULE.PATCH).write_bytes(current_patch)
+            git(outer, "add", MODULE.PATCH)
+            current_head = commit(outer, "current main with header change", fork)
+            subprocess.run(["git", "apply", "--binary", "--reverse"], cwd=source,
+                           input=old_patch, check=True)
+            subprocess.run(["git", "apply", "--binary"], cwd=source,
+                           input=current_patch, check=True)
+            env.update({"GITHUB_REPOSITORY": "W3DevTech/cloud-chromium", "GITHUB_REF": "refs/heads/main",
+                        "GITHUB_SHA": current_head,
+                        "CLOUD_CHROME_EXPECTED_CHECKPOINT_RUN_ID": "789456123",
+                        "CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD": old_head})
+
+            restore = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "restore",
+                               "--source", str(source), "--output", str(output), "--platform", "linux",
+                               "--gn-args", "is_debug=false", "--checkpoint", str(checkpoint)],
+                              cwd=outer, env=env)
+            self.assertEqual(restore.returncode, 0, restore.stdout)
+            self.assertEqual((source / "header.h").read_text(), '#define VALUE "new"\n')
+            self.assertEqual((source / "gclient-managed.txt").read_text(),
+                             "runner generated tracked state\n")
+            self.assertEqual((source / "gclient-untracked.txt").read_text(),
+                             "runner generated untracked state\n")
+            self.assertEqual(subprocess.check_output([str(output / "mini-browser")], text=True).strip(),
+                             "old 7")
+            retime = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "retime",
+                              "--source", str(source), "--output", str(output)], cwd=outer, env=env)
+            self.assertEqual(retime.returncode, 0, retime.stdout)
+            resumed = command([siso, "ninja", "-C", str(output), "mini-browser"],
+                              cwd=source, env=env)
+            self.assertEqual(resumed.returncode, 0, resumed.stdout)
+            self.assertIn("CXX main.o", resumed.stdout)
+            self.assertIn("LINK mini-browser", resumed.stdout)
+            self.assertNotIn("CXX unrelated.o", resumed.stdout)
+            self.assertEqual(MODULE.sha256_file(unrelated_object), unrelated_hash)
+            self.assertEqual(unrelated_object.stat().st_mtime_ns, unrelated_mtime)
+            self.assertEqual(subprocess.check_output([str(output / "mini-browser")], text=True).strip(),
+                             "new 7")
+
+            try:
+                old_reader = subprocess.check_output(
+                    ["git", "show", "d689123:infra/ci/chromium-build-checkpoint.py"],
+                    cwd=HERE.parents[1])
+            except subprocess.CalledProcessError:
+                self.skipTest("the recorded old checkpoint reader commit is unavailable")
+            old_reader_digest = hashlib.sha256(old_reader).hexdigest()
+            self.assertIn(old_reader_digest, MODULE.KNOWN_OLD_READER_DIGESTS)
+            current_reader = (outer / MODULE.CHECKPOINT_READER).read_bytes()
+            (outer / MODULE.CHECKPOINT_READER).write_bytes(old_reader)
+            git(outer, "add", MODULE.CHECKPOINT_READER)
+            same_patch_old_head = commit(outer, "same patch with recorded old reader", fork)
+            same_patch_checkpoint = root / "checkpoint-same-patch"
+            same_create = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "create",
+                                   "--source", str(source), "--output", str(output), "--platform", "linux",
+                                   "--gn-args", "is_debug=false", "--destination", str(same_patch_checkpoint)],
+                                  cwd=outer, env=env)
+            self.assertEqual(same_create.returncode, 0, same_create.stdout)
+            (outer / MODULE.CHECKPOINT_READER).write_bytes(current_reader)
+            git(outer, "add", MODULE.CHECKPOINT_READER)
+            same_patch_current_head = commit(outer, "same patch with current reader", fork)
+            env.update({"GITHUB_SHA": same_patch_current_head,
+                        "CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD": same_patch_old_head})
+
+            shutil.rmtree(output)
+            same_patch_restore = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "restore",
+                                          "--source", str(source), "--output", str(output), "--platform", "linux",
+                                          "--gn-args", "is_debug=false", "--checkpoint", str(same_patch_checkpoint)],
+                                         cwd=outer, env=env)
+            self.assertEqual(same_patch_restore.returncode, 0, same_patch_restore.stdout)
+            for required in MODULE.REQUIRED:
+                self.assertTrue((output / required).exists(), f"restored checkpoint is missing {required}")
+            self.assertEqual(MODULE.sha256_file(unrelated_object), unrelated_hash)
+            self.assertEqual((output / "mini-browser").is_file(), True)
+            retime_noop = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "retime",
+                                   "--source", str(source), "--output", str(output)], cwd=outer, env=env)
+            self.assertEqual(retime_noop.returncode, 0, retime_noop.stdout)
+            unrelated_mtime_after_restore = unrelated_object.stat().st_mtime_ns
+            no_op = command([siso, "ninja", "-C", str(output), "mini-browser"], cwd=source, env=env)
+            self.assertEqual(no_op.returncode, 0, no_op.stdout)
+            self.assertNotIn("CXX ", no_op.stdout)
+            self.assertNotIn("LINK ", no_op.stdout)
+            self.assertEqual(unrelated_object.stat().st_mtime_ns, unrelated_mtime_after_restore)
+            self.assertEqual(subprocess.check_output([str(output / "mini-browser")], text=True).strip(),
+                             "new 7")
+
+            shutil.rmtree(output)
+            unrelated = source / "unrelated-local-edit.cc"
+            unrelated.write_text("local state outside the committed patch\n")
+            failed_transition = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "restore",
+                                         "--source", str(source), "--output", str(output), "--platform", "linux",
+                                         "--gn-args", "is_debug=false", "--checkpoint", str(same_patch_checkpoint)],
+                                        cwd=outer, env=env)
+            self.assertNotEqual(failed_transition.returncode, 0, failed_transition.stdout)
+            self.assertFalse(output.exists(), "dirty source permitted checkpoint publication")
+            self.assertEqual(unrelated.read_text(), "local state outside the committed patch\n")
+            self.assertEqual((source / "header.h").read_text(), '#define VALUE "new"\n')
+            unrelated.unlink()
+
+            manifest_path = same_patch_checkpoint / "checkpoint-manifest.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["identity"]["gn_args"] = "tampered"
+            manifest_path.write_text(json.dumps(manifest))
+            rejected = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "restore",
+                                "--source", str(source), "--output", str(output), "--platform", "linux",
+                                "--gn-args", "is_debug=false", "--checkpoint", str(same_patch_checkpoint)],
+                               cwd=outer, env=env)
+            self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+            self.assertFalse(output.exists(), "invalid checkpoint was published to the output path")
+            self.assertEqual((source / "header.h").read_text(), '#define VALUE "new"\n',
+                             "failed validation did not restore the current source patch")
+
+    def test_private_index_delta_round_trips_old_and_current_patches(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="checkpoint-patch-test-") as temp:
+            root = Path(temp)
+            source, outer = root / "chromium", root / "outer"
+            init_repo(source)
+            (source / "base.txt").write_text("value=0\n")
+            git(source, "add", "base.txt")
+            git(source, "commit", "-qm", "fork base")
+            fork = git(source, "rev-parse", "HEAD")
+            old_patch = make_patch(source, fork, "1", "old.txt")
+            current_patch = make_patch(source, fork, "2", "new.txt")
+            subprocess.run(["git", "apply", "--binary"], cwd=source, input=current_patch, check=True)
+
+            init_repo(outer)
+            patch_path = outer / MODULE.PATCH
+            patch_path.parent.mkdir(parents=True)
+            patch_path.write_bytes(old_patch)
+            old_head = commit(outer, "previous main", fork)
+            patch_path.write_bytes(current_patch)
+            current_head = commit(outer, "current main", fork)
+            starting_fingerprint = MODULE.source_fingerprint(source)
+            with tempfile.TemporaryDirectory(prefix="private-index-") as private:
+                with MODULE.checkpoint_source(source, outer, old_head, current_head,
+                                              Path(private)) as prior_patch:
+                    self.assertEqual(prior_patch, old_patch)
+                    self.assertEqual((source / "base.txt").read_text(), "value=1\n")
+                    self.assertTrue((source / "old.txt").exists())
+                    self.assertFalse((source / "new.txt").exists())
+                    self.assertEqual(git(source, "diff", "--cached", "--binary"), "")
+                    self.assertNotEqual(MODULE.source_fingerprint(source), starting_fingerprint)
+            self.assertEqual(MODULE.source_fingerprint(source), starting_fingerprint)
+            with tempfile.TemporaryDirectory(prefix="private-index-recovery-") as private:
+                original_apply = MODULE.apply_delta
+
+                def fail_forward(path: Path, delta: bytes, reverse: bool = False) -> None:
+                    if reverse:
+                        original_apply(path, delta, reverse=True)
+                    else:
+                        raise RuntimeError("injected forward-delta failure")
+
+                with mock.patch.object(MODULE, "apply_delta", side_effect=fail_forward):
+                    with self.assertRaisesRegex(RuntimeError, "source was reconstructed"):
+                        with MODULE.checkpoint_source(source, outer, old_head, current_head,
+                                                      Path(private)):
+                            pass
+                self.assertEqual((source / "base.txt").read_text(), "value=2\n")
+                self.assertTrue((source / "new.txt").exists())
+                self.assertFalse((source / "old.txt").exists())
+                self.assertEqual(MODULE.source_fingerprint(source), starting_fingerprint)
+            self.assertEqual((source / "base.txt").read_text(), "value=2\n")
+            self.assertTrue((source / "new.txt").exists())
+            self.assertFalse((source / "old.txt").exists())
+
+            (source / "local-edit.txt").write_text("must be preserved\n")
+            with tempfile.TemporaryDirectory(prefix="private-index-reject-") as private:
+                with self.assertRaisesRegex(RuntimeError, "synthetic full-identity mismatch"):
+                    with MODULE.checkpoint_source(
+                        source, outer, old_head, current_head, Path(private)):
+                        raise RuntimeError("synthetic full-identity mismatch")
+            self.assertEqual((source / "local-edit.txt").read_text(), "must be preserved\n")
+
+    def test_only_exact_cross_space_sidebar_case_is_compatible(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="sidebar-recipe-test-") as temp:
+            outer = Path(temp)
+            init_repo(outer)
+            verifier = outer / MODULE.SIDEBAR_VERIFIER
+            verifier.parent.mkdir(parents=True)
+            old_bytes = (b"sidebar_cases = [\n"
+                         b'    "SidebarCreatesAndReopensPersistentLocalSpace",\n'
+                         b"]\n")
+            verifier.write_bytes(old_bytes)
+            other = outer / "recipe.sh"
+            other.write_text("same recipe\n")
+            old_head = commit(outer, "old recipe")
+            old_recipes = {
+                MODULE.SIDEBAR_VERIFIER: hashlib.sha256(old_bytes).hexdigest(),
+                "recipe.sh": hashlib.sha256(b"same recipe\n").hexdigest(),
+            }
+            addition = MODULE.SIDEBAR_CASE_ADDITION
+            new_bytes = old_bytes.replace(MODULE.SIDEBAR_CASE_ANCHOR,
+                                          MODULE.SIDEBAR_CASE_ANCHOR + addition, 1)
+            verifier.write_bytes(new_bytes)
+            current_head = commit(outer, "one additional required case")
+            expected = {"build_recipe_sha256": {
+                MODULE.SIDEBAR_VERIFIER: hashlib.sha256(new_bytes).hexdigest(),
+                "recipe.sh": old_recipes["recipe.sh"],
+            }}
+            adjusted = MODULE.compatible_transition_identity(
+                expected, {"build_recipe_sha256": old_recipes}, outer=outer,
+                old_head=old_head, current_head=current_head)
+            self.assertEqual(adjusted["build_recipe_sha256"], old_recipes)
+
+            verifier.write_bytes(new_bytes + b"# unrelated change\n")
+            bad_head = commit(outer, "extra verifier change")
+            with self.assertRaisesRegex(RuntimeError, "sidebar verifier changed"):
+                MODULE.compatible_transition_identity(
+                    expected, {"build_recipe_sha256": old_recipes}, outer=outer,
+                    old_head=old_head, current_head=bad_head)
+
+            verifier.write_bytes(new_bytes)
+            other.write_text("unrelated recipe change\n")
+            bad_recipe_head = commit(outer, "unrelated recipe change")
+            with self.assertRaisesRegex(RuntimeError, "checkpoint recipe changed incompatibly: recipe.sh"):
+                MODULE.compatible_transition_identity(
+                    expected, {"build_recipe_sha256": old_recipes}, outer=outer,
+                    old_head=old_head, current_head=bad_recipe_head)
+
+
+if __name__ == "__main__":
+    unittest.main()
