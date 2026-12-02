@@ -9,6 +9,8 @@ Linux tests with real Dex users verified authenticated command delivery, channel
 
 The hosted package build uses public revision `61b8b12` for both platforms. It includes the browser-owned viewer requests and the command consumer for ordinary tabs in paired native profiles. The acceptance harness at `4d7eb4d` exercises two windows, OS input in A, authenticated SDK navigation in B, takeover during a queued command, and regrant. Hosted acceptance remains pending. [Paired package build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46783354484).
 
+The Linux worker fixture passed native registration on its first launch and after service restart in a separate sandboxed Debian VM. After the owner reopened the cloud Space, the HTTPS product suite passed eight groups, including live stream revocation and WSS reconnect. [Worker fixture results](evidence/native-worker-network/README.md#worker-first-launch-and-restart-with-native-registration).
+
 The rebuilt Linux fork passed all 34 browser integration tests and both Go Dex suites. [Linux verification results](evidence/linux-fork-verification-2026-12-01.md).
 
 | Module | Verified | Remaining acceptance |
