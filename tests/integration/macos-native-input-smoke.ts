@@ -16,6 +16,7 @@ const backgrounded = Promise.withResolvers<void>();
 const newDocument = Promise.withResolvers<void>();
 let trackingNewTab = false;
 let trackingClose = false;
+const keyboardActivated = Promise.withResolvers<void>();
 const secondTabRestored = Promise.withResolvers<void>();
 const secondTabHidden = Promise.withResolvers<void>();
 const newTabReached = Promise.withResolvers<void>();
@@ -27,7 +28,12 @@ const server = Bun.serve({
     const path = new URL(request.url).pathname;
     if (path === route + "/new-tab" && request.method === "GET" && request.headers.get("sec-fetch-dest") === "document") {
       newDocument.resolve();
-      return new Response(`<title>Hosted second tab</title><script>
+      return new Response(`<title>Hosted second tab</title>
+        <button id="keyboard">Hosted keyboard check</button><script>
+        document.querySelector('#keyboard').addEventListener('click', event => {
+          if (event.isTrusted && event.detail === 0)
+            fetch(${JSON.stringify(route + "/keyboard-activated")}, {method:"POST"});
+        });
         document.addEventListener("visibilitychange", () => {
           fetch(document.hidden ? ${JSON.stringify(route + "/second-hidden")} : ${JSON.stringify(route + "/second-visible")}, {method:"POST"});
         });
@@ -85,6 +91,7 @@ const server = Bun.serve({
         </script>`, { headers: { "content-type": "text/html" } });
     }
     if (request.method === "POST" && request.headers.get("origin") === server.url.origin) {
+      if (path === route + "/keyboard-activated") keyboardActivated.resolve();
       if (trackingClose && path === route + "/second-visible") secondTabRestored.resolve();
       if (trackingNewTab && path === route + "/second-hidden") secondTabHidden.resolve();
       if (path === route + "/hidden") backgrounded.resolve();
@@ -162,6 +169,11 @@ try {
   await Promise.race([secondTabRestored.promise, Bun.sleep(10_000).then(() => { throw Error("Closing the new tab did not restore the selected fixture"); })]);
   assert.equal(input.focusedWindow(), window, "Tab closure changed the active window");
   console.log("PASS Command+W closed the new tab and restored its opener in the same window");
+  assert.equal(input.focusButton("Hosted keyboard check"), "Hosted keyboard check");
+  input.enter();
+  await Promise.race([keyboardActivated.promise, Bun.sleep(10_000).then(() => { throw Error("Return did not activate the AX-focused button"); })]);
+  assert.equal(input.focusedWindow(), window, "Keyboard activation changed the active window");
+  console.log("PASS Return activated the accessibility-focused fixture button");
   console.log("PASS foreground Mac browser retained focus and received trusted pointer and text input, then opened an ordinary tab using the native shortcut and omnibox");
 } finally {
   if (browser) {

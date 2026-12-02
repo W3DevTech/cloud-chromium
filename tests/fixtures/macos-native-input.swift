@@ -170,7 +170,7 @@ case "dialog-state" where args.count == 3:
     }
     print("{\"promptVisible\":\(promptVisible),\"cancelVisible\":\(cancelVisible)," +
           "\"yesVisible\":\(yesVisible),\"visited\":\(visited)}")
-case "button-center", "tab-center":
+case "button-center", "tab-center", "focus-button":
     guard args.count >= 3 else { exit(2) }
     guard AXIsProcessTrusted() else {
         fputs("The hosted GUI session denied accessibility inspection.\n", stderr)
@@ -188,6 +188,7 @@ case "button-center", "tab-center":
     var nodes = [focused as! AXUIElement]
     let names = Set(args.dropFirst(2))
     var centers: [CGPoint] = []
+    var focusTargets: [(AXUIElement, String)] = []
     var visited = 0
     var candidates = 0
     while let element = nodes.popLast() {
@@ -209,6 +210,9 @@ case "button-center", "tab-center":
             let matchesName = labels.contains { label in
                 names.contains(label) || (action == "tab-center" && names.contains { label.contains($0) })
             }
+            if action == "focus-button", let label = labels.first(where: { names.contains($0) }) {
+                focusTargets.append((element, label))
+            }
             if matchesName,
                let pos = attribute(element, kAXPositionAttribute as CFString),
                let size = attribute(element, kAXSizeAttribute as CFString),
@@ -227,7 +231,15 @@ case "button-center", "tab-center":
             nodes.append(contentsOf: children)
         }
     }
-    if centers.count == 1 {
+    if action == "focus-button" {
+        guard focusTargets.count == 1 else { exit(5) }
+        let (target, label) = focusTargets[0]
+        guard AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+              let selected = attribute(browser, kAXFocusedUIElementAttribute as CFString),
+              CFGetTypeID(selected) == AXUIElementGetTypeID(),
+              CFEqual(selected, target) else { exit(5) }
+        print(label)
+    } else if centers.count == 1 {
         print(Int(centers[0].x), Int(centers[0].y))
     } else {
         fputs("AX visited \(visited) elements, \(candidates) role candidates, \(centers.count) matches.\n", stderr)

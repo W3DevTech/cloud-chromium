@@ -510,6 +510,20 @@ export async function exerciseNativeTwoSpaceJourney(input: {
     "A former agent retained native read-only access after takeover");
   assert.equal(staleReadOnly.errorCode, "NOT_AUTHORIZED",
     "A former agent's post-takeover snapshot was not denied as a non-holder");
+  await expectHttpCommandDenied(
+    () => remotePage.evaluate("document.title"), 400, "INVALID_ARGUMENT",
+    "Former agent native SDK page.evaluate after takeover",
+  );
+  await expectHttpCommandDenied(
+    () => client.dispatch(createCommand({
+      spaceId: b.productSpaceId,
+      expectedEpoch: agentLease.epoch,
+      expectedRuntimeGeneration: b.runtimeGeneration,
+      pageId: initialBPage.pageId,
+      expectedDocumentGeneration: initialBPage.documentGeneration,
+    }, "Runtime.evaluate", { expression: "document.title", returnByValue: true })),
+    400, "INVALID_ARGUMENT", "Former agent raw browser protocol after takeover",
+  );
   console.log("PASS native read-only access was revoked for the former B agent after takeover");
   assert.equal(await evaluate<string>(b.localTabCdp!, "document.title"), "Second document",
     "A fenced SDK command navigated B after takeover");
@@ -596,6 +610,7 @@ export async function exerciseNativeCrossSpaceDrag(input: {
       promptVisible: boolean; cancelVisible: boolean; yesVisible: boolean; visited: number;
     };
     closeTab(): void;
+    focusButton?(...names: string[]): string;
   };
   assert(typeof device.tabCenter === "function" && typeof device.drag === "function" &&
     typeof device.closeTab === "function" && typeof device.dialogState === "function",
@@ -607,6 +622,38 @@ export async function exerciseNativeCrossSpaceDrag(input: {
   const destinationName = catalog.get(b.localSpaceId);
   assert(destinationName, "B's native Space name is missing from Chromium's local catalog");
   const destinationLabels = [destinationName + " (human control)", destinationName];
+
+  const bTargetInfo = await b.localTabCdp!.call("Target.getTargetInfo");
+  const bTargetId = bTargetInfo.targetInfo?.targetId as string;
+  assert(bTargetId, "Could not identify B's existing ordinary browser tab");
+  const bCdpWindowId = (await a.cdp.call("Browser.getWindowForTarget", { targetId: bTargetId })).windowId;
+  assert(Number.isSafeInteger(bCdpWindowId), "Could not identify B's existing CDP window");
+  await a.localTabCdp!.call("Page.bringToFront");
+  const aOsWindowId = Number(device.focusedWindow());
+  assert(Number.isSafeInteger(aOsWindowId), "Could not identify A's existing OS window");
+  await b.localTabCdp!.call("Page.bringToFront");
+  await waitFor(async () => Number(device.focusedWindow()) !== aOsWindowId,
+    "B's existing OS window activation");
+  const bOsWindowId = Number(device.focusedWindow());
+  assert(bOsWindowId !== aOsWindowId,
+    "A and B must have different operating-system window identities");
+  assert(Number.isSafeInteger(bOsWindowId), "Could not identify B's existing OS window");
+
+  if (process.platform === "darwin") {
+    assert(typeof device.focusButton === "function",
+      "Packaged Mac acceptance requires native AX focus and keyboard activation of a Space button");
+    await a.cdp.call("Page.bringToFront");
+    await waitFor(async () => Number(device.focusedWindow()) === aOsWindowId,
+      "A's existing OS window before keyboard activation");
+    assert(destinationLabels.includes(device.focusButton(...destinationLabels)),
+      "AX did not focus the intended native Space control");
+    device.enter();
+    await waitFor(async () => Number(device.focusedWindow()) === bOsWindowId,
+      "keyboard activation of the focused B Space control");
+    assert.equal(Number(device.focusedWindow()), bOsWindowId,
+      "Keyboard activation did not focus B's existing native window");
+    await a.cdp.call("Page.bringToFront");
+  }
 
   async function locateDragEndpoints() {
     await a.cdp.call("Page.bringToFront");
@@ -651,6 +698,11 @@ export async function exerciseNativeCrossSpaceDrag(input: {
     page.type === "page" && page.id !== sourceTarget.id && page.url === sourceUrl),
   "affirmatively reopened B tab with A's source URL", 15_000);
   assert(reopenedTarget, "Yes did not open the URL in B as a separate native tab");
+  const reopenedWindowId = (await a.cdp.call("Browser.getWindowForTarget", {
+    targetId: reopenedTarget.id,
+  })).windowId;
+  assert.equal(reopenedWindowId, bCdpWindowId,
+    "Accepted URL did not open in B's existing native browser window");
   const afterAccept = await input.pages();
   assert(afterAccept.some(page => page.id === sourceTarget.id && page.url === sourceUrl),
     "Accept moved or closed A's original source tab");
