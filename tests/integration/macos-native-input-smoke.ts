@@ -168,10 +168,10 @@ try {
   secondTabHidden = Promise.withResolvers<void>();
   const newTabNames = ["New Tab", "New tab"];
   assert(newTabNames.includes(input.focusButton(...newTabNames)));
-  input.enter();
-  await Promise.race([secondTabHidden.promise, Bun.sleep(10_000).then(() => { throw Error("Return on the AX-focused New Tab button did not switch tabs"); })]);
+  input.pressSpace();
+  await Promise.race([secondTabHidden.promise, Bun.sleep(10_000).then(() => { throw Error("Space on the AX-focused New Tab button did not switch tabs"); })]);
   assert.equal(input.focusedWindow(), window, "Keyboard activation changed the active window");
-  console.log("PASS Return activated the accessibility-focused native New Tab button");
+  console.log("PASS Space activated the accessibility-focused native New Tab button");
   console.log("PASS foreground Mac browser retained focus and received trusted pointer and text input, then opened an ordinary tab using the native shortcut and omnibox");
 } finally {
   server.stop(true);

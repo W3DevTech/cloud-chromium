@@ -55,6 +55,7 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
   }
   return {
     buttonCenter(...names: string[]) { return centerOf("button-center", names); },
+    pressSpace() { run("space"); },
     focusButton(...names: string[]) { return run("focus-button", ...names); },
     tabCenter(name: string) { return centerOf("tab-center", [name]); },
     dialogState(sourceTitle: string) {

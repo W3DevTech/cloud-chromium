@@ -242,26 +242,8 @@ case "button-center", "tab-center", "focus-button":
             fputs("AX could not focus the named button (status \(result.rawValue)).\n", stderr)
             exit(5)
         }
-        let system = AXUIElementCreateSystemWide()
-        let deadline = Date().addingTimeInterval(3)
-        var verified = false
-        repeat {
-            if let selected = attribute(system, kAXFocusedUIElementAttribute as CFString),
-               CFGetTypeID(selected) == AXUIElementGetTypeID() {
-                let item = selected as! AXUIElement
-                let role = attribute(item, kAXRoleAttribute as CFString) as? String
-                let labels = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { attribute(item, $0 as CFString) as? String }
-                if role == (kAXButtonRole as String) && labels.contains(label) {
-                    verified = true
-                    break
-                }
-            }
-            Thread.sleep(forTimeInterval: 0.05)
-        } while Date() < deadline
-        guard verified else {
-            fputs("AX did not report focus on the named button after setting focus.\n", stderr)
-            exit(5)
-        }
+        // The caller verifies the effect of the following physical keystroke.
+        // Chromium can leave the system-wide focused element on the web area.
         print(label)
     } else if centers.count == 1 {
         print(Int(centers[0].x), Int(centers[0].y))
@@ -270,9 +252,11 @@ case "button-center", "tab-center", "focus-button":
     }
 case "focus" where args.count == 2:
     print(windowId.uint32Value)
-case "enter" where args.count == 2:
-    deliver(CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true),
-            CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false))
+case "enter", "space":
+    guard args.count == 2 else { exit(2) }
+    let key: CGKeyCode = action == "enter" ? 36 : 49
+    deliver(CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+            CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false))
 case "new-tab", "close-tab", "address":
     guard args.count == 2 else { exit(2) }
     let code: CGKeyCode = args[1] == "new-tab" ? 17 : (args[1] == "close-tab" ? 13 : 37)
