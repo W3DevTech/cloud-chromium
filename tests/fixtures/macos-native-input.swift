@@ -13,7 +13,9 @@ guard CGPreflightPostEventAccess() else {
     fputs("The hosted GUI session denied Quartz event posting.\n", stderr)
     exit(3)
 }
-guard app.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+let action = args[1]
+let pickerOperation = action == "select-file" || action == "cancel-file-picker"
+guard app.isActive && (pickerOperation || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid) else {
     fputs("The acceptance browser is not the foreground application.\n", stderr)
     exit(4)
 }
@@ -34,7 +36,51 @@ func deliver(_ down: CGEvent?, _ up: CGEvent?) {
     up.post(tap: .cgSessionEventTap)
 }
 
+func sendKey(_ key: CGKeyCode, flags: CGEventFlags = []) {
+    guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+          let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { exit(5) }
+    down.flags = flags
+    up.flags = flags
+    deliver(down, up)
+}
+
+func sendText(_ text: String) {
+    let keys: [Character: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7,
+        "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+        "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22,
+        "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+        "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40,
+        ";": 41, "/": 44, "n": 45, "m": 46, ".": 47, " ": 49,
+    ]
+    let shifted: [Character: Character] = [":": ";", "?": "/", "&": "7", "_": "-"]
+    guard !text.isEmpty, text.utf8.count <= 1024, text.utf8.allSatisfy({ $0 < 128 }) else { exit(2) }
+    for character in text {
+        let base = shifted[character] ?? Character(character.lowercased())
+        guard let code = keys[base], app.isActive,
+              let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { exit(2) }
+        let flags: CGEventFlags = character != base ? .maskShift : []
+        down.flags = flags
+        up.flags = flags
+        deliver(down, up)
+    }
+}
+
 switch args[1] {
+case "select-file" where args.count == 3:
+    guard FileManager.default.fileExists(atPath: args[2]) else { exit(2) }
+    // Open NSOpenPanel's native Go to Folder sheet and enter the exact fixture path.
+    sendKey(5, flags: [.maskCommand, .maskShift])
+    Thread.sleep(forTimeInterval: 0.35)
+    sendText(args[2])
+    Thread.sleep(forTimeInterval: 0.2)
+    sendKey(36)
+    Thread.sleep(forTimeInterval: 0.5)
+    sendKey(36)
+    Thread.sleep(forTimeInterval: 0.5)
+case "cancel-file-picker" where args.count == 2:
+    sendKey(53)
 case "button-center" where args.count >= 3:
     guard AXIsProcessTrusted() else {
         fputs("The hosted GUI session denied accessibility inspection.\n", stderr)

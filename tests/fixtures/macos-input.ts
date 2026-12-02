@@ -22,6 +22,8 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
       assert(coords.length === 2 && coords.every(Number.isSafeInteger), "Invalid Mac accessibility bounds");
       return { x: coords[0], y: coords[1] };
     },
+    selectFile(path: string) { run("select-file", path); },
+    cancelFilePicker() { run("cancel-file-picker"); },
     focusedWindow() {
       const window = run("focus");
       assert(/^[1-9][0-9]*$/.test(window), "Mac browser has no focused window");

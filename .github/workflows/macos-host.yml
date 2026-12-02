@@ -51,3 +51,7 @@ jobs:
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
         run: bun tests/integration/macos-native-input-smoke.ts
+      - name: Verify native NSOpenPanel selection and cancellation
+        env:
+          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        run: bun tests/integration/macos-native-file-picker-smoke.ts
