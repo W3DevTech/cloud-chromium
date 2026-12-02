@@ -50,6 +50,8 @@ jobs:
     with:
       checkpoint_run_id: ${{ inputs.mac_checkpoint_run_id }}
   linux:
+    outputs:
+      browser_sha256: ${{ steps.verify_linux.outputs.browser_sha256 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -183,6 +185,7 @@ jobs:
           retention-days: 1
           compression-level: 0
       - name: Exercise fork recovery, SDK, transfer and Go Dex on Linux
+        id: verify_linux
         run: |
           set -euo pipefail
           bun install --ignore-scripts
@@ -195,6 +198,9 @@ jobs:
           export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
           export NODE_EXTRA_CA_CERTS="$dex/issuer.crt"
           bash scripts/verify-linux.sh "$RUNNER_TEMP/verified-linux"
+          browser_sha256=$(awk 'NR == 2 {print $1}' "$RUNNER_TEMP/verified-linux/browser.txt")
+          [[ "$browser_sha256" =~ ^[0-9a-f]{64}$ ]]
+          echo "browser_sha256=$browser_sha256" >> "$GITHUB_OUTPUT"
       - name: Upload the current Linux verification summary
         if: always()
         uses: actions/upload-artifact@v4
@@ -245,12 +251,16 @@ jobs:
           run-id: ${{ inputs.linux_build_run_id || github.run_id }}
           github-token: ${{ github.token }}
       - name: Prepare the sandboxed Linux worker and its private fixture
+        env:
+          VERIFIED_BROWSER_SHA256: ${{ needs.linux.outputs.browser_sha256 }}
         run: |
           set -euo pipefail
           test "$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)" = "$(cat "$RUNNER_TEMP/worker/linux-worker-source.sha256")"
           sudo install -d /opt/cloud-chromium
           sudo tar -xzf "$RUNNER_TEMP/worker/linux-worker.tar.gz" -C /opt/cloud-chromium
           (cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./chrome --version)
+          printf '%s  /opt/cloud-chromium/chrome\n' "$VERIFIED_BROWSER_SHA256" | sha256sum --check
+          echo "Installed the Linux acceptance executable with SHA-256 $VERIFIED_BROWSER_SHA256"
           if command -v apparmor_parser >/dev/null && [[ -e /sys/module/apparmor ]]; then
             sudo apparmor_parser -r infra/ci/hosted-worker.apparmor
           fi
