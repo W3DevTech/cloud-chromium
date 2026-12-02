@@ -74,14 +74,25 @@ export CLOUD_CHROME_TEST_FIXTURE_DIR="$scratch"
 # Each journey has its own browser and product session. Preserve every failure
 # while still collecting independent evidence from the other journeys.
 journey_status=0
+report=${CLOUD_CHROME_TEST_JOURNEY_REPORT:-}
+if [[ -n "$report" ]]; then
+  printf 'started_utc\tfinished_utc\touter_revision\tjourney\texit_status\n' > "$report"
+  revision=$(git -C "$repo" rev-parse HEAD)
+fi
 run_journey() {
-  local name=$1
+  local name=$1 started code=0
   shift
-  if "$@"; then
+  started=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+  "$@" || code=$?
+  if (( code == 0 )); then
     printf 'PASS %s\n' "$name"
   else
-    printf 'FAIL %s (exit %d)\n' "$name" "$?" >&2
+    printf 'FAIL %s (exit %d)\n' "$name" "$code" >&2
     journey_status=1
+  fi
+  if [[ -n "$report" ]]; then
+    printf '%s\t%s\t%s\t%s\t%d\n' "$started" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+      "$revision" "$name" "$code" >> "$report"
   fi
 }
 run_journey "native viewer and worker restart" \

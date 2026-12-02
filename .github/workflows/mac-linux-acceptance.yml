@@ -240,6 +240,7 @@ jobs:
       - name: Exercise the Mac client against the Linux worker
         env:
           CLOUD_CHROME_TEST_EPHEMERAL_RUNNER: "1"
+          CLOUD_CHROME_TEST_JOURNEY_REPORT: ${{ runner.temp }}/mac-linux-journeys.tsv
           CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/mac/Chromium.app/Contents/MacOS/Chromium
         run: |
           set -euo pipefail
@@ -276,6 +277,7 @@ jobs:
           name: mac-linux-guest-resources
           path: |
             ${{ runner.temp }}/guest-resources.tsv
+            ${{ runner.temp }}/mac-linux-journeys.tsv
             ${{ runner.temp }}/guest-diagnostics.txt
           if-no-files-found: ignore
           retention-days: 7
