@@ -482,6 +482,7 @@ def restore(args: argparse.Namespace) -> None:
         raise RuntimeError(f"refusing to overlay existing output directory: {output}")
 
     expected = identity(source, output, args.gn_args, args.platform)
+    current_patch_digest = expected["patch_sha256"]
     checkpoint_identity = manifest.get("identity")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{output.name}.restore-", dir=output.parent) as scratch:
@@ -503,6 +504,9 @@ def restore(args: argparse.Namespace) -> None:
         if output.exists() or output.is_symlink():
             raise RuntimeError(f"refusing to publish over existing output directory: {output}")
         staged_output.rename(output)
+    if checkpoint_identity["patch_sha256"] != current_patch_digest:
+        print(f"Validated checkpoint patch {checkpoint_identity['patch_sha256']} "
+              f"and restored the checkout at patch {current_patch_digest}")
     print(f"Restored validated {args.platform} in-progress checkpoint to {output}")
 
 

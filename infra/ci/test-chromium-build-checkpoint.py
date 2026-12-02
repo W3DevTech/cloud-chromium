@@ -182,6 +182,8 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                                "--gn-args", "is_debug=false", "--checkpoint", str(checkpoint)],
                               cwd=outer, env=env)
             self.assertEqual(restore.returncode, 0, restore.stdout)
+            self.assertIn(hashlib.sha256(old_patch).hexdigest(), restore.stdout)
+            self.assertIn(hashlib.sha256(current_patch).hexdigest(), restore.stdout)
             self.assertEqual((source / "header.h").read_text(), '#define VALUE "new"\n')
             self.assertEqual((source / "gclient-managed.txt").read_text(),
                              "runner generated tracked state\n")

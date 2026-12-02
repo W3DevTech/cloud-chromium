@@ -111,6 +111,15 @@ and the pinned GN, Siso, Clang, Rust, depot_tools, OS and (on macOS) Xcode/SDK
 fingerprints before unpacking. The runner image label is recorded for diagnosis
 but is not itself a compatibility key.
 
+When the fork gitlink is unchanged and the native patch has advanced, the reader
+computes the difference between the two committed patches in a private Git
+index. It verifies the old checkout against the checkpoint's full source and
+toolchain identity, restores the current checkout, and records both patch
+digests in the job log. A different compiler, dependency fingerprint or build
+recipe fails verification. The reader allows the two recorded legacy reader
+versions and the specific addition of the cross-Space drop test to the
+required Mac suite. GN and Siso then build the selected current targets.
+
 The archive contains only Chromium's `out/CloudWorker` or `out/CloudChrome`
 directory, is streamed to a compressed tar archive, and is capped at 8 GiB
 compressed and 50 GiB expanded. The manifest binds the archive SHA-256 and size
