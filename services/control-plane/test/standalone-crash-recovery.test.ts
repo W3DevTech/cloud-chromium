@@ -135,7 +135,7 @@ test.skipIf(process.platform !== "linux" || executablePath === undefined)(
       const oldViewer = await json<Record<string, unknown>>(viewerEndpoint, {
         ...command(second, recoveredSource, "page.stream", { frameProtocol: "document-jpeg-v1" }),
         expectedRuntimeGeneration: source.runtimeGeneration
-      });
+      }, 409);
       expect(oldViewer).toMatchObject({
         status: "failed", errorCode: "RUNTIME_REPLACED", runtimeGeneration: recoveredSource.runtimeGeneration
       });
@@ -204,7 +204,7 @@ function startStandalone(directory: string, statePath: string) {
   return { child, exited, ready };
 }
 
-async function json<T>(url: string | URL, body?: unknown): Promise<T> {
+async function json<T>(url: string | URL, body?: unknown, expectedStatus?: number): Promise<T> {
   const response = await fetch(url, {
     method: body === undefined ? "GET" : "POST",
     headers: {
@@ -215,7 +215,7 @@ async function json<T>(url: string | URL, body?: unknown): Promise<T> {
     signal: AbortSignal.timeout(25_000)
   });
   const data = await response.json();
-  if (!response.ok) {
+  if (expectedStatus === undefined ? !response.ok : response.status !== expectedStatus) {
     throw new Error("standalone_http_" + response.status + ": " + JSON.stringify(data));
   }
   return data as T;

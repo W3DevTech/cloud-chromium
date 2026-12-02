@@ -189,12 +189,10 @@ export class HttpCommandEndpoint {
     const receipt = await transport.send(body, {
       signal: request.signal
     } satisfies LocalCommandDispatchOptions);
-    if (receipt.status !== "applied") {
-      return jsonResponse(receipt);
-    }
-    const authorization = transport.validateCurrentCommand(body);
-    if (authorization.status !== "applied") {
-      return jsonResponse(authorization);
+    const authority = receipt.status === "applied" ? transport.validateCurrentCommand(body) : receipt;
+    if (authority.status !== "applied") {
+      const conflict = authority.errorCode === "RUNTIME_REPLACED" || authority.errorCode === "LEASE_STALE";
+      return jsonResponse(authority, conflict ? 409 : 200);
     }
     const runtimeGeneration = transport.runtimeGenerationFor(body.spaceId);
     if (runtimeGeneration === undefined || runtimeGeneration !== body.expectedRuntimeGeneration) {

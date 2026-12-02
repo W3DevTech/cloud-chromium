@@ -366,6 +366,21 @@ describe("HTTP command endpoint", () => {
       expect(unauthorized.status).toBe(401);
       expect(unauthorized.headers.get("access-control-allow-origin")).toBe(origin);
 
+      for (const [scope, errorCode] of [
+        [{ expectedEpoch: command.expectedEpoch + 1 }, "LEASE_STALE"],
+        [{ expectedRuntimeGeneration: command.expectedRuntimeGeneration + 1 }, "RUNTIME_REPLACED"],
+      ] as const) {
+        const denied = await fetch(sessionUrl, {
+          method: "POST",
+          headers: { authorization: "Bearer viewer-secret", "content-type": "application/json" },
+          body: JSON.stringify({ ...command, ...scope, requestId: "viewer-denied-" + errorCode })
+        });
+        expect(denied.status).toBe(409);
+        const receipt = await denied.json();
+        expect(receipt).toMatchObject({ status: "failed", errorCode, runtimeGeneration: 1 });
+        expect(receipt).not.toHaveProperty("ticket");
+      }
+
       const response = await fetch(sessionUrl, {
         method: "POST",
         headers: {
