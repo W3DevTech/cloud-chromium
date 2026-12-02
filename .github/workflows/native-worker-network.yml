@@ -43,6 +43,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
       - name: Reach the native Ubuntu worker through the private tunnel
         env:
           CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.MAC_TUNNEL }}
@@ -57,4 +60,14 @@ jobs:
           issuer=https://127.0.0.1:19443/dex
           curl --retry 5 --retry-connrefused --fail --silent --show-error --cacert "$RUNNER_TEMP/issuer.crt" \
             "$issuer/.well-known/openid-configuration" | jq -e --arg issuer "$issuer" '.issuer == $issuer'
+          umask 077
+          bundle=$(mktemp -d "$RUNNER_TEMP/issuer-client.XXXXXX")
+          trap 'kill "$forward" 2>/dev/null || true; rm -rf "$bundle"' EXIT
+          scp -F "$config" linux-worker:network-probe-dex/credentials.json "$bundle/credentials.json"
+          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/issuer.crt" bun services/auth-server/fixture-owner.ts \
+            "$issuer" "$bundle/credentials.json" > "$bundle/mac-subject"
+          ssh -F "$config" linux-worker 'cat "$HOME/network-probe-dex/owner-subject"' > "$bundle/linux-subject"
+          test -s "$bundle/mac-subject"
+          cmp -s "$bundle/mac-subject" "$bundle/linux-subject"
+          echo "Mac and Linux independently authenticated the same fixture account over the private route"
           ssh -F "$config" linux-worker 'uname -sm && touch "$HOME/mac-network-verified"'
