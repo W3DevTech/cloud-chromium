@@ -10,3 +10,18 @@ On December 2, both jobs in the build-only paired workflow reached the hosted jo
 | GitHub-hosted Ubuntu | 34,083 of 68,462, archiving a static library | Canceled during compilation |
 
 The counts are the final progress lines from the build logs. They do not measure feature completion. The outer revision was `9e4274d044a3b4d20bf4474a460954eae6d485d4`. To inspect the terminal records, run `gh run view 46792334889 -R W3DevTech/cloud-chromium --json jobs,conclusion,headSha`. [Mac build log](https://github.com/W3DevTech/cloud-chromium/actions/runs/46792334889/job/143157643364) · [Linux build log](https://github.com/W3DevTech/cloud-chromium/actions/runs/46792334889/job/143157642984).
+
+## Linux checkpoint replay
+
+On the approved Linux machine, the recovery helper archived a real Siso output for native fork `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`. The outer manifest recorded `c47dc5b` plus the build recipe file digests. Source and output paths mirrored the hosted Linux job. The target was `obj/base/base/unsafe_shared_memory_region.o`.
+
+| Operation | Expected and observed | Exit |
+| --- | --- | ---: |
+| GN generation and initial Siso target build | 37,201 GN targets generated. The build completed 816 steps in 4m08s. | 0 |
+| Checkpoint create | 3,148,506,346 bytes of build output archived into 545,485,953 compressed bytes | 0 |
+| Restore to absent output directory, run GN, then restore matching timestamps | 21,210 matches, 16,176 restored timestamps, zero missing entries | 0 |
+| Resume the same Siso target | Four generated actions and 1,245 skips. The target C++ object was reused. | 0 |
+| Restore after editing only the acceptance workflow | Compatible recipe accepted | 0 |
+| Restore after editing the Linux build recipe | Incompatible recipe rejected before creating the output directory | 1 |
+
+The command sequence was `gn gen`, Siso build, `chromium-build-checkpoint.py create`, `restore`, `gn gen`, `retime`, then the same Siso target again. The job-wide deadline supervisor also interrupted a controlled local build process group and wrote an incomplete marker. Detailed build, retime and rejection logs are retained under `/data/cc-final-public-siso/`. Hosted restore on Linux and macOS and completion of the full fork packages require separate workflow evidence.

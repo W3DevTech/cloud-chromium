@@ -18,11 +18,18 @@ gh api "$api/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success")
 git fetch --depth 1 --no-tags origin "$revision"
 git diff --exit-code --quiet "$revision" HEAD -- .gitmodules deps/chromium scripts/chromium/macos-source.patch
 if [[ "$platform" == mac ]]; then
-  # The source job packaged the app and ran native tests with these exact inputs.
+  # The source job packaged the app with these exact build, checkpoint and test
+  # helpers. These source comparisons keep legacy artifacts usable without
+  # relying on a manifest they were not required to contain.
   git diff --exit-code --quiet "$revision" HEAD -- \
-    .github/workflows/macos-fork-build.yml scripts/verify-sidebar-results.py
+    .github/workflows/macos-fork-build.yml \
+    infra/ci/build-macos-fork.sh infra/ci/verify-macos-fork.sh \
+    infra/ci/chromium-build-checkpoint.py infra/ci/run-with-checkpoint-budget.py \
+    scripts/verify-sidebar-results.py
 else
-  git diff --exit-code --quiet "$revision" HEAD -- infra/worker-image/stage-fork-browser.py
+  git diff --exit-code --quiet "$revision" HEAD -- \
+    infra/ci/chromium-build-checkpoint.py infra/ci/run-with-checkpoint-budget.py \
+    infra/worker-image/stage-fork-browser.py
 
   # Older successful builds pinned the same gitlink as a literal. Accept that
   # exact equivalent while requiring the current recipe to resolve the gitlink.

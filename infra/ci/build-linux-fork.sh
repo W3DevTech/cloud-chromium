@@ -28,7 +28,17 @@ gclient runhooks
 cd chromium
 output="$PWD/out/CloudWorker"
 test "$(sccache --version)" = "sccache 0.20.1"
-gn gen "$output" --args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"'
+gn_args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"'
+if [[ -n "${CLOUD_CHROME_BUILD_CHECKPOINT_DIR:-}" ]]; then
+  python3 "$repo/infra/ci/chromium-build-checkpoint.py" restore \
+    --platform linux --source "$PWD" --output "$output" \
+    --gn-args "$gn_args" \
+    --checkpoint "$CLOUD_CHROME_BUILD_CHECKPOINT_DIR"
+fi
+gn gen "$output" --args="$gn_args"
+if [[ -n "${CLOUD_CHROME_BUILD_CHECKPOINT_DIR:-}" ]]; then
+  python3 "$repo/infra/ci/chromium-build-checkpoint.py" retime --source "$PWD" --output "$output"
+fi
 (
   while sleep 900 </dev/null >/dev/null 2>&1; do
     printf 'Periodic sccache statistics at %s\n' "$(date -u +%FT%TZ)"
@@ -43,12 +53,12 @@ stop_sccache_stats_monitor() {
 trap stop_sccache_stats_monitor EXIT
 autoninja -C "$output" chrome/browser/resources/cloud_chrome_remote:resources
 autoninja -C "$output" chrome
-sccache --show-stats | tee "$RUNNER_TEMP/linux-sccache-stats.txt"
-stop_sccache_stats_monitor
-trap - EXIT
 echo 0 > "$workspace/build.exit"
 "$output/chrome" --version
 python3 "$repo/infra/worker-image/stage-fork-browser.py" "$output" "$workspace/bundle" \
   --chromium "$PWD" --build-exit-file "$workspace/build.exit"
 tar -czf "$RUNNER_TEMP/linux-worker.tar.gz" -C "$workspace/bundle" .
 sha256sum "$repo/scripts/chromium/macos-source.patch" | cut -d' ' -f1 > "$RUNNER_TEMP/linux-worker-source.sha256"
+sccache --show-stats | tee "$RUNNER_TEMP/linux-sccache-stats.txt"
+stop_sccache_stats_monitor
+trap - EXIT

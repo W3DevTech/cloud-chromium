@@ -86,11 +86,44 @@ used the pinned fork’s Clang on the approved Linux machine.
 
 The workflow writes compiler results to a platform-specific GitHub Actions
 cache on the public upstream main branch. Other refs use read-only mode.
-If a hosted job reaches its time limit, dispatch the build again and compare
-its cache statistics. Each job logs them every 15 minutes during compilation.
+Each job logs aggregate cache statistics every 15 minutes during compilation.
 Toolchain or compiler argument changes, cache eviction and service limits can
 cause misses. Dependency sync, generated files, linking, package verification
-and native acceptance still run. The workflow retains the repository's existing
-storage settings.
+and native acceptance still run.
+
+If a native build does not finish, it attempts to save a one-day, bounded
+`in_progress` Siso checkpoint artifact. Each job records its start time before
+checkout and computes one absolute build deadline from that timestamp: five
+hours into the six-hour job, leaving one hour for checkpoint creation and
+upload. A small supervisor sends SIGINT to the entire build process group at
+that deadline, waits up to two minutes, then uses bounded TERM/KILL fallbacks.
+It writes a sanitized incomplete marker before returning failure. Linux's
+budget includes browser packaging. Mac Chrome and browser_tests share the same
+deadline, so a quickly resumed Chrome build leaves its unused time for the test
+binary and tests. The Mac app artifact upload is capped at 15 minutes; the
+checkpoint artifact upload at 35 minutes. On a new dispatch from
+`main`, supply that failed run's ID as `linux_checkpoint_run_id` or
+`mac_checkpoint_run_id`; do not also select the completed-package run ID for the
+same platform. The restore check accepts only an unexpired checkpoint artifact
+from a failed `workflow_dispatch` run on this repository's `main` branch. It
+checks the source fork revision and patch, build recipe, exact GN arguments,
+and the pinned GN, Siso, Clang, Rust, depot_tools, OS and (on macOS) Xcode/SDK
+fingerprints before unpacking. The runner image label is recorded for diagnosis
+but is not itself a compatibility key.
+
+The archive contains only Chromium's `out/CloudWorker` or `out/CloudChrome`
+directory, is streamed to a compressed tar archive, and is capped at 8 GiB
+compressed and 50 GiB expanded. The manifest binds the archive SHA-256 and size
+to the failed run. Restore checks paths and links, requires Siso's dependency
+state and the Ninja log, reruns `gn gen`, then asks Siso for its saved file
+digests and nanosecond timestamps. It restores an old timestamp only when the
+current file content still matches Siso's recorded digest; changed files remain
+newer and rebuild normally. This preserves a fresh checkout's source tree while
+allowing byte-identical build inputs and outputs to reuse their saved state. If
+a checkpoint is absent, too large, incomplete, or incompatible, that job fails
+closed; start a fresh build. A
+checkpoint never counts as a successful package and never skips Linux's current
+Go Dex / fork verification or the Mac native acceptance journey. Successful
+build artifacts keep their existing retention and verification rules.
 
 The `mac-linux-guest-resources` artifact includes `mac-linux-journeys.tsv` after the Mac runner starts the product journeys. Each completed journey records its UTC start and finish, outer checkout revision, name and process exit status. The Actions log identifies setup or interruption failures that occur before a journey returns.

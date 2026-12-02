@@ -21,6 +21,14 @@ on:
         description: Optional full workflow run with a successful Linux build and verification job
         required: false
         type: string
+      mac_checkpoint_run_id:
+        description: Resume a failed trusted-main macOS build checkpoint
+        required: false
+        type: string
+      linux_checkpoint_run_id:
+        description: Resume a failed trusted-main Linux build checkpoint
+        required: false
+        type: string
 permissions:
   contents: read
   actions: read
@@ -31,6 +39,8 @@ jobs:
   mac:
     if: inputs.mac_build_run_id == ''
     uses: ./.github/workflows/macos-fork-build.yml
+    with:
+      checkpoint_run_id: ${{ inputs.mac_checkpoint_run_id }}
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -41,9 +51,27 @@ jobs:
       SCCACHE_GHA_VERSION: cloud-chromium-linux-ubuntu-24.04-v1
       SCCACHE_GHA_RW_MODE: ${{ github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     steps:
+      - name: Record Linux job start for the checkpoint deadline
+        run: echo "CLOUD_CHROME_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Validate artifact and checkpoint inputs
+        env:
+          PRIOR_LINUX_BUILD: ${{ inputs.linux_build_run_id }}
+          LINUX_CHECKPOINT: ${{ inputs.linux_checkpoint_run_id }}
+          PRIOR_MAC_BUILD: ${{ inputs.mac_build_run_id }}
+          MAC_CHECKPOINT: ${{ inputs.mac_checkpoint_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$PRIOR_LINUX_BUILD" && -n "$LINUX_CHECKPOINT" ]]; then
+            echo 'Choose either a completed Linux package or an in-progress checkpoint.' >&2
+            exit 2
+          fi
+          if [[ -n "$PRIOR_MAC_BUILD" && -n "$MAC_CHECKPOINT" ]]; then
+            echo 'Choose either a completed Mac package or an in-progress checkpoint.' >&2
+            exit 2
+          fi
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
@@ -66,6 +94,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRIOR_LINUX: ${{ inputs.linux_build_run_id }}
         run: bash infra/ci/verify-build-inputs.sh linux "$PRIOR_LINUX"
+      - name: Validate resumable Linux checkpoint provenance
+        id: verify_linux_checkpoint
+        if: inputs.linux_checkpoint_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKPOINT_RUN_ID: ${{ inputs.linux_checkpoint_run_id }}
+        run: bash infra/ci/verify-checkpoint-run.sh linux "$CHECKPOINT_RUN_ID"
+      - name: Download the in-progress Linux build checkpoint
+        if: inputs.linux_checkpoint_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: chromium-build-checkpoint-linux
+          path: ${{ runner.temp }}/linux-checkpoint
+          run-id: ${{ inputs.linux_checkpoint_run_id }}
+          github-token: ${{ github.token }}
       - name: Download the previously built Linux fork package
         if: inputs.linux_build_run_id != ''
         uses: actions/download-artifact@v4
@@ -96,7 +139,41 @@ jobs:
           "$RUNNER_TEMP/worker-build/bundle/chrome" --version
       - name: Build the Linux fork package
         if: inputs.linux_build_run_id == ''
-        run: bash infra/ci/build-linux-fork.sh
+        env:
+          CLOUD_CHROME_BUILD_CHECKPOINT_DIR: ${{ inputs.linux_checkpoint_run_id != '' && format('{0}/linux-checkpoint', runner.temp) || '' }}
+          CLOUD_CHROME_EXPECTED_CHECKPOINT_RUN_ID: ${{ inputs.linux_checkpoint_run_id }}
+          CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD: ${{ steps.verify_linux_checkpoint.outputs.head_sha }}
+        run: |
+          python3 infra/ci/run-with-checkpoint-budget.py \
+            --job-start-epoch "$CLOUD_CHROME_JOB_START_EPOCH" --reserve-seconds 3600 \
+            --incomplete-marker "$RUNNER_TEMP/chromium-build-incomplete.json" -- \
+            bash infra/ci/build-linux-fork.sh
+      - name: Save bounded in-progress Linux build checkpoint
+        if: failure() && inputs.linux_build_run_id == '' && github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main'
+        id: save_linux_checkpoint
+        run: |
+          export DEPOT_TOOLS="$RUNNER_TEMP/worker-build/depot_tools"
+          export PATH="$DEPOT_TOOLS:$PATH"
+          if [[ ! -s "$RUNNER_TEMP/chromium-build-incomplete.json" ]]; then
+            echo 'created=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 infra/ci/chromium-build-checkpoint.py create \
+            --platform linux --source "$RUNNER_TEMP/worker-build/chromium" \
+            --output "$RUNNER_TEMP/worker-build/chromium/out/CloudWorker" \
+            --gn-args 'is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"' \
+            --destination "$RUNNER_TEMP/checkpoint-artifact"
+          echo 'created=true' >> "$GITHUB_OUTPUT"
+      - name: Upload in-progress Linux build checkpoint
+        if: failure() && !cancelled() && inputs.linux_build_run_id == '' && github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && steps.save_linux_checkpoint.outputs.created == 'true'
+        uses: actions/upload-artifact@v4
+        timeout-minutes: 35
+        with:
+          name: chromium-build-checkpoint-linux
+          path: ${{ runner.temp }}/checkpoint-artifact/
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
       - name: Exercise fork recovery, SDK, transfer and Go Dex on Linux
         run: |
           set -euo pipefail
