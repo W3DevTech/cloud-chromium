@@ -22,20 +22,42 @@ import {
 const browserBinary = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 
 test.skipIf(browserBinary === undefined)(
-  "real Chromium popup and modal events stay scoped and dialog replies unblock the triggering action",
+  "real Chromium external popup closure and modal events stay scoped and replies unblock actions",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "cloud-chromium-popup-dialog-fixture-"));
+    let releasePendingNavigation!: () => void;
+    let markPendingNavigation!: () => void;
+    const pendingNavigation = new Promise<void>((resolve) => {
+      markPendingNavigation = resolve;
+    });
+    const pendingNavigationResponse = new Promise<void>((resolve) => {
+      releasePendingNavigation = resolve;
+    });
+    let closePopupRequested = false;
     const fixture = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch(request) {
+      async fetch(request) {
         const path = new URL(request.url).pathname;
-        const markup = path === "/popup" ? "<title>Popup fixture</title>" : `
+        if (path === "/close-popup-now") {
+          return new Response(closePopupRequested ? "yes" : "no");
+        }
+        if (path === "/pending-navigation") {
+          markPendingNavigation();
+          await pendingNavigationResponse;
+          return new Response("<title>Late navigation response</title>");
+        }
+        const markup = path === "/popup" ? "<title>Popup fixture</title><p>original popup document</p>" : `
 <title>Source fixture</title>
-<button id="popup" onclick="window.open('/popup', 'test-popup')">Open popup</button>
+<button id="popup" onclick="window.popup = window.open('/popup', 'test-popup')">Open popup</button>
 <button id="alert" onclick="alert('Fixture alert'); document.title = 'Alert accepted'">Alert</button>
 <button id="confirm" onclick="document.title = confirm('Fixture confirm') ? 'Yes' : 'No'">Confirm</button>
-<button id="prompt" onclick="document.title = prompt('Fixture prompt', 'initial')">Prompt</button>`;
+<button id="prompt" onclick="document.title = prompt('Fixture prompt', 'initial')">Prompt</button>
+<script>setInterval(async () => {
+  if (await fetch('/close-popup-now').then((response) => response.text()) === 'yes') {
+    window.popup?.close();
+  }
+}, 25)</script>`;
         return new Response(markup, { headers: { "content-type": "text/html" } });
       }
     });
@@ -80,6 +102,30 @@ test.skipIf(browserBinary === undefined)(
       expect(popupPage?.pageId).not.toBe(source.pageId);
       expect(popupPage?.url).toBe(new URL("/popup", fixture.url).href);
       expect((await pages(space))).toHaveLength(2);
+
+      const originalPopup = popupPage!;
+      const navigatingPopup = space.page(originalPopup.pageId, originalPopup.documentGeneration);
+      const popupNavigation = navigatingPopup.goto(new URL("/pending-navigation", fixture.url).href);
+      await Promise.race([
+        pendingNavigation,
+        Bun.sleep(3_000).then(() => { throw new Error("Popup navigation did not reach the held response"); })
+      ]);
+      const closeRequestedAt = Date.now();
+      closePopupRequested = true;
+      const closeReceipt = await Promise.race([
+        popupNavigation,
+        Bun.sleep(3_000).then(() => { throw new Error("Navigation receipt did not settle after popup close"); })
+      ]);
+      expect(Date.now() - closeRequestedAt).toBeLessThan(2_000);
+      expect(closeReceipt).toMatchObject({ status: "failed", errorCode: "REF_STALE" });
+      releasePendingNavigation();
+      await Bun.sleep(150);
+      const afterExternalClose = await pages(space);
+      expect(afterExternalClose.map(({ pageId }) => pageId)).toEqual([source.pageId]);
+      expect(afterExternalClose[0]).toMatchObject({
+        url: fixture.url.href,
+        documentGeneration: source.documentGeneration
+      });
 
       const created = await command(server.spacesUrl!, server.authToken, {});
       const { spaceId: outsiderId } = await created.json() as { spaceId: string };
@@ -137,6 +183,7 @@ test.skipIf(browserBinary === undefined)(
       expect(stopped.ok).toBe(true);
       await expect(events.replay(cursor.currentCursor)).rejects.toMatchObject({ code: "RUNTIME_REPLACED" });
     } finally {
+      releasePendingNavigation();
       await server?.stop();
       await fixture.stop(true);
       await rm(root, { recursive: true, force: true });

@@ -1210,8 +1210,11 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       return;
     }
     this.pageEvents.invalidate(page.pageId);
-    await this.closePageStreams(page);
+    // Fence in-flight commands immediately on target destruction. Stream and
+    // recording cleanup can await DevTools or ffmpeg teardown and must not
+    // delay the page's closed state.
     page.lifecycleState = "closed";
+    await this.closePageStreams(page);
     if (this.activePageId === page.pageId) {
       this.activePageId = [...this.pages.values()].find((candidate) =>
         candidate.pageId !== page.pageId && candidate.lifecycleState === "open"
@@ -1267,14 +1270,42 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   private async navigate(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
     const params = asRecord(command.params);
     const url = requireString(params.url, "url");
-    const loaded = this.connection.waitForEvent(
-      "Page.loadEventFired",
-      page.sessionId,
-      command.deadlineMs - Date.now()
-    );
-    await this.connection.send("Page.navigate", { url }, page.sessionId);
-    await loaded;
-    await this.refreshPageInfo(page);
+    const remaining = command.deadlineMs - Date.now();
+    if (remaining <= 0) {
+      throw new ContractErrorException("DEADLINE_EXCEEDED", "Navigation deadline expired");
+    }
+    const load = Promise.withResolvers<void>();
+    const removeObserver = this.connection.observe((message) => {
+      if (message.method === "Page.loadEventFired" && message.sessionId === page.sessionId) {
+        load.resolve();
+      } else if (message.method === "Target.targetDestroyed" && message.params?.targetId === page.targetId) {
+        load.reject(new ContractErrorException("REF_STALE", "Page closed while navigating"));
+      }
+    });
+    const timeout = setTimeout(() => {
+      load.reject(new ContractErrorException("DEADLINE_EXCEEDED", "Navigation deadline expired"));
+    }, remaining);
+    try {
+      await Promise.all([
+        this.connection.send("Page.navigate", { url }, page.sessionId, remaining),
+        load.promise
+      ]);
+      if (page.lifecycleState !== "open") {
+        throw new ContractErrorException("REF_STALE", "Page closed while navigating");
+      }
+      await this.refreshPageInfo(page);
+      if (page.lifecycleState !== "open") {
+        throw new ContractErrorException("REF_STALE", "Page closed while navigating");
+      }
+    } catch (error) {
+      if (page.lifecycleState !== "open") {
+        throw new ContractErrorException("REF_STALE", "Page closed while navigating");
+      }
+      throw error;
+    } finally {
+      removeObserver();
+      clearTimeout(timeout);
+    }
   }
 
   private async waitForCondition(
@@ -2062,25 +2093,6 @@ class CdpConnection {
   observe(observer: CdpEventObserver): () => void {
     this.observers.add(observer);
     return () => this.observers.delete(observer);
-  }
-
-  waitForEvent(method: string, sessionId: string, timeoutMs: number): Promise<CdpMessage> {
-    const boundedTimeout = Math.max(1, timeoutMs);
-    return new Promise<CdpMessage>((resolvePromise, reject) => {
-      const observer: CdpEventObserver = (message) => {
-        if (message.method !== method || message.sessionId !== sessionId) {
-          return;
-        }
-        this.observers.delete(observer);
-        clearTimeout(timeout);
-        resolvePromise(message);
-      };
-      const timeout = setTimeout(() => {
-        this.observers.delete(observer);
-        reject(new ContractErrorException("DEADLINE_EXCEEDED", "Chromium event deadline exceeded"));
-      }, boundedTimeout);
-      this.observers.add(observer);
-    });
   }
 
   close(): void {
