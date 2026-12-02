@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+A Linux worker screenshot could undo a concurrent resize. The old size returned in eight of eight direct checks after both operations had replied successfully. The viewer test now distinguishes content width from window width and measures the requested size at the actual click. A native correction is undergoing verification. [Resize evidence](evidence/native-client-linux-2026-12-02.md#worker-resize-during-frame-capture).
+
 The Linux viewer recovered from two actual TLS gateway interruptions. Reconnect restored the same Space, page and runtime in 842 and 573 ms. The second run also verified a new stream generation. Visible-frame p95 was 962 ms in the first run and 1024 ms in the second, against the 1000 ms limit. [Linux recovery and timing](evidence/native-client-linux-2026-12-02.md#reconnect-after-tls-gateway-interruption).
 
 Runner-installed Chrome on Apple Silicon opened a visible native file panel and uploaded the five selected bytes exactly once. The retry waited for the second sheet before Escape and verified a trusted cancellation with no selection or additional upload. The hosted probe exited 0. [Hosted Mac file-panel results](evidence/native-input-macos.md#visible-mac-file-panel).

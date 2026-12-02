@@ -47,7 +47,8 @@ export const nativeViewerFixtureHtml = `<!doctype html>
   addEventListener("load", () => fetch("/clipboard-events", {method: "POST", body: "ready"}));
   addEventListener("scroll", event => {
     scrolled = true;
-    document.title = scrollY > 0 ? "Scrolled fixture [trusted " + event.isTrusted + "]" : "Native login fixture";
+    document.title = scrollY > 0 ? "Scrolled fixture [trusted " + event.isTrusted + "]" :
+      "Scroll restored [trusted " + event.isTrusted + "] viewport " + innerWidth + " × " + innerHeight;
   });
   addEventListener("resize", event => {
     if (scrolled) document.title = "Resized " + innerWidth + " × " + innerHeight +
@@ -89,6 +90,7 @@ export interface NativeViewerDriver {
   clearSelectedText(): Promise<void>;
   clickRemotePoint(x: number, y: number): Promise<void>;
   dragRemote(fromX: number, fromY: number, toX: number, toY: number): Promise<void>;
+  resizeClientWindow(): Promise<void>;
   scrollRemote(deltaX: number, deltaY: number): Promise<void>;
 }
 
@@ -318,25 +320,45 @@ export async function exerciseNativeViewerPage(
   await driver.clickElement("#reload");
   await waitFor(`${ready} && ${title} === "Native login fixture" && ${pixel}[2] > 140 && ${pixel}[1] < 95`,
     "original fixture after remote reload");
-  for (const [delta, expectedTitle] of [
-    [420, "Scrolled fixture [trusted true]"], [-1100, "Native login fixture"],
-  ] as const) {
-    await driver.scrollRemote(0, delta);
-    await waitFor(`${ready} && ${title} === ${JSON.stringify(expectedTitle)}`, "worker scroll position");
-  }
+  await driver.scrollRemote(0, 420);
+  await waitFor(`${ready} && ${title} === "Scrolled fixture [trusted true]"`, "worker scrolled down");
+  await driver.scrollRemote(0, -1100);
+  const marker = "Scroll restored [trusted true] viewport ";
+  await waitFor(`${ready} && ${title}.startsWith(${JSON.stringify(marker)})`, "worker scrolled back to the top");
+  // The content viewport can exclude a scrollbar. Only the worker's actual
+  // window dimensions establish whether a resize event should fire.
+  const workerSize = (await evaluateViewer<string>(title)).slice(marker.length);
   const viewport = "document.querySelector('#remote-viewport').textContent";
   const before = await evaluateViewer(viewport);
-  const desired = await evaluateViewer(`(() => {
+  const targetSize = `(() => {
     const stage = document.querySelector('#stage');
     return Math.min(1920, Math.max(240, Math.round(stage.clientWidth))) + ' × ' +
       Math.min(1080, Math.max(160, Math.round(stage.clientHeight)));
+  })()`;
+  if (await evaluateViewer<string>(targetSize) === workerSize) {
+    await driver.resizeClientWindow();
+    await waitForValue(async () => {
+      const current = await evaluateViewer<string>(targetSize);
+      return current === workerSize ? null : current;
+    }, "a client window size distinct from the worker");
+  }
+  // The OS window can still be laying out the sidebar after setWindowBounds.
+  // Read the stage at the trusted click, when the product takes its size.
+  await evaluateViewer(`(() => {
+    window.__nativeResizeRequest = null;
+    document.querySelector('#resize').addEventListener('click', event => {
+      if (event.isTrusted) window.__nativeResizeRequest = ${targetSize};
+    }, {capture: true, once: true});
+    return true;
   })()`);
-  if (typeof desired !== "string" || before === desired) throw new Error("Missing distinct resize target");
   await driver.clickElement("#resize");
+  const desired = await waitForValue(() => evaluateViewer<string | null>(
+    "window.__nativeResizeRequest"), "trusted viewer resize click");
+  if (desired === workerSize) throw new Error("Trusted resize click requested the existing worker size");
   await waitFor(`${ready} && ${title} === ${JSON.stringify("Resized " + desired + " [trusted true] content ")} + ${viewport}`,
     "requested window size and synchronized content viewport").catch(async error => {
-    console.error("Resize observations", { before, desired, reported: await evaluateViewer(viewport),
-      fixtureSize: await evaluateViewer(`${title}.match(/^Resized [0-9 ×]+ \[trusted true\] content [0-9 ×]+$/)?.[0]`) });
+    console.error("Resize observations", { before, workerSize, desired, reported: await evaluateViewer(viewport),
+      fixtureSize: await evaluateViewer(`${title}.match(/^Resized [0-9 ×]+ \\[trusted true\\] content [0-9 ×]+$/)?.[0]`) });
     throw error;
   });
   const url = "document.querySelector('#remote-url').value";

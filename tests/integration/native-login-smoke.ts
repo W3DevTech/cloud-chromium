@@ -335,6 +335,15 @@ function nativeViewerDriver(cdp: CdpConnection, workerObserver?: CdpConnection):
     clearSelectedText: () => clearSelectedViewerText(cdp),
     clickRemotePoint: async (x, y) => trustedClick(cdp, await viewerPointForRemotePixel(cdp, x, y)),
     dragRemote: (fromX, fromY, toX, toY) => dragRemote(cdp, fromX, fromY, toX, toY),
+    resizeClientWindow: async () => {
+      const { windowId, bounds } = await cdp.call("Browser.getWindowForTarget");
+      assert(Number.isSafeInteger(windowId) && Number.isFinite(bounds?.width), "Missing viewer window bounds");
+      if (bounds.windowState !== "normal") {
+        await cdp.call("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+      }
+      const width = bounds.width >= 1000 ? 900 : 1100;
+      await cdp.call("Browser.setWindowBounds", { windowId, bounds: { width } });
+    },
     scrollRemote: (deltaX, deltaY) => scrollRemote(cdp, deltaX, deltaY),
   };
 }
