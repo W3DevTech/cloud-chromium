@@ -120,7 +120,8 @@ let browser: ReturnType<typeof Bun.spawn> | undefined;
 let cdp: Cdp | undefined;
 try {
   browser = Bun.spawn([binary, `--user-data-dir=${profile}`, "--remote-debugging-port=0",
-    "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*", server.url.href], {
+    "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility",
+    "--remote-allow-origins=*", server.url.href], {
     stdin: "ignore", stdout: "ignore", stderr: "ignore",
   });
   const portFile = join(profile, "DevToolsActivePort");
@@ -141,7 +142,8 @@ try {
   }).then(result => result.result?.value === true), "picker page ready");
   const input = macosBrowserInput(scratch, browser.pid);
 
-  const chooseButton = input.buttonCenter("Open native file picker", "Choose fixture file");
+  const chooseButton = await waitFor(async () =>
+    input.buttonCenter("Open native file picker", "Choose fixture file"), "accessible picker trigger");
   assert(chooseButton, "macOS accessibility could not locate the native picker trigger");
   input.click(chooseButton.x, chooseButton.y);
   // This drives NSOpenPanel's Go to Folder UI with the exact synthetic file path.
@@ -159,7 +161,8 @@ try {
   });
   assert.deepEqual(fileState.result?.value, { name: "picker-fixture.bin", size: uploadBytes.length });
 
-  const cancelButton = input.buttonCenter("Open cancellation picker", "Open picker to cancel");
+  const cancelButton = await waitFor(async () =>
+    input.buttonCenter("Open cancellation picker", "Open picker to cancel"), "accessible picker trigger");
   assert(cancelButton, "macOS accessibility could not locate the cancellation picker trigger");
   input.click(cancelButton.x, cancelButton.y);
   input.cancelFilePicker();
