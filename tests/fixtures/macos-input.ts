@@ -41,6 +41,9 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
       return window;
     },
     click(x: number, y: number) { run("click", String(x), String(y)); },
+    drag(x: number, y: number, endX: number, endY: number) {
+      run("drag", String(x), String(y), String(endX), String(endY));
+    },
     enter() { run("enter"); },
     newTab() { run("new-tab"); },
     address() { run("address"); },

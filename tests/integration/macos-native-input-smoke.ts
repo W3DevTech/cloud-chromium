@@ -10,6 +10,7 @@ const binary = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 assert(binary, "Select a test browser executable");
 const scratch = await mkdtemp(join(tmpdir(), "cloud-chromium-input-"));
 const ready = Promise.withResolvers<void>();
+const dropped = Promise.withResolvers<void>();
 const observed = Promise.withResolvers<void>();
 const backgrounded = Promise.withResolvers<void>();
 const newDocument = Promise.withResolvers<void>();
@@ -54,10 +55,29 @@ const server = Bun.serve({
         window.addEventListener("focus", announce);
         window.addEventListener("load", announce);
         let clicked = false;
+        let origin;
+        input.addEventListener("click", event => { origin = [event.clientX, event.clientY]; });
         input.addEventListener("click", event => { clicked = event.isTrusted; });
         input.addEventListener("keydown", event => {
-          if (clicked && input.value === "s2-human-a" && event.isTrusted && event.key === "Enter" && document.hasFocus())
+          if (clicked && input.value === "s2-human-a" && event.isTrusted && event.key === "Enter" && document.hasFocus()) {
+            const source = document.createElement("div");
+            source.draggable = true;
+            Object.assign(source.style, { position: "fixed", left: (origin[0] - 25) + "px",
+              top: (origin[1] - 25) + "px", width: "50px", height: "50px" });
+            const destination = document.createElement("div");
+            Object.assign(destination.style, { position: "fixed", inset: "0" });
+            source.addEventListener("dragstart", e => {
+              if (e.isTrusted) e.dataTransfer.setData("text/plain", location.pathname);
+            });
+            destination.addEventListener("dragover", e => e.preventDefault());
+            destination.addEventListener("drop", e => {
+              e.preventDefault();
+              if (e.isTrusted && e.dataTransfer.getData("text/plain") === location.pathname)
+                fetch(location.pathname + "/dropped", {method:"POST"});
+            });
+            document.body.append(destination, source);
             fetch(location.pathname + "/received", {method:"POST"});
+          }
         });
         </script>`, { headers: { "content-type": "text/html" } });
     }
@@ -65,6 +85,7 @@ const server = Bun.serve({
       if (path === route + "/second-hidden") secondTabHidden.resolve();
       if (path === route + "/hidden") backgrounded.resolve();
       if (path === route + "/both-tabs") newTabReached.resolve();
+      if (path === route + "/dropped") dropped.resolve();
       if (path === route + "/ready") ready.resolve();
       if (path === route + "/received") observed.resolve();
     }
@@ -85,6 +106,10 @@ try {
   input.enter();
   assert.equal(input.focusedWindow(), window, "Browser focus changed during input");
   await Promise.race([observed.promise, Bun.sleep(10_000).then(() => { throw Error("Page did not receive trusted click and Return"); })]);
+  input.drag(200, 180, 400, 180);
+  await Promise.race([dropped.promise, Bun.sleep(10_000).then(() => { throw Error("No trusted native drop received"); })]);
+  assert.equal(input.focusedWindow(), window, "Browser focus changed during drag");
+  console.log("PASS a Quartz drag delivered a trusted drop with its source payload");
   input.newTab();
   await Promise.race([backgrounded.promise, Bun.sleep(10_000).then(() => { throw Error("New-tab shortcut did not background original tab"); })]);
   input.address();

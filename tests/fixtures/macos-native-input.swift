@@ -67,6 +67,15 @@ func sendText(_ text: String) {
     }
 }
 
+func windowPoint(_ xArg: String, _ yArg: String) -> CGPoint {
+    guard let x = Int(xArg), let y = Int(yArg),
+          let frame = window[kCGWindowBounds as String] as? [String: NSNumber],
+          let left = frame["X"], let top = frame["Y"],
+          let width = frame["Width"], let height = frame["Height"],
+          x >= 0, y >= 0, x < width.intValue, y < height.intValue else { exit(2) }
+    return CGPoint(x: left.doubleValue + Double(x), y: top.doubleValue + Double(y))
+}
+
 switch args[1] {
 case "select-file" where args.count == 3:
     guard FileManager.default.fileExists(atPath: args[2]) else { exit(2) }
@@ -212,13 +221,25 @@ case "type" where args.count == 3:
         up.flags = flags
         deliver(down, up)
     }
+case "drag" where args.count == 6:
+    let start = windowPoint(args[2], args[3])
+    let end = windowPoint(args[4], args[5])
+    func postMouse(_ type: CGEventType, _ point: CGPoint) {
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                  mouseCursorPosition: point, mouseButton: .left) else { exit(5) }
+        event.post(tap: .cgSessionEventTap)
+        Thread.sleep(forTimeInterval: 0.035)
+    }
+    postMouse(.mouseMoved, start)
+    postMouse(.leftMouseDown, start)
+    for step in 1...24 {
+        let fraction = CGFloat(step) / 24
+        postMouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * fraction,
+                                             y: start.y + (end.y - start.y) * fraction))
+    }
+    postMouse(.leftMouseUp, end)
 case "click" where args.count == 4:
-    guard let x = Int(args[2]), let y = Int(args[3]),
-          let frame = window[kCGWindowBounds as String] as? [String: NSNumber],
-          let left = frame["X"], let top = frame["Y"],
-          let width = frame["Width"], let height = frame["Height"],
-          x >= 0, y >= 0, x < width.intValue, y < height.intValue else { exit(2) }
-    let point = CGPoint(x: left.doubleValue + Double(x), y: top.doubleValue + Double(y))
+    let point = windowPoint(args[2], args[3])
     deliver(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                     mouseCursorPosition: point, mouseButton: .left),
             CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
