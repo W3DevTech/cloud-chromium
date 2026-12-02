@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import posixpath
+import re
 import shutil
 import shlex
 import subprocess
@@ -455,6 +456,41 @@ def verified_transition_heads(manifest: dict) -> tuple[Path, str, str]:
     return outer, old_head, current_head
 
 
+APPLE_LINKER = Path("build/toolchain/apple/linker_driver.py")
+
+
+def apple_linker_digest(source: Path) -> str | None:
+    path = source / APPLE_LINKER
+    if path.resolve() != path or not path.is_file():
+        return None
+    return sha256_file(path)
+
+
+def restore_apple_linker_version(source: Path, staged_output: Path, old_digest: str | None) -> None:
+    # Apple's GN toolchain embeds the driver's integer mtime in the link command.
+    # Recover it before GN runs, and only for identical old and current driver bytes.
+    graph = staged_output / "toolchain.ninja"
+    if (not old_digest or apple_linker_digest(source) != old_digest or
+            not graph.is_file() or graph.is_symlink()):
+        return
+    version_rule = re.compile(rb"^  command = TOOL_VERSION=([0-9]{1,10}) "
+                              rb"\.\./\.\./build/toolchain/apple/linker_driver\.py ")
+    versions = set()
+    with graph.open("rb") as lines:
+        for line in lines:
+            match = version_rule.match(line)
+            if match:
+                versions.add(int(match.group(1)))
+    if len(versions) != 1:
+        return
+    version_ns = versions.pop() * 1_000_000_000
+    driver = source / APPLE_LINKER
+    stat = driver.stat()
+    if stat.st_mtime_ns // 1_000_000_000 > version_ns // 1_000_000_000:
+        os.utime(driver, ns=(stat.st_atime_ns, version_ns))
+        print("Restored the verified Apple linker driver version before GN generation")
+
+
 def restore(args: argparse.Namespace) -> None:
     source, output = args.source.resolve(), args.output.resolve()
     outer = Path(os.environ["GITHUB_WORKSPACE"])
@@ -483,6 +519,7 @@ def restore(args: argparse.Namespace) -> None:
         raise RuntimeError(f"refusing to overlay existing output directory: {output}")
 
     expected = identity(source, output, args.gn_args, args.platform)
+    old_linker = apple_linker_digest(source) if args.platform == "macos" else None
     current_patch_digest = expected["patch_sha256"]
     checkpoint_identity = manifest.get("identity")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -493,6 +530,8 @@ def restore(args: argparse.Namespace) -> None:
             outer, old_head, current_head = verified_transition_heads(manifest)
             if checkpoint_identity.get("patch_sha256") != expected["patch_sha256"]:
                 with checkpoint_source(source, outer, old_head, current_head, Path(scratch)) as old_patch:
+                    if args.platform == "macos":
+                        old_linker = apple_linker_digest(source)
                     expected = identity(source, output, args.gn_args, args.platform,
                                         outer_head=old_head, patch_bytes=old_patch)
             expected = compatible_transition_identity(
@@ -504,6 +543,8 @@ def restore(args: argparse.Namespace) -> None:
         extract_checkpoint(args, manifest, archive, staged_output)
         if output.exists() or output.is_symlink():
             raise RuntimeError(f"refusing to publish over existing output directory: {output}")
+        if args.platform == "macos":
+            restore_apple_linker_version(source, staged_output, old_linker)
         staged_output.rename(output)
     if checkpoint_identity["patch_sha256"] != current_patch_digest:
         print(f"Validated checkpoint patch {checkpoint_identity['patch_sha256']} "
