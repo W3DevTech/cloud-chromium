@@ -126,6 +126,8 @@ On that build, eight of ten focused native executions passed. The OS-dispatched 
 
 The physical Linux pointer gesture reached the cross-Space confirmation for both single-tab and two-tab sources. Cancel preserved the source and Yes reopened the URL in the destination. The source moved partly offscreen once. Repeating the original overlapping-window setup preserved its position. [Gesture results and window geometry](evidence/native-client-linux-2026-12-02.md#continuous-cross-space-pointer-drag-on-linux).
 
+The staged Linux fork passed TypeScript checking, 231 outer tests, 40 real-browser tests and both Go Dex suites with strict atomic transfer enabled. The previously skipped OS-dispatched input case also passed in a separate run. [Linux regression results](evidence/native-client-linux-2026-12-02.md#linux-regression-on-the-staged-drag-fix-fork).
+
 ### Partial-credit breakdown
 
 Each key result carries one point. Eleven results have full credit on their stated scope. Fourteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
