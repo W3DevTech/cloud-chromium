@@ -9,10 +9,10 @@ export const nativeViewerFixtureHtml = `<!doctype html>
   input { box-sizing: border-box; width: 65vw; height: 32vh; padding: 10px; }
   #copy-source { position: fixed; top: 72px; left: 32px; box-sizing: border-box; width: 180px; height: 36px;
     padding: 0; border: 0; background: transparent; color: black; font: 28px/36px monospace; user-select: text; }
-  #paste-field { position: fixed; left: 16px; top: calc(50vh - 18px); box-sizing: border-box; width: 240px; height: 36px; }
+  #paste-field { position: fixed; left: 16px; top: calc(50vh - 18px); box-sizing: border-box; width: min(240px, calc(45vw - 16px)); height: 36px; }
   #remote-upload, #download { position: absolute; left: 20px; display: block; width: 240px; height: 40px; }
   #remote-upload { top: 24px; }
-  #download { top: 122px; }
+  #download { top: 122px; width: 96px; }
 </style>
 <input aria-label="Fixture text" autocomplete="off">
 <input id="copy-source" aria-label="Remote text for copy" value="COPYME" readonly>
