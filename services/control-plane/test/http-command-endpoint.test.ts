@@ -48,11 +48,59 @@ describe("viewer socket backpressure", () => {
       close: () => { data.closed = true; }
     } as unknown as Parameters<typeof sendViewerMessage>[0];
 
-    const pending = sendViewerMessage(socket, new Uint8Array([0xff, 0xd8]));
+    const pending = sendViewerMessage(socket, new Uint8Array([0xff, 0xd8]), () => true);
     await Bun.sleep(10);
     data.drainWaiter?.();
     expect(await pending).toBe(true);
     expect(data.drainWaiter).toBeUndefined();
+  });
+
+  test("cancels the opened frame stream if surface_ready is revoked under backpressure", async () => {
+    let runtimeGeneration = 1;
+    let cancelCount = 0;
+    const nativeRuntime: NativeCommandRuntime = {
+      apply: async () => ({}),
+      runtimeGenerationFor: () => runtimeGeneration,
+      openJpegFrameStream: async () => new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelCount += 1;
+        }
+      })
+    };
+    const fixture = createFixture(nativeRuntime);
+    const sessionResponse = await fixture.endpoint.handleViewerSession(request(JSON.stringify({
+      ...fixture.command,
+      requestId: "viewer-ready-backpressure",
+      pageId: "page-1",
+      method: "page.stream",
+      params: {}
+    })), { socketPath: "/viewer/ws", grantTtlMs: 5_000, ticketTtlMs: 5_000 });
+    expect(sessionResponse.status).toBe(201);
+    const session = await sessionResponse.json() as { ticket: string };
+    const context = fixture.endpoint.consumeViewerStreamTicket(session.ticket)!;
+    let closeCode: number | undefined;
+    const socket = {
+      data: { grant: context.grant, context },
+      send: () => -1,
+      close: (code?: number) => {
+        closeCode = code;
+        socket.data.closed = true;
+      }
+    } as unknown as Parameters<typeof sendViewerMessage>[0];
+    const server = new BunCommandServer(fixture.endpoint, { port: 0 });
+    const runSocket = (server as unknown as {
+      startViewerSocket(socket: Parameters<typeof sendViewerMessage>[0]): Promise<void>;
+    }).startViewerSocket(socket);
+
+    await Bun.sleep(25);
+    runtimeGeneration = 2;
+    const result = await Promise.race([
+      runSocket.then(() => "closed" as const),
+      Bun.sleep(500).then(() => "timed_out" as const)
+    ]);
+    expect(result).toBe("closed");
+    expect(closeCode).toBe(1012);
+    expect(cancelCount).toBe(1);
   });
 });
 

@@ -509,7 +509,7 @@ function createOpaqueToken(): string {
 export async function sendViewerMessage(
   socket: BunViewerSocket,
   message: string | Uint8Array,
-  isCurrent: () => boolean = () => true
+  isCurrent: () => boolean
 ): Promise<boolean> {
   if (socket.data.closed || !isCurrent()) {
     return false;
@@ -980,8 +980,10 @@ export class BunCommandServer {
       }
     };
     if (!await sendViewerMessage(socket, JSON.stringify(readyEvent), current)) {
-      this.closeViewerSocket(socket, current() ? 1001 : 1012,
-        current() ? "viewer_disconnected" : "runtime_replaced_or_grant_expired");
+      const stillCurrent = current();
+      this.closeViewerSocket(socket, stillCurrent ? 1001 : 1012,
+        stillCurrent ? "viewer_disconnected" : "runtime_replaced_or_grant_expired");
+      await stream.cancel().catch(() => undefined);
       return;
     }
 
