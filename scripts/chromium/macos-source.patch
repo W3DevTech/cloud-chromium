@@ -6167,10 +6167,10 @@ index 0000000000000000000000000000000000000000..296e609f726dac16778ff26c46873742
 +}  // namespace cloud_chrome::identity
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc b/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..15e37e7940ae504c117b914fff36299e56408142
+index 0000000000000000000000000000000000000000..9c18bfee2242b870cd2781d46951a84b7830b25d
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,141 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -6181,6 +6181,8 @@ index 0000000000000000000000000000000000000000..15e37e7940ae504c117b914fff36299e
 +
 +#include "base/functional/bind.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/profiles/profile.h"
@@ -6278,6 +6280,13 @@ index 0000000000000000000000000000000000000000..15e37e7940ae504c117b914fff36299e
 +           SpaceRegistry::BindResult::kBound)) {
 +    CloseRejectedWindow(browser_window);
 +    browser_window = nullptr;
++  }
++
++  // Space windows skip global session restoration; ensure the accepted window
++  // still opens with one normal tab. Do not duplicate a tab Chromium created.
++  if (browser_window && browser_window->GetTabStripModel() &&
++      browser_window->GetTabStripModel()->empty()) {
++    chrome::AddTabAt(browser_window, GURL(), -1, /*foreground=*/true);
 +  }
 +
 +  if (callback) {
@@ -10475,10 +10484,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef491aa412fcc7954d5351ec8fc77926f3fd1075
+index 0000000000000000000000000000000000000000..0a4ca5a28007cc036a7dbc98f679d47f5c805037
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,688 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -11136,6 +11145,7 @@ index 0000000000000000000000000000000000000000..ef491aa412fcc7954d5351ec8fc77926
 +  EXPECT_NE(original_profile_path, created_profile->GetPath());
 +  ASSERT_NE(created->GetTabStripModel(), nullptr);
 +  EXPECT_NE(created->GetTabStripModel()->GetActiveWebContents(), nullptr);
++  EXPECT_EQ(1, created->GetTabStripModel()->count());
 +  EXPECT_EQ(original_tab_count, browser()->GetTabStripModel()->count());
 +
 +  CloseBrowserSynchronously(created);
@@ -11150,7 +11160,8 @@ index 0000000000000000000000000000000000000000..ef491aa412fcc7954d5351ec8fc77926
 +        service->registry()->GetBrowserWindow(created_id);
 +    return reopened && reopened->GetWindow()->IsVisible() &&
 +           reopened->GetWindow()->IsActive() &&
-+           reopened->GetTabStripModel()->GetActiveWebContents();
++           reopened->GetTabStripModel()->GetActiveWebContents() &&
++           reopened->GetTabStripModel()->count() == 1;
 +  }));
 +
 +  const base::ListValue& catalog =
@@ -14930,10 +14941,10 @@ index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..43acdedd688c0e61dc22b5eda4f660d501de2c74
+index 0000000000000000000000000000000000000000..2c40b7835974caf2abbe17844ac47f4127b2b0e2
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
-@@ -0,0 +1,1731 @@
+@@ -0,0 +1,1726 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14958,6 +14969,7 @@ index 0000000000000000000000000000000000000000..43acdedd688c0e61dc22b5eda4f660d5
 +
 +#include "base/command_line.h"
 +#include "base/files/file_path.h"
++#include "base/files/file_util.h"
 +#include "base/files/scoped_file.h"
 +#include "base/functional/bind.h"
 +#include "base/json/json_reader.h"
@@ -15051,14 +15063,8 @@ index 0000000000000000000000000000000000000000..43acdedd688c0e61dc22b5eda4f660d5
 +    return std::nullopt;
 +  }
 +  std::string token(static_cast<size_t>(token_info.st_size), '\0');
-+  size_t offset = 0;
-+  while (offset < token.size()) {
-+    const ssize_t count =
-+        read(token_file.get(), token.data() + offset, token.size() - offset);
-+    if (count <= 0) {
-+      return std::nullopt;
-+    }
-+    offset += static_cast<size_t>(count);
++  if (!base::ReadFromFD(token_file.get(), base::span(token))) {
++    return std::nullopt;
 +  }
 +  if (token.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuv"
 +                              "wxyz0123456789._~-") != std::string::npos) {
