@@ -93,7 +93,7 @@ Keep `dependency-revisions.json` with the build record. To compare a second
 checkout, repeat the setup on the same platform, sort the two JSON objects
 with `jq -S .`, and compare them with `diff -u`. Git dependencies have commit
 IDs. Other entries can identify a package or versioned object through its URL.
-Also record the Xcode/SDK version, GN arguments and build logs. [Resolved Linux dependencies](.agents/tasks/2026-09-11/01-prototype/evidence/native-linux-deps-2026-12-02.json).
+Also record the Xcode/SDK version, GN arguments and build logs. [Resolved Linux dependencies](.agents/tasks/2026-09-11/01-prototype/evidence/native-linux-deps-2026-12-02.json) · [Resolved Apple Silicon dependencies](.agents/tasks/2026-09-11/01-prototype/evidence/native-macos-deps-2026-12-02.json).
 
 On an Apple Silicon Mac, select the Xcode SDK as described in the build
 workflow and put `sccache` 0.20.1 on `PATH`. From the workspace prepared above,

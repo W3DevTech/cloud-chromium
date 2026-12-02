@@ -1,0 +1,962 @@
+{
+  "chromium": {
+    "rev": "f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1",
+    "url": "https://github.com/W3Dev/chromium.git"
+  },
+  "src/agents/shared": {
+    "rev": "4e0a8bacdfcc6b6303540aa466b05a508f349486",
+    "url": "https://chromium.googlesource.com/chromium/agents.git"
+  },
+  "src/base/tracing/test/data:test_data/chrome_5672_histograms.pftrace.gz-a09bd44078ac71bcfbc901b0544750e8344d0d0f6f96e220f700a5a53fa932ee": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/chrome_5672_histograms.pftrace.gz-a09bd44078ac71bcfbc901b0544750e8344d0d0f6f96e220f700a5a53fa932ee"
+  },
+  "src/base/tracing/test/data:test_data/chrome_custom_navigation_trace.gz-ff68279e3cec94076b69259d756eed181a63eaf834d8b956a7f4ba665fabf939": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/chrome_custom_navigation_trace.gz-ff68279e3cec94076b69259d756eed181a63eaf834d8b956a7f4ba665fabf939"
+  },
+  "src/base/tracing/test/data:test_data/chrome_fcp_lcp_navigations.pftrace-ae01d849fbd75a98be1b7ddd5a8873217c377b393a1d5bbd788ed3364f7fefc3": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/chrome_fcp_lcp_navigations.pftrace-ae01d849fbd75a98be1b7ddd5a8873217c377b393a1d5bbd788ed3364f7fefc3"
+  },
+  "src/base/tracing/test/data:test_data/chrome_input_with_frame_view.pftrace-a93548822e481508c728ccc5da3ad34afcd0aec02ca7a7a4dad84ff340ee5975": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/chrome_input_with_frame_view.pftrace-a93548822e481508c728ccc5da3ad34afcd0aec02ca7a7a4dad84ff340ee5975"
+  },
+  "src/base/tracing/test/data:test_data/chrome_input_with_frame_view_new.pftrace-e901ad9577088e62c921dd8bfcb43d652ecf49fa69b5b57f81bb3d27dbe94e12": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/chrome_input_with_frame_view_new.pftrace-e901ad9577088e62c921dd8bfcb43d652ecf49fa69b5b57f81bb3d27dbe94e12"
+  },
+  "src/base/tracing/test/data:test_data/chrome_page_load_all_categories_not_extended.pftrace.gz-6586e9e2bbc0c996caddb321a0374328654983733e6ffd7f4635ac07db32a493": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/chrome_page_load_all_categories_not_extended.pftrace.gz-6586e9e2bbc0c996caddb321a0374328654983733e6ffd7f4635ac07db32a493"
+  },
+  "src/base/tracing/test/data:test_data/cpu_powerups_1.pb-70f5511ba0cd6ce1359e3cadb4d1d9301fb6e26be85158e3384b06f41418d386": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/cpu_powerups_1.pb-70f5511ba0cd6ce1359e3cadb4d1d9301fb6e26be85158e3384b06f41418d386"
+  },
+  "src/base/tracing/test/data:test_data/jetstream_3.pftrace.gz-8b5915cdf7f4182a74345cc080c34ce190835e5b46c30e921ce81433119acfda": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/jetstream_3.pftrace.gz-8b5915cdf7f4182a74345cc080c34ce190835e5b46c30e921ce81433119acfda"
+  },
+  "src/base/tracing/test/data:test_data/loadline2_phone_perfetto_trace.pb.gz-446e12518282e078360cb1ab55ebb3e3788c3863b269601d2392c9e5d058a92c": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/loadline2_phone_perfetto_trace.pb.gz-446e12518282e078360cb1ab55ebb3e3788c3863b269601d2392c9e5d058a92c"
+  },
+  "src/base/tracing/test/data:test_data/scroll_jank_with_pinch.pftrace-8587d2016fdb5d39b5f852704b6e3925e9e6527af01696396be767bed04d4a45": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/scroll_jank_with_pinch.pftrace-8587d2016fdb5d39b5f852704b6e3925e9e6527af01696396be767bed04d4a45"
+  },
+  "src/base/tracing/test/data:test_data/scroll_m131.pftrace-14171c9e502a65a454f39fe14fce8b313c7012a2c14394bed496fc93b1644b0d": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/scroll_m131.pftrace-14171c9e502a65a454f39fe14fce8b313c7012a2c14394bed496fc93b1644b0d"
+  },
+  "src/base/tracing/test/data:test_data/scroll_m132.pftrace-779e1fa6cab1abc0ab2dcafa4bbbf826ea8fc052878886ab168c783ca32f3bbe": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/scroll_m132.pftrace-779e1fa6cab1abc0ab2dcafa4bbbf826ea8fc052878886ab168c783ca32f3bbe"
+  },
+  "src/base/tracing/test/data:test_data/scroll_m132_with_atrace.pftrace-b1fe189738a4a714cef7dd13b12318c89d6c4345fbe65096b4680ffa79f2872a": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/scroll_m132_with_atrace.pftrace-b1fe189738a4a714cef7dd13b12318c89d6c4345fbe65096b4680ffa79f2872a"
+  },
+  "src/base/tracing/test/data:test_data/scroll_m133beta.pftrace-2acc70545be1caeb3fb43218ab52872c2c749b49577b973cb8400057c680fc19": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/scroll_m133beta.pftrace-2acc70545be1caeb3fb43218ab52872c2c749b49577b973cb8400057c680fc19"
+  },
+  "src/base/tracing/test/data:test_data/scroll_m144.pftrace-6a3426ee6a441cf71ec8b634b662fe800700b8c3d2d1e9f247feaba890315843": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/scroll_m144.pftrace-6a3426ee6a441cf71ec8b634b662fe800700b8c3d2d1e9f247feaba890315843"
+  },
+  "src/base/tracing/test/data:test_data/scroll_offsets.pftrace-62101edb5204fec8bea30124f65d4e49bda0808d7b036e95f89445aaad6d8d98": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/scroll_offsets.pftrace-62101edb5204fec8bea30124f65d4e49bda0808d7b036e95f89445aaad6d8d98"
+  },
+  "src/base/tracing/test/data:test_data/scroll_offsets_trace_2.pftrace-2ddd9f78d91d51e39c72c520bb54fdc9dbf1333ae722e87633fc345159296289": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/scroll_offsets_trace_2.pftrace-2ddd9f78d91d51e39c72c520bb54fdc9dbf1333ae722e87633fc345159296289"
+  },
+  "src/base/tracing/test/data:test_data/scroll_with_input_not_forwarded_to_renderer.pftrace-ceb2ff3cb64c99ddb28a29867bc82f1491c4b413bfacd8638551b80936240faf": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/scroll_with_input_not_forwarded_to_renderer.pftrace-ceb2ff3cb64c99ddb28a29867bc82f1491c4b413bfacd8638551b80936240faf"
+  },
+  "src/base/tracing/test/data:test_data/speedometer_21.perfetto_trace.gz-8a159b354d74a3ca0d38ce9cd071ef47de322db4261ee266bfafe04d70310529": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/speedometer_21.perfetto_trace.gz-8a159b354d74a3ca0d38ce9cd071ef47de322db4261ee266bfafe04d70310529"
+  },
+  "src/base/tracing/test/data:test_data/speedometer_3.perfetto_trace.gz-b2c77fbe2c17363432a1ad0c05c1c1c20d3ebc62bda92c041d39918011af6f02": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/speedometer_3.perfetto_trace.gz-b2c77fbe2c17363432a1ad0c05c1c1c20d3ebc62bda92c041d39918011af6f02"
+  },
+  "src/base/tracing/test/data:test_data/top_level_java_choreographer_slices-8001e73b2458e94f65a606bb558a645ba5bca553b57fe416001f6c2175675a8a": {
+    "rev": null,
+    "url": "gs://perfetto/test_data/top_level_java_choreographer_slices-8001e73b2458e94f65a606bb558a645ba5bca553b57fe416001f6c2175675a8a"
+  },
+  "src/buildtools/mac:gn/gn/mac-${arch}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/gn/gn/mac-arm64/+/WpCu4IaJ0WgPvODMWvSZi3Y1HuUrmKDagCyTpTUTZBwC"
+  },
+  "src/buildtools/mac_arm64-format:945e45cbcb5443c3e569d5e0783fd012154fc4a7": {
+    "rev": null,
+    "url": "gs://chromium-clang-format/945e45cbcb5443c3e569d5e0783fd012154fc4a7"
+  },
+  "src/chrome/test/data/perf/canvas_bench": {
+    "rev": "a7b40ea5ae0239517d78845a5fc9b12976bfc732",
+    "url": "https://chromium.googlesource.com/chromium/canvas_bench.git"
+  },
+  "src/chrome/test/data/perf/frame_rate/content": {
+    "rev": "c10272c88463efeef6bb19c9ec07c42bc8fe22b9",
+    "url": "https://chromium.googlesource.com/chromium/frame_rate/content.git"
+  },
+  "src/chrome/test/data/safe_browsing/dmg:chromium/chrome/test/data/safe_browsing/dmg": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/chrome/test/data/safe_browsing/dmg/+/03TLfNQgc59nHmyWtYWJfFaUrEW8QDJJzXwm-672m-QC"
+  },
+  "src/chrome/test/data/xr/webvr_info": {
+    "rev": "c58ae99b9ff9e2aa4c524633519570bf33536248",
+    "url": "https://chromium.googlesource.com/external/github.com/toji/webvr.info.git"
+  },
+  "src/components/variations/test_data/cipd:chromium/chrome/test/data/variations/cipd": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/chrome/test/data/variations/cipd/+/NyG3fC_BMPJVVNM8fAOD3EQ-5W0tq1WFCdtVvieN4MgC"
+  },
+  "src/content/test/data/gpu/meet_effects:meet-gpu-tests/978883774.tar.gz": {
+    "rev": null,
+    "url": "gs://meet-bundles/meet-gpu-tests/978883774.tar.gz"
+  },
+  "src/content/test/data/gpu/meet_effects_videos:chromium/testing/meet-effects-videos": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/testing/meet-effects-videos/+/I5ME8r-BP_A2lRn-c5E-9POZkrJwGS8BNnRdREhYbs8C"
+  },
+  "src/docs/website": {
+    "rev": "949eb2224436ba9fce28aec7cb7faec26665c086",
+    "url": "https://chromium.googlesource.com/website.git"
+  },
+  "src/media/cdm/api": {
+    "rev": "d6c4e1ea4c8fc3dcd98ac3ab5a981f63067223a4",
+    "url": "https://chromium.googlesource.com/chromium/cdm.git"
+  },
+  "src/net/third_party/quiche/src": {
+    "rev": "efdf29da0168bc8277df5d94419c8cc04876581b",
+    "url": "https://quiche.googlesource.com/quiche.git"
+  },
+  "src/testing/libfuzzer/fuzzers/wasm_corpus": {
+    "rev": "1df5e50a45db9518a56ebb42cb020a94a090258b",
+    "url": "https://chromium.googlesource.com/v8/fuzzer_wasm_corpus.git"
+  },
+  "src/third_party/angle": {
+    "rev": "de814eda83a0b67fdd605eb797f3b385175b0f76",
+    "url": "https://chromium.googlesource.com/angle/angle.git"
+  },
+  "src/third_party/angle/third_party/VK-GL-CTS/src": {
+    "rev": "659bbe6987197b4ff7ac20011261b92009286100",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/VK-GL-CTS"
+  },
+  "src/third_party/angle/third_party/glmark2/src": {
+    "rev": "6edcf02205fd1e8979dc3f3964257a81959b80c8",
+    "url": "https://chromium.googlesource.com/external/github.com/glmark2/glmark2"
+  },
+  "src/third_party/angle/third_party/rapidjson/src": {
+    "rev": "24b5e7a8b27f42fa16b96fc70aade9106cf7102f",
+    "url": "https://chromium.googlesource.com/external/github.com/Tencent/rapidjson"
+  },
+  "src/third_party/anonymous_tokens/src": {
+    "rev": "1ae8df5e40bab28959cc182c2c0d88923059e278",
+    "url": "https://chromium.googlesource.com/external/github.com/google/anonymous-tokens.git"
+  },
+  "src/third_party/apache-mac-arm64:infra/3pp/tools/httpd-php/mac-arm64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/httpd-php/mac-arm64/+/SHR7sSVFDk9lgPj83FZ7ks8lMtfu1F4nPzW7FKwI20wC"
+  },
+  "src/third_party/apache-mac:infra/3pp/tools/httpd-php/mac-amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/httpd-php/mac-amd64/+/Eu8P7C8ZAybaPphLWwK2feNK8cTEAhQfYI6M9i3E7JcC"
+  },
+  "src/third_party/blink/renderer/core/css/perftest_data:031d5599c8a21118754e30dbea141be66104f556": {
+    "rev": null,
+    "url": "gs://chromium-style-perftest/031d5599c8a21118754e30dbea141be66104f556"
+  },
+  "src/third_party/blink/renderer/core/css/perftest_data:314e4e0d5e89ea9e9e9a234c617b4413adf48aa9": {
+    "rev": null,
+    "url": "gs://chromium-style-perftest/314e4e0d5e89ea9e9e9a234c617b4413adf48aa9"
+  },
+  "src/third_party/blink/renderer/core/css/perftest_data:3a19b42a7c46257b716d55d6733f070c87180b1e": {
+    "rev": null,
+    "url": "gs://chromium-style-perftest/3a19b42a7c46257b716d55d6733f070c87180b1e"
+  },
+  "src/third_party/blink/renderer/core/css/perftest_data:756068da5e551516b23b0ba133e55c144f623d38": {
+    "rev": null,
+    "url": "gs://chromium-style-perftest/756068da5e551516b23b0ba133e55c144f623d38"
+  },
+  "src/third_party/blink/renderer/core/css/perftest_data:7fc9338af75b7d9d185c91ddf262a356def5623d": {
+    "rev": null,
+    "url": "gs://chromium-style-perftest/7fc9338af75b7d9d185c91ddf262a356def5623d"
+  },
+  "src/third_party/blink/renderer/core/css/perftest_data:8aac3db2a8c9e44babec81e539a3d60aeab4985c": {
+    "rev": null,
+    "url": "gs://chromium-style-perftest/8aac3db2a8c9e44babec81e539a3d60aeab4985c"
+  },
+  "src/third_party/blink/renderer/core/css/perftest_data:c2d7e9ce67522dad138c7feb0a6911b828bfb130": {
+    "rev": null,
+    "url": "gs://chromium-style-perftest/c2d7e9ce67522dad138c7feb0a6911b828bfb130"
+  },
+  "src/third_party/blink/renderer/core/css/perftest_data:e9ce994346c62f8c9fd6d0cecb2b2b0b93b4c2d8": {
+    "rev": null,
+    "url": "gs://chromium-style-perftest/e9ce994346c62f8c9fd6d0cecb2b2b0b93b4c2d8"
+  },
+  "src/third_party/blink/renderer/core/css/perftest_data:fdc43ee18cbd65487249441849f58aa13484aaef": {
+    "rev": null,
+    "url": "gs://chromium-style-perftest/fdc43ee18cbd65487249441849f58aa13484aaef"
+  },
+  "src/third_party/boringssl/src": {
+    "rev": "4934bf7606a608ea2addf1b51b5330e990cb20f4",
+    "url": "https://boringssl.googlesource.com/boringssl.git"
+  },
+  "src/third_party/breakpad/breakpad": {
+    "rev": "a9df3bd99cf8b863a92502ef906b5ddc399c2c9a",
+    "url": "https://chromium.googlesource.com/breakpad/breakpad.git"
+  },
+  "src/third_party/cast_core/public/src": {
+    "rev": "f5ee589bdaea60418f670fa176be15ccb9a34942",
+    "url": "https://chromium.googlesource.com/cast_core/public"
+  },
+  "src/third_party/catapult": {
+    "rev": "471aa8aec31a4de79a96b72815180bc9dc71c420",
+    "url": "https://chromium.googlesource.com/catapult.git"
+  },
+  "src/third_party/ced/src": {
+    "rev": "d127078cedef9c6642cbe592dacdd2292b50bb19",
+    "url": "https://chromium.googlesource.com/external/github.com/google/compact_enc_det.git"
+  },
+  "src/third_party/chromium-bidi/node_modules:chromium-bidi/e7aab7e5ac29d62f5c023d7e8ba5eedc09a11945a88b0e174fc42f64c0820071": {
+    "rev": null,
+    "url": "gs://chromium-nodejs/chromium-bidi/e7aab7e5ac29d62f5c023d7e8ba5eedc09a11945a88b0e174fc42f64c0820071"
+  },
+  "src/third_party/clang-format/script": {
+    "rev": "70510081984cfcdb14a15b3e08dfe9776dc7ed37",
+    "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/clang/tools/clang-format.git"
+  },
+  "src/third_party/cld_3/src": {
+    "rev": "b48dc46512566f5a2d41118c8c1116c4f96dc661",
+    "url": "https://chromium.googlesource.com/external/github.com/google/cld_3.git"
+  },
+  "src/third_party/colorama/src": {
+    "rev": "3de9f013df4b470069d03d250224062e8cf15c49",
+    "url": "https://chromium.googlesource.com/external/colorama.git"
+  },
+  "src/third_party/compiler-rt/src": {
+    "rev": "558fcc5f0188bbba59650c04fe978c0e5073aaa3",
+    "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git"
+  },
+  "src/third_party/content_analysis_sdk/src": {
+    "rev": "0a0e7ea516249e786d5a8884552bbd6e163d89cb",
+    "url": "https://chromium.googlesource.com/external/github.com/chromium/content_analysis_sdk.git"
+  },
+  "src/third_party/cpu_features/src": {
+    "rev": "81d13c49649f0714dd41fb56bb246398b6584085",
+    "url": "https://chromium.googlesource.com/external/github.com/google/cpu_features.git"
+  },
+  "src/third_party/cpuinfo/src": {
+    "rev": "66ee79c038d70dad9f08705b2c9b3e58f6d8f512",
+    "url": "https://chromium.googlesource.com/external/github.com/pytorch/cpuinfo.git"
+  },
+  "src/third_party/cpython3/host:infra/3pp/tools/cpython3/${platform}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/cpython3/mac-arm64/+/z6bO4Z5kwtk0uh9oxGXOd5O7LyZDAnmlO-e86nZLRiEC"
+  },
+  "src/third_party/cpython3/linux-amd64:infra/3pp/tools/cpython3/linux-amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/cpython3/linux-amd64/+/t7igptFxuJGP2lGu4db_6wyKFMeR-x0LxddFTIydlJsC"
+  },
+  "src/third_party/crabbyavif/src": {
+    "rev": "d516563408e2eb01dc55bc1d3487fa43efc4873c",
+    "url": "https://chromium.googlesource.com/external/github.com/webmproject/CrabbyAvif.git"
+  },
+  "src/third_party/crc32c/src": {
+    "rev": "2bbb3be42e20a0e6c0f7b39dc07dc863d9ffbc07",
+    "url": "https://chromium.googlesource.com/external/github.com/google/crc32c.git"
+  },
+  "src/third_party/cros-components/src": {
+    "rev": "0abb2efaa3d16db861c9710b193c39e657ac3bdf",
+    "url": "https://chromium.googlesource.com/external/google3/cros_components.git"
+  },
+  "src/third_party/crossbench": {
+    "rev": "73d1f31fc6af75ea75419f40c41313b1ca252964",
+    "url": "https://chromium.googlesource.com/crossbench.git"
+  },
+  "src/third_party/crossbench-web-tests": {
+    "rev": "33397fe15820ff895d88b4cd9a37e214968ef68d",
+    "url": "https://chromium.googlesource.com/chromium/web-tests.git"
+  },
+  "src/third_party/dav1d/libdav1d": {
+    "rev": "aa09a630ef57ee7d9482ffb7ef355a903dbb5302",
+    "url": "https://chromium.googlesource.com/external/github.com/videolan/dav1d.git"
+  },
+  "src/third_party/dawn": {
+    "rev": "fb6cfe2b39b78404f38b68e8be893d9a6349379d",
+    "url": "https://dawn.googlesource.com/dawn.git"
+  },
+  "src/third_party/dawn/third_party/EGL-Registry/src": {
+    "rev": "5961a7fe64cf8a126890ced6f13d69e0a1e1b83e",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/EGL-Registry"
+  },
+  "src/third_party/dawn/third_party/OpenGL-Registry/src": {
+    "rev": "1cdd228e34966dd6b95bd203e9f84faba0f371a1",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/OpenGL-Registry"
+  },
+  "src/third_party/dawn/third_party/directx-headers/src": {
+    "rev": "980971e835876dc0cde415e8f9bc646e64667bf7",
+    "url": "https://chromium.googlesource.com/external/github.com/microsoft/DirectX-Headers"
+  },
+  "src/third_party/dawn/third_party/directx-shader-compiler/src": {
+    "rev": "c5351df323235fa31e01b17855c63f0accca2ae4",
+    "url": "https://chromium.googlesource.com/external/github.com/microsoft/DirectXShaderCompiler"
+  },
+  "src/third_party/dawn/third_party/glfw3/src": {
+    "rev": "92dcf4ce74f2e2554a98fea09be7c705c17daa5a",
+    "url": "https://chromium.googlesource.com/external/github.com/glfw/glfw"
+  },
+  "src/third_party/dawn/third_party/ninja:infra/3pp/tools/ninja/${platform}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/ninja/mac-arm64/+/xem0_6s7Lt77xBhJ_IHxFsjQR7JYkGvswGG-nsrwSv0C"
+  },
+  "src/third_party/dawn/third_party/webgpu-cts": {
+    "rev": "de0f06a6e1ab4b4399359007e5b67fe07eecf163",
+    "url": "https://chromium.googlesource.com/external/github.com/gpuweb/cts"
+  },
+  "src/third_party/dawn/third_party/webgpu-headers/src": {
+    "rev": "b5ff182caa90e53293f47939716281342c0812ba",
+    "url": "https://chromium.googlesource.com/external/github.com/webgpu-native/webgpu-headers"
+  },
+  "src/third_party/dawn/tools/golang/mac-amd64:infra/3pp/tools/go/mac-amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/go/mac-amd64/+/gmIDpM_WPwPcd-_j_qFgQF5KV_5GpxTYola19F7pIY8C"
+  },
+  "src/third_party/dawn/tools/golang/mac-arm64:infra/3pp/tools/go/mac-arm64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/go/mac-arm64/+/GV753evfC30xSfiiI6ycB66mmNJupBAGnkcJo8F_mn4C"
+  },
+  "src/third_party/depot_tools": {
+    "rev": "afffc8aa3f09b0512c500de245de42a14b0cdb9c",
+    "url": "https://chromium.googlesource.com/chromium/tools/depot_tools.git"
+  },
+  "src/third_party/devtools-frontend/src": {
+    "rev": "bd8af1a92b272b1581df0ab99f127e00d9938eac",
+    "url": "https://chromium.googlesource.com/devtools/devtools-frontend"
+  },
+  "src/third_party/devtools-frontend/src/third_party/esbuild:infra/3pp/tools/esbuild/${platform}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/esbuild/mac-arm64/+/faF4X_ujxOEXHoLYZqpZRoN8oCfc6QYhuK1EObbgNBkC"
+  },
+  "src/third_party/disarm/src": {
+    "rev": "2d960dae4b4fb29dba05cfc48210fbed423f3d2c",
+    "url": "https://chromium.googlesource.com/external/github.com/aengelke/disarm.git"
+  },
+  "src/third_party/dom_distiller_js/dist": {
+    "rev": "015cda307cf81e293889c0887cffff4f0aa090ce",
+    "url": "https://chromium.googlesource.com/chromium/dom-distiller/dist.git"
+  },
+  "src/third_party/domato/src": {
+    "rev": "fadff396cc45d521cc594d3e2396e27e887b1963",
+    "url": "https://chromium.googlesource.com/external/github.com/googleprojectzero/domato.git"
+  },
+  "src/third_party/dragonbox/src": {
+    "rev": "beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44",
+    "url": "https://chromium.googlesource.com/external/github.com/jk-jeon/dragonbox.git"
+  },
+  "src/third_party/ds_store/src": {
+    "rev": "6f971c764a511f609615c6c4f5ae2a9403ff32cb",
+    "url": "https://chromium.googlesource.com/external/github.com/dmgbuild/ds_store.git"
+  },
+  "src/third_party/eigen3/src": {
+    "rev": "198a61f683db5b914e9e62d090be6b4dc5ffc012",
+    "url": "https://chromium.googlesource.com/external/gitlab.com/libeigen/eigen.git"
+  },
+  "src/third_party/emoji-segmenter/src": {
+    "rev": "955936be8b391e00835257059607d7c5b72ce744",
+    "url": "https://chromium.googlesource.com/external/github.com/google/emoji-segmenter.git"
+  },
+  "src/third_party/enterprise_companion/chromium_mac_amd64/cipd:chromium/third_party/enterprise_companion/chromium_mac_amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/enterprise_companion/chromium_mac_amd64/+/HpdT6wMe5CSQZvmjXM2ec0AdY2vwGRVE7MA-_Du-qBgC"
+  },
+  "src/third_party/enterprise_companion/chromium_mac_arm64/cipd:chromium/third_party/enterprise_companion/chromium_mac_arm64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/enterprise_companion/chromium_mac_arm64/+/sYY7ClL99d1Bryf5psvnNiq27ps_RZOSok_CK9nzRyMC"
+  },
+  "src/third_party/expat/src": {
+    "rev": "a851869e111c06fbcdc89edf639abf5fc2b6deba",
+    "url": "https://chromium.googlesource.com/external/github.com/libexpat/libexpat.git"
+  },
+  "src/third_party/fadec/src": {
+    "rev": "c9f78f532b9004de278489019ab2c6c28ae9746e",
+    "url": "https://chromium.googlesource.com/external/github.com/aengelke/fadec.git"
+  },
+  "src/third_party/farmhash/src": {
+    "rev": "816a4ae622e964763ca0862d9dbd19324a1eaf45",
+    "url": "https://chromium.googlesource.com/external/github.com/google/farmhash.git"
+  },
+  "src/third_party/fast_float/src": {
+    "rev": "34164f547b7df3f5d794ff67e9f885c36819ebfc",
+    "url": "https://chromium.googlesource.com/external/github.com/fastfloat/fast_float.git"
+  },
+  "src/third_party/federated_compute/src": {
+    "rev": "f5241fb459426f88af484a909927044a71306209",
+    "url": "https://chromium.googlesource.com/external/github.com/google-parfait/federated-compute.git"
+  },
+  "src/third_party/ffmpeg": {
+    "rev": "ba5e7eaea38b6a54157870e0085b2e8c75aa6bcb",
+    "url": "https://chromium.googlesource.com/chromium/third_party/ffmpeg.git"
+  },
+  "src/third_party/flac": {
+    "rev": "e7108e2ed031547c3759217819a032065c820d73",
+    "url": "https://chromium.googlesource.com/chromium/deps/flac.git"
+  },
+  "src/third_party/flatbuffers/src": {
+    "rev": "a86afae9399bbe631d1ea0783f8816e780e236cc",
+    "url": "https://chromium.googlesource.com/external/github.com/google/flatbuffers.git"
+  },
+  "src/third_party/fp16/src": {
+    "rev": "782eea126dc5c755827be751a099eb01826175cf",
+    "url": "https://chromium.googlesource.com/external/github.com/Maratyszcza/FP16.git"
+  },
+  "src/third_party/freetype/src": {
+    "rev": "5c79d6cd1ac73d70a55f3d963fb568aa32f6d794",
+    "url": "https://chromium.googlesource.com/chromium/src/third_party/freetype2.git"
+  },
+  "src/third_party/fuzztest/src": {
+    "rev": "25f6bff894a558fd6b7076a22f9e881d807304e6",
+    "url": "https://chromium.googlesource.com/external/github.com/google/fuzztest.git"
+  },
+  "src/third_party/fxdiv/src": {
+    "rev": "63058eff77e11aa15bf531df5dd34395ec3017c8",
+    "url": "https://chromium.googlesource.com/external/github.com/Maratyszcza/FXdiv.git"
+  },
+  "src/third_party/gemmlowp/src": {
+    "rev": "16e8662c34917be0065110bfcd9cc27d30f52fdf",
+    "url": "https://chromium.googlesource.com/external/github.com/google/gemmlowp.git"
+  },
+  "src/third_party/glslang/src": {
+    "rev": "83bc342ad741773f1ec12a591d845b7cac6e95ab",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/glslang"
+  },
+  "src/third_party/google_benchmark/src": {
+    "rev": "8abf1e701fbd88c8170f48fe0558247e2e5f8e7d",
+    "url": "https://chromium.googlesource.com/external/github.com/google/benchmark.git"
+  },
+  "src/third_party/googletest/src": {
+    "rev": "4fe3307fb2d9f86d19777c7eb0e4809e9694dde7",
+    "url": "https://chromium.googlesource.com/external/github.com/google/googletest.git"
+  },
+  "src/third_party/harfbuzz/src": {
+    "rev": "f5efbbef3841bdcdc6427bde7c2971f62ac8c8f1",
+    "url": "https://chromium.googlesource.com/external/github.com/harfbuzz/harfbuzz.git"
+  },
+  "src/third_party/highway/src": {
+    "rev": "2607d3b5b0113992fe84d3848859eae13b3b52c1",
+    "url": "https://chromium.googlesource.com/external/github.com/google/highway.git"
+  },
+  "src/third_party/hunspell_dictionaries": {
+    "rev": "cee14e319bb7603a1157bb4d1e216be64ee82b77",
+    "url": "https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries.git"
+  },
+  "src/third_party/icu": {
+    "rev": "6ebb40c594776cc2c21ea14df85a2a89a328b364",
+    "url": "https://chromium.googlesource.com/chromium/deps/icu.git"
+  },
+  "src/third_party/ink/src": {
+    "rev": "4aa45f40c047ee173dcbf1095ba9353e3308709d",
+    "url": "https://chromium.googlesource.com/external/github.com/google/ink.git"
+  },
+  "src/third_party/jetstream/main": {
+    "rev": "c603c04db8505477867974a69789309ded2cc948",
+    "url": "https://chromium.googlesource.com/external/github.com/WebKit/JetStream.git"
+  },
+  "src/third_party/jetstream/v2.2": {
+    "rev": "2145cedef4ca2777b792cb0059d3400ee2a6153c",
+    "url": "https://chromium.googlesource.com/external/github.com/WebKit/JetStream.git"
+  },
+  "src/third_party/jetstream/v3.0": {
+    "rev": "06785cf861ac44855f168cbbe829278c2802e6de",
+    "url": "https://chromium.googlesource.com/external/github.com/WebKit/JetStream.git"
+  },
+  "src/third_party/js_code_coverage/node_modules:js_code_coverage/e932c86d2d4f250416970dc270002a9cb6acecbec034998cdadf9a394d0f1abc": {
+    "rev": null,
+    "url": "gs://chromium-nodejs/js_code_coverage/e932c86d2d4f250416970dc270002a9cb6acecbec034998cdadf9a394d0f1abc"
+  },
+  "src/third_party/jsoncpp/source": {
+    "rev": "3347a4b86bb914cb565f0cbda19c06e109513300",
+    "url": "https://chromium.googlesource.com/external/github.com/open-source-parsers/jsoncpp.git"
+  },
+  "src/third_party/leveldatabase/src": {
+    "rev": "7ee830d02b623e8ffe0b95d59a74db1e58da04c5",
+    "url": "https://chromium.googlesource.com/external/leveldb.git"
+  },
+  "src/third_party/libFuzzer/src": {
+    "rev": "adc3407201e641a73a551d2f1181c684c33eea56",
+    "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt/lib/fuzzer.git"
+  },
+  "src/third_party/libaddressinput/src": {
+    "rev": "81eb9628382b07d371d8ea0b11badf7de3857fd5",
+    "url": "https://chromium.googlesource.com/external/libaddressinput.git"
+  },
+  "src/third_party/libaom/source/libaom": {
+    "rev": "d565eec60f084421fa34fc0534b760c6452b6a6c",
+    "url": "https://aomedia.googlesource.com/aom.git"
+  },
+  "src/third_party/libc++/src": {
+    "rev": "97b436da4c33663581d394f4ee0a5977fc38c2f4",
+    "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git"
+  },
+  "src/third_party/libc++abi/src": {
+    "rev": "8ca7c6c3a4f615f5f9a487318e783efc0cfce5c2",
+    "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxxabi.git"
+  },
+  "src/third_party/libgav1/src": {
+    "rev": "c1deec657b32b911920c78e078cfd089faa77200",
+    "url": "https://chromium.googlesource.com/codecs/libgav1.git"
+  },
+  "src/third_party/libjpeg_turbo": {
+    "rev": "640f254ad0fa03f6b1f29f89b7dd9366f2f6e533",
+    "url": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git"
+  },
+  "src/third_party/libpfm4/src": {
+    "rev": "6870a9f00412830ceaa7e4384bb92ee323e2a28f",
+    "url": "https://chromium.googlesource.com/external/git.code.sf.net/p/perfmon2/libpfm4.git"
+  },
+  "src/third_party/libphonenumber/src": {
+    "rev": "806ee32e8c8c74ca339d8c91a6d86ef58687c9f4",
+    "url": "https://chromium.googlesource.com/external/libphonenumber.git"
+  },
+  "src/third_party/libprotobuf-mutator/src": {
+    "rev": "c1c950eae0440c3808f2b8bd7c57d0c6a42c1a90",
+    "url": "https://chromium.googlesource.com/external/github.com/google/libprotobuf-mutator.git"
+  },
+  "src/third_party/libsrtp": {
+    "rev": "cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e",
+    "url": "https://chromium.googlesource.com/chromium/deps/libsrtp.git"
+  },
+  "src/third_party/libunwind/src": {
+    "rev": "a8be4de7dec999dafd1857f3516a7f87ffbe0b22",
+    "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libunwind.git"
+  },
+  "src/third_party/libva-fake-driver/src": {
+    "rev": "a9bcab9cd6b15d4e3634ca44d5e5f7652c612194",
+    "url": "https://chromium.googlesource.com/chromiumos/platform/libva-fake-driver.git"
+  },
+  "src/third_party/libvpx/source/libvpx": {
+    "rev": "d2413e2ca11039724ca33bb4d661ca2c94cb501e",
+    "url": "https://chromium.googlesource.com/webm/libvpx.git"
+  },
+  "src/third_party/libwebm/source": {
+    "rev": "6184f4484a826724b5293837134ab9492261b941",
+    "url": "https://chromium.googlesource.com/webm/libwebm.git"
+  },
+  "src/third_party/libwebp/src": {
+    "rev": "b43b2caa710c0c997c066cb32c7fea1391fad70a",
+    "url": "https://chromium.googlesource.com/webm/libwebp.git"
+  },
+  "src/third_party/libyuv": {
+    "rev": "3f3735e3f39c68d33104add994bfe5d055b32e17",
+    "url": "https://chromium.googlesource.com/libyuv/libyuv.git"
+  },
+  "src/third_party/litert/src": {
+    "rev": "dc32e93f6e7e37ee1d2f46475cb6caeb8229cf6a",
+    "url": "https://chromium.googlesource.com/external/github.com/google-ai-edge/LiteRT.git"
+  },
+  "src/third_party/llvm-build/Release+Asserts:Mac_arm64/clang-llvmorg-24-init-7747-g62397f8b-1.tar.xz": {
+    "rev": null,
+    "url": "gs://chromium-browser-clang/Mac_arm64/clang-llvmorg-24-init-7747-g62397f8b-1.tar.xz"
+  },
+  "src/third_party/llvm-build/Release+Asserts:Mac_arm64/llvmobjdump-llvmorg-24-init-7747-g62397f8b-1.tar.xz": {
+    "rev": null,
+    "url": "gs://chromium-browser-clang/Mac_arm64/llvmobjdump-llvmorg-24-init-7747-g62397f8b-1.tar.xz"
+  },
+  "src/third_party/llvm-libc/src": {
+    "rev": "8db6cf6029e4b42459ce47551a54d4b6f89bd35a",
+    "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libc.git"
+  },
+  "src/third_party/llvm-libclang:Mac_arm64/rust-libclang-1edd55dcfcd573872c727fa3e086369a71661ee0-1-llvmorg-24-init-7747-g62397f8b.tar.xz": {
+    "rev": null,
+    "url": "gs://chromium-browser-clang/Mac_arm64/rust-libclang-1edd55dcfcd573872c727fa3e086369a71661ee0-1-llvmorg-24-init-7747-g62397f8b.tar.xz"
+  },
+  "src/third_party/mac_alias/src": {
+    "rev": "d0c076b4562541c1509d9874f42880378245d268",
+    "url": "https://chromium.googlesource.com/external/github.com/dmgbuild/mac_alias.git"
+  },
+  "src/third_party/material_color_utilities/src": {
+    "rev": "5b3618b16fdc3825e21d5679bafd144662088ea1",
+    "url": "https://chromium.googlesource.com/external/github.com/material-foundation/material-color-utilities.git"
+  },
+  "src/third_party/nasm": {
+    "rev": "525a09a813be0f75b646ee93fc2a31c27b87d722",
+    "url": "https://chromium.googlesource.com/chromium/deps/nasm.git"
+  },
+  "src/third_party/nearby/src": {
+    "rev": "0bad8b0c9877f92eeeb550654f1ea51a71a085e4",
+    "url": "https://chromium.googlesource.com/external/github.com/google/nearby-connections.git"
+  },
+  "src/third_party/neon_2_sse/src": {
+    "rev": "183fc88bcb90dbfaefba33a292eae8a5ce94bd67",
+    "url": "https://chromium.googlesource.com/external/github.com/intel/ARM_NEON_2_x86_SSE.git"
+  },
+  "src/third_party/ninja:infra/3pp/tools/ninja/${platform}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/ninja/mac-arm64/+/xem0_6s7Lt77xBhJ_IHxFsjQR7JYkGvswGG-nsrwSv0C"
+  },
+  "src/third_party/nlohmann_json/src": {
+    "rev": "55f93686c01528224f448c19128836e7df245f72",
+    "url": "https://chromium.googlesource.com/external/github.com/nlohmann/json.git"
+  },
+  "src/third_party/node/linux:744e6926ffdd4a4fb2080ae2b9ce4575490261e7": {
+    "rev": null,
+    "url": "gs://chromium-nodejs/744e6926ffdd4a4fb2080ae2b9ce4575490261e7"
+  },
+  "src/third_party/node/mac:9202c05a8e7c67cb2bb2fec1e50fb6188d26f281": {
+    "rev": null,
+    "url": "gs://chromium-nodejs/9202c05a8e7c67cb2bb2fec1e50fb6188d26f281"
+  },
+  "src/third_party/node/mac_arm64:6661e9b9bd7df6b45daf506c82d06d303597cb27": {
+    "rev": null,
+    "url": "gs://chromium-nodejs/6661e9b9bd7df6b45daf506c82d06d303597cb27"
+  },
+  "src/third_party/node/node_modules:faaf73cc8ff7b0b2f0d984d6cedcf758e006f57a": {
+    "rev": null,
+    "url": "gs://chromium-nodejs/faaf73cc8ff7b0b2f0d984d6cedcf758e006f57a"
+  },
+  "src/third_party/oak/src": {
+    "rev": "d3e0f13998b13628fa8b55be52c9ddf31244668d",
+    "url": "https://chromium.googlesource.com/external/github.com/project-oak/oak.git"
+  },
+  "src/third_party/openh264/src": {
+    "rev": "9547f96ea5c47f4d465d97b07264b997ecc4b4b6",
+    "url": "https://chromium.googlesource.com/external/github.com/cisco/openh264"
+  },
+  "src/third_party/openscreen/src": {
+    "rev": "56b6b9d4a6e24c53585447796cb9b4305654c426",
+    "url": "https://chromium.googlesource.com/openscreen"
+  },
+  "src/third_party/openscreen/src/buildtools": {
+    "rev": "4277578aa9c45906e51ad33cac1a5a7ad5288010",
+    "url": "https://chromium.googlesource.com/chromium/src/buildtools"
+  },
+  "src/third_party/openscreen/src/buildtools/mac_arm64-format:945e45cbcb5443c3e569d5e0783fd012154fc4a7": {
+    "rev": null,
+    "url": "gs://chromium-clang-format/945e45cbcb5443c3e569d5e0783fd012154fc4a7"
+  },
+  "src/third_party/openscreen/src/third_party/llvm-build/Release+Asserts:Mac_arm64/clang-llvmorg-24-init-3796-g20e97c4b-2.tar.xz": {
+    "rev": null,
+    "url": "gs://chromium-browser-clang/Mac_arm64/clang-llvmorg-24-init-3796-g20e97c4b-2.tar.xz"
+  },
+  "src/third_party/openscreen/src/third_party/llvm-build/Release+Asserts:Mac_arm64/llvmobjdump-llvmorg-24-init-3796-g20e97c4b-2.tar.xz": {
+    "rev": null,
+    "url": "gs://chromium-browser-clang/Mac_arm64/llvmobjdump-llvmorg-24-init-3796-g20e97c4b-2.tar.xz"
+  },
+  "src/third_party/openscreen/src/third_party/tinycbor/src": {
+    "rev": "49d3a238cf4b7b7ff8cba1836803af60ca9c7dc5",
+    "url": "https://chromium.googlesource.com/external/github.com/intel/tinycbor.git"
+  },
+  "src/third_party/opus/tests/resources:009a3ee778767c2402b1d2c920bc2449265f5a2c": {
+    "rev": null,
+    "url": "gs://chromium-webrtc-resources/009a3ee778767c2402b1d2c920bc2449265f5a2c"
+  },
+  "src/third_party/ots/src": {
+    "rev": "46bea9879127d0ff1c6601b078e2ce98e83fcd33",
+    "url": "https://chromium.googlesource.com/external/github.com/khaledhosny/ots.git"
+  },
+  "src/third_party/pdfium": {
+    "rev": "551d27e7f31dab21e2a62c5d72113d63c65e468a",
+    "url": "https://pdfium.googlesource.com/pdfium.git"
+  },
+  "src/third_party/perfetto": {
+    "rev": "d6f56e6d540127bce6076a874c475555dea86cb4",
+    "url": "https://chromium.googlesource.com/external/github.com/google/perfetto.git"
+  },
+  "src/third_party/protobuf-javascript/src": {
+    "rev": "e6d763860001ba1a76a63adcff5efb12b1c96024",
+    "url": "https://chromium.googlesource.com/external/github.com/protocolbuffers/protobuf-javascript"
+  },
+  "src/third_party/pthreadpool/src": {
+    "rev": "15a6644ba1c45f1acc16ac1e883efc3e56c6bed2",
+    "url": "https://chromium.googlesource.com/external/github.com/google/pthreadpool.git"
+  },
+  "src/third_party/pywebsocket3/src": {
+    "rev": "284690c2a68ca1d4fc766807e00b354afd695897",
+    "url": "https://chromium.googlesource.com/external/github.com/GoogleChromeLabs/pywebsocket3.git"
+  },
+  "src/third_party/quic_trace/src": {
+    "rev": "6ecf6aa8e604655f1dfa72c4a1ae733c4c7fc883",
+    "url": "https://chromium.googlesource.com/external/github.com/google/quic-trace.git"
+  },
+  "src/third_party/re2/src": {
+    "rev": "972a15cedd008d846f1a39b2e88ce48d7f166cbd",
+    "url": "https://chromium.googlesource.com/external/github.com/google/re2.git"
+  },
+  "src/third_party/readability/src": {
+    "rev": "d7949dc47dd9ed9ee1d3b34ffdcf3bce28cde435",
+    "url": "https://chromium.googlesource.com/external/github.com/mozilla/readability.git"
+  },
+  "src/third_party/rust-toolchain:Mac_arm64/rust-toolchain-1edd55dcfcd573872c727fa3e086369a71661ee0-1-llvmorg-24-init-7747-g62397f8b.tar.xz": {
+    "rev": null,
+    "url": "gs://chromium-browser-clang/Mac_arm64/rust-toolchain-1edd55dcfcd573872c727fa3e086369a71661ee0-1-llvmorg-24-init-7747-g62397f8b.tar.xz"
+  },
+  "src/third_party/ruy/src": {
+    "rev": "2264753777198e4393fb83c44c693462d57a2be1",
+    "url": "https://chromium.googlesource.com/external/github.com/google/ruy.git"
+  },
+  "src/third_party/screen-ai/macos_amd64:chromium/third_party/screen-ai/mac-amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/screen-ai/mac-amd64/+/z3eOKAI4NBqjK5kSBRDrcgvVXxkCwh91a50wqYCgn9QC"
+  },
+  "src/third_party/screen-ai/macos_arm64:chromium/third_party/screen-ai/mac-arm64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/screen-ai/mac-arm64/+/A4vQ-E-j_iHl531XAguZ0ci5-E6P3sXJkCVTxAFFuG8C"
+  },
+  "src/third_party/search_engines_data/resources": {
+    "rev": "1d39fffec1e14bf6f430a65b8de65669cb1479e6",
+    "url": "https://chromium.googlesource.com/external/search_engines_data.git"
+  },
+  "src/third_party/securemessage/src": {
+    "rev": "fa07beb12babc3b25e0c5b1f38c16aa8cb6b8f84",
+    "url": "https://chromium.googlesource.com/external/github.com/google/securemessage.git"
+  },
+  "src/third_party/sframe/src": {
+    "rev": "b14090904433bed0d4ec3f875b9b39f3e0555930",
+    "url": "https://chromium.googlesource.com/external/github.com/cisco/sframe"
+  },
+  "src/third_party/siso/cipd:build/siso/${platform}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/build/siso/mac-arm64/+/YZZ1Quj-bmyMeE2ero2Tg2F2g-Wn2BAiEoZ_Ad5u8G4C"
+  },
+  "src/third_party/skia": {
+    "rev": "9173baaaac106d448124cef44080da04ae904512",
+    "url": "https://skia.googlesource.com/skia.git"
+  },
+  "src/third_party/smhasher/src": {
+    "rev": "0ff96f7835817a27d0487325b6c16033e2992eb5",
+    "url": "https://chromium.googlesource.com/external/smhasher.git"
+  },
+  "src/third_party/snappy/src": {
+    "rev": "32ded457c0b1fe78ceb8397632c416568d6714a0",
+    "url": "https://chromium.googlesource.com/external/github.com/google/snappy.git"
+  },
+  "src/third_party/speedometer/main": {
+    "rev": "f866d2b077038bc85bea5edb7bff8e05cadef0b2",
+    "url": "https://chromium.googlesource.com/external/github.com/WebKit/Speedometer.git"
+  },
+  "src/third_party/speedometer/v2.0": {
+    "rev": "732af0dfe867f8815e662ac637357e55f285dbbb",
+    "url": "https://chromium.googlesource.com/external/github.com/WebKit/Speedometer.git"
+  },
+  "src/third_party/speedometer/v2.1": {
+    "rev": "8bf7946e39e47c875c00767177197aea5727e84a",
+    "url": "https://chromium.googlesource.com/external/github.com/WebKit/Speedometer.git"
+  },
+  "src/third_party/speedometer/v3.0": {
+    "rev": "8d67f28d0281ac4330f283495b7f48286654ad7d",
+    "url": "https://chromium.googlesource.com/external/github.com/WebKit/Speedometer.git"
+  },
+  "src/third_party/speedometer/v3.1": {
+    "rev": "1386415be8fef2f6b6bbdbe1828872471c5d802a",
+    "url": "https://chromium.googlesource.com/external/github.com/WebKit/Speedometer.git"
+  },
+  "src/third_party/spirv-cross/src": {
+    "rev": "b8fcf307f1f347089e3c46eb4451d27f32ebc8d3",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/SPIRV-Cross"
+  },
+  "src/third_party/spirv-headers/src": {
+    "rev": "04fd3caa1e8267e4d95c806cad901181728e1006",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/SPIRV-Headers"
+  },
+  "src/third_party/spirv-tools/src": {
+    "rev": "4bbc4f1ea60d0907c9ee3f9597539bfec1b04d24",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/SPIRV-Tools"
+  },
+  "src/third_party/sqlite/src": {
+    "rev": "ba8c54c83337618a9f15dd368a267e46b672fc84",
+    "url": "https://chromium.googlesource.com/chromium/deps/sqlite.git"
+  },
+  "src/third_party/subresource-filter-ruleset/data:c7f77effdefd8a5767275e37efc231fbe446a7378c453964c76e73ebadf1c919": {
+    "rev": null,
+    "url": "gs://chromium-ads-detection/c7f77effdefd8a5767275e37efc231fbe446a7378c453964c76e73ebadf1c919"
+  },
+  "src/third_party/swift-format:infra/3pp/tools/swift-format/mac-${arch}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/swift-format/mac-arm64/+/-Erm8SuaIiB_ErZXLgHq_3RGIqWA09xbafZgvCOVgSUC"
+  },
+  "src/third_party/swift-toolchain:chromium/tools/swift-toolchain/mac-amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/tools/swift-toolchain/mac-amd64/+/n44SQgyPtxkYi3uHz82WkHUrFTmgjqxT7apUyEAj4m0C"
+  },
+  "src/third_party/swiftshader": {
+    "rev": "5b0479bd2d15058aaa9eb490e364f920ff824a8c",
+    "url": "https://swiftshader.googlesource.com/SwiftShader.git"
+  },
+  "src/third_party/test_fonts/test_fonts:9c07d19d9c5ee1ff94f717e6fb17e0c8c354e6f9": {
+    "rev": null,
+    "url": "gs://chromium-fonts/9c07d19d9c5ee1ff94f717e6fb17e0c8c354e6f9"
+  },
+  "src/third_party/text-fragments-polyfill/src": {
+    "rev": "abc6ed408b3f20e91d9cbda9977748459f5e3877",
+    "url": "https://chromium.googlesource.com/external/github.com/GoogleChromeLabs/text-fragments-polyfill.git"
+  },
+  "src/third_party/tflite/src": {
+    "rev": "7d3f38c32f018f2ef4c92e0769ca7ece23eb3f89",
+    "url": "https://chromium.googlesource.com/external/github.com/tensorflow/tensorflow.git"
+  },
+  "src/third_party/typescript/linux-amd64/src:chromium/third_party/typescript/linux-amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/typescript/linux-amd64/+/hIyBmNWGJz0M1vIcZtUlEMJ73s0DlU2azFoMlYlKCnEC"
+  },
+  "src/third_party/typescript/mac-arm64/src:chromium/third_party/typescript/mac-arm64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/typescript/mac-arm64/+/63sEajfB6_MIU0PehstKopK1_P_yfUm21-o-zedkrz0C"
+  },
+  "src/third_party/ukey2/src": {
+    "rev": "0275885d8e6038c39b8a8ca55e75d1d4d1727f47",
+    "url": "https://chromium.googlesource.com/external/github.com/google/ukey2.git"
+  },
+  "src/third_party/updater/chrome_mac_universal/cipd:chromium/third_party/updater/chrome_mac_universal": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/updater/chrome_mac_universal/+/Fmw537kS1fee23sIQw1NaNKxvtcYkdTR9FN4m22h5tMC"
+  },
+  "src/third_party/updater/chrome_mac_universal_prod/cipd:chromium/third_party/updater/chrome_mac_universal_prod": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/updater/chrome_mac_universal_prod/+/szWSOtT9y-pol4d1xOqUM7Fv-eEPK90WgozapzBboMEC"
+  },
+  "src/third_party/updater/chrome_mac_universal_prod_sans_iid/cipd:chromium/third_party/updater/chrome_mac_universal_prod": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/updater/chrome_mac_universal_prod/+/IrAigaqukp1GbaksroZcR3Jo0oOYKg9kzatjzNNbXKQC"
+  },
+  "src/third_party/updater/chrome_mac_universal_sans_iid/cipd:chromium/third_party/updater/chrome_mac_universal": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/updater/chrome_mac_universal/+/gzutuY-G7u8n5746jgmishm8uWjUR070TXdFc23Ea7YC"
+  },
+  "src/third_party/updater/chromium_mac_amd64/cipd:chromium/third_party/updater/chromium_mac_amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/updater/chromium_mac_amd64/+/h3FikKBUR2Z0ZZW5i2E9uhlMNKe9BVFZsL7b_glcfjgC"
+  },
+  "src/third_party/updater/chromium_mac_amd64_sans_iid/cipd:chromium/third_party/updater/chromium_mac_amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/updater/chromium_mac_amd64/+/zVv93X5XSClxTR1YejkQuBdSpye7JfPS_h6GcH1N4i4C"
+  },
+  "src/third_party/updater/chromium_mac_arm64/cipd:chromium/third_party/updater/chromium_mac_arm64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/updater/chromium_mac_arm64/+/8MfS4fd3iMYRwyGxeFa-9n3z-1hEphM_acQe1HN-QvkC"
+  },
+  "src/third_party/updater/chromium_mac_arm64_sans_iid/cipd:chromium/third_party/updater/chromium_mac_arm64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/third_party/updater/chromium_mac_arm64/+/Va20qxSst3lq4WfEZlWiwzXCpSo5XbhhuqJXyqzvhF8C"
+  },
+  "src/third_party/vulkan-deps": {
+    "rev": "940aea907c586508ff9f7750cfc326701afff54c",
+    "url": "https://chromium.googlesource.com/vulkan-deps"
+  },
+  "src/third_party/vulkan-headers/src": {
+    "rev": "ee2ec5fd83dafce291024683b50dc89219333076",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/Vulkan-Headers"
+  },
+  "src/third_party/vulkan-loader/src": {
+    "rev": "6460bd694f5e45fe9507eeb421d2d65fba4a4957",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/Vulkan-Loader"
+  },
+  "src/third_party/vulkan-tools/src": {
+    "rev": "462d9819e5953e064e1dcdc04d3edc5fc6bc9431",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/Vulkan-Tools"
+  },
+  "src/third_party/vulkan-utility-libraries/src": {
+    "rev": "2176ec8c5f5d2272161277ab96fe5b8f7633113e",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/Vulkan-Utility-Libraries"
+  },
+  "src/third_party/vulkan-validation-layers/src": {
+    "rev": "0514ca9752b629bef5893be40e4074a1a724c6ba",
+    "url": "https://chromium.googlesource.com/external/github.com/KhronosGroup/Vulkan-ValidationLayers"
+  },
+  "src/third_party/vulkan_memory_allocator": {
+    "rev": "82a9d47e4f9d91f0e32d2b6acd9714fcee1933a0",
+    "url": "https://chromium.googlesource.com/external/github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git"
+  },
+  "src/third_party/webdriver/pylib": {
+    "rev": "1e954903022e9386b9acf452c24f4458dd4c4fc1",
+    "url": "https://chromium.googlesource.com/external/github.com/SeleniumHQ/selenium/py.git"
+  },
+  "src/third_party/webgl/src": {
+    "rev": "064aaf18207438d4f6dd10c98b02b25778257b7f",
+    "url": "https://chromium.googlesource.com/external/khronosgroup/webgl.git"
+  },
+  "src/third_party/webgpu-cts/src": {
+    "rev": "a2134bc7916dc6004781a137690b8741aef9aae1",
+    "url": "https://chromium.googlesource.com/external/github.com/gpuweb/cts.git"
+  },
+  "src/third_party/webpagereplay": {
+    "rev": "b2b856131e36c99e9de9c419fe8ca02f857082ba",
+    "url": "https://chromium.googlesource.com/webpagereplay.git"
+  },
+  "src/third_party/webpagereplay/buildtools/mac_arm64-format:8503422f469ae56cc74f0ea2c03f2d872f4a2303": {
+    "rev": null,
+    "url": "gs://chromium-clang-format/8503422f469ae56cc74f0ea2c03f2d872f4a2303"
+  },
+  "src/third_party/webpagereplay/third_party/clang-format/script": {
+    "rev": "70510081984cfcdb14a15b3e08dfe9776dc7ed37",
+    "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/clang/tools/clang-format.git"
+  },
+  "src/third_party/webpagereplay/third_party/golang/mac/arm64:infra/3pp/tools/go/mac-arm64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/go/mac-arm64/+/Vhas_H96K3CWyrj1QV9lbfAO5umBBVxe-RP_dspayfYC"
+  },
+  "src/third_party/webpagereplay/third_party/golang/mac/x64:infra/3pp/tools/go/mac-amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/go/mac-amd64/+/v3TpiPsA1GhFqd-h0qV9Jq86lLtBIrL94hMsUM8krT4C"
+  },
+  "src/third_party/webrtc": {
+    "rev": "782a8de7f1788c008e399efe2225ff5bad22ab4e",
+    "url": "https://webrtc.googlesource.com/src.git"
+  },
+  "src/third_party/wuffs/src": {
+    "rev": "7411f488fe2e2c205c3d3b3d28638b7356522930",
+    "url": "https://skia.googlesource.com/external/github.com/google/wuffs-mirror-release-c.git"
+  },
+  "src/third_party/xnnpack/src": {
+    "rev": "c5ed6a9f35d043e91fe331e574ab5025ae9a68d8",
+    "url": "https://chromium.googlesource.com/external/github.com/google/XNNPACK.git"
+  },
+  "src/third_party/zstd/src": {
+    "rev": "10da6ba6de05e29169261fa4b68eb99239f770dd",
+    "url": "https://chromium.googlesource.com/external/github.com/facebook/zstd.git"
+  },
+  "src/tools/luci-go:infra/tools/luci/cas/${platform}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/tools/luci/cas/mac-arm64/+/T21VpPgWL_VAkF1sFU15noFKLAEZVgtwAcGJQM5Cf1YC"
+  },
+  "src/tools/luci-go:infra/tools/luci/isolate/${platform}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/tools/luci/isolate/mac-arm64/+/GsS9_5G-_PqyCc2HR8LTJrQGi2enfVCi6CovQR3pxj0C"
+  },
+  "src/tools/luci-go:infra/tools/luci/swarming/${platform}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/tools/luci/swarming/mac-arm64/+/YU0MuCnkRUf2v5677moykf332aDJIB5XSkfTdl32klQC"
+  },
+  "src/tools/perf/page_sets/maps_perf_test/dataset:e6bf26977c2fd80c18789d1f279d474096a7b0d1": {
+    "rev": null,
+    "url": "gs://chromium-telemetry/e6bf26977c2fd80c18789d1f279d474096a7b0d1"
+  },
+  "src/tools/resultdb:infra/tools/result_adapter/${platform}": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/infra/tools/result_adapter/mac-arm64/+/UY2dOJAakoXf_MWODwoCVYoSoAw74W46X0CCs3ES6l0C"
+  },
+  "src/tools/skia_goldctl/mac_amd64:skia/tools/goldctl/mac-amd64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/skia/tools/goldctl/mac-amd64/+/7mOPkBpHvJ2VtQCc4X1d7JW0DXjZfn6IEg2k7iE_04EC"
+  },
+  "src/tools/skia_goldctl/mac_arm64:skia/tools/goldctl/mac-arm64": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/skia/tools/goldctl/mac-arm64/+/CjZ_UpJtLlbLgvWgez6pt8AQdegAPVF4w8uUUpBVwzEC"
+  },
+  "src/ui/gl/resources/angle-metal:chromium/gpu/angle-metal-shader-libraries": {
+    "rev": null,
+    "url": "https://chrome-infra-packages.appspot.com/p/chromium/gpu/angle-metal-shader-libraries/+/S0FPOVKrgaiqyuR20SSHiPorLgYez29bfwEdKBobUMMC"
+  },
+  "src/v8": {
+    "rev": "5088c8f39c31eb2c490f10f896a7b1aa6285fbfd",
+    "url": "https://chromium.googlesource.com/v8/v8.git"
+  }
+}
