@@ -85,3 +85,20 @@ The four `dbus-run-session -- bun tests/integration/native-login-smoke.ts` runs 
 | 18:33:43 | Current `ea949b8` | 1,507 / 1,617 ms | 1 |
 
 All four runs exceeded the latency budget. The first candidate run also timed out waiting for marked composition text. The one-frame candidate showed no p95 improvement in this comparison. The released worker retains its two-frame wait. The private timing reports and test logs are under `/data/cc-dec02-incremental.XB5RB1/viewer-latency-comparison.SZbN6k/`. The hosted Mac and worker still require their own measurement.
+
+## Signed-in viewer trace under CPU contention, December 2
+
+The approved Linux worker ran private timing instrumentation against outer revision `c61b2b75ae9fee0c2aecd1fe2bf2aed4bcfa88b2`, staged Chromium SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`, and a fresh TLS Go Dex fixture. With private HOME, XDG and temporary directories, `CLOUD_CHROME_TEST_FRAME_PHASE_TIMING=1 dbus-run-session -- timeout 900 bun tests/integration/native-login-smoke.ts` exited 1. Agent handoff, owner recovery, file upload/download, viewer reconnect, gateway restart and sign-out completed. The 1,000 ms visible-frame gate failed.
+
+| Elapsed from input | p50 | p95 |
+| --- | ---: | ---: |
+| Input dispatch completion | 302 ms | 417 ms |
+| Worker title observed | 328 ms | 477 ms |
+| Viewer title observed | 692 ms | 848 ms |
+| Changed pixel observed | 1,119 ms | 1,707 ms |
+
+All seven visible-frame samples in order were 1,045, 1,501, 1,321, 1,033, 1,707, 1,119 and 1,014 ms. The 14.3-second window contained 30 completed captures, 31 sends and 30 renderer draws. The screenshot command took 265/417 ms p50/p95. Client image decoding took 49/366 ms and the canvas draw call took 0.6/3.3 ms. CPU pressure (PSI some, avg10) ranged from 50.36% to 52.58% during measurement.
+
+For the slowest sample, the worker title changed at 477 ms. The last draw before the observed pixel had a generation, revision and packet-size combination that occurred once at each measured stage. For this candidate frame, 743 ms elapsed from the observed worker title change until submission of the screenshot command. That interval can include a preceding capture, document and viewport checks, and paint waits. The frame format supplies no unique sequence and the stage counts differ, so the trace cannot establish exact pairing for every frame or determine which pre-screenshot operation caused the delay.
+
+Private report SHA-256 `9aa73fb47a0baa472a869b8e21fbf201fcd282aa6fec9b280b81806bace3aa52`; diagnostic diff SHA-256 `ccec78bad59bfacf8e34ab9c739bdefc9b4997529b583cdff1b10c0b1395aba7`. Two earlier attempts failed during diagnostic report assembly and worker startup respectively. The three disposable issuer containers were stopped and their credentials removed.
