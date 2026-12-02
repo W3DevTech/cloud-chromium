@@ -276,6 +276,43 @@ describe("native paired-profile control acknowledgement", () => {
     expect(deniedBind.status).toBe(403);
     expect(bindResponse.status).toBe(201);
     const paired = await bindResponse.json() as { channelToken: string };
+    const workerFallback = await gateway.handle("/product/worker-tokens", request({
+      spaceId: space.id, operation: "pages.list", runtimeGeneration: binding.runtimeGeneration
+    }), {
+      spaceId: space.id, operation: "pages.list", runtimeGeneration: binding.runtimeGeneration
+    });
+    expect(workerFallback.status).toBe(403);
+    expect(await workerFallback.json()).toMatchObject({ errorCode: "NOT_AUTHORIZED" });
+
+    const nativeCommand = {
+      protocolVersion: "v1", requestId: "paired-pages-list", method: "pages.list", params: {},
+      spaceId: space.id, expectedEpoch: initialLease.epoch,
+      expectedRuntimeGeneration: binding.runtimeGeneration, deadlineMs: nowMs + 10_000
+    };
+    const nativeCommandPromise = gateway.handle("/product/commands", request(nativeCommand), nativeCommand);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const nativeCommandNextBody = {
+      channelToken: paired.channelToken, localSpaceId: "local-a", profileRef: "native-profile-a"
+    };
+    const nativeCommandNext = await gateway.handle("/product/native-spaces/commands/next",
+      request(nativeCommandNextBody), nativeCommandNextBody);
+    const delivered = await nativeCommandNext.json() as {
+      command: { requestId: string; principalId: string; command: { method: string } } | null
+    };
+    expect(delivered.command).toMatchObject({
+      principalId: actor.subjectId,
+      command: { requestId: "paired-pages-list", method: "pages.list" }
+    });
+    const nativeCommandResultBody = {
+      ...nativeCommandNextBody, requestId: delivered.command!.requestId,
+      result: { result: { pages: [{ pageId: "native-page", lifecycleState: "open" }] } }
+    };
+    const nativeCommandResult = await gateway.handle("/product/native-spaces/commands/result",
+      request(nativeCommandResultBody), nativeCommandResultBody);
+    expect(nativeCommandResult.status).toBe(200);
+    expect(await (await nativeCommandPromise).json()).toMatchObject({
+      status: "applied", result: { pages: [{ pageId: "native-page", lifecycleState: "open" }] }
+    });
 
     const controlBody = {
       spaceId: space.id,
@@ -313,6 +350,22 @@ describe("native paired-profile control acknowledgement", () => {
 
     await expect(gateway.viewerTransport(request({}), space.id))
       .rejects.toThrow("Native profile has not acknowledged the control transition");
+    const queuedDuringTakeover = {
+      ...nativeCommand,
+      requestId: "paired-pages-list-during-takeover"
+    };
+    const queuedDuringTakeoverPromise = gateway.handle(
+      "/product/commands", request(queuedDuringTakeover), queuedDuringTakeover
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const suppressedDuringTakeover = await gateway.handle(
+      "/product/native-spaces/commands/next", request(nativeCommandNextBody), nativeCommandNextBody
+    );
+    expect(await suppressedDuringTakeover.json()).toEqual({ command: null });
+    const staleTakeoverResult = await queuedDuringTakeoverPromise;
+    expect(staleTakeoverResult.status).toBe(409);
+    expect(await staleTakeoverResult.json()).toMatchObject({ errorCode: "LEASE_STALE" });
+
     const wrongAck = await gateway.handle("/product/native-spaces/ack", request({
       channelToken: "wrong-token",
       localSpaceId: "local-a",

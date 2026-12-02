@@ -12,6 +12,7 @@ import {
   assertSubjectSessionActive, authenticateProductSession, type AuthenticatedSubject
 } from "./session";
 import type { NativeControlAckRegistry } from "../native-control-ack";
+import { NativeCommandBridge } from "../native-command-bridge";
 
 export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
   ["/product/login/start", "POST"],
@@ -28,7 +29,9 @@ export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
   ["/product/native-spaces/create", "POST"],
   ["/product/native-spaces/bind", "POST"],
   ["/product/native-spaces/pending", "POST"],
-  ["/product/native-spaces/ack", "POST"]
+  ["/product/native-spaces/ack", "POST"],
+  ["/product/native-spaces/commands/next", "POST"],
+  ["/product/native-spaces/commands/result", "POST"]
 ]);
 
 const PRODUCT_PAGE_METHODS: ReadonlySet<string> = new Set([
@@ -55,6 +58,7 @@ interface ActiveDispatch {
 export class ProductGateway {
   private readonly active = new Map<string, ActiveDispatch>();
   private readonly workerTokens = new WorkerTokenService();
+  private readonly nativeCommands = new NativeCommandBridge(() => this.now());
   private readonly workerDispatch = new Map<string, { expiresAtMs: number; transport: LocalCommandTransport }>();
 
   constructor(
@@ -124,6 +128,7 @@ export class ProductGateway {
         if (this.leases.get(spaceId)?.runtimeGeneration !== runtimeGeneration) {
           throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
         }
+        const previousBinding = this.management?.nativeControl?.binding(spaceId);
         let binding;
         try {
           binding = this.management?.nativeControl?.bind({
@@ -139,6 +144,10 @@ export class ProductGateway {
         }
         if (binding === undefined) {
           throw new ContractErrorException("INVALID_ARGUMENT", "Native control is unavailable");
+        }
+        if (previousBinding && (previousBinding.runtimeGeneration !== binding.runtimeGeneration ||
+            previousBinding.channelToken !== binding.channelToken)) {
+          this.nativeCommands.invalidateSpace(spaceId);
         }
         await this.management?.persist?.();
         return json(binding, 201);
@@ -197,6 +206,109 @@ export class ProductGateway {
         }
         await this.management?.persist?.();
         return json({ status: result });
+      }
+      if (path === "/product/native-spaces/commands/next") {
+        this.assertNativeBridge(request);
+        const body = object(input);
+        const channelToken = string(body, "channelToken");
+        const localSpaceId = string(body, "localSpaceId");
+        const profileRef = string(body, "profileRef");
+        const matches = this.management?.nativeControl?.snapshot().bindings.filter((binding) =>
+          binding.localSpaceId === localSpaceId && binding.profileRef === profileRef) ?? [];
+        if (matches.length !== 1) {
+          throw new ContractErrorException("NOT_AUTHORIZED", "Native profile binding is invalid");
+        }
+        const binding = matches[0]!;
+        this.acl.requireMembership(session.session, {
+          spaceId: binding.spaceId, nowMs: this.now(), capability: "manage"
+        });
+        if (binding.runtimeGeneration !== this.leases.get(binding.spaceId)?.runtimeGeneration) {
+          throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
+        }
+        if (binding.channelToken !== channelToken) {
+          throw new ContractErrorException("NOT_AUTHORIZED", "Native profile binding is invalid");
+        }
+        const queued = this.nativeCommands.next(binding);
+        if (queued) {
+          const lease = this.leases.get(binding.spaceId);
+          if (this.management?.nativeControl?.isPending(binding.spaceId) ||
+              lease?.principalId !== queued.principalId ||
+              lease.epoch !== queued.command.expectedEpoch ||
+              lease.runtimeGeneration !== queued.command.expectedRuntimeGeneration) {
+            this.nativeCommands.fail(
+              queued.requestId, "LEASE_STALE",
+              "Native command authority is changing or no longer current"
+            );
+            return json({ command: null });
+          }
+        }
+        return json({ command: queued ?? null });
+      }
+      if (path === "/product/native-spaces/commands/result") {
+        this.assertNativeBridge(request);
+        const body = object(input);
+        const requestId = string(body, "requestId");
+        const queued = this.nativeCommands.command(requestId);
+        const channelToken = string(body, "channelToken");
+        const localSpaceId = string(body, "localSpaceId");
+        const profileRef = string(body, "profileRef");
+        if (!queued) {
+          const completedBinding = this.management?.nativeControl?.snapshot().bindings.find((candidate) =>
+            candidate.localSpaceId === localSpaceId && candidate.profileRef === profileRef &&
+            candidate.channelToken === channelToken);
+          if (completedBinding && this.nativeCommands.isCompleted(requestId, completedBinding)) {
+            this.assertActive(session);
+            this.acl.requireMembership(session.session, {
+              spaceId: completedBinding.spaceId, nowMs: this.now(), capability: "manage"
+            });
+            return json({ status: "accepted" });
+          }
+          throw new ContractErrorException("LEASE_STALE", "Native command result is stale");
+        }
+        const binding = queued === undefined ? undefined :
+          this.management?.nativeControl?.binding(queued.command.spaceId);
+        if (!queued || !binding || binding.channelToken !== channelToken ||
+            binding.localSpaceId !== localSpaceId || binding.profileRef !== profileRef ||
+            binding.runtimeGeneration !== queued.command.expectedRuntimeGeneration) {
+          throw new ContractErrorException("LEASE_STALE", "Native command result is stale");
+        }
+        this.assertActive(session);
+        this.acl.requireMembership(session.session, {
+          spaceId: binding.spaceId, nowMs: this.now(), capability: "manage"
+        });
+        const lease = this.leases.get(binding.spaceId);
+        if (lease?.runtimeGeneration !== queued.command.expectedRuntimeGeneration ||
+            lease.epoch !== queued.command.expectedEpoch || lease.principalId !== queued.principalId) {
+          this.nativeCommands.fail(requestId, "LEASE_STALE", "Native command lease changed");
+          throw new ContractErrorException("LEASE_STALE", "Native command lease changed");
+        }
+        const result = body.result;
+        const error = body.error;
+        if ((result === undefined) === (error === undefined)) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Return exactly one native command result or error");
+        }
+        if (result !== undefined && (typeof result !== "object" || result === null || Array.isArray(result))) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Native command result is invalid");
+        }
+        if (error !== undefined && (typeof error !== "object" || error === null || Array.isArray(error) ||
+            typeof (error as Record<string, unknown>).code !== "string")) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Native command error is invalid");
+        }
+        if (result !== undefined && "eventCursor" in result &&
+            (!Number.isSafeInteger(result.eventCursor) || Number(result.eventCursor) < 0)) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Native event cursor is invalid");
+        }
+        if (error !== undefined && "message" in error && typeof error.message !== "string") {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Native error message is invalid");
+        }
+        const accepted = this.nativeCommands.complete(
+          binding, requestId, result as { result?: unknown; eventCursor?: number } | undefined,
+          error as { code: string; message?: string } | undefined
+        );
+        if (accepted === "stale") {
+          throw new ContractErrorException("LEASE_STALE", "Native command result is stale");
+        }
+        return json({ status: accepted === "idempotent" ? "accepted" : accepted });
       }
       if (path === "/product/spaces") {
         return json(this.acl.listSpaces(session.session, this.now()).map((space) => {
@@ -497,7 +609,7 @@ export class ProductGateway {
     let transport = session.transports.get(actor.teamId);
     if (transport === undefined) {
       transport = new LocalCommandTransport(this.leases, actor, {
-        nativeRuntime: this.runtime,
+        nativeRuntime: this.commandRuntimeForActor(session, actor),
         tasks: this.management?.tasks,
         onTaskChanged: this.management?.persist,
         nowMs: this.now,
@@ -511,14 +623,57 @@ export class ProductGateway {
   private command(input: unknown, worker = false): CommandEnvelope {
     const body = object(input);
     const method = string(body, "method");
+    const spaceId = string(body, "spaceId");
     const taskMethod = !worker && this.management !== undefined && PRODUCT_TASK_METHODS.has(method);
     const browserMethod = !worker && PRODUCT_BROWSER_METHODS.has(method);
     if ((!PRODUCT_PAGE_METHODS.has(method) && !taskMethod && !browserMethod) ||
-      (worker && body.taskId !== undefined) || this.runtime === undefined) {
+      (worker && body.taskId !== undefined) ||
+      (this.runtime === undefined && !this.management?.nativeControl?.binding(spaceId))) {
       throw new ContractErrorException("INVALID_ARGUMENT", "Unsupported product command");
     }
-    string(body, "spaceId");
     return body as unknown as CommandEnvelope;
+  }
+
+  private commandRuntimeForActor(
+    session: ActiveDispatch, actor: AuthorizationActor
+  ): NativeCommandRuntime | undefined {
+    const fallback = this.runtime;
+    const registry = this.management?.nativeControl;
+    if (fallback === undefined && registry === undefined) return undefined;
+    return {
+      runtimeGenerationFor: (spaceId) =>
+        registry?.binding(spaceId)?.runtimeGeneration ?? fallback?.runtimeGenerationFor?.(spaceId),
+      apply: (command, assertAuthority) => {
+        const binding = registry?.binding(command.spaceId);
+        if (binding) {
+          return this.nativeCommands.apply(binding, actor.subjectId, command, () => {
+            this.assertActive(session);
+            this.assertNoPendingNativeTransition(command.spaceId);
+            assertAuthority?.();
+          });
+        }
+        if (this.management?.memberships.space(command.spaceId).runtimeHost === "native-client") {
+          throw new ContractErrorException("OUTCOME_UNKNOWN", "Native local profile is not paired");
+        }
+        if (!fallback) {
+          throw new ContractErrorException("OUTCOME_UNKNOWN", "Space runtime is unavailable");
+        }
+        return fallback.apply(command, assertAuthority);
+      },
+      artifactFor: (requestId, spaceId) => fallback?.artifactFor?.(requestId, spaceId),
+      artifactById: (artifactId) => fallback?.artifactById?.(artifactId),
+      recordingFor: (requestId, spaceId) => fallback?.recordingFor?.(requestId, spaceId),
+      openMjpegStream: (spaceId, pageId, generation) =>
+        registry?.binding(spaceId) || this.management?.memberships.space(spaceId).runtimeHost === "native-client"
+          ? undefined : fallback?.openMjpegStream?.(spaceId, pageId, generation),
+      openJpegFrameStream: (spaceId, pageId, generation) =>
+        registry?.binding(spaceId) || this.management?.memberships.space(spaceId).runtimeHost === "native-client"
+          ? undefined : fallback?.openJpegFrameStream?.(spaceId, pageId, generation),
+      openTaggedJpegFrameStream: (spaceId, pageId, generation, schedule) =>
+        registry?.binding(spaceId) || this.management?.memberships.space(spaceId).runtimeHost === "native-client"
+          ? undefined : fallback?.openTaggedJpegFrameStream?.(spaceId, pageId, generation, schedule),
+      stop: async () => undefined
+    };
   }
 
   private issueWorker(session: ActiveDispatch, body: Record<string, unknown>): Response {
@@ -531,8 +686,9 @@ export class ProductGateway {
     }
     const nowMs = this.now();
     this.acl.requireMembership(session.session, { spaceId, nowMs, capability: "control" });
-    if (this.management?.memberships.space(spaceId).runtimeHost === "native-client") {
-      throw new ContractErrorException("NOT_AUTHORIZED", "Worker credentials cannot address a native client Space");
+    if (this.management?.memberships.space(spaceId).runtimeHost === "native-client" ||
+        this.management?.nativeControl?.binding(spaceId)) {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Worker credentials cannot address a paired or native client Space");
     }
     const lease = this.leases.get(spaceId);
     const binding = this.management?.nativeControl?.binding(spaceId);
@@ -555,6 +711,10 @@ export class ProductGateway {
 
   private async dispatchWorker(request: Request, command: CommandEnvelope): Promise<Response> {
     this.assertNoPendingNativeTransition(command.spaceId);
+    if (this.management?.memberships.space(command.spaceId).runtimeHost === "native-client" ||
+        this.management?.nativeControl?.binding(command.spaceId)) {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Worker commands cannot address a paired or native client Space");
+    }
     const token = requireBearer(request);
     const authorization = () => ({
       token, audience: WORKER_AUDIENCE,

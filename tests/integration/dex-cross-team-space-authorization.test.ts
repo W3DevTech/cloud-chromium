@@ -70,6 +70,18 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
         spaceId: "i2-team-b-private-space", action: "open"
       }, ownerB.sessionId)).status).toBe(200);
 
+      const aPages = await command(server, ownerA.sessionId, {
+        spaceId: "i2-team-a-private-space", expectedEpoch: server.epoch,
+        expectedRuntimeGeneration: server.runtimeGeneration, method: "pages.list", params: {}
+      });
+      const bLease = { epoch: 2, runtimeGeneration: 2 };
+      const bPages = await command(server, ownerB.sessionId, {
+        spaceId: "i2-team-b-private-space", expectedEpoch: bLease.epoch,
+        expectedRuntimeGeneration: bLease.runtimeGeneration, method: "pages.list", params: {}
+      });
+      expect(aPages.status).toBe("applied");
+      expect(bPages.status).toBe("applied");
+
       const localBinding = {
         spaceId: "i2-team-a-private-space", localSpaceId: "native-local-a",
         profileRef: "native-profile-a", runtimeGeneration: server.runtimeGeneration
@@ -89,23 +101,42 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
       expect((await request(server, "/product/native-spaces/bind", {
         ...localBinding, spaceId: "i2-team-b-private-space"
       }, ownerB.sessionId, nativeBridgeToken)).status).toBe(400);
+      const pairing = { channelToken: firstBinding.channelToken, localSpaceId: localBinding.localSpaceId,
+        profileRef: localBinding.profileRef };
+      const nextPath = "/product/native-spaces/commands/next";
+      const resultPath = "/product/native-spaces/commands/result";
+      const sdkId = crypto.randomUUID();
+      const awaitingBrowser = command(server, ownerA.sessionId, {
+        requestId: sdkId, spaceId: localBinding.spaceId, expectedEpoch: server.epoch,
+        expectedRuntimeGeneration: server.runtimeGeneration, method: "pages.list", params: {}
+      });
+      // Exercise the HTTP handoff as a protocol peer. The packaged browser
+      // journey independently checks which actual WebContents supplied a result.
+      let delivered: { requestId: string; principalId: string; command: { requestId: string } } | undefined;
+      const deadline = Date.now() + 10_000;
+      while (!delivered && Date.now() < deadline) {
+        const poll = await request(server, nextPath, pairing, ownerA.sessionId, nativeBridgeToken);
+        expect(poll.status).toBe(200);
+        delivered = (await poll.json() as { command?: typeof delivered }).command;
+        if (!delivered) await Bun.sleep(20);
+      }
+      expect(delivered?.command.requestId).toBe(sdkId);
+      expect(delivered?.principalId).toBe(ownerA.subjectId);
+      const completion = { ...pairing, requestId: delivered!.requestId, result: { result: { pages: [] } } };
+      expect((await request(server, resultPath, completion, ownerB.sessionId, nativeBridgeToken)).status).toBe(403);
+      expect((await request(server, resultPath, { ...completion, result: { eventCursor: -1 } },
+        ownerA.sessionId, nativeBridgeToken)).status).toBe(400);
+      expect((await request(server, resultPath, { ...pairing, requestId: delivered!.requestId,
+        error: { code: "OUTCOME_UNKNOWN", message: {} } }, ownerA.sessionId, nativeBridgeToken)).status).toBe(400);
+      expect((await request(server, resultPath, completion, ownerA.sessionId, nativeBridgeToken)).status).toBe(200);
+      expect(await awaitingBrowser).toMatchObject({ status: "applied", requestId: sdkId, result: { pages: [] } });
+      expect((await request(server, resultPath, completion, ownerA.sessionId, nativeBridgeToken)).status).toBe(200);
+      expect((await request(server, resultPath, completion, ownerB.sessionId, nativeBridgeToken)).status).toBe(403);
       const stalePoll = await request(server, "/product/native-spaces/pending", {
         channelToken: "not-the-channel", localSpaceId: localBinding.localSpaceId,
         profileRef: localBinding.profileRef
       }, ownerA.sessionId, nativeBridgeToken);
       expect([403, 409]).toContain(stalePoll.status);
-      const aPages = await command(server, ownerA.sessionId, {
-        spaceId: "i2-team-a-private-space", expectedEpoch: server.epoch,
-        expectedRuntimeGeneration: server.runtimeGeneration, method: "pages.list", params: {}
-      });
-      const bLease = { epoch: 2, runtimeGeneration: 2 };
-      const bPages = await command(server, ownerB.sessionId, {
-        spaceId: "i2-team-b-private-space", expectedEpoch: bLease.epoch,
-        expectedRuntimeGeneration: bLease.runtimeGeneration, method: "pages.list", params: {}
-      });
-      expect(aPages.status).toBe("applied");
-      expect(bPages.status).toBe("applied");
-
       const spacesA = await json(await request(server, "/product/spaces", undefined, ownerA.sessionId));
       const spacesB = await json(await request(server, "/product/spaces", undefined, ownerB.sessionId));
       expect(spacesA).toMatchObject([{ id: "i2-team-a-private-space", teamId: "i2-team-a" }]);

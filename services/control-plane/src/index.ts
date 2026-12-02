@@ -20,6 +20,7 @@ export * from "./standalone-space-control";
 export * from "./standalone-server";
 export * from "./auth";
 export * from "./native-control-ack";
+export * from "./native-command-bridge";
 export * from "./native-bridge-secret";
 export * from "./chromium-transfer";
 export * from "./remote-transfer-runtime";
