@@ -5,7 +5,7 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
-The hosted Ubuntu package build restored its first checkpoint and resumed compilation. On Mac, archive validation stopped at an Xcode SDK symlink. The corrected archive reader passed an extraction rehearsal with the actual checkpoint, and a hosted Mac retry is running. [Checkpoint results and retry](evidence/native-build-cache-2026-12-02.md#restoring-the-first-checkpoints).
+Both hosted package builds restored their first checkpoints and resumed native build actions. The Apple Silicon retry passed the Xcode SDK link check that stopped the previous Mac job. Both packages still await build and launch results. [Checkpoint results and retry](evidence/native-build-cache-2026-12-02.md#restoring-the-first-checkpoints).
 
 On Linux, two registered Spaces retained separate targets, windows and profiles while a physical drag reordered tabs in A and Ctrl+W closed the disposable tab. The authenticated run exited 0. [Registered-Space tab evidence](evidence/native-client-linux-2026-12-02.md#reordering-and-closing-tabs-inside-a-registered-space).
 
