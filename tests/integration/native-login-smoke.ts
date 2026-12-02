@@ -1146,8 +1146,15 @@ https://127.0.0.1:${caddyPort} {
     await waitFor(() => evaluate<boolean>(viewer,
       `!document.querySelector('#surface').hidden && document.querySelector('#remote-title').textContent === 'Native login fixture'`),
     "viewer reopen on replacement runtime", 30_000);
+    const viewport = await evaluate<string>(viewer, "document.querySelector('#remote-viewport').textContent");
+    const [width, height] = viewport.split(" × ").map(Number);
+    assert(width > 0 && height > 0, "Replacement runtime reported an invalid viewport");
+    await clickRemotePoint(viewer, width / 2, height / 2);
+    await waitFor(() => evaluate<boolean>(viewer,
+      "document.querySelector('#remote-title').textContent === 'Fixture field focused [trusted true]'"),
+    "trusted pointer input reached the reopened worker page", 30_000);
     assert(await isSessionActive(freshSessionId, undefined, gatewayOrigin));
-    console.log("PASS native viewer reopens on the restarted runtime after fresh sign-in");
+    console.log("PASS native viewer reopens on the restarted runtime after fresh sign-in and delivers trusted input");
   }
   const teardownNavigationUrl = clientOnly
     ? process.env.CLOUD_CHROME_TEST_REMOTE_URL!
