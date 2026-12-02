@@ -1,71 +1,77 @@
-name: macOS build host
-on:
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: Hosted Mac for the process and installed-browser profile lock test
-        type: choice
-        default: macos-26
-        options:
-          - macos-26
-          - macos-26-intel
-  push:
-    branches:
-      - feat/mac-arm64-check-20261201
-    paths:
-      - ".github/workflows/macos-host.yml"
+name: macOS linker timestamp regression
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  host:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 10
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 90
     steps:
-      - name: Record Mac build capacity
-        run: |
-          set -eu
-          echo "Repository: $GITHUB_REPOSITORY at $GITHUB_SHA"
-          uname -sm
-          sw_vers
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-version
-          sysctl hw.ncpu hw.memsize
-          df -k "$RUNNER_TEMP"
-          ls -d /Applications/Xcode*.app
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - name: Install workspaces
-        id: deps
-        run: bun install --ignore-scripts
-      - name: Verify the Mac profile lock with the installed browser
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+      - name: Install depot_tools
+        run: |
+          set -euxo pipefail
+          git init -q "$RUNNER_TEMP/depot_tools"
+          git -C "$RUNNER_TEMP/depot_tools" fetch --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git 55a39e603bee1ad299545508bc96e2a5d29d3cc4
+          git -C "$RUNNER_TEMP/depot_tools" checkout --detach FETCH_HEAD
+          DEPOT_TOOLS_UPDATE=0 "$RUNNER_TEMP/depot_tools/ensure_bootstrap"
+          "$RUNNER_TEMP/depot_tools/python-bin/python3" --version
+          echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
+          echo "DEPOT_TOOLS=$RUNNER_TEMP/depot_tools" >> "$GITHUB_ENV"
+          echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
+
+      - name: Checkout pinned W3Dev fork and apply CI source patch
+        run: |
+          set -euxo pipefail
+          FORK_REVISION="$(git rev-parse HEAD:deps/chromium)"
+          mkdir -p "$RUNNER_TEMP/chromium-workspace"
+          cd "$RUNNER_TEMP/chromium-workspace"
+          git init -q chromium
+          git -C chromium remote add origin https://github.com/W3Dev/chromium.git
+          git -C chromium fetch --depth 1 origin "$FORK_REVISION"
+          git -C chromium checkout --detach FETCH_HEAD
+          test "$(git -C chromium rev-parse HEAD)" = "$FORK_REVISION"
+          git -C chromium apply "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch"
+          git -C chromium diff --check
+          git -C chromium rev-parse HEAD
+          git -C chromium diff --stat
+
+      - name: Select Xcode for hooks and native targets
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+          REQUIRED_SDK="$(sed -n 's/^[[:space:]]*mac_sdk_official_version = "\([^"]*\)".*/\1/p' build/config/mac/mac_sdk.gni | head -1)"
+          echo "Pinned official macOS SDK: $REQUIRED_SDK; runner SDK: $SDK_VERSION"
+          # Prefer the official SDK when one of the installed Xcodes has it.
+          # The pinned fork permits newer SDKs for development builds.
+          for app in /Applications/Xcode*.app; do
+            dev="$app/Contents/Developer"
+            if [[ "$(DEVELOPER_DIR="$dev" xcrun --sdk macosx --show-sdk-version 2>/dev/null)" == "$REQUIRED_SDK" ]]; then
+              export DEVELOPER_DIR="$dev"
+              echo "DEVELOPER_DIR=$dev" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Sync pinned Chromium dependencies
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace"
+          # The pinned DEPS hooks resolve src/.vpython3 from the workspace.
+          ln -s chromium src
+          test -f src/.vpython3
+          gclient config --spec 'solutions = [{"name": "chromium", "url": "https://github.com/W3Dev/chromium.git", "managed": False}]'
+          gclient sync --no-history --nohooks
+          gclient runhooks
+          df -h /
+
+
+      - name: Regenerate the release graph across an Apple linker driver retimestamp
         run: |
           set -euo pipefail
-          test -x "$CLOUD_CHROME_TEST_CHROME_BINARY"
-          bash infra/ci/macos-client-identity.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$(uname -m)"
-          bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
-      - name: Check that the Apple Silicon verifier rejects an Intel-only executable
-        if: runner.arch == 'ARM64'
-        run: |
-          set -euo pipefail
-          printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("test browser"); return 0; }' |
-            xcrun clang -arch x86_64 -x c - -o "$RUNNER_TEMP/intel-only"
-          test "$(lipo -archs "$RUNNER_TEMP/intel-only")" = x86_64
-          if bash infra/ci/macos-client-identity.sh "$RUNNER_TEMP/intel-only" arm64; then exit 1; fi
-      - name: Enable macOS keyboard navigation for native controls
-        run: defaults write NSGlobalDomain AppleKeyboardUIMode -int 3
-      - name: Verify foreground OS input in the hosted Mac session
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: bun tests/integration/macos-native-input-smoke.ts
-      - name: Verify native NSOpenPanel selection and cancellation
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: bun tests/integration/macos-native-file-picker-smoke.ts
+          cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          python3 "$GITHUB_WORKSPACE/infra/ci/probe-macos-link-version.py"
