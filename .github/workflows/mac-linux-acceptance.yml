@@ -372,7 +372,13 @@ jobs:
           printf 'utc\tchrome_processes\tchrome_sum_rss_kib\tmem_total_kib\tmem_available_kib\troot_used_kib\tchrome_sum_cpu_seconds\n' > "$samples"
           sample='bash "$HOME/project/infra/ci/worker-resource-sample.sh"'
           ssh -F "$ssh_config" linux-worker "$sample" >> "$samples"
-          ssh -F "$ssh_config" linux-worker "while $sample; do sleep 5; done" >> "$samples" &
+          # A new SSH connection per sample follows the Mac's active WireGuard route.
+          (
+            while sleep 5; do
+              ssh -n -F "$ssh_config" -o ConnectTimeout=3 -o ServerAliveInterval=3 \
+                -o ServerAliveCountMax=1 linux-worker "$sample" >> "$samples" || continue
+            done
+          ) &
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           bash infra/ci/run-macos-native-login.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$ssh_config" linux-worker
