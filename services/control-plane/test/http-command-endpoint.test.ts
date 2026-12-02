@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CommandEnvelope, ViewerGrant } from "@cloud-chrome/contracts";
+import { sendViewerMessage } from "../src/http-command-endpoint";
 import {
   BunCommandServer,
   HttpCommandEndpoint,
@@ -16,6 +17,44 @@ interface Fixture {
   endpoint: HttpCommandEndpoint;
   leases: LeaseService;
 }
+
+describe("viewer socket backpressure", () => {
+  test("cancels a buffered frame send when its grant authority changes", async () => {
+    let authorized = true;
+    const data: { closed?: boolean; drainWaiter?: () => void } = {};
+    const socket = {
+      data,
+      send: () => -1,
+      close: () => { data.closed = true; }
+    } as unknown as Parameters<typeof sendViewerMessage>[0];
+
+    const pending = sendViewerMessage(socket, new Uint8Array([0xff, 0xd8]), () => authorized);
+    await Bun.sleep(25);
+    authorized = false;
+
+    const result = await Promise.race([
+      pending,
+      Bun.sleep(500).then(() => "timed_out" as const)
+    ]);
+    expect(result).toBe(false);
+    expect(data.drainWaiter).toBeUndefined();
+  });
+
+  test("resumes a buffered frame send when the socket drains", async () => {
+    const data: { closed?: boolean; drainWaiter?: () => void } = {};
+    const socket = {
+      data,
+      send: () => -1,
+      close: () => { data.closed = true; }
+    } as unknown as Parameters<typeof sendViewerMessage>[0];
+
+    const pending = sendViewerMessage(socket, new Uint8Array([0xff, 0xd8]));
+    await Bun.sleep(10);
+    data.drainWaiter?.();
+    expect(await pending).toBe(true);
+    expect(data.drainWaiter).toBeUndefined();
+  });
+});
 
 function createFixture(
   nativeRuntime?: NativeCommandRuntime,

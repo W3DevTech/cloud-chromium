@@ -506,11 +506,12 @@ function createOpaqueToken(): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-async function sendViewerMessage(
+export async function sendViewerMessage(
   socket: BunViewerSocket,
-  message: string | Uint8Array
+  message: string | Uint8Array,
+  isCurrent: () => boolean = () => true
 ): Promise<boolean> {
-  if (socket.data.closed) {
+  if (socket.data.closed || !isCurrent()) {
     return false;
   }
   const result = socket.send(message);
@@ -520,9 +521,25 @@ async function sendViewerMessage(
   if (result !== -1) {
     return true;
   }
-  return new Promise<boolean>((resolve) => {
-    socket.data.drainWaiter = () => resolve(!socket.data.closed);
-  });
+  while (!socket.data.closed && isCurrent()) {
+    const drained = await new Promise<boolean>((resolve) => {
+      let timeout: ReturnType<typeof setTimeout>;
+      const finish = (wasDrained: boolean): void => {
+        clearTimeout(timeout);
+        if (socket.data.drainWaiter === onDrain) {
+          socket.data.drainWaiter = undefined;
+        }
+        resolve(wasDrained);
+      };
+      const onDrain = (): void => finish(true);
+      socket.data.drainWaiter = onDrain;
+      timeout = setTimeout(() => finish(false), 100);
+    });
+    if (drained) {
+      return !socket.data.closed && isCurrent();
+    }
+  }
+  return false;
 }
 
 async function readFrameOrPoll(
@@ -962,8 +979,9 @@ export class BunCommandServer {
         capabilities: grant.capabilities
       }
     };
-    if (!await sendViewerMessage(socket, JSON.stringify(readyEvent))) {
-      this.closeViewerSocket(socket, 1001, "viewer_disconnected");
+    if (!await sendViewerMessage(socket, JSON.stringify(readyEvent), current)) {
+      this.closeViewerSocket(socket, current() ? 1001 : 1012,
+        current() ? "viewer_disconnected" : "runtime_replaced_or_grant_expired");
       return;
     }
 
@@ -979,7 +997,11 @@ export class BunCommandServer {
         if (frame.done || !current()) {
           break;
         }
-        if (!await sendViewerMessage(socket, frame.value)) {
+        if (!await sendViewerMessage(socket, frame.value, current)) {
+          if (!current()) {
+            this.closeViewerSocket(socket, 1012, "runtime_replaced_or_grant_expired");
+            return;
+          }
           break;
         }
         pendingRead = reader.read();
@@ -994,7 +1016,9 @@ export class BunCommandServer {
             ? "frame_source_closed"
             : "runtime_replaced_or_grant_expired"
         };
-        await sendViewerMessage(socket, JSON.stringify(endedEvent));
+        // The end marker is best-effort. Do not let a full socket buffer delay
+        // closing a stream whose frame source or authority has ended.
+        socket.send(JSON.stringify(endedEvent));
         this.closeViewerSocket(socket, 1012, endedEvent.reason);
       }
     } catch {
