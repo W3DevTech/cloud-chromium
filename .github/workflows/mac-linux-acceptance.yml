@@ -267,7 +267,7 @@ jobs:
           ssh_config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
           ssh -F "$ssh_config" linux-worker 'cd "$HOME/project" && bash infra/ci/start-native-login-fixture.sh'
           samples="$RUNNER_TEMP/guest-resources.tsv"
-          printf 'utc\tchrome_processes\tchrome_sum_rss_kib\tmem_total_kib\tmem_available_kib\troot_used_kib\n' > "$samples"
+          printf 'utc\tchrome_processes\tchrome_sum_rss_kib\tmem_total_kib\tmem_available_kib\troot_used_kib\tchrome_sum_cpu_seconds\n' > "$samples"
           sample='bash "$HOME/project/infra/ci/worker-resource-sample.sh"'
           ssh -F "$ssh_config" linux-worker "$sample" >> "$samples"
           ssh -F "$ssh_config" linux-worker "while $sample; do sleep 5; done" >> "$samples" &

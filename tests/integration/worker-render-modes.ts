@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createStandaloneControlPlaneAsync } from "../../services/control-plane/src/standalone-server";
@@ -63,6 +63,8 @@ const fixture = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request)
 } });
 const root = await mkdtemp(join(tmpdir(), "cloud-chromium-render-modes-"));
 try {
+  const pidFile = join(root, "control-plane.pid");
+  await writeFile(pidFile, String(process.pid) + "\n");
   for (const headless of [true, false]) {
     sourceGlyphs = undefined;
     const launch = performance.now();
@@ -121,11 +123,18 @@ try {
       });
       assert(distinct.size > 1, "The animated fixture produced no visible change");
       assert(lastJpeg && sourceGlyphs, "Missing worker image or text fixture reference");
+      const sample = Bun.spawnSync(["bash", join(import.meta.dir, "../../infra/ci/worker-resource-sample.sh"), pidFile],
+        { stdout: "pipe", stderr: "inherit" });
+      assert.equal(sample.exitCode, 0, "Could not read the rendering worker's process statistics");
+      const [, processes, rss, , , , cpu] = sample.stdout.toString().trim().split("\t");
+      const workerResources = { processes: Number(processes), sumRssKiB: Number(rss), sumCpuSeconds: Number(cpu) };
+      assert(Object.values(workerResources).every(value => Number.isFinite(value) && value > 0),
+        "No active Chromium worker resource sample was recorded");
       const textGlyphs = compareGlyphs(lastJpeg, sourceGlyphs);
       const steadyMs = times.at(-1)! - times[0]!;
       const steadyBytes = sizes.slice(1).reduce((a, b) => a + b, 0);
       console.log(JSON.stringify({ mode: headless ? "headless" : "headful-xvfb", startupMs,
-        width: 800, height: 600, textGlyphs, firstFrameMs: Math.round(times[0]! - start), packets: times.length,
+        width: 800, height: 600, textGlyphs, workerResources, firstFrameMs: Math.round(times[0]! - start), packets: times.length,
         distinctImages: distinct.size, steadyIntervalMs: Math.round(steadyMs),
         steadyFramesPerSecond: Number(((times.length - 1) * 1000 / steadyMs).toFixed(2)),
         steadyPayloadKbitPerSecond: Number((steadyBytes * 8 / steadyMs).toFixed(2)) }));

@@ -70,3 +70,14 @@ On December 2, the approved Linux host ran the loopback command from outer revis
 | Shaped loopback, headful Xvfb | 664 ms | 4.05 | 1427 / 1466 / 1449 | 98.48% | 97.34% |
 
 Every configuration received 12 distinct images and the two commands exited 0. Netem recorded ten packet drops across the shaped runs. As a negative control, shifting only the decoded crop one pixel horizontally made the headless check fail its glyph assertion with exit 1. The hosted runner will record its own measurements when the packaged Mac journey reaches the worker rendering comparison.
+
+### Worker process resources after twelve frames
+
+On December 2, the approved Linux host ran the unshaped command above at outer revision `5c3df8c` plus this sampler change, using the same staged browser and corrected content component. It recorded one sample for the Chromium descendants of each mode's own control-plane process before decoding the diagnostic text crop. Both fresh profiles delivered 12 distinct frames and passed the glyph checks. The command exited 0.
+
+| Rendering mode | Live Chromium processes | Sum of resident memory (KiB) | Sum of user and system CPU time (seconds) |
+| --- | ---: | ---: | ---: |
+| Headless | 10 | 4,196,896 | 45.95 |
+| Headful under Xvfb | 10 | 4,333,132 | 48.39 |
+
+Resident memory includes shared pages counted in multiple processes. CPU time is cumulative for the live processes since launch, including startup and navigation. These are endpoint samples for one workload. The sampler also passed a scope check with a CPU-consuming child and an unrelated process tree (one process and 0.29 CPU seconds versus zero processes and zero seconds). The hosted resource TSV adds `chrome_sum_cpu_seconds` to each measurement on the Ubuntu worker.
