@@ -43,6 +43,8 @@ A2 increased from 0.97 to 1 after the real Linux fork passed all five SDK accept
 
 GitHub reported that arm64 capacity prevented [the first input-gate job](https://github.com/W3DevTech/cloud-chromium/actions/runs/46744484899) from acquiring a runner. The [replacement Mac build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46747631246) acquired one. It requires the sidebar tests, profile isolation across a browser restart, native actions and stale-reference rejection. The [Linux build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46745700315) uses the same native patch. Its original Mac artifact reference points to the cancelled run. These attempts were superseded by the paired native package build at a037536.
 
+The hosted Apple Silicon session delivered a trusted keystroke into its foreground browser. [OS input evidence](evidence/native-input-macos.md).
+
 The Mac input tests set the native lease directly. A signed-in SDK takeover updating the same sidebar window's native lease still needs end-to-end proof. The two-browser CLI handoff verified source retention with the older Linux fork. The current workflow requires successful conditional closure on the patched binary.
 
 
