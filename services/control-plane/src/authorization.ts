@@ -2,7 +2,7 @@ import {
   ContractErrorException,
   type Space
 } from "@cloud-chrome/contracts";
-import type { SpaceRegistry } from "./spaces";
+import type { SpaceRegistry, SpaceRecord } from "./spaces";
 
 export type SpaceRole = "owner" | "member" | "agent";
 export type SpaceCapability = "observe" | "control" | "manage";
@@ -47,6 +47,10 @@ export class SpaceAuthorizationService {
   private readonly memberships = new Map<string, Map<string, SpaceMembership>>();
 
   constructor(private readonly spaces: SpaceRegistry) {}
+
+  space(spaceId: string): SpaceRecord {
+    return this.spaces.require(spaceId);
+  }
 
   grant(input: GrantMembershipInput, actor: AuthorizationActor): SpaceMembership {
     const space = this.spaces.require(input.spaceId);
@@ -119,6 +123,11 @@ export class SpaceAuthorizationService {
   get(spaceId: string, subjectId: string): SpaceMembership | undefined {
     const membership = this.memberships.get(spaceId)?.get(subjectId);
     return membership === undefined ? undefined : cloneMembership(membership);
+  }
+
+  ownerActorForSpace(spaceId: string): AuthorizationActor {
+    const space = this.spaces.require(spaceId);
+    return { subjectId: space.ownerId, teamId: space.teamId };
   }
 
   list(spaceId: string): SpaceMembership[] {

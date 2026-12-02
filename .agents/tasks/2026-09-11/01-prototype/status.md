@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The product gateway supports native-client Space registration and authenticated command delivery. Linux tests verified the server side with real Dex sessions and a protocol peer. Native paired-window execution and browser-process restart fencing remain open. [Registration and command results](evidence/native-client-registration-2026-12-02.md).
+
 The rebuilt Linux fork passed all 34 browser integration tests and both Go Dex suites. [Linux verification results](evidence/linux-fork-verification-2026-12-01.md).
 
 | Module | Verified | Remaining acceptance |

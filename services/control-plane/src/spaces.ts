@@ -9,6 +9,7 @@ import {
 export type SpaceDeletionState = "active" | "deletion_requested";
 
 export interface SpaceRecord extends Space {
+  runtimeHost?: "native-client";
   deletionState: SpaceDeletionState;
   deletionRequestedAtMs?: number;
 }
@@ -20,6 +21,7 @@ export interface CreateSpaceInput {
   profileRef: string;
   location: SpaceLocation;
   runtimeGeneration?: number;
+  runtimeHost?: "native-client";
 }
 
 export interface RuntimeGenerationSink {
@@ -42,11 +44,13 @@ export class SpaceRegistry {
       ownerId: input.ownerId,
       profileRef: input.profileRef,
       location: input.location,
+      ...(input.runtimeHost ? { runtimeHost: input.runtimeHost } : {}),
       runtimeGeneration: input.runtimeGeneration ?? 1,
       lifecycleState: "active",
       deletionState: "active"
     };
     validateSpace(space);
+    validateRuntimeHost(space);
     this.spaces.set(id, space);
     return cloneSpace(space);
   }
@@ -74,6 +78,7 @@ export class SpaceRegistry {
         throw new ContractErrorException("INVALID_ARGUMENT", "Duplicate Space in snapshot");
       }
       validateSpace(record);
+      validateRuntimeHost(record);
       if (
         record.deletionState !== "active" &&
         record.deletionState !== "deletion_requested"
@@ -160,4 +165,10 @@ export class SpaceRegistry {
 
 function cloneSpace(space: SpaceRecord): SpaceRecord {
   return { ...space };
+}
+
+export function validateRuntimeHost(space: SpaceRecord): void {
+  if (space.runtimeHost !== undefined && (space.runtimeHost !== "native-client" || space.location !== "local")) {
+    throw new ContractErrorException("INVALID_ARGUMENT", "Native client runtimes require a local Space");
+  }
 }

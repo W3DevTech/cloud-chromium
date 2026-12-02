@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createTransfer } from "@cloud-chrome/contracts";
 import {
   InMemoryStore,
+  NativeControlAckRegistry,
   JsonControlPlanePersistence,
   LeaseService,
   SpaceAuthorizationService,
@@ -87,8 +88,20 @@ describe("control-plane JSON persistence", () => {
   test("captures and restores validated Spaces, ACLs, leases, runtimes, Tasks, and transfers", async () => {
     const adapter = new MemoryFileAdapter();
     const source = createSource();
+    const nativeControl = new NativeControlAckRegistry();
+    nativeControl.bind({
+      spaceId: "space-b", localSpaceId: "native-space-b", profileRef: "native-profile-b",
+      runtimeGeneration: 1
+    });
+    nativeControl.prepare({
+      transitionId: "native-transition-b", spaceId: "space-b", holder: "human",
+      principalId: "owner-b", expectedEpoch: 0, epoch: 1, runtimeGeneration: 1,
+      expiresAtMs: 20_000, previousPrincipalId: "owner-b"
+    });
     const persistence = new JsonControlPlanePersistence("control-plane.json", adapter);
-    const captured = await persistence.saveFrom(source.spaces, source.authorization, source.store);
+    const captured = await persistence.saveFrom(
+      source.spaces, source.authorization, source.store, nativeControl.snapshot()
+    );
 
     const restoredStore = new InMemoryStore();
     const restoredSpaces = new SpaceRegistry();
@@ -111,6 +124,14 @@ describe("control-plane JSON persistence", () => {
     expect(restoredStore.transfers.get("transfer-a")).toMatchObject({
       destinationSpaceId: "space-b",
       phase: "requested"
+    });
+    const restoredState = await persistence.load();
+    const restoredNativeControl = new NativeControlAckRegistry(restoredState.nativeControl);
+    expect(restoredNativeControl.binding("space-b")).toMatchObject({
+      localSpaceId: "native-space-b", runtimeGeneration: 1
+    });
+    expect(restoredNativeControl.pendingTransition("space-b")).toMatchObject({
+      transitionId: "native-transition-b", previousPrincipalId: "owner-b"
     });
   });
 
