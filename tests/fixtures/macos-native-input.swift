@@ -232,12 +232,36 @@ case "button-center", "tab-center", "focus-button":
         }
     }
     if action == "focus-button" {
-        guard focusTargets.count == 1 else { exit(5) }
+        guard focusTargets.count == 1 else {
+            fputs("AX focus lookup visited \(visited) elements and found \(focusTargets.count) named buttons.\n", stderr)
+            exit(5)
+        }
         let (target, label) = focusTargets[0]
-        guard AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
-              let selected = attribute(browser, kAXFocusedUIElementAttribute as CFString),
-              CFGetTypeID(selected) == AXUIElementGetTypeID(),
-              CFEqual(selected, target) else { exit(5) }
+        let result = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        guard result == .success else {
+            fputs("AX could not focus the named button (status \(result.rawValue)).\n", stderr)
+            exit(5)
+        }
+        let system = AXUIElementCreateSystemWide()
+        let deadline = Date().addingTimeInterval(3)
+        var verified = false
+        repeat {
+            if let selected = attribute(system, kAXFocusedUIElementAttribute as CFString),
+               CFGetTypeID(selected) == AXUIElementGetTypeID() {
+                let item = selected as! AXUIElement
+                let role = attribute(item, kAXRoleAttribute as CFString) as? String
+                let labels = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { attribute(item, $0 as CFString) as? String }
+                if role == (kAXButtonRole as String) && labels.contains(label) {
+                    verified = true
+                    break
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        } while Date() < deadline
+        guard verified else {
+            fputs("AX did not report focus on the named button after setting focus.\n", stderr)
+            exit(5)
+        }
         print(label)
     } else if centers.count == 1 {
         print(Int(centers[0].x), Int(centers[0].y))
