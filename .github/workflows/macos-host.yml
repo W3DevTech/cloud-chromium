@@ -57,6 +57,8 @@ jobs:
             xcrun clang -arch x86_64 -x c - -o "$RUNNER_TEMP/intel-only"
           test "$(lipo -archs "$RUNNER_TEMP/intel-only")" = x86_64
           if bash infra/ci/macos-client-identity.sh "$RUNNER_TEMP/intel-only" arm64; then exit 1; fi
+      - name: Enable macOS keyboard navigation for native controls
+        run: defaults write NSGlobalDomain AppleKeyboardUIMode -int 3
       - name: Verify foreground OS input in the hosted Mac session
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         env:

@@ -362,6 +362,8 @@ jobs:
           command -v qemu-system-x86_64 >/dev/null || brew install qemu
           bash infra/ci/start-linux-guest.sh
           bash infra/ci/provision-linux-guest.sh
+      - name: Enable macOS keyboard navigation for native controls
+        run: defaults write NSGlobalDomain AppleKeyboardUIMode -int 3
       - name: Exercise the Mac client against the Linux worker
         env:
           CLOUD_CHROME_TEST_EPHEMERAL_RUNNER: "1"
