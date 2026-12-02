@@ -32,22 +32,7 @@ bash infra/ci/run-macos-native-login.sh \
   linux-worker
 ```
 
-The client opens three SSH forwards to the guest, starts a temporary native
-Chromium profile, signs in through Dex without a pasted token, connects to the
-registered viewer, exercises click/text/frame/reload behavior, checks bearer
-origin containment, intercepts the native file chooser to upload exact bytes,
-and saves a selected remote download with exact bytes. It disconnects and
-reconnects, and signs out. It then restarts
-the persistent guest control plane, confirms the old product session and old
-runtime generation fail, opens the replacement runtime, and confirms the
-viewer works again with a fresh session. The client prints no credentials or
-session IDs and removes its temporary credential copy on exit. The Mac also
-runs the SDK Task CLI and checks owner/guest isolation, scoped worker tokens
-and WebSocket revocation against the same Linux worker.
-
-For an already-running HTTPS control origin without the guest restart check,
-`tests/integration/native-login-smoke.ts --client-only` can run with the
-`CLOUD_CHROME_TEST_*` environment described in `services/auth-server/README.md`.
+The client opens three loopback SSH forwards to the worker. From a temporary Chromium profile, it signs in with Dex, opens its Cloud Space and exercises trusted input, navigation and text rendering. It selects and cancels native file panels, checks the exact uploaded and saved bytes, and chooses a local download folder. It selects a local tab and the connected cloud tab through the native vertical sidebar. The test verifies session revocation, same-runtime reconnect, gateway interruption and control-plane restart. After the restart it checks that the old product session and runtime generation fail before the viewer receives trusted input on the reopened worker. Separate journeys cover atomic transfer, SDK and OS credential storage, Space drag, and concurrent two-Space control. [Client-only reproduction](../../services/auth-server/README.md).
 
 For a client with two isolated test network paths, set
 `CLOUD_CHROME_TEST_NETWORK_SWITCH` to an executable that changes the active

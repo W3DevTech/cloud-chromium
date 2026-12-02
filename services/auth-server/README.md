@@ -117,27 +117,30 @@ redirects. Sign-out revokes it; leaving or closing the viewer also attempts
 revocation. The server's existing 15-minute session expiry is the fallback if
 the browser process ends before that request completes.
 
-For acceptance against an already-running HTTPS control origin, use the
-reusable client-only smoke. It opens the native viewer, signs in through the
-configured Dex issuer, connects to the supplied Space, records only request
-origins and counts, then checks sign-out and navigation teardown by probing
-whether the opaque session is still accepted. Do not pass a bearer or session
-ID to the script.
+For the packaged Mac, the acceptance workflow runs `infra/ci/run-macos-native-login.sh`. It sets up private SSH forwards and copies the fixture certificates, credentials and Space identity. The browser signs in through Dex. Its owner session opens the configured Space, and the viewer connects with the current lease and runtime generation returned by the product API. The client also verifies that sign-out and viewer teardown revoke the session. [Hosted setup](../../infra/ci/README.md).
+
+To repeat the client-only journey on Linux, use the SSH configuration, running forwards and private fixture from that setup. The example expects `test_root` to contain the client copy of `client.env`, `credentials.json`, `issuer.crt` and `worker.crt`. The SSH alias must reach the worker account that owns the test observer. Set `browser_binary` to the packaged Linux fork and `ssh_config` to the pinned client configuration.
 
 ```sh
-NODE_EXTRA_CA_CERTS="$test_root/dex/issuer.crt" \
-CLOUD_CHROME_TEST_CHROME_BINARY=/absolute/path/to/chrome \
-CLOUD_CHROME_TEST_DEX_ISSUER=https://127.0.0.1:19443/dex \
-CLOUD_CHROME_TEST_DEX_CA="$test_root/dex/issuer.crt" \
-CLOUD_CHROME_TEST_DEX_CREDENTIALS="$test_root/dex/credentials.json" \
-CLOUD_CHROME_TEST_PRODUCT_ORIGIN=https://control.example:8443 \
-CLOUD_CHROME_TEST_SPACE_ID=example-space \
-CLOUD_CHROME_TEST_PAGE_ID=example-page \
-CLOUD_CHROME_TEST_EPOCH=1 \
-CLOUD_CHROME_TEST_RUNTIME_GENERATION=1 \
-CLOUD_CHROME_TEST_REMOTE_URL=https://fixture.example/ \
-bun tests/integration/native-login-smoke.ts --client-only
+(
+  set -eu
+  umask 077
+  set -a
+  . "$test_root/client.env"
+  set +a
+  cat "$test_root/issuer.crt" "$test_root/worker.crt" > "$test_root/client-cas.pem"
+  export NODE_EXTRA_CA_CERTS="$test_root/client-cas.pem"
+  export CLOUD_CHROME_TEST_CHROME_BINARY="$browser_binary"
+  export CLOUD_CHROME_TEST_DEX_CA="$test_root/issuer.crt"
+  export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$test_root/credentials.json"
+  export CLOUD_CHROME_TEST_SSH_CONFIG="$ssh_config"
+  export CLOUD_CHROME_TEST_SSH_TARGET=linux-worker
+  export CLOUD_CHROME_TEST_FIXTURE_DIR="$test_root"
+  dbus-run-session -- bun tests/integration/native-login-smoke.ts --client-only --sidebar-tab-check
+)
 ```
+
+Add `--restart-checks` to exercise a gateway interruption, service restart, stale-generation rejection and fresh owner sign-in against that disposable worker.
 
 The product origin must be the same origin as the browser's pinned worker
 origin. Optional `CLOUD_CHROME_TEST_HOST_RESOLVER_RULES` sets Chromium's host
