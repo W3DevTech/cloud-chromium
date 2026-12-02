@@ -796,7 +796,7 @@ https://127.0.0.1:${caddyPort} {
     const pairASessionIndex = await commandGate.sessionCount();
     const pairA = await signInAndPairNativeProfile({
       cdp: cdpA, connect: connectCdp, pages, issuer, credential: credentials[0]!,
-      productSpaceId: productA.spaceId,
+      productSpaceId: productA.spaceId, label: "Space A",
     });
     const pairASessionId = await waitFor(async () => commandGate.sessionAt(pairASessionIndex),
       "owner session created in native Space A");
@@ -804,7 +804,7 @@ https://127.0.0.1:${caddyPort} {
     const pairBSessionIndex = await commandGate.sessionCount();
     const pairB = await signInAndPairNativeProfile({
       cdp: cdpB, connect: connectCdp, pages, issuer, credential: credentials[0]!,
-      productSpaceId: productB.spaceId,
+      productSpaceId: productB.spaceId, label: "Space B",
     });
     const pairBSessionId = await waitFor(async () => commandGate.sessionAt(pairBSessionIndex),
       "owner session created in native Space B");

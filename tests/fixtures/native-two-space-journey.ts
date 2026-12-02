@@ -34,6 +34,26 @@ export function assertSecretRotated(
   assert(current !== previous, failureMessage);
 }
 
+/** Assert a product command fails without serializing its request or error body. */
+async function expectHttpCommandDenied(
+  command: () => Promise<unknown>,
+  status: number,
+  errorCode: string,
+  label: string,
+): Promise<void> {
+  let observedError: unknown;
+  try {
+    await command();
+  } catch (error) {
+    observedError = error;
+  }
+  assert(observedError !== undefined, label + " unexpectedly succeeded");
+  const response = observedError as { status?: unknown; body?: unknown };
+  assert(response.status === status, label + " returned an unexpected HTTP status");
+  const body = response.body as { errorCode?: unknown } | undefined;
+  assert(body?.errorCode === errorCode, label + " returned an unexpected error code");
+}
+
 /** Creates a local Space only by clicking Chromium's native sidebar button. */
 export async function createLocalSpaceFromSidebar(input: {
   browserUserDataDir: string;
@@ -85,6 +105,7 @@ async function signInNativeViewer(input: {
   pages(): Promise<NativePairPageTarget[]>;
   issuer: URL;
   credential: FixtureLogin;
+  label?: string;
 }): Promise<void> {
   await input.cdp.call("Runtime.enable");
   await waitFor(async () => evaluate<boolean>(input.cdp,
@@ -115,7 +136,8 @@ async function signInNativeViewer(input: {
     auth.socket.close();
   }
   await waitFor(async () => evaluate<boolean>(input.cdp,
-    "document.querySelector('#account-status').textContent.startsWith('Signed in')"), "native product sign-in", 25_000);
+    "document.querySelector('#account-status').textContent.startsWith('Signed in')"),
+    `${input.label ?? "Native viewer"} product sign-in`, 25_000);
 }
 
 /** Signs in and pairs through the real native viewer UI and typed Mojo handler. */
@@ -126,6 +148,7 @@ export async function signInAndPairNativeProfile(input: {
   issuer: URL;
   credential: FixtureLogin;
   productSpaceId: string;
+  label?: string;
 }): Promise<NativePairWindow> {
   await signInNativeViewer(input);
   await waitFor(async () => evaluate<boolean>(input.cdp,
@@ -288,6 +311,47 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   const initialBPage = localPage;
   let remotePage = bSpace.page(localPage.pageId, localPage.documentGeneration);
 
+  const agentVisibleSpaces = await productJson(input.gatewayFetch, input.productOrigin,
+    "/product/spaces", input.agentSessionId) as Array<{ id?: unknown }>;
+  assert(agentVisibleSpaces.some(space => space.id === b.productSpaceId),
+    "The agent could not list its authorized B Space");
+  assert(!agentVisibleSpaces.some(space => space.id === a.productSpaceId),
+    "Read-only Space listing disclosed A to the B-only agent");
+
+  const readOnlySnapshot = await remotePage.snapshot();
+  assert.equal(readOnlySnapshot.status, "applied",
+    "The paired B agent could not read its current native page snapshot");
+  const snapshotResult = readOnlySnapshot.result as {
+    page?: { url?: unknown };
+    snapshot?: { nodes?: unknown[] };
+  } | undefined;
+  assert(snapshotResult?.page?.url === localFixtureUrl,
+    "The read-only snapshot was not scoped to B's ordinary native tab");
+  assert(Array.isArray(snapshotResult?.snapshot?.nodes) && snapshotResult.snapshot.nodes.length > 0,
+    "The authorized native read-only snapshot contained no accessible nodes");
+
+  await expectHttpCommandDenied(
+    () => remotePage.evaluate("document.title"), 400, "INVALID_ARGUMENT",
+    "Native SDK page.evaluate",
+  );
+  await expectHttpCommandDenied(
+    () => client.dispatch(createCommand({
+      spaceId: b.productSpaceId,
+      expectedEpoch: agentLease.epoch,
+      expectedRuntimeGeneration: b.runtimeGeneration,
+      pageId: initialBPage.pageId,
+      expectedDocumentGeneration: initialBPage.documentGeneration,
+    }, "Runtime.evaluate", {})),
+    400, "INVALID_ARGUMENT", "Raw browser protocol dispatch",
+  );
+  const foreignSpace = new SpaceHandle(client, a.productSpaceId, a.epoch,
+    a.runtimeGeneration);
+  await expectHttpCommandDenied(
+    () => foreignSpace.listPages(), 403, "NOT_AUTHORIZED",
+    "B-only agent read of A's native Space",
+  );
+  console.log("PASS native SDK scope: B snapshot applied; A was omitted and denied; raw protocol and evaluate were rejected");
+
   // Hold B's real SDK top-level navigation before its response commits while
   // the user types into A. The route status proves B requested the navigation;
   // its receipt stays pending until the fixture releases the response.
@@ -427,6 +491,12 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   const directStale = await remotePage.goto(new URL("/stale-after-takeover-b", input.fixtureUrl).href);
   assert.equal(directStale.status, "failed", "Direct stale B SDK command did not fail as a receipt");
   assert.equal(directStale.errorCode, "NOT_AUTHORIZED", "Former agent was not denied as a non-holder");
+  const staleReadOnly = await remotePage.snapshot();
+  assert.equal(staleReadOnly.status, "failed",
+    "A former agent retained native read-only access after takeover");
+  assert.equal(staleReadOnly.errorCode, "NOT_AUTHORIZED",
+    "A former agent's post-takeover snapshot was not denied as a non-holder");
+  console.log("PASS native read-only access was revoked for the former B agent after takeover");
   assert.equal(await evaluate<string>(b.localTabCdp!, "document.title"), "Second document",
     "A fenced SDK command navigated B after takeover");
   const fixtureObservations = await (await fetch(new URL("/observations", input.fixtureUrl), {
@@ -668,7 +738,7 @@ async function exerciseNativeBrowserProcessRestart(input: {
   const reauthAIndex = await input.commandGate.sessionCount();
   const pairA = await signInAndPairNativeProfile({
     cdp: cdpA, connect: input.connect, pages: input.pages, issuer: input.issuer,
-    credential: input.ownerCredential, productSpaceId: a.productSpaceId,
+    credential: input.ownerCredential, productSpaceId: a.productSpaceId, label: "Restarted Space A",
   });
   const reauthASession = await waitFor(async () => input.commandGate.sessionAt(reauthAIndex),
     "reauthenticated owner session in local Space A");
@@ -676,7 +746,7 @@ async function exerciseNativeBrowserProcessRestart(input: {
   const reauthBIndex = await input.commandGate.sessionCount();
   await signInNativeViewer({
     cdp: cdpB, connect: input.connect, pages: input.pages, issuer: input.issuer,
-    credential: input.ownerCredential,
+    credential: input.ownerCredential, label: "Restarted Space B",
   });
   const reauthBSession = await waitFor(async () => input.commandGate.sessionAt(reauthBIndex),
     "reauthenticated owner session in local Space B");
