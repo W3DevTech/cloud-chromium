@@ -142,7 +142,9 @@ export class NativeCommandBridge {
     for (const [requestId, pending] of this.pending) {
       if (pending.binding.spaceId === spaceId) {
         this.remove(requestId);
-        pending.reject(new ContractErrorException("RUNTIME_REPLACED", reason));
+        pending.reject(new ContractErrorException(
+          pending.delivered ? "OUTCOME_UNKNOWN" : "RUNTIME_REPLACED", reason
+        ));
       }
     }
   }
@@ -171,7 +173,7 @@ export class NativeCommandBridge {
 function sameBinding(left: NativeSpaceBinding, right: NativeSpaceBinding): boolean {
   return left.spaceId === right.spaceId && left.localSpaceId === right.localSpaceId &&
     left.profileRef === right.profileRef && left.runtimeGeneration === right.runtimeGeneration &&
-    left.channelToken === right.channelToken;
+    left.nativeInstanceId === right.nativeInstanceId && left.channelToken === right.channelToken;
 }
 
 function isContractErrorCode(value: string): value is ContractErrorCode {

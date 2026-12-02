@@ -52,6 +52,17 @@ export class SpaceAuthorizationService {
     return this.spaces.require(spaceId);
   }
 
+  advanceRuntimeGeneration(
+    spaceId: string, expectedGeneration: number, nextGeneration: number
+  ): SpaceRecord {
+    const current = this.spaces.require(spaceId);
+    if (current.runtimeGeneration !== expectedGeneration ||
+        nextGeneration !== expectedGeneration + 1) {
+      throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
+    }
+    return this.spaces.advanceRuntimeGeneration(spaceId, nextGeneration);
+  }
+
   grant(input: GrantMembershipInput, actor: AuthorizationActor): SpaceMembership {
     const space = this.spaces.require(input.spaceId);
     if (space.deletionState !== "active") {

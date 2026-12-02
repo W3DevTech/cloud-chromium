@@ -116,24 +116,88 @@ export class ProductGateway {
       this.assertActive(session);
       if (path === "/product/native-spaces/bind") {
         this.assertNativeBridge(request);
+        if (!this.management?.nativeControl) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Native control is unavailable");
+        }
         const body = object(input);
         const spaceId = string(body, "spaceId");
-        this.acl.requireActor(session.session, {
+        const actor = this.acl.requireActor(session.session, {
           spaceId, nowMs: this.now(), capability: "manage"
         });
         if (this.management?.memberships.space(spaceId).location !== "local") {
           throw new ContractErrorException("NOT_AUTHORIZED", "Only a native local Space can be paired");
         }
+        const space = this.management.memberships.space(spaceId);
         const runtimeGeneration = positiveInteger(body, "runtimeGeneration");
-        if (this.leases.get(spaceId)?.runtimeGeneration !== runtimeGeneration) {
+        const previousBinding = this.management?.nativeControl?.binding(spaceId);
+        const localSpaceId = string(body, "localSpaceId");
+        const profileRef = string(body, "profileRef");
+        const nativeInstanceId = string(body, "nativeInstanceId");
+        if (nativeInstanceId.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(nativeInstanceId)) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Native instance ID is invalid");
+        }
+        const expectedChannelToken = body.expectedChannelToken === undefined
+          ? undefined : string(body, "expectedChannelToken");
+        if (previousBinding && (previousBinding.localSpaceId !== localSpaceId ||
+            previousBinding.profileRef !== profileRef)) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Native profile is already paired");
+        }
+        if (this.management?.nativeControl?.snapshot().bindings.some((candidate) =>
+            candidate.spaceId !== spaceId &&
+            (candidate.localSpaceId === localSpaceId || candidate.profileRef === profileRef))) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Native profile is already paired");
+        }
+        const currentLease = this.leases.get(spaceId);
+        if (previousBinding?.nativeInstanceId === nativeInstanceId &&
+            previousBinding.runtimeGeneration === space.runtimeGeneration &&
+            currentLease?.runtimeGeneration === space.runtimeGeneration) {
+          await this.management?.persist?.();
+          return json(previousBinding, 200);
+        }
+        if (space.runtimeGeneration !== runtimeGeneration ||
+            currentLease?.runtimeGeneration !== runtimeGeneration) {
           throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
         }
-        const previousBinding = this.management?.nativeControl?.binding(spaceId);
+        if (!previousBinding && expectedChannelToken !== undefined) {
+          throw new ContractErrorException("LEASE_STALE", "Native binding compare-and-swap failed");
+        }
+        let nextRuntimeGeneration = runtimeGeneration;
+        const instanceChanged = previousBinding !== undefined &&
+          previousBinding.nativeInstanceId !== nativeInstanceId;
+        const needsHumanReset = currentLease !== undefined &&
+          (currentLease.holder !== "human" || currentLease.principalId !== space.ownerId);
+        const replacesInstance = instanceChanged ||
+          (previousBinding === undefined && needsHumanReset);
+        if (instanceChanged && previousBinding?.channelToken !== expectedChannelToken) {
+          throw new ContractErrorException("LEASE_STALE", "Native binding compare-and-swap failed");
+        }
+        if (replacesInstance) {
+          const nextGeneration = runtimeGeneration + 1;
+          if (!Number.isSafeInteger(nextGeneration)) {
+            throw new ContractErrorException("OUTCOME_UNKNOWN", "Native runtime generation is exhausted");
+          }
+          this.management.memberships.advanceRuntimeGeneration(
+            spaceId, runtimeGeneration, nextGeneration
+          );
+          const resetLease = this.leases.grant({
+            spaceId, principalId: space.ownerId, holder: "human",
+            runtimeGeneration: nextGeneration, nowMs: this.now(),
+            ttlMs: this.management.leaseTtlMs
+          }, actor);
+          nextRuntimeGeneration = nextGeneration;
+          this.management.tasks.interruptActive(spaceId);
+          if (currentLease) {
+            this.workerTokens.revokeSpaceSubject(spaceId, currentLease.principalId);
+          }
+          if (resetLease.runtimeGeneration !== nextGeneration) {
+            throw new ContractErrorException("RUNTIME_REPLACED", "Native runtime replacement was superseded");
+          }
+        }
         let binding;
         try {
           binding = this.management?.nativeControl?.bind({
-            spaceId, localSpaceId: string(body, "localSpaceId"),
-            profileRef: string(body, "profileRef"), runtimeGeneration
+            spaceId, localSpaceId, profileRef,
+            runtimeGeneration: nextRuntimeGeneration, nativeInstanceId
           });
         } catch (error) {
           if (error instanceof Error && (error.message === "native_space_binding_conflict" ||
@@ -147,7 +211,9 @@ export class ProductGateway {
         }
         if (previousBinding && (previousBinding.runtimeGeneration !== binding.runtimeGeneration ||
             previousBinding.channelToken !== binding.channelToken)) {
-          this.nativeCommands.invalidateSpace(spaceId);
+          this.nativeCommands.invalidateSpace(
+            spaceId, "Native profile process was replaced"
+          );
         }
         await this.management?.persist?.();
         return json(binding, 201);
@@ -158,8 +224,10 @@ export class ProductGateway {
         const channelToken = string(body, "channelToken");
         const localSpaceId = string(body, "localSpaceId");
         const profileRef = string(body, "profileRef");
+        const nativeInstanceId = string(body, "nativeInstanceId");
         const matches = this.management?.nativeControl?.snapshot().bindings.filter((binding) =>
-          binding.localSpaceId === localSpaceId && binding.profileRef === profileRef) ?? [];
+          binding.localSpaceId === localSpaceId && binding.profileRef === profileRef &&
+          binding.nativeInstanceId === nativeInstanceId) ?? [];
         if (matches.length !== 1) {
           throw new ContractErrorException("NOT_AUTHORIZED", "Native profile binding is invalid");
         }
@@ -187,6 +255,7 @@ export class ProductGateway {
         if (transition === undefined || binding === undefined ||
             binding.localSpaceId !== string(body, "localSpaceId") ||
             binding.profileRef !== string(body, "profileRef") ||
+            binding.nativeInstanceId !== string(body, "nativeInstanceId") ||
             binding.channelToken !== string(body, "channelToken") ||
             binding.runtimeGeneration !== transition.runtimeGeneration) {
           throw new ContractErrorException("LEASE_STALE", "Native transition acknowledgement is stale");
@@ -213,8 +282,10 @@ export class ProductGateway {
         const channelToken = string(body, "channelToken");
         const localSpaceId = string(body, "localSpaceId");
         const profileRef = string(body, "profileRef");
+        const nativeInstanceId = string(body, "nativeInstanceId");
         const matches = this.management?.nativeControl?.snapshot().bindings.filter((binding) =>
-          binding.localSpaceId === localSpaceId && binding.profileRef === profileRef) ?? [];
+          binding.localSpaceId === localSpaceId && binding.profileRef === profileRef &&
+          binding.nativeInstanceId === nativeInstanceId) ?? [];
         if (matches.length !== 1) {
           throw new ContractErrorException("NOT_AUTHORIZED", "Native profile binding is invalid");
         }
@@ -252,10 +323,11 @@ export class ProductGateway {
         const channelToken = string(body, "channelToken");
         const localSpaceId = string(body, "localSpaceId");
         const profileRef = string(body, "profileRef");
+        const nativeInstanceId = string(body, "nativeInstanceId");
         if (!queued) {
           const completedBinding = this.management?.nativeControl?.snapshot().bindings.find((candidate) =>
             candidate.localSpaceId === localSpaceId && candidate.profileRef === profileRef &&
-            candidate.channelToken === channelToken);
+            candidate.channelToken === channelToken && candidate.nativeInstanceId === nativeInstanceId);
           if (completedBinding && this.nativeCommands.isCompleted(requestId, completedBinding)) {
             this.assertActive(session);
             this.acl.requireMembership(session.session, {
@@ -269,6 +341,7 @@ export class ProductGateway {
           this.management?.nativeControl?.binding(queued.command.spaceId);
         if (!queued || !binding || binding.channelToken !== channelToken ||
             binding.localSpaceId !== localSpaceId || binding.profileRef !== profileRef ||
+            binding.nativeInstanceId !== nativeInstanceId ||
             binding.runtimeGeneration !== queued.command.expectedRuntimeGeneration) {
           throw new ContractErrorException("LEASE_STALE", "Native command result is stale");
         }

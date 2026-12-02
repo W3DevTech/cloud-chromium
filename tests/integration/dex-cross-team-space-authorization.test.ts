@@ -84,7 +84,7 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
 
       const localBinding = {
         spaceId: "i2-team-a-private-space", localSpaceId: "native-local-a",
-        profileRef: "native-profile-a", runtimeGeneration: server.runtimeGeneration
+        profileRef: "native-profile-a", nativeInstanceId: crypto.randomUUID(), runtimeGeneration: server.runtimeGeneration
       };
       expect((await request(server, "/product/native-spaces/bind", localBinding,
         ownerA.sessionId)).status).toBe(403);
@@ -102,7 +102,7 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
         ...localBinding, spaceId: "i2-team-b-private-space"
       }, ownerB.sessionId, nativeBridgeToken)).status).toBe(400);
       const pairing = { channelToken: firstBinding.channelToken, localSpaceId: localBinding.localSpaceId,
-        profileRef: localBinding.profileRef };
+        profileRef: localBinding.profileRef, nativeInstanceId: localBinding.nativeInstanceId };
       const nextPath = "/product/native-spaces/commands/next";
       const resultPath = "/product/native-spaces/commands/result";
       const sdkId = crypto.randomUUID();
@@ -134,7 +134,7 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
       expect((await request(server, resultPath, completion, ownerB.sessionId, nativeBridgeToken)).status).toBe(403);
       const stalePoll = await request(server, "/product/native-spaces/pending", {
         channelToken: "not-the-channel", localSpaceId: localBinding.localSpaceId,
-        profileRef: localBinding.profileRef
+        profileRef: localBinding.profileRef, nativeInstanceId: localBinding.nativeInstanceId
       }, ownerA.sessionId, nativeBridgeToken);
       expect([403, 409]).toContain(stalePoll.status);
       const spacesA = await json(await request(server, "/product/spaces", undefined, ownerA.sessionId));
@@ -206,7 +206,7 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
       expect(rebound.channelToken).not.toBe(firstBinding.channelToken);
       expect((await request(server, "/product/native-spaces/pending", {
         channelToken: firstBinding.channelToken, localSpaceId: localBinding.localSpaceId,
-        profileRef: localBinding.profileRef
+        profileRef: localBinding.profileRef, nativeInstanceId: localBinding.nativeInstanceId
       }, ownerA.sessionId, nativeBridgeToken)).status).toBe(403);
       const stateAfterRebind = await new JsonControlPlanePersistence(statePath).load();
       expect(stateAfterRebind.nativeControl?.bindings[0]).toMatchObject({
@@ -220,7 +220,7 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
       const afterRelogin = await request(server, "/product/native-spaces/bind", {
         ...localBinding, runtimeGeneration: reopened.runtimeGeneration
       }, ownerARelogin.sessionId, nativeBridgeToken);
-      expect(afterRelogin.status).toBe(201);
+      expect(afterRelogin.status).toBe(200);
       expect((await afterRelogin.json() as { channelToken: string }).channelToken)
         .toBe(rebound.channelToken);
       expect((await request(server, "/product/spaces", undefined, ownerB.sessionId)).status).toBe(200);
@@ -238,10 +238,29 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
       expect((await request(server, "/product/runtime", { spaceId: local.spaceId, action: "open" },
         ownerARelogin.sessionId)).status).toBe(403);
       expect(server.runtimeManager?.get(local.spaceId)).toBeUndefined();
-      expect((await request(server, "/product/native-spaces/bind", {
+      const localProfile = {
         spaceId: local.spaceId, localSpaceId: "native-client-local", profileRef: "native-client-profile",
-        runtimeGeneration: local.runtimeGeneration
-      }, ownerARelogin.sessionId, nativeBridgeToken)).status).toBe(201);
+        runtimeGeneration: local.runtimeGeneration, nativeInstanceId: crypto.randomUUID()
+      };
+      const bindPath = "/product/native-spaces/bind";
+      const initial = await request(server, bindPath, localProfile, ownerARelogin.sessionId, nativeBridgeToken);
+      expect(initial.status).toBe(201);
+      const oldChannel = (await initial.json() as { channelToken: string }).channelToken;
+      const replacement = {
+        ...localProfile, nativeInstanceId: crypto.randomUUID(), expectedChannelToken: oldChannel
+      };
+      const rotated = await request(server, bindPath, replacement, ownerARelogin.sessionId, nativeBridgeToken);
+      expect(rotated.status).toBe(201);
+      const newBinding = await rotated.json() as { channelToken: string; runtimeGeneration: number };
+      expect(newBinding.runtimeGeneration).toBe(local.runtimeGeneration + 1);
+      expect(newBinding.channelToken === oldChannel).toBe(false);
+      const retry = await request(server, bindPath, replacement, ownerARelogin.sessionId, nativeBridgeToken);
+      expect(retry.status).toBe(200);
+      expect((await retry.json() as { channelToken: string }).channelToken === newBinding.channelToken).toBe(true);
+      const staleConsumer = await request(server, nextPath, {
+        ...localProfile, channelToken: oldChannel
+      }, ownerARelogin.sessionId, nativeBridgeToken);
+      expect(staleConsumer.status).toBe(403);
       expect((await request(server, "/product/worker-tokens", {
         spaceId: local.spaceId, runtimeGeneration: local.runtimeGeneration, operation: "pages.list"
       }, ownerARelogin.sessionId)).status).toBe(403);

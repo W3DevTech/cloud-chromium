@@ -71,6 +71,19 @@ describe("native paired-profile control acknowledgement", () => {
     expect(registry.isPending(binding.spaceId)).toBe(false);
   });
 
+  test("a replacement browser process rotates its channel and fences old acknowledgements", () => {
+    const registry = new NativeControlAckRegistry();
+    const first = registry.bind({ ...binding, nativeInstanceId: "browser-process-a" });
+    registry.prepare(transition("retired-on-process-restart"));
+    const replacement = registry.bind({ ...binding, nativeInstanceId: "browser-process-b" });
+    expect(replacement.channelToken).not.toBe(first.channelToken);
+    expect(registry.isPending(binding.spaceId)).toBe(false);
+    expect(registry.acknowledge(first.channelToken!, binding.localSpaceId, binding.profileRef,
+      "retired-on-process-restart")).toBe("stale");
+    expect(registry.bind({ ...binding, nativeInstanceId: "browser-process-b" }))
+      .toEqual(replacement);
+  });
+
   test("preserves a pending transition over restart and retries idempotently", async () => {
     const beforeRestart = new NativeControlAckRegistry();
     const paired = beforeRestart.bind(binding);
@@ -247,11 +260,13 @@ describe("native paired-profile control acknowledgement", () => {
       spaceId: space.id,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       runtimeGeneration: binding.runtimeGeneration
     }), {
       spaceId: space.id,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       runtimeGeneration: binding.runtimeGeneration
     });
     const rendererAttempt = new Request("https://worker.test/product/native-spaces/bind", {
@@ -292,7 +307,7 @@ describe("native paired-profile control acknowledgement", () => {
     const nativeCommandPromise = gateway.handle("/product/commands", request(nativeCommand), nativeCommand);
     await new Promise((resolve) => setTimeout(resolve, 0));
     const nativeCommandNextBody = {
-      channelToken: paired.channelToken, localSpaceId: "local-a", profileRef: "native-profile-a"
+      channelToken: paired.channelToken, localSpaceId: "local-a", profileRef: "native-profile-a", nativeInstanceId: "browser-process-a"
     };
     const nativeCommandNext = await gateway.handle("/product/native-spaces/commands/next",
       request(nativeCommandNextBody), nativeCommandNextBody);
@@ -330,11 +345,11 @@ describe("native paired-profile control acknowledgement", () => {
     const pending = await gateway.handle("/product/native-spaces/pending", request({
       channelToken: paired.channelToken,
       localSpaceId: "local-a",
-      profileRef: "native-profile-a"
+      profileRef: "native-profile-a", nativeInstanceId: "browser-process-a"
     }), {
       channelToken: paired.channelToken,
       localSpaceId: "local-a",
-      profileRef: "native-profile-a"
+      profileRef: "native-profile-a", nativeInstanceId: "browser-process-a"
     });
     expect(await pending.json()).toMatchObject({
       transitions: [{
@@ -370,11 +385,13 @@ describe("native paired-profile control acknowledgement", () => {
       channelToken: "wrong-token",
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       transitionId: "delegate-a-1"
     }), {
       channelToken: "wrong-token",
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       transitionId: "delegate-a-1"
     });
     expect(wrongAck.status).toBe(409);
@@ -391,12 +408,14 @@ describe("native paired-profile control acknowledgement", () => {
         channelToken: paired.channelToken,
         localSpaceId: "local-a",
         profileRef: "native-profile-a",
+        nativeInstanceId: "browser-process-a",
         transitionId: "delegate-a-1"
       })
     }), {
       channelToken: paired.channelToken,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       transitionId: "delegate-a-1"
     });
     expect(unauthorizedAck.status).toBe(403);
@@ -406,11 +425,13 @@ describe("native paired-profile control acknowledgement", () => {
       channelToken: paired.channelToken,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       transitionId: "delegate-a-1"
     }), {
       channelToken: paired.channelToken,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       transitionId: "delegate-a-1"
     });
     expect(ack.status).toBe(200);
@@ -427,12 +448,14 @@ describe("native paired-profile control acknowledgement", () => {
         channelToken: paired.channelToken,
         localSpaceId: "local-a",
         profileRef: "native-profile-a",
+        nativeInstanceId: "browser-process-a",
         transitionId: "delegate-a-1"
       })
     }), {
       channelToken: paired.channelToken,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       transitionId: "delegate-a-1"
     });
     expect(unauthorizedIdempotentAck.status).toBe(403);
@@ -462,6 +485,7 @@ describe("native paired-profile control acknowledgement", () => {
       channelToken: paired.channelToken,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       transitionId: logoutTransition!.transitionId
     };
     const logoutAck = await gateway.handle(
@@ -486,6 +510,7 @@ describe("native paired-profile control acknowledgement", () => {
       channelToken: paired.channelToken,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       transitionId: "delegate-a-2"
     };
     expect((await gateway.handle(
@@ -546,6 +571,7 @@ describe("native paired-profile control acknowledgement", () => {
       channelToken: paired.channelToken,
       localSpaceId: "local-a",
       profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a",
       transitionId: "revoke-agent-a-1"
     };
     const revokeAck = await gateway.handle(
@@ -567,6 +593,63 @@ describe("native paired-profile control acknowledgement", () => {
     );
     expect(revokeRetry.status).toBe(200);
     expect(leases.get(space.id)?.epoch).toBe(initialLease.epoch + 4);
+
+    const restartedBindingBody = {
+      spaceId: space.id,
+      localSpaceId: "local-a",
+      profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-b",
+      expectedChannelToken: paired.channelToken,
+      runtimeGeneration: binding.runtimeGeneration
+    };
+    const restartedBinding = await gateway.handle(
+      "/product/native-spaces/bind", request(restartedBindingBody), restartedBindingBody
+    );
+    expect(restartedBinding.status).toBe(201);
+    const replacement = await restartedBinding.json() as {
+      channelToken: string; runtimeGeneration: number; nativeInstanceId: string
+    };
+    expect(replacement).toMatchObject({
+      runtimeGeneration: binding.runtimeGeneration + 1,
+      nativeInstanceId: "browser-process-b"
+    });
+    expect(replacement.channelToken).not.toBe(paired.channelToken);
+    expect(spaces.get(space.id)?.runtimeGeneration).toBe(binding.runtimeGeneration + 1);
+    expect(leases.get(space.id)).toMatchObject({
+      holder: "human", principalId: actor.subjectId,
+      epoch: initialLease.epoch + 5,
+      runtimeGeneration: binding.runtimeGeneration + 1
+    });
+
+    const idempotentRestart = await gateway.handle(
+      "/product/native-spaces/bind", request(restartedBindingBody), restartedBindingBody
+    );
+    expect(idempotentRestart.status).toBe(200);
+    expect(await idempotentRestart.json()).toEqual(replacement);
+    expect(leases.get(space.id)?.epoch).toBe(initialLease.epoch + 5);
+
+    const staleOldProcessBindBody = {
+      ...restartedBindingBody,
+      nativeInstanceId: "browser-process-a",
+      expectedChannelToken: paired.channelToken,
+      runtimeGeneration: binding.runtimeGeneration + 1
+    };
+    const staleOldProcessBind = await gateway.handle(
+      "/product/native-spaces/bind", request(staleOldProcessBindBody), staleOldProcessBindBody
+    );
+    expect(staleOldProcessBind.status).toBe(409);
+    expect(await staleOldProcessBind.json()).toMatchObject({ errorCode: "LEASE_STALE" });
+
+    const oldProcessPendingBody = {
+      channelToken: paired.channelToken,
+      localSpaceId: "local-a",
+      profileRef: "native-profile-a",
+      nativeInstanceId: "browser-process-a"
+    };
+    const oldProcessPending = await gateway.handle(
+      "/product/native-spaces/pending", request(oldProcessPendingBody), oldProcessPendingBody
+    );
+    expect(oldProcessPending.status).toBe(403);
     nowMs += 1;
   });
 });

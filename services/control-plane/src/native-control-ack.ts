@@ -3,6 +3,7 @@ export interface NativeSpaceBinding {
   localSpaceId: string;
   profileRef: string;
   runtimeGeneration: number;
+  nativeInstanceId?: string;
   channelToken?: string;
 }
 
@@ -75,9 +76,15 @@ export class NativeControlAckRegistry {
         (!binding.channelToken.trim() || binding.channelToken.length > 256)) {
       throw new Error("invalid_native_space_binding");
     }
+    if (binding.nativeInstanceId !== undefined &&
+        (!binding.nativeInstanceId.trim() || binding.nativeInstanceId.length > 128)) {
+      throw new Error("invalid_native_space_binding");
+    }
     const generationChanged = current !== undefined &&
       current.runtimeGeneration !== binding.runtimeGeneration;
-    if (generationChanged) {
+    const instanceChanged = current !== undefined &&
+      current.nativeInstanceId !== binding.nativeInstanceId;
+    if (generationChanged || instanceChanged) {
       const retired = this.pending.get(binding.spaceId);
       if (retired) {
         this.pending.delete(binding.spaceId);
@@ -86,7 +93,7 @@ export class NativeControlAckRegistry {
     }
     const stored = {
       ...binding,
-      channelToken: generationChanged
+      channelToken: generationChanged || instanceChanged
         ? crypto.randomUUID()
         : current?.channelToken ?? binding.channelToken ?? crypto.randomUUID()
     };
