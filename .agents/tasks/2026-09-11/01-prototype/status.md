@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+In the authenticated Linux journey, B’s visible sidebar label followed all four control states while A retained keyboard focus. The test passed through browser restart and the next authorized SDK navigation. [Sidebar label evidence](evidence/native-client-linux-2026-12-02.md#accessible-control-labels-during-authenticated-takeover).
+
 The corrected drag and keyboard resize candidate compiled all six changed native translation units on hosted Apple Silicon. The linked browser still needs to demonstrate both interactions. [Mac compiler evidence](evidence/native-client-linux-2026-12-02.md#corrected-drag-and-keyboard-source-on-apple-silicon).
 
 The hosted Apple Silicon Mac and separate Ubuntu runner independently signed in to the same loopback Go Dex issuer across the WireGuard route. Both jobs passed the identity comparison. Packaged browser sign-in remains open. [Hosted sign-in evidence](evidence/native-worker-network/README.md#apple-silicon-sign-in-through-the-native-worker-tunnel).

@@ -303,3 +303,16 @@ GitHub-hosted macOS 26 on Apple Silicon compiled all six selected translation un
 | Tab drag | `tab_drag_controller.o` |
 
 On Linux x86_64 the four window, sidebar, selector and drag objects also compiled with private outputs using the corrected source blobs. Of their 437 direct headers, 435 matched the source checkout and the other two were supplied from the candidate tree. Linux also compiled the resize view and merged test as described above. Packaged browser execution, measured keyboard resizing and physical drag with Cancel and Yes remain open.
+
+### Accessible control labels during authenticated takeover
+
+On December 2 the Linux x86_64 fork showed the current owner of B in the sidebar of A's active window throughout a signed-in two-Space journey. The test read B's display name from the persisted Chromium catalog, located its showing AT-SPI push button by exact name, and required the previous holder's label to disappear. After trusted OS typing in A it recorded A's focused X11 window. The same window remained focused at each observation.
+
+| Product action | B's control label in A's window |
+| --- | --- |
+| Initial signed-in human session | human control |
+| Owner delegated B to the agent | agent control |
+| Owner took over B with SDK navigation queued | human control |
+| Owner explicitly regranted control | agent control |
+
+The integrated check ran from public base `90f74c7` with journey diff SHA-256 `5a0f882edbd0feffdcb9732b0b2829d9081160dbba44037b413f44809f1038b8`. The real Linux executable had SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`. With a fresh browser profile, private Go Dex fixture, Xvfb and session accessibility bus, `dbus-run-session -- bun tests/integration/native-login-smoke.ts --two-space-smoke` exited 0. The run also passed stale command rejection, persisted profiles across browser restart and the next authorized SDK navigation. The local log SHA-256 was `6e7290a36077e2b0c5dd086d33d38cc0c8d4105228d7b57a35cd7814387c5ca3`. TypeScript checking passed. An earlier scratch run without a session D-Bus failed to locate the accessible Create Space button. The packaged Mac journey exercises the same holder transitions through macOS Accessibility.

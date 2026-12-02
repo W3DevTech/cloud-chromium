@@ -236,6 +236,8 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   }>;
   const bLease = ownerSpaces.find(space => space.id === b.productSpaceId)?.lease;
   assert(bLease && bLease.holder === "human", "B must start with an active human lease");
+  const bLocalName = (await readLocalSpaces(input.browserUserDataDir)).get(b.localSpaceId);
+  assert(bLocalName, "B's native local Space name was missing from Chromium's catalog");
   await postProduct(input.gatewayFetch, input.productOrigin, "/product/membership", input.ownerSessionId, {
     spaceId: b.productSpaceId, subjectId: input.agentSubjectId, operation: "grant-agent",
   });
@@ -258,6 +260,16 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   await waitFor(async () => (await evaluate<string>(a.localTabCdp!, "document.title")) ===
     "Typed s2-human-a [trusted true]", "trusted operating-system input in A's local website tab");
   const focusBefore = input.device.focusedWindow();
+  assert(focusBefore, "Could not identify A's focused native browser window");
+
+  async function checkSidebarHolder(holder: "human" | "agent") {
+    const expected = bLocalName + " (" + holder + " control)";
+    const previous = bLocalName + (holder === "human" ? " (agent control)" : " (human control)");
+    await waitFor(async () => input.device.buttonCenter(expected) && !input.device.buttonCenter(previous),
+      "B's sidebar button to show " + holder + " control");
+    assert.equal(input.device.focusedWindow(), focusBefore, "Updating B's sidebar label moved focus from A");
+  }
+  await checkSidebarHolder("human");
 
   const delegateResponse = await input.gatewayFetch(new URL("/product/control", input.productOrigin), {
     method: "POST",
@@ -279,6 +291,7 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   assert.equal(agentLease.holder, "agent");
   assert(agentLease.epoch > bLease.epoch);
   assert.equal(agentLease.runtimeGeneration, bLease.runtimeGeneration);
+  await checkSidebarHolder("agent");
 
   const gatedRequestId = Promise.withResolvers<string>();
   const gatedNavigationUrl = new URL("/stale-queued-b", input.fixtureUrl).href;
@@ -486,6 +499,7 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   const humanLease = await takeoverResponse.json() as { holder: string; epoch: number };
   assert.equal(humanLease.holder, "human");
   assert(humanLease.epoch > agentLease.epoch, "B takeover did not advance the fencing epoch");
+  await checkSidebarHolder("human");
   await input.commandGate.release(queuedRequestId);
   await expectLeaseFenced(queuedCommand, "Queued stale B SDK navigation");
   const directStale = await remotePage.goto(new URL("/stale-after-takeover-b", input.fixtureUrl).href);
@@ -517,6 +531,7 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   const renewedLease = await redelegate.json() as { holder: string; epoch: number; runtimeGeneration: number };
   assert.equal(renewedLease.holder, "agent");
   assert(renewedLease.epoch > humanLease.epoch);
+  await checkSidebarHolder("agent");
   const renewedSpace = new SpaceHandle(client, b.productSpaceId, renewedLease.epoch,
     renewedLease.runtimeGeneration);
   const refreshedPages = await renewedSpace.listPages();
