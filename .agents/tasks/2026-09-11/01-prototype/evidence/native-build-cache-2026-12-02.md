@@ -45,3 +45,24 @@ The same run's Mac job passed provenance and build-identity checks, then exited 
 Revision `a0d342e` omits those generated Mac links when extracting, while retaining path, size, link, checksum and source/toolchain checks. An extraction rehearsal on Linux used the actual 1,553,439,384-byte Mac archive (SHA-256 `e9723447c13fae298542da6ed111eee3c1fb2df820f04f60570cc55b7688e0b5`). It substituted the recorded Mac build identity for the unavailable local toolchain. All seven required build metadata files were recovered and the Xcode link directory was empty. Separate controls rejected link descendants, other external links, the same links in a Linux archive, and a mismatched native patch or helper digest. The new hosted run repeats the real Apple Silicon toolchain and source checks. [Mac failure](https://github.com/W3DevTech/cloud-chromium/actions/runs/46895505562/job/143510683760) · [Mac retry](https://github.com/W3DevTech/cloud-chromium/actions/runs/46901208894).
 
 On December 2 the Apple Silicon retry at `a0d342e775721a97863e8f452119046421cb269b` ran the build wrapper against the checkpoint from run `46842326419`. The expected milestone was verified extraction followed by Siso build actions. At 14:42:01 UTC the helper reported successful restoration on the Mac. At 14:44:38 Siso matched 203,664 files and restored 203,124 timestamps, with 6,874 skipped and 114 missing. The live log recorded further native actions at 15:19:55. The job was in progress at inspection. Package creation, launch and native tests have separate result gates. [Hosted retry log](https://github.com/W3DevTech/cloud-chromium/actions/runs/46901208894/job/143531013097).
+
+### Restoring across the sidebar patch change
+
+On December 2 the approved Linux machine tested checkpoint reader `f9471e4` against the pinned Chromium checkout. The command below ran three tests in 6.926 seconds and exited 0.
+
+```sh
+CLOUD_CHROME_TEST_CHROMIUM_SOURCE=/data/code/cloud-chromium/deps/chromium \
+CLOUD_CHROME_TEST_TMPDIR=/data \
+python3 infra/ci/test-chromium-build-checkpoint.py
+```
+
+A pinned Siso, clang++ and lld build changed a header while preserving its byte length. After restoration, Siso rebuilt its dependent object and the linked executable printed `new 7`. The unrelated object retained its digest and modification time. The suite also exercised same-patch restoration with an older helper and rejected unexpected source and build-recipe changes.
+
+A separate disposable checkout used the original helper at `d689123` to create a Linux-format checkpoint for a miniature Siso target. The reader from `f9471e4` reported the old patch SHA-256 `b0976a0b766670cc4a98d0aab5e40514def5fb7642145b68cdeff1234b5ef56b` and restored the checkout at the sidebar candidate SHA-256 `2e3e8c35dd0d29a96d7d9f0736efba1cb7d4171f40461688d81e283e132e25a7`. All seven required build metadata files were present. Siso restored three timestamps, ran zero build steps for the unaffected miniature target, and the executable printed `saved`. The source fingerprint matched before and after the operation. This exercise used the full native patch and a miniature build graph. The hosted Chromium packages and browser journeys require separate runs.
+
+The same reader also extracted both complete original archives from trusted main run `46842326419` into separate temporary directories on the approved Linux machine. The harness compared each file's byte count and SHA-256 with the hosted manifest, ran `extract_checkpoint` with that manifest's platform and GN arguments, and required the seven build metadata files. The generated Xcode links directory was empty after extraction. The first low-priority disk extraction was interrupted while sharing the volume with the native compiler. The rerun used tmpfs for staging and exited 0.
+
+| Original archive | Rehearsal time | Archive SHA-256 | Extracted Siso state SHA-256 |
+| --- | ---: | --- | --- |
+| Ubuntu x86_64 | 423 s | `c0720f0b268b3ecc52a9603fe0b88b57a1a97a02f40e56104eeb4213bcdf22e1` | `36368f6f4896556599843af8838ece63a4462f0c3ff1c1f092ea8aff611466c0` |
+| macOS arm64 | 309 s | `e9723447c13fae298542da6ed111eee3c1fb2df820f04f60570cc55b7688e0b5` | `112641ef99d1839d650ffcc22389e0dc10e1326bbd1cec3225611d8fb48703c6` |
