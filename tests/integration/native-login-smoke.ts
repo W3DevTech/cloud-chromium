@@ -538,15 +538,19 @@ https://127.0.0.1:${caddyPort} {
   });
   browser = launchBrowser();
 
-  const readDebugPort = async () => {
+  const readDebugPort = async (launched: ReturnType<typeof launchBrowser>) => {
+    const debugPortFile = join(profile, "DevToolsActivePort");
     const debugPortText = await waitFor(async () => {
-    const file = Bun.file(join(profile, "DevToolsActivePort"));
-    return await file.exists() ? (await file.text()).split("\n")[0] : undefined;
+      if (launched.exitCode !== null || launched.signalCode !== null) {
+        throw new Error(`Viewer exited before publishing its diagnostic port (exit ${launched.exitCode}, signal ${launched.signalCode})`);
+      }
+      const file = Bun.file(debugPortFile);
+      return await file.exists() ? (await file.text()).split("\n")[0] : undefined;
     }, "viewer DevTools port");
     assert(debugPortText && /^\d+$/.test(debugPortText), "Browser wrote an invalid DevTools port");
     return Number(debugPortText);
   };
-  let debugPort = await readDebugPort();
+  let debugPort = await readDebugPort(browser);
   const pages = () => fetch(`http://127.0.0.1:${debugPort}/json/list`)
     .then(response => response.json()) as Promise<Array<{
       id: string; title: string; url: string; webSocketDebuggerUrl: string; type: string;
@@ -808,7 +812,7 @@ https://127.0.0.1:${caddyPort} {
         browser = launchBrowser();
         const newPid = browser.pid;
         assert(newPid, "Browser relaunch did not create a process");
-        debugPort = await readDebugPort();
+        debugPort = await readDebugPort(browser);
         assert.equal((await gatewayFetch(new URL("/healthz", gatewayOrigin!))).status, 200,
           "Product/worker stopped responding after browser relaunch");
         return { browserPid: newPid, device: spaceWindowInput(scratch, newPid) };
