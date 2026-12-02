@@ -53,7 +53,7 @@ GitHub reported that arm64 capacity prevented [the first input-gate job](https:/
 
 The hosted Apple Silicon session delivered a trusted keystroke into its foreground browser. [OS input evidence](evidence/native-input-macos.md).
 
-The Mac input tests set the native lease directly. A signed-in SDK takeover updating the same sidebar window's native lease still needs end-to-end proof. The two-browser CLI handoff verified source retention with the older Linux fork. The current workflow requires successful conditional closure on the patched binary.
+The Mac input tests set the native lease directly. A signed-in SDK takeover updating the same sidebar window's native lease still needs end-to-end proof. The packaged Linux fork passed the strict two-browser CLI handoff and conditional source closure. The cross-platform workflow still needs to demonstrate account preservation between the Mac and worker. [Linux transfer results](evidence/native-client-linux-2026-12-02.md#conditional-tab-closure-and-linux-worker-rendering).
 
 
 ### Partial-credit breakdown
@@ -73,7 +73,7 @@ Each key result carries one point. Eleven results have full credit on their stat
 
 The external Ubuntu client completed eight product checks through SSH forwards into a separate Debian 13.8 VM. The packaged Apple Silicon client still needs to complete that journey for C4. [Private worker preflight](evidence/WP-06-private-worker-preflight-2026-12-01.md).
 
-The Linux content browser test passed the fork’s conditional-close primitive for a matching document and verified both rejection cases. The strict two-browser transfer still requires a packaged source browser. Software-emulated Linux failed the fresh-worker preflight. The full workflow now also supports two native GitHub Actions runners connected by WireGuard. [Linux native close](evidence/WP-08-native-atomic-close-linux-2026-12-01.md) · [Worker networking evidence](evidence/WP-06-private-worker-preflight-2026-12-01.md).
+The Linux content browser test passed the fork’s conditional-close primitive for a matching document and verified both rejection cases. The staged Linux source and destination browsers also passed the strict CLI transfer. Software-emulated Linux failed the fresh-worker preflight. The full workflow now also supports two native GitHub Actions runners connected by WireGuard. [Linux native close](evidence/WP-08-native-atomic-close-linux-2026-12-01.md) · [Worker networking evidence](evidence/WP-06-private-worker-preflight-2026-12-01.md).
 
 I2 passed its specified cross-team boundary on Linux. Two Go Dex users operated their own real Chromium profiles in a shared backend. A Team B user who knew Team A’s Space ID could neither list nor attach to it, and all required observe, stream, act and export requests were denied. R3 now follows browser selection after a tab switch outside the SDK. The original broader Dex identity run failed during transfer. The verified fallback and strict-mode results are recorded below. [Cross-team and selected-tab evidence](evidence/i2-v2-cross-team-linux-2026-12-01/README.md).
 
