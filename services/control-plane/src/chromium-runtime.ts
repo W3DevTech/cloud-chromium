@@ -84,7 +84,13 @@ interface CdpMessage {
   params?: Record<string, unknown>;
   sessionId?: string;
   result?: Record<string, unknown>;
-  error?: { message?: string };
+  error?: { code?: number; message?: string };
+}
+
+class CdpProtocolError extends Error {
+  constructor(readonly protocolCode: number | undefined, message: string) {
+    super(message);
+  }
 }
 
 interface CdpSocket {
@@ -176,7 +182,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   private readonly pages = new Map<string, ChromiumPageTarget>();
   private readonly pageIdsByTarget = new Map<string, string>();
   private readonly pageIdsBySession = new Map<string, string>();
-  private atomicTransferCloseSupported: boolean | undefined;
+  private documentIdentityMethodMissing = false;
   private readonly eventUnsubscribe: () => void;
   private nextRecordingId = 1;
   private nextPageNumber = 1;
@@ -1396,7 +1402,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   }
 
   private async browserDocumentIdentity(targetId: string): Promise<string | undefined> {
-    if (this.atomicTransferCloseSupported === false) {
+    if (this.documentIdentityMethodMissing) {
       return undefined;
     }
     try {
@@ -1405,12 +1411,12 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       if (typeof identity !== "string" || identity.length === 0 || identity.length > 256) {
         return undefined;
       }
-      this.atomicTransferCloseSupported = true;
       return identity;
-    } catch {
-      // Older browsers do not implement the atomic transfer extension. They
-      // remain usable, but source tabs are retained after destination readiness.
-      this.atomicTransferCloseSupported = false;
+    } catch (error) {
+      // Only a missing CDP method applies to all targets on this connection.
+      if (error instanceof CdpProtocolError && error.protocolCode === -32601) {
+        this.documentIdentityMethodMissing = true;
+      }
       return undefined;
     }
   }
@@ -2145,7 +2151,7 @@ class CdpConnection {
       this.socket.send(JSON.stringify(message));
     }).then((reply) => {
       if (reply.error !== undefined) {
-        throw new Error(reply.error.message ?? "chromium_devtools_command_failed");
+        throw new CdpProtocolError(reply.error.code, reply.error.message ?? "chromium_devtools_command_failed");
       }
       return reply;
     });

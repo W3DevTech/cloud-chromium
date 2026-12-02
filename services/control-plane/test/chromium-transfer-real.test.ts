@@ -208,3 +208,41 @@ test.skipIf(executablePath === undefined)("real Linux Chromium URL transfer: rea
     await rm(root, { recursive: true, force: true });
   }
 }, 90_000);
+
+test.skipIf(!executablePath || process.env.CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE !== "1")(
+  "a closed target does not disable atomic transfer for another live page",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cloud-transfer-target-"));
+    let runtime: ChromiumRuntime | undefined;
+    try {
+      runtime = await ChromiumRuntime.launch({
+        executablePath: executablePath!, userDataDir: directory, cdpPort: 0,
+        headless: true, noSandbox: true, viewportWidth: 640, viewportHeight: 480,
+        startupTimeoutMs: 20_000
+      });
+      const source = { sourceSpaceId: "source", sourcePageId: "page-1", sourceRuntimeGeneration: 1 };
+      const initial = await runtime.transferSourceTab(source);
+      expect(initial?.documentIdentity).toBeString();
+      const connection = runtime["connection"];
+      const tab = await connection.send("Target.createTarget", { url: "about:blank" });
+      const targetId = tab.result?.targetId;
+      if (typeof targetId !== "string") throw new Error("Missing test tab target");
+      const destroyed = new Promise<void>(resolve => {
+        const unsubscribe = connection.observe(event => {
+          if (event.method === "Target.targetDestroyed" && event.params?.targetId === targetId) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+      await connection.send("Target.closeTarget", { targetId });
+      await destroyed;
+      // A user can close a listed tab before its identity request reaches Chromium.
+      expect(await runtime["browserDocumentIdentity"](targetId)).toBeUndefined();
+      expect((await runtime.transferSourceTab(source))?.documentIdentity).toBe(initial!.documentIdentity);
+    } finally {
+      await runtime?.stop();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 45_000
+);
