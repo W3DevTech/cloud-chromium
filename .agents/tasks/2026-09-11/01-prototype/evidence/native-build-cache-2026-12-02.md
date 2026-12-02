@@ -18,3 +18,20 @@ On December 2, 2026 UTC, GitHub Actions built revision `45a3cea1ca7110d61fc9d09b
 The counters come from the final sccache report on each runner. Siso updates its build graph as it runs, so the final action counters do not measure project completion. The Mac compiler completed the sidebar browser-test object at 07:25:56 UTC before starting the full browser target. The run did not link or execute that test. [Linux job log](https://github.com/W3DevTech/cloud-chromium/actions/runs/46823921549/job/143264182617) · [Mac job log](https://github.com/W3DevTech/cloud-chromium/actions/runs/46823921549/job/143264183195).
 
 Run `46842326419` separately builds the same native patch with a five-hour budget for build work and an hour reserved for a resumable checkpoint. A successful restore and a verified package each require their own job evidence. [Checkpoint-enabled run](https://github.com/W3DevTech/cloud-chromium/actions/runs/46842326419).
+
+## First hosted checkpoints
+
+On December 2 both jobs at `d689123a87b0e8f16b6f2af3b9b83400511805a3` interrupted native compilation at the configured five-hour deadline. Each build wrapper recorded `job_deadline_checkpoint_reserve` and exited 124. Both checkpoint creation and artifact upload steps then succeeded. These artifacts contain partial Siso build outputs.
+
+| Observed result | Ubuntu x86_64 | Apple Silicon macOS |
+| --- | ---: | ---: |
+| Last logged Siso action counter | 29,695/71,537 | 17,667/66,989 |
+| Compiler cache hits / misses | 15,983 / 8,297 | 15,417 / 5,823 |
+| Checkpoint output bytes | 7,720,960,855 | 6,943,421,870 |
+| Uploaded artifact bytes | 1,595,606,369 | 1,553,442,529 |
+| Artifact ID | 15610526511 | 15611621582 |
+| Upload completed, UTC | 13:35:41 | 13:44:16 |
+
+The jobs invoked `infra/ci/chromium-build-checkpoint.py create` separately for Linux and macOS. A restore must verify the producing main-branch run, native source, toolchain, and build recipe before Siso continues. [Linux build log](https://github.com/W3DevTech/cloud-chromium/actions/runs/46842326419/job/143325808112) · [Mac build log](https://github.com/W3DevTech/cloud-chromium/actions/runs/46842326419/job/143325808597).
+
+Both artifact provenance checks passed after the source run concluded. The next paired build requested these two checkpoints at revision `0766fb4`. [Restore and continuation run](https://github.com/W3DevTech/cloud-chromium/actions/runs/46895505562).
