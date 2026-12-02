@@ -385,7 +385,7 @@ The bundle's provenance JSON has SHA-256 `109ab32d75c57e9c7d6803ff1579a365efb500
 
 ### Keyboard resize failure on the final drag-fix build
 
-The freshly linked `browser_tests` ran under Xvfb/Openbox on the approved Linux machine at 22:02–22:07 UTC on December 2. The command selected `SpaceSidebarBrowserTest.*:SpaceInputEventHandlerBrowserTest.*` with `--test-launcher-jobs=1 --test-launcher-retry-limit=0`. It ran ten cases including the restart setup. Nine passed, including URL-only cross-Space drop handling, persistent local Space creation/reopening, restart presentation and all five per-Space input cases. This native drop-controller check has separate coverage from the continuous physical drag.
+The freshly linked `browser_tests` ran under Xvfb/Openbox on the approved Linux machine at 22:02–22:07 UTC on December 2. The command selected `SpaceSidebarBrowserTest.*:SpaceInputEventHandlerBrowserTest.*` with `--test-launcher-jobs=1 --test-launcher-retry-limit=0`. It ran ten cases including the restart setup. Eight passed, including URL-only cross-Space drop handling, persistent local Space creation/reopening, restart presentation and four per-Space input cases. Google Test skipped `OSDispatchedInputIsGatedPerSpace` because its isolated-X11 helper was missing. The JSON launcher status was `SUCCESS`, but its `result_parts` recorded `type: skip` and the test log confirmed the skip. This native drop-controller check has separate coverage from the continuous physical drag.
 
 `SpaceSidebarBrowserTest.SpaceWindowsUseVerticalTabNavigationByDefault` failed at line 261. After requesting keyboard focus, the native window's focus manager still reported a different view. The following Right key did not expand the sidebar. The suite exited 1 after 303 seconds; summary SHA-256 `fee52a2e165a22c934dfcb4352c4e565881e2e39ee659e85d55e68e810a50655`. The resize area was configured as accessibility-only. Ordinary keyboard focus in Views requires the always-focusable setting. The required correction and its verification remain open for this result.
 
@@ -395,7 +395,7 @@ On December 2, 2026, the approved Linux x86-64 host ran the staged Chromium exec
 
 | Gesture | Observed outcome |
 | --- | --- |
-| Sole-tab source, Cancel | The confirmation appeared and the original source tab and URL survived. In one overlapping-window trial the source moved from (20, 20) to (−18, −340) and stayed there after Cancel. With destination origin (350, 20), the same gesture preserved both window positions. The intermittent displacement remains open. |
+| Sole-tab source, Cancel | The confirmation appeared and the original source tab and URL survived. In one overlapping-window trial the source moved from (20, 20) to (−18, −340) and stayed there after Cancel. With destination origin (350, 20), the same gesture preserved both window positions. A second replay with the original overlapping geometry, source (20, 20) and destination (30, 30), also preserved both positions. The cause of the one displacement remains unverified. |
 | Sole-tab source, Yes | The destination gained a separate tab at the fixture URL. The original tab remained in its source window at (20, 20). |
 | Two-tab source, Cancel and Yes | Cancel preserved both source pages and the destination page. Yes added the URL in the destination while retaining both source pages. The source window stayed at (20, 20). |
 | Drag to reorder within the source Space | The two visible tab chips exchanged order. No confirmation appeared and the window stayed in place. |

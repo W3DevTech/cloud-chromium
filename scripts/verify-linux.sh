@@ -122,7 +122,9 @@ if [[ -n ${CLOUD_CHROME_NATIVE_OUTPUT:-} ]]; then
       "ConcurrentSpacesKeepCapturePopupAndTeardownScoped",
       "SidebarSnapshotSortsAndSelectsExistingSpaceWindow"
     ] as $cases | .per_iteration_data | length > 0 and all(.[];
-      . as $iteration | all($cases[]; $iteration["SpaceInputEventHandlerBrowserTest." + .][-1].status == "SUCCESS"))' \
+      . as $iteration | all($cases[];
+        $iteration["SpaceInputEventHandlerBrowserTest." + .] |
+        length > 0 and all(.[]; .status == "SUCCESS" and all(.result_parts[]?; .type != "skip"))))' \
     "$evidence/input-results.json"
   close_case=DevToolsProtocolTest.CloseTargetIfUnchangedUsesBrowserDocumentIdentity
   run_check atomic-close "The native browser rejects mismatched documents and closes the matching target" \

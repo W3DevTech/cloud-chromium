@@ -122,9 +122,9 @@ WebRTC and WSS each decoded all 24 trusted click updates under independently ver
 
 The approved Linux machine linked both final drag-fix targets and staged Chromium 155.0.8052.0. All 122 patch paths matched the public native postimages. [Linux build and source identity](evidence/native-client-linux-2026-12-02.md#final-drag-fix-linux-build-and-source-verification).
 
-On that build, nine of ten focused native executions passed. Keyboard resize failed because the slider did not receive ordinary keyboard focus. [Native results and expected behavior](evidence/native-client-linux-2026-12-02.md#keyboard-resize-failure-on-the-final-drag-fix-build).
+On that build, eight of ten focused native executions passed. The OS-dispatched input test skipped because its XTest helper was missing. Keyboard resize failed because the slider did not receive ordinary keyboard focus. [Native results and expected behavior](evidence/native-client-linux-2026-12-02.md#keyboard-resize-failure-on-the-final-drag-fix-build).
 
-The physical Linux pointer gesture reached the cross-Space confirmation for both single-tab and two-tab sources. Cancel preserved the source and Yes reopened the URL in the destination. One overlapping-window trial displaced the source partly offscreen. [Gesture results and window geometry](evidence/native-client-linux-2026-12-02.md#continuous-cross-space-pointer-drag-on-linux).
+The physical Linux pointer gesture reached the cross-Space confirmation for both single-tab and two-tab sources. Cancel preserved the source and Yes reopened the URL in the destination. The source moved partly offscreen once. Repeating the original overlapping-window setup preserved its position. [Gesture results and window geometry](evidence/native-client-linux-2026-12-02.md#continuous-cross-space-pointer-drag-on-linux).
 
 ### Partial-credit breakdown
 
