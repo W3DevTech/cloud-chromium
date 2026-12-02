@@ -22,6 +22,16 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
       assert(coords.length === 2 && coords.every(Number.isSafeInteger), "Invalid Mac accessibility bounds");
       return { x: coords[0], y: coords[1] };
     },
+    pickerState(expectedPath: string) {
+      return JSON.parse(run("picker-state", expectedPath)) as {
+        focusedRole: string;
+        browserFrontmost: boolean;
+        openButtons: number;
+        textFields: number;
+        expectedPathField: boolean;
+        visited: number;
+      };
+    },
     selectFile(path: string) { run("select-file", path); },
     cancelFilePicker() { run("cancel-file-picker"); },
     focusedWindow() {

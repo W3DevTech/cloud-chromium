@@ -14,7 +14,7 @@ guard CGPreflightPostEventAccess() else {
     exit(3)
 }
 let action = args[1]
-let pickerOperation = action == "select-file" || action == "cancel-file-picker"
+let pickerOperation = action == "select-file" || action == "cancel-file-picker" || action == "picker-state"
 guard app.isActive && (pickerOperation || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid) else {
     fputs("The acceptance browser is not the foreground application.\n", stderr)
     exit(4)
@@ -81,6 +81,49 @@ case "select-file" where args.count == 3:
     Thread.sleep(forTimeInterval: 0.5)
 case "cancel-file-picker" where args.count == 2:
     sendKey(53)
+case "picker-state" where args.count == 3:
+    guard AXIsProcessTrusted() else { exit(3) }
+    func attribute(_ element: AXUIElement, _ name: CFString) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name, &value) == .success ? value : nil
+    }
+    func childElement(_ element: AXUIElement, _ name: CFString) -> AXUIElement? {
+        guard let value = attribute(element, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+    let system = AXUIElementCreateSystemWide()
+    let systemFocused = childElement(system, kAXFocusedUIElementAttribute as CFString)
+    let systemRole = systemFocused.flatMap { attribute($0, kAXRoleAttribute as CFString) as? String } ?? ""
+    let systemWindow = childElement(system, kAXFocusedWindowAttribute as CFString)
+    let browser = AXUIElementCreateApplication(pid)
+    let focusedWindow = childElement(browser, kAXFocusedWindowAttribute as CFString)
+    var nodes = [focusedWindow, systemWindow].compactMap { $0 }
+    var visited = 0
+    var openButtons = 0
+    var textFields = 0
+    var sheets = 0
+    var expectedPathField = false
+    while let element = nodes.popLast() {
+        visited += 1
+        guard visited <= 10000 else { exit(5) }
+        let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
+        if role == (kAXButtonRole as String),
+           (attribute(element, kAXTitleAttribute as CFString) as? String) == "Open" {
+            openButtons += 1
+        }
+        if role == (kAXSheetRole as String) { sheets += 1 }
+        if role == (kAXTextFieldRole as String) {
+            textFields += 1
+            expectedPathField = expectedPathField || (attribute(element, kAXValueAttribute as CFString) as? String) == args[2]
+        }
+        if let children = attribute(element, kAXChildrenAttribute as CFString) as? [AXUIElement] {
+            nodes.append(contentsOf: children)
+        }
+    }
+    let browserFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    print("{\"focusedRole\":\"\(systemRole)\",\"browserFrontmost\":\(browserFrontmost)," +
+          "\"openButtons\":\(openButtons),\"textFields\":\(textFields),\"sheets\":\(sheets)," +
+          "\"expectedPathField\":\(expectedPathField),\"visited\":\(visited)}")
 case "button-center" where args.count >= 3:
     guard AXIsProcessTrusted() else {
         fputs("The hosted GUI session denied accessibility inspection.\n", stderr)

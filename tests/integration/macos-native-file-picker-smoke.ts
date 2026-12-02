@@ -12,6 +12,7 @@ assert(binary, "Select the installed Chrome executable");
 type Target = { type: string; url: string; webSocketDebuggerUrl: string };
 type Cdp = {
   call(method: string, params?: Record<string, unknown>): Promise<any>;
+  onEvent(callback: (method: string, params: Record<string, any>) => void): void;
   close(): void;
 };
 
@@ -23,8 +24,16 @@ async function connectCdp(url: string): Promise<Cdp> {
   });
   let nextId = 0;
   const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
+  const listeners: Array<(method: string, params: Record<string, any>) => void> = [];
   socket.addEventListener("message", event => {
-    const message = JSON.parse(String(event.data)) as { id?: number; result?: unknown; error?: { code?: number } };
+    const message = JSON.parse(String(event.data)) as {
+      id?: number; result?: unknown; error?: { code?: number };
+      method?: string; params?: Record<string, any>;
+    };
+    if (message.method) {
+      for (const listener of listeners) listener(message.method, message.params ?? {});
+      return;
+    }
     if (message.id === undefined) return;
     const item = pending.get(message.id);
     if (!item) return;
@@ -51,6 +60,7 @@ async function connectCdp(url: string): Promise<Cdp> {
         socket.send(JSON.stringify({ id, method, params }));
       });
     },
+    onEvent(callback) { listeners.push(callback); },
     close() { socket.close(); },
   };
 }
@@ -99,9 +109,21 @@ const server = Bun.serve({
           const cancelInput=document.querySelector('#cancel-file');
           window.cancelChanges=0;
           window.trustedCancels=0;
+          window.trustedChooseClicks=0;
+          window.trustedCancelClicks=0;
+          window.transientChooseActivation=false;
+          window.transientCancelActivation=false;
           cancelInput.oncancel=event=>{if(event.isTrusted)window.trustedCancels++};
-          document.querySelector('#choose').onclick=()=>fileInput.click();
-          document.querySelector('#cancel').onclick=()=>cancelInput.click();
+          document.querySelector('#choose').onclick=event=>{
+            if(event.isTrusted)window.trustedChooseClicks++;
+            window.transientChooseActivation=navigator.userActivation.isActive;
+            fileInput.click();
+          };
+          document.querySelector('#cancel').onclick=event=>{
+            if(event.isTrusted)window.trustedCancelClicks++;
+            window.transientCancelActivation=navigator.userActivation.isActive;
+            cancelInput.click();
+          };
           cancelInput.onchange=()=>window.cancelChanges++;
           fileInput.onchange=async()=>{
             const file=fileInput.files[0];
@@ -136,6 +158,11 @@ try {
   assert(targets);
   cdp = await connectCdp(targets.webSocketDebuggerUrl);
   await cdp.call("Runtime.enable");
+  await cdp.call("Page.enable", { enableFileChooserOpenedEvent: true });
+  let chooserOpenedCount = 0;
+  cdp.onEvent(method => {
+    if (method === "Page.fileChooserOpened") chooserOpenedCount += 1;
+  });
   await waitFor(async () => ready && await cdp!.call("Runtime.evaluate", {
     expression: "document.readyState === 'complete'",
     returnByValue: true,
@@ -146,8 +173,21 @@ try {
     input.buttonCenter("Open native file picker", "Choose fixture file"), "accessible picker trigger");
   assert(chooseButton, "macOS accessibility could not locate the native picker trigger");
   input.click(chooseButton.x, chooseButton.y);
+  const chooseClickState = await waitFor(async () => {
+    const response = await cdp!.call("Runtime.evaluate", {
+      expression: "({trusted:window.trustedChooseClicks,activation:window.transientChooseActivation})",
+      returnByValue: true,
+    });
+    const state = response.result?.value as {trusted?: number; activation?: boolean};
+    return state.trusted === 1 ? state : undefined;
+  }, "trusted picker trigger click");
+  assert(chooseClickState);
+  assert.equal(chooseClickState.activation, true, "Picker trigger lacked transient user activation");
+  await waitFor(async () => chooserOpenedCount === 1, "browser native file chooser opened");
   // This drives NSOpenPanel's Go to Folder UI with the exact synthetic file path.
+  console.log("Picker before path: " + JSON.stringify(input.pickerState(uploadPath)));
   input.selectFile(uploadPath);
+  console.log("Picker after path: " + JSON.stringify(input.pickerState(uploadPath)));
 
   await waitFor(async () => uploaded && await cdp!.call("Runtime.evaluate", {
     expression: "document.title.startsWith('Upload verified')",
@@ -165,6 +205,17 @@ try {
     input.buttonCenter("Open cancellation picker", "Open picker to cancel"), "accessible picker trigger");
   assert(cancelButton, "macOS accessibility could not locate the cancellation picker trigger");
   input.click(cancelButton.x, cancelButton.y);
+  const cancelClickState = await waitFor(async () => {
+    const response = await cdp!.call("Runtime.evaluate", {
+      expression: "({trusted:window.trustedCancelClicks,activation:window.transientCancelActivation})",
+      returnByValue: true,
+    });
+    const state = response.result?.value as {trusted?: number; activation?: boolean};
+    return state.trusted === 1 ? state : undefined;
+  }, "trusted cancellation picker trigger click");
+  assert(cancelClickState);
+  assert.equal(cancelClickState.activation, true, "Cancel picker trigger lacked transient user activation");
+  await waitFor(async () => chooserOpenedCount === 2, "second browser native file chooser opened");
   input.cancelFilePicker();
   await waitFor(async () => cdp!.call("Runtime.evaluate", {
     expression: "window.trustedCancels === 1 && document.hasFocus() && document.querySelector('#cancel-file').files.length === 0",
