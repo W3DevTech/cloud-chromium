@@ -7,6 +7,8 @@ the Linux fork worker is still required.
 
 A Linux worker screenshot could undo a concurrent resize. The old size returned in eight of eight direct checks after both operations had replied successfully. The viewer test now distinguishes content width from window width and measures the requested size at the actual click. With the corrected Linux component, all eight resizes retained the requested dimensions. The new native regression test failed against the original component and passed with the correction. [Resize evidence](evidence/native-client-linux-2026-12-02.md#worker-resize-during-frame-capture).
 
+The Linux viewer switched between two network interfaces during an authenticated session and recovered on the second path in 559 ms. A subsequent control-plane restart fenced the original generation. [Network change and restart](evidence/native-login-restart-linux-2026-12-02.md#moving-the-live-viewer-to-a-second-network-path).
+
 The Linux viewer recovered from two actual TLS gateway interruptions. Reconnect restored the same Space, page and runtime in 842 and 573 ms. The second run also verified a new stream generation. Visible-frame p95 was 962 ms in the first run and 1024 ms in the second, against the 1000 ms limit. [Linux recovery and timing](evidence/native-client-linux-2026-12-02.md#reconnect-after-tls-gateway-interruption).
 
 Runner-installed Chrome on Apple Silicon opened a visible native file panel and uploaded the five selected bytes exactly once. The retry waited for the second sheet before Escape and verified a trusted cancellation with no selection or additional upload. The hosted probe exited 0. [Hosted Mac file-panel results](evidence/native-input-macos.md#visible-mac-file-panel).

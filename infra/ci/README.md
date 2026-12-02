@@ -49,6 +49,14 @@ For an already-running HTTPS control origin without the guest restart check,
 `tests/integration/native-login-smoke.ts --client-only` can run with the
 `CLOUD_CHROME_TEST_*` environment described in `services/auth-server/README.md`.
 
+For a client with two isolated test network paths, set
+`CLOUD_CHROME_TEST_NETWORK_SWITCH` to an executable that changes the active
+route, disconnects the old transport and returns after the same TLS endpoint
+is reachable on the second path. Add `--network-change-check` to the client-only
+command. The viewer must discard its previous frame, reconnect to the same Space,
+page and runtime with a new WebSocket and stream generation, and deliver trusted
+input over the new path. This flag can also run alongside `--restart-checks`.
+
 On Linux, the two-Space client locates native sidebar buttons through AT-SPI. The browser and the helper need the same session bus, Xvfb, XTest, and a Python 3 interpreter with PyGObject and the Atspi 2.0 typelib. With the Dex test environment configured, start the local two-Space check from the repository root:
 
 ```sh

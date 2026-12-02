@@ -1057,15 +1057,23 @@ https://127.0.0.1:${caddyPort} {
     "Disconnect/reconnect unexpectedly revoked the product session");
   console.log("PASS viewer disconnect and reconnect reuse the same runtime and product session");
 
-  if (!clientOnly || process.argv.includes("--restart-checks")) {
-    let restartCommand = ["docker", "restart", "--time", "1", caddyName];
-    if (clientOnly) {
-      const sshConfig = process.env.CLOUD_CHROME_TEST_SSH_CONFIG;
-      const sshTarget = process.env.CLOUD_CHROME_TEST_SSH_TARGET;
-      assert(sshConfig && sshTarget, "Gateway interruption requires the private worker connection");
-      restartCommand = ["ssh", "-F", sshConfig, sshTarget,
-        "docker", "restart", "--time", "1", "cloud-chromium-native-login-gateway"];
-    }
+  const interruptions: { name: string; command: string[] }[] = [];
+  if (!clientOnly) {
+    interruptions.push({ name: "gateway restart", command: ["docker", "restart", "--time", "1", caddyName] });
+  } else if (process.argv.includes("--restart-checks")) {
+    const sshConfig = process.env.CLOUD_CHROME_TEST_SSH_CONFIG;
+    const sshTarget = process.env.CLOUD_CHROME_TEST_SSH_TARGET;
+    assert(sshConfig && sshTarget, "Gateway interruption requires the private worker connection");
+    interruptions.push({ name: "gateway restart", command: ["ssh", "-F", sshConfig, sshTarget,
+      "docker", "restart", "--time", "1", "cloud-chromium-native-login-gateway"] });
+  }
+  if (process.argv.includes("--network-change-check")) {
+    const changePath = process.env.CLOUD_CHROME_TEST_NETWORK_SWITCH;
+    assert(clientOnly && changePath && changePath.startsWith("/"),
+      "Client network change requires an absolute path to the isolated fixture's switch command");
+    interruptions.push({ name: "network path change", command: [changePath] });
+  }
+  for (const interruption of interruptions) {
     const readStreamGeneration = async () => {
       const scope = await evaluate<string>(viewer, "document.querySelector('#scope').textContent");
       const target = connectionValues["#space-id"] + " / " + connectionValues["#page-id"] +
@@ -1077,10 +1085,10 @@ https://127.0.0.1:${caddyPort} {
     };
     const previousStream = await readStreamGeneration();
     const handshakesBeforeLoss = webSocketHandshakes.filter(status => status === 101).length;
-    const gatewayRestart = Bun.spawn(restartCommand, {
+    const change = Bun.spawn(interruption.command, {
       stdout: "ignore", stderr: "ignore", timeout: 30_000,
     });
-    assert.equal(await gatewayRestart.exited, 0, "Could not interrupt the fixture TLS gateway");
+    assert.equal(await change.exited, 0, "Fixture command failed: " + interruption.name);
     await waitFor(() => evaluate<boolean>(viewer,
       `document.querySelector('#surface').hidden && !document.querySelector('#reconnect').hidden &&
         document.querySelector('#settings').disabled`), "viewer detected loss of the worker connection");
@@ -1101,7 +1109,20 @@ https://127.0.0.1:${caddyPort} {
       "The reconnected surface did not establish a fresh WebSocket");
     assert(await readStreamGeneration() > previousStream,
       "Warm reconnect did not issue a new stream generation");
-    console.log("PASS gateway interruption and warm reconnect restored the same Space, page and runtime in " + recoveryMs + " ms after reconnect");
+    console.log("PASS " + interruption.name + " and warm reconnect restored the same Space, page and runtime in " +
+      recoveryMs + " ms after reconnect");
+    if (interruption.name === "network path change") {
+      await waitFor(() => evaluate<boolean>(viewer,
+        "document.querySelector('#stage').dataset.interactive === 'true'"), "interactive frame on the new network path");
+      const size = await evaluate<string>(viewer, "document.querySelector('#remote-viewport').textContent");
+      const [width, height] = size.split(" × ").map(Number);
+      assert(width > 0 && height > 0, "Reconnected worker reported an invalid viewport");
+      await clickRemotePoint(viewer, width / 2, height / 2);
+      await waitFor(() => evaluate<boolean>(viewer,
+        "document.querySelector('#remote-title').textContent === 'Fixture field focused [trusted true]'"),
+      "trusted pointer input reached the original worker page over the new path", 30_000);
+      console.log("PASS trusted pointer input reached the original worker page on the new network path");
+    }
   }
 
   await click(viewer, "sign-out");

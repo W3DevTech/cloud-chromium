@@ -61,3 +61,24 @@ The combined stdout/stderr artifact remains in local scratch as
 not copied into the repository. This report contains only sanitized results.
 The run covers the Linux client-only gateway and control-plane restart path.
 It does not claim macOS, cross-host, or authenticated two-Space acceptance.
+
+## Moving the live viewer to a second network path
+
+On December 2, the approved Linux x86_64 host ran the sandboxed, checksummed client described above with a new browser profile and a separate worker process. The test used two veth pairs with distinct subnets between the client and a relay namespace. Loopback forwards preserved the pinned TLS origins for the real Go Dex issuer and product gateway. The source checkout was `40541a8` plus this harness change. The executed `native-login-smoke.ts` had SHA-256 `a70784a1b60f60d0483c8beb52a6a22f27c6ea4be4a6e2f92422ff8c69fc5990`.
+
+```sh
+bun tests/integration/native-login-smoke.ts --client-only --restart-checks --network-change-check
+```
+
+With the authenticated viewer streaming, the switch helper signaled a privileged supervisor in the disposable client namespace. The supervisor replaced the route to the fixed relay address with a route through the second interface, closed the old TCP connections to that address with `ss -K`, and brought the first client link down. It verified the worker's TLS health endpoint over the second link before returning. The relay recorded nine connections to the product endpoint from subnet A and six from subnet B. The gateway and worker stayed up during the switch. Cleanup removed the test interfaces, relay processes and client namespace.
+
+| Check in the combined run | Observed |
+| --- | --- |
+| Seven changing inputs before interruption | Visible-frame p50/p95 of 467/590 ms |
+| Restart of the product TLS gateway | Same Space, page and runtime recovered in 958 ms from the reconnect click |
+| Change to the second network path | The disconnected viewer hid the old frame. A new WebSocket and higher stream generation restored the same Space, page and runtime in 559 ms from the reconnect click. A trusted click reached the worker's original page. |
+| Subsequent control-plane restart | Previous generation rejected, fresh sign-in and trusted input on replacement runtime passed |
+| TLS and session isolation | 26 authenticated requests stayed on the pinned product origin. Six WebSocket upgrades succeeded. The renderer saw no product authorization header. |
+| Full command | Exit 0. Combined log SHA-256 `ba1c0596e511193bdb4c8f14eadfba8516fbdb795cc06a190807cf1193c55101`. |
+
+A separate switch-only run also passed (520 ms recovery, 604 ms visible-frame p95, exit 0). The timings start at the explicit reconnect action. These runs cover a real Linux network path change on one host. The hosted Mac uses the private WireGuard workflow for its own acceptance.
