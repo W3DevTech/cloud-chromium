@@ -1134,7 +1134,8 @@ https://127.0.0.1:${caddyPort} {
     assert(currentSpace.lease.runtimeGeneration > oldGeneration,
       "Runtime generation did not increase after restart");
     await click(viewer, "disconnect");
-    connectionValues["#runtime-generation"] = freshGeneration;
+    connectionValues["#lease-epoch"] = String(currentSpace.lease.epoch);
+    connectionValues["#runtime-generation"] = String(currentSpace.lease.runtimeGeneration);
     await evaluate(viewer, `(() => {
       for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
         document.querySelector(selector).value = value;
