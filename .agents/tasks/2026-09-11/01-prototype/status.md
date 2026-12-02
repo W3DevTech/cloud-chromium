@@ -1,11 +1,13 @@
 # Implementation status
 
-Updated December 1, 2026. The prototype is in progress. The most recent
+Updated December 2, 2026. The prototype is in progress. The most recent
 assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
-The product gateway supports native-client Space registration and authenticated command delivery. Linux tests verified the server side with real Dex sessions and a protocol peer. Native paired-window execution and browser-process restart fencing remain open. [Registration and command results](evidence/native-client-registration-2026-12-02.md).
+Linux tests with real Dex users verified authenticated command delivery, channel rotation on browser instance replacement, rejection of the old instance and idempotent retry of the replacement. The test supplied the instance IDs through the product API. The paired-window journey and a real browser process restart still require packaged fork verification. [Registration and command results](evidence/native-client-registration-2026-12-02.md).
+
+The hosted package build uses native revision `0aaf4d1` for both platforms. It includes the browser-owned viewer requests and the command consumer for ordinary tabs in paired native profiles. The acceptance harness at `4d7eb4d` exercises two windows, OS input in A, authenticated SDK navigation in B, takeover during a queued command, and regrant. Hosted acceptance remains pending. [Paired package build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46782549045).
 
 The rebuilt Linux fork passed all 34 browser integration tests and both Go Dex suites. [Linux verification results](evidence/linux-fork-verification-2026-12-01.md).
 
