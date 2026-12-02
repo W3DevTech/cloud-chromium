@@ -7,7 +7,12 @@ ssh_config="$state/ssh-config"
 ssh_target=linux-worker
 scratch=$(mktemp -d "$RUNNER_TEMP/mac-network-paths.XXXXXX")
 forward_pid=''
+shaping_active=false
+worker_profile() {
+  ssh -F "$ssh_config" "$ssh_target" sudo -n bash -s -- "$1" ccworker < infra/ci/native-viewer-netem.sh
+}
 cleanup() {
+  if [[ "$shaping_active" == true ]]; then worker_profile clear || true; fi
   if [[ -n "$forward_pid" ]]; then
     kill "$forward_pid" 2>/dev/null || true
     wait "$forward_pid" 2>/dev/null || true
@@ -105,5 +110,10 @@ sudo "$(command -v wg-quick)" up "$state/ccworker-alt.conf" >"$state/wg-alternat
 route_interface_for "$state/ccworker-alt.conf"
 assert_source 10.219.198.4
 start_forward "$state/ssh-forward-alternate.log"
+worker_profile apply
+shaping_active=true
 verify_pkce alternate
+worker_profile stats
+worker_profile clear
+shaping_active=false
 printf 'PASS alternate WireGuard route: utun selection, Ubuntu source and PKCE matched the same account\n'
