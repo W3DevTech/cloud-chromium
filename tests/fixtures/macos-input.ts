@@ -14,14 +14,16 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
     assert.equal(result.exitCode, 0, "Quartz browser input failed: " + action);
     return result.stdout.toString().trim();
   }
+  function centerOf(action: string, names: string[]) {
+    const center = run(action, ...names);
+    if (!center) return undefined;
+    const coords = center.split(" ").map(Number);
+    assert(coords.length === 2 && coords.every(Number.isSafeInteger), "Invalid Mac accessibility bounds");
+    return { x: coords[0], y: coords[1] };
+  }
   return {
-    buttonCenter(...accessibleNames: string[]) {
-      const center = run("button-center", ...accessibleNames);
-      if (!center) return undefined;
-      const coords = center.split(" ").map(Number);
-      assert(coords.length === 2 && coords.every(Number.isSafeInteger), "Invalid Mac accessibility bounds");
-      return { x: coords[0], y: coords[1] };
-    },
+    buttonCenter(...names: string[]) { return centerOf("button-center", names); },
+    tabCenter(name: string) { return centerOf("tab-center", [name]); },
     pickerState(expectedPath: string) {
       return JSON.parse(run("picker-state", expectedPath)) as {
         focusedRole: string;

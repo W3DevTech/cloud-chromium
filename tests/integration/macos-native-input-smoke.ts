@@ -24,7 +24,7 @@ const server = Bun.serve({
     const path = new URL(request.url).pathname;
     if (path === route + "/new-tab" && request.method === "GET" && request.headers.get("sec-fetch-dest") === "document") {
       newDocument.resolve();
-      return new Response(`<script>
+      return new Response(`<title>Hosted second tab</title><script>
         document.addEventListener("visibilitychange", () => {
           if (document.hidden) fetch(${JSON.stringify(route + "/second-hidden")}, {method:"POST"});
         });
@@ -118,6 +118,26 @@ try {
   await Promise.race([newDocument.promise, Bun.sleep(10_000).then(() => { throw Error("Omnibox did not navigate to the fixture URL"); })]);
   await Promise.race([newTabReached.promise, Bun.sleep(10_000).then(() => { throw Error("Native shortcut and omnibox did not open the fixture"); })]);
   assert.equal(input.focusedWindow(), window, "New tab was opened in a different window");
+  const first = input.tabCenter("Hosted input fixture");
+  const second = input.tabCenter("Hosted second tab");
+  assert(first && second, "Mac accessibility could not locate both native tab chips");
+  const horizontal = Math.abs(first.x - second.x) > Math.abs(first.y - second.y);
+  const axis = horizontal ? "x" : "y";
+  const direction = Math.sign(first[axis] - second[axis]);
+  assert(direction !== 0, "Tab chips started at the same position");
+  input.drag(second.x, second.y, first.x + (horizontal ? 8 * direction : 0),
+    first.y + (horizontal ? 0 : 8 * direction));
+  const deadline = Date.now() + 10_000;
+  let reordered = false;
+  while (!reordered && Date.now() < deadline) {
+    const moved = input.tabCenter("Hosted second tab");
+    const previous = input.tabCenter("Hosted input fixture");
+    reordered = !!moved && !!previous && Math.sign(moved[axis] - previous[axis]) === direction;
+    if (!reordered) await Bun.sleep(100);
+  }
+  assert(reordered, "Native tab strip did not reverse the two fixture tabs");
+  assert.equal(input.focusedWindow(), window, "Tab reorder detached a new window");
+  console.log("PASS a physical Quartz drag reordered two native tab chips in the same window");
   const button = input.buttonCenter("New Tab", "New tab");
   assert(button, "Mac accessibility could not locate Chromium's New Tab button");
   input.click(button.x, button.y);

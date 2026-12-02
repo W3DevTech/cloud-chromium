@@ -133,7 +133,8 @@ case "picker-state" where args.count == 3:
     print("{\"focusedRole\":\"\(systemRole)\",\"browserFrontmost\":\(browserFrontmost)," +
           "\"openButtons\":\(openButtons),\"textFields\":\(textFields),\"sheets\":\(sheets)," +
           "\"expectedPathField\":\(expectedPathField),\"visited\":\(visited)}")
-case "button-center" where args.count >= 3:
+case "button-center", "tab-center":
+    guard args.count >= 3 else { exit(2) }
     guard AXIsProcessTrusted() else {
         fputs("The hosted GUI session denied accessibility inspection.\n", stderr)
         exit(3)
@@ -151,13 +152,17 @@ case "button-center" where args.count >= 3:
     let names = Set(args.dropFirst(2))
     var centers: [CGPoint] = []
     var visited = 0
-    var buttons = 0
+    var candidates = 0
     while let element = nodes.popLast() {
         visited += 1
         guard visited <= 30000 else { exit(5) }
         let role = attribute(element, kAXRoleAttribute as CFString) as? String
-        if role == (kAXButtonRole as String) {
-            buttons += 1
+        let isCandidate = action == "tab-center"
+            ? role == (kAXRadioButtonRole as String) &&
+                attribute(element, kAXSubroleAttribute as CFString) as? String == "AXTabButton"
+            : role == (kAXButtonRole as String)
+        if isCandidate {
+            candidates += 1
             let labels = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap {
                 attribute(element, $0 as CFString) as? String
             }
@@ -182,7 +187,7 @@ case "button-center" where args.count >= 3:
     if centers.count == 1 {
         print(Int(centers[0].x), Int(centers[0].y))
     } else {
-        fputs("AX visited \(visited) elements, \(buttons) buttons, \(centers.count) matches.\n", stderr)
+        fputs("AX visited \(visited) elements, \(candidates) role candidates, \(centers.count) matches.\n", stderr)
     }
 case "focus" where args.count == 2:
     print(windowId.uint32Value)
