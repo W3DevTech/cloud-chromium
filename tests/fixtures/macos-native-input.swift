@@ -237,13 +237,43 @@ case "button-center", "tab-center", "focus-button":
             exit(5)
         }
         let (target, label) = focusTargets[0]
-        let result = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        guard result == .success else {
-            fputs("AX could not focus the named button (status \(result.rawValue)).\n", stderr)
+        let system = AXUIElementCreateSystemWide()
+        var visitedRoles = Set<String>()
+        func focusedItem() -> AXUIElement? {
+            guard let item = attribute(system, kAXFocusedUIElementAttribute as CFString),
+                  CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
+            let focused = item as! AXUIElement
+            if let role = attribute(focused, kAXRoleAttribute as CFString) as? String {
+                visitedRoles.insert(role)
+            }
+            return focused
+        }
+        func targetHasFocus() -> Bool {
+            if let focused = focusedItem(), CFEqual(focused, target) { return true }
+            return (attribute(target, kAXFocusedAttribute as CFString) as? Bool) == true
+        }
+        // Chromium's macOS next-pane shortcut enters the tab strip; Tab moves
+        // through its controls. Stop only when Accessibility identifies the target.
+        let deadline = Date().addingTimeInterval(15)
+        for _ in 0..<8 {
+            if targetHasFocus() || Date() >= deadline { break }
+            sendKey(125, flags: [.maskCommand, .maskAlternate])
+            Thread.sleep(forTimeInterval: 0.10)
+            var seen: [AXUIElement] = []
+            for _ in 0..<32 {
+                if targetHasFocus() || Date() >= deadline { break }
+                if let focused = focusedItem() {
+                    if seen.contains(where: { CFEqual($0, focused) }) { break }
+                    seen.append(focused)
+                }
+                sendKey(48)
+                Thread.sleep(forTimeInterval: 0.06)
+            }
+        }
+        guard targetHasFocus() else {
+            fputs("Keyboard traversal did not reach the named button. AX roles: \(visitedRoles.sorted()).\n", stderr)
             exit(5)
         }
-        // The caller verifies the effect of the following physical keystroke.
-        // Chromium can leave the system-wide focused element on the web area.
         print(label)
     } else if centers.count == 1 {
         print(Int(centers[0].x), Int(centers[0].y))
