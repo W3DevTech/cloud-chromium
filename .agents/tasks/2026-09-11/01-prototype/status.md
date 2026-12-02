@@ -7,7 +7,7 @@ the Linux fork worker is still required.
 
 Linux tests with real Dex users verified authenticated command delivery, channel rotation on browser instance replacement, rejection of the old instance and idempotent retry of the replacement. The test supplied the instance IDs through the product API. The paired-window journey and a real browser process restart still require packaged fork verification. [Registration and command results](evidence/native-client-registration-2026-12-02.md).
 
-The hosted package build uses native revision `0aaf4d1` for both platforms. It includes the browser-owned viewer requests and the command consumer for ordinary tabs in paired native profiles. The acceptance harness at `4d7eb4d` exercises two windows, OS input in A, authenticated SDK navigation in B, takeover during a queued command, and regrant. Hosted acceptance remains pending. [Paired package build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46782549045).
+The hosted package build uses public revision `61b8b12` for both platforms. It includes the browser-owned viewer requests and the command consumer for ordinary tabs in paired native profiles. The acceptance harness at `4d7eb4d` exercises two windows, OS input in A, authenticated SDK navigation in B, takeover during a queued command, and regrant. Hosted acceptance remains pending. [Paired package build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46783354484).
 
 The rebuilt Linux fork passed all 34 browser integration tests and both Go Dex suites. [Linux verification results](evidence/linux-fork-verification-2026-12-01.md).
 
