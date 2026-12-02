@@ -1,4 +1,4 @@
-"""Locate a showing push button in the given browser's active X11 window."""
+"""Locate a showing push button or tab in the browser's active X11 window."""
 import sys
 
 import gi
@@ -7,7 +7,7 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
 
 
-def button_centers(pid, names):
+def centers(pid, names, expected_role):
     desktop = Atspi.get_desktop(0)
     stack = [(desktop.get_child_at_index(i), False)
              for i in range(desktop.get_child_count())]
@@ -17,10 +17,12 @@ def button_centers(pid, names):
         if node is None or node.get_process_id() != pid:
             continue
         role = node.get_role()
+        if expected_role == Atspi.Role.PAGE_TAB and role == Atspi.Role.DOCUMENT_WEB:
+            continue
         states = node.get_state_set()
         if role in windows:
             active = states.contains(Atspi.StateType.ACTIVE)
-        if (active and role == Atspi.Role.PUSH_BUTTON
+        if (active and role == expected_role
                 and states.contains(Atspi.StateType.SHOWING) and node.get_name() in names):
             box = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
             if box.width > 0 and box.height > 0:
@@ -30,9 +32,12 @@ def button_centers(pid, names):
 
 Atspi.init()
 try:
-    matches = list(button_centers(int(sys.argv[1]), set(sys.argv[2:])))
+    tab = sys.argv[2] == "--tab"
+    names = sys.argv[3:] if tab else sys.argv[2:]
+    role = Atspi.Role.PAGE_TAB if tab else Atspi.Role.PUSH_BUTTON
+    matches = list(centers(int(sys.argv[1]), set(names), role))
     if len(matches) > 1:
-        sys.exit("Multiple matching buttons in the active browser window")
+        sys.exit("Multiple matching controls in the active browser window")
     if matches:
         print(*matches[0])
 finally:

@@ -31,6 +31,7 @@ const issuerText = process.env.CLOUD_CHROME_TEST_DEX_ISSUER;
 const credentialsPath = process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS;
 const issuerCertificate = process.env.CLOUD_CHROME_TEST_DEX_CA;
 const clientOnly = process.argv.includes("--client-only");
+const sidebarTabCheck = process.argv.includes("--sidebar-tab-check");
 const twoSpaceSmoke = process.argv.includes("--two-space-smoke");
 const crossSpaceDragSmoke = process.argv.includes("--cross-space-drag-smoke");
 const legacyViewerTestAdapter = process.env.CLOUD_CHROME_TEST_LEGACY_VIEWER_ADAPTER === "1";
@@ -481,7 +482,7 @@ try {
     const displayNumber = displayText.split("\n", 1)[0];
     assert(/^\d+$/.test(displayNumber), "Xvfb returned an invalid display number");
     browserEnv = { ...process.env, DISPLAY: `:${displayNumber}` };
-    if (nativeSpaceJourney) browserEnv.ACCESSIBILITY_ENABLED = "1";
+    if (nativeSpaceJourney || sidebarTabCheck) browserEnv.ACCESSIBILITY_ENABLED = "1";
     process.env.DISPLAY = browserEnv.DISPLAY;
     console.log("Using an isolated Xvfb display for device clipboard verification");
   }
@@ -595,7 +596,7 @@ https://127.0.0.1:${caddyPort} {
     browserBinary, ...(!clientOnly ? ["--no-sandbox"] : []), "--disable-gpu",
     "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*",
     ...(process.platform === "linux" ? ["--ozone-platform=x11"] : []),
-    ...(process.platform === "linux" && nativeSpaceJourney ? ["--force-renderer-accessibility"] : []),
+    ...(process.platform === "linux" && (nativeSpaceJourney || sidebarTabCheck) ? ["--force-renderer-accessibility"] : []),
     "--enable-features=CloudChromeRemoteViewer", "--allow-chrome-scheme-url",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0",
     ...(process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES
@@ -1092,6 +1093,52 @@ https://127.0.0.1:${caddyPort} {
     target.title === "Cloud tab · Control available · Native login fixture"),
   "browser target restores the remote title after navigation");
   console.log("PASS document change cleared file chooser state and revoked prepared download URL");
+
+  if (sidebarTabCheck) {
+    assert(browser.pid);
+    const input = macNativePicker ?? spaceWindowInput(scratch, browser.pid);
+    const scope = "document.querySelector('#scope').textContent.split(' · Stream ')[0]";
+    const priorScope = await evaluate<string>(viewer, scope);
+    const expectedScope = connectionValues["#space-id"] + " / " + connectionValues["#page-id"] +
+      " · Runtime " + connectionValues["#runtime-generation"];
+    assert.equal(priorScope, expectedScope);
+    const localUrl = new URL("/local-space", remoteFixtureUrl).href;
+    const target = await browserControl.call("Target.createTarget", { url: localUrl, background: true });
+    const localPage = await waitFor(async () => (await pages()).find(page =>
+      page.id === target.targetId && page.title === "Local profile input fixture"), "background local tab");
+    assert(localPage);
+    const local = await connectCdp(localPage.webSocketDebuggerUrl);
+    sockets.push(local.socket);
+    const localChip = await waitFor(async () => input.tabCenter(localPage.title), "local tab in the native sidebar");
+    const cloudTitle = "Cloud tab · Control available · Native login fixture";
+    const cloudChip = await waitFor(async () => input.tabCenter(cloudTitle), "cloud tab in the native sidebar");
+    assert(localChip && cloudChip);
+    assert(Math.abs(cloudChip.y - localChip.y) > Math.abs(cloudChip.x - localChip.x),
+      "Local and cloud tab controls were not stacked vertically");
+    const focusedWindow = input.focusedWindow();
+    input.click(localChip.x, localChip.y);
+    await waitFor(async () => await evaluate<boolean>(local, "!document.hidden") &&
+      await evaluate<boolean>(viewer, "document.hidden"), "sidebar selected the local tab");
+    const cloud = await waitFor(async () => input.tabCenter(cloudTitle), "background cloud tab in the sidebar");
+    assert(cloud);
+    input.click(cloud.x, cloud.y);
+    await waitFor(async () => await evaluate<boolean>(local, "document.hidden") &&
+      await evaluate<boolean>(viewer, "!document.hidden && document.querySelector('#stage').dataset.interactive === 'true'"),
+      "sidebar restored the interactive cloud viewer");
+    assert.equal(await evaluate<string>(viewer, scope), priorScope);
+    assert.equal(input.focusedWindow(), focusedWindow, "Local/cloud tab selection changed browser windows");
+    const remoteSize = await evaluate<string>(viewer, "document.querySelector('#remote-viewport').textContent");
+    const [width, height] = remoteSize.split(" × ").map(Number);
+    assert(width > 0 && height > 0);
+    await clickRemotePoint(viewer, width / 2, height / 2);
+    await waitFor(() => evaluate<boolean>(viewer,
+      "document.querySelector('#remote-title').textContent === 'Fixture field focused [trusted true]'"),
+      "trusted input routed to the original cloud page after sidebar selection");
+    await click(viewer, "go");
+    await waitFor(() => evaluate<boolean>(viewer,
+      "document.querySelector('#remote-title').textContent === 'Native login fixture'"), "restored remote fixture");
+    console.log("PASS native vertical sidebar selected local and cloud tabs and restored scoped remote input");
+  }
 
   const nativeSessionId = await waitFor(async () =>
     nativeCommandGateControl!.sessionAt(browserSessionStart), "browser-owned product session at pinned gateway");

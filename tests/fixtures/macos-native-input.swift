@@ -194,6 +194,7 @@ case "button-center", "tab-center":
         visited += 1
         guard visited <= 30000 else { exit(5) }
         let role = attribute(element, kAXRoleAttribute as CFString) as? String
+        if action == "tab-center" && role == "AXWebArea" { continue }
         let isCandidate = action == "tab-center"
             ? role == (kAXRadioButtonRole as String) &&
                 attribute(element, kAXSubroleAttribute as CFString) as? String == "AXTabButton"

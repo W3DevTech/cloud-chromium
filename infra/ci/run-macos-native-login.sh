@@ -96,7 +96,7 @@ run_journey() {
   fi
 }
 run_journey "native viewer and worker restart" \
-  bun "$repo/tests/integration/native-login-smoke.ts" --client-only --restart-checks
+  bun "$repo/tests/integration/native-login-smoke.ts" --client-only --restart-checks --sidebar-tab-check
 
 # The first journey can fail either side of the restart. Read the worker's
 # current published scope before starting another independent client.

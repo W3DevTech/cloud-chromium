@@ -10,17 +10,19 @@ export function spaceWindowInput(scratch: string, browserPid: number) {
   assert.equal(process.platform, "linux");
   const executable = join(scratch, "x11-input-driver");
   compileX11InputDriver(join(import.meta.dir, "x11-input-driver.c"), executable);
+  function center(...names: string[]) {
+    const result = Bun.spawnSync(["python3", join(import.meta.dir, "x11-button-center.py"),
+      String(browserPid), ...names], { stderr: "inherit", timeout: 10_000 });
+    assert.equal(result.exitCode, 0, "Could not read the active browser's AT-SPI controls");
+    const coordinates = result.stdout.toString().trim();
+    if (!coordinates) return undefined;
+    const [x, y] = coordinates.split(" ").map(Number);
+    assert(Number.isSafeInteger(x) && Number.isSafeInteger(y), "Invalid X11 button bounds");
+    return { x, y };
+  }
   return {
-    buttonCenter(...names: string[]) {
-      const result = Bun.spawnSync(["python3", join(import.meta.dir, "x11-button-center.py"),
-        String(browserPid), ...names], { stderr: "inherit", timeout: 10_000 });
-      assert.equal(result.exitCode, 0, "Could not read the active browser's AT-SPI buttons");
-      const coordinates = result.stdout.toString().trim();
-      if (!coordinates) return undefined;
-      const [x, y] = coordinates.split(" ").map(Number);
-      assert(Number.isSafeInteger(x) && Number.isSafeInteger(y), "Invalid X11 button bounds");
-      return { x, y };
-    },
+    buttonCenter: center,
+    tabCenter: (name: string) => center("--tab", name),
     focusedWindow: () => x11FocusedWindow(executable),
     click: (x: number, y: number) => x11Click(executable, x, y),
     address: () => x11Hotkey(executable, "ctrl+l"),
