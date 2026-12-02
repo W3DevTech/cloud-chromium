@@ -88,6 +88,7 @@ export function serveNativeViewerFixture(port: number) {
             input.oninput=event=>document.title='Typed '+input.value+' [trusted '+event.isTrusted+']';
           </script>`);
         case "/second": return html("<!doctype html><meta charset=\"utf-8\"><title>Second document</title><main><h1>Native B page marker</h1></main>");
+        case "/after-browser-restart": return html("<!doctype html><meta charset=\"utf-8\"><title>After browser restart</title><main><h1>Native B page marker</h1></main>");
         case "/loading": return html('<!doctype html><title>Loading fixture</title><link rel="stylesheet" href="/held.css">');
         case "/held.css": {
           if (releaseResource) return new Response(null, { status: 409 });

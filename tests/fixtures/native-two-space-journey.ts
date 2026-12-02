@@ -69,15 +69,14 @@ async function readLocalSpaces(userDataDir: string): Promise<Map<string, string>
       ? [[space.id, space.name] as const] : []));
 }
 
-/** Signs in and pairs through the real native viewer UI and typed Mojo handler. */
-export async function signInAndPairNativeProfile(input: {
+/** Signs in through the real native viewer and Dex loopback flow. */
+async function signInNativeViewer(input: {
   cdp: CdpConnection;
   connect(url: string): Promise<CdpConnection>;
   pages(): Promise<NativePairPageTarget[]>;
   issuer: URL;
   credential: FixtureLogin;
-  productSpaceId: string;
-}): Promise<NativePairWindow> {
+}): Promise<void> {
   await input.cdp.call("Runtime.enable");
   await waitFor(async () => evaluate<boolean>(input.cdp,
     "document.readyState === 'complete' && !!document.querySelector('#sign-in')"), "native sign-in UI");
@@ -108,6 +107,18 @@ export async function signInAndPairNativeProfile(input: {
   }
   await waitFor(async () => evaluate<boolean>(input.cdp,
     "document.querySelector('#account-status').textContent.startsWith('Signed in')"), "native product sign-in", 25_000);
+}
+
+/** Signs in and pairs through the real native viewer UI and typed Mojo handler. */
+export async function signInAndPairNativeProfile(input: {
+  cdp: CdpConnection;
+  connect(url: string): Promise<CdpConnection>;
+  pages(): Promise<NativePairPageTarget[]>;
+  issuer: URL;
+  credential: FixtureLogin;
+  productSpaceId: string;
+}): Promise<NativePairWindow> {
+  await signInNativeViewer(input);
   await waitFor(async () => evaluate<boolean>(input.cdp,
     `Array.from(document.querySelector('#native-pair-space').options).some(option => option.value === ${JSON.stringify(input.productSpaceId)})`),
   "requested product Space in the signed-in native UI", 25_000);
@@ -567,9 +578,9 @@ async function exerciseNativeBrowserProcessRestart(input: {
     "reauthenticated owner session in local Space A");
   assert(reauthASession);
   const reauthBIndex = await input.commandGate.sessionCount();
-  const pairB = await signInAndPairNativeProfile({
+  await signInNativeViewer({
     cdp: cdpB, connect: input.connect, pages: input.pages, issuer: input.issuer,
-    credential: input.ownerCredential, productSpaceId: b.productSpaceId,
+    credential: input.ownerCredential,
   });
   const reauthBSession = await waitFor(async () => input.commandGate.sessionAt(reauthBIndex),
     "reauthenticated owner session in local Space B");
@@ -577,9 +588,15 @@ async function exerciseNativeBrowserProcessRestart(input: {
   assert.notEqual(reauthASession, input.initialUiSessionIds[0]);
   assert.notEqual(reauthBSession, input.initialUiSessionIds[1]);
   assert.equal(pairA.localSpaceId, a.localSpaceId, "A profile identity changed after browser restart");
-  assert.equal(pairB.localSpaceId, b.localSpaceId, "B profile identity changed after browser restart");
 
-  const newBindings = await readNativeBindings(input.browserUserDataDir);
+  const newBindings = await waitFor(async () => {
+    const bindings = await readNativeBindings(input.browserUserDataDir);
+    const binding = bindings.find(value => value.productSpaceId === b.productSpaceId);
+    return binding && binding.nativeInstanceId !== oldNativeInstance &&
+      binding.channelToken !== oldBChannel && binding.runtimeGeneration > input.expectedRuntimeGeneration
+      ? bindings : undefined;
+  }, "native B automatic reattach after owner sign-in", 30_000);
+  assert(newBindings);
   const newBindingA = newBindings.find(binding => binding.productSpaceId === a.productSpaceId);
   const newBindingB = newBindings.find(binding => binding.productSpaceId === b.productSpaceId);
   assert(newBindingA && newBindingB);
@@ -593,7 +610,7 @@ async function exerciseNativeBrowserProcessRestart(input: {
     "Browser restart did not rotate B's native channel token");
   assert(newBindingB.runtimeGeneration > input.expectedRuntimeGeneration,
     "Browser restart did not advance B's runtime generation");
-  assert.equal(newBindingB.runtimeGeneration, pairB.runtimeGeneration);
+  assert.equal(newBindingB.localSpaceId, b.localSpaceId, "B profile identity changed after browser restart");
 
   const staleChannel = await input.gatewayFetch(new URL("/product/native-spaces/pending", input.productOrigin), {
     method: "POST",
@@ -670,7 +687,14 @@ async function exerciseNativeBrowserProcessRestart(input: {
   await waitFor(async () => (await evaluate<string>(tabB, "document.title")) === "Second document",
     "actual ordinary B page after browser process restart");
   pairA.localTabCdp = tabA;
-  pairB.localTabCdp = tabB;
+  const pairB: NativePairWindow = {
+    cdp: cdpB,
+    localTabCdp: tabB,
+    productSpaceId: b.productSpaceId,
+    localSpaceId: b.localSpaceId,
+    runtimeGeneration: newBindingB.runtimeGeneration,
+    epoch: bSpaceAfterRestart.lease!.epoch,
+  };
   await assertRealNativeProfiles(input.browserUserDataDir, restarted.browserPid,
     input.chromeBinary, [pairA, pairB], localFixtureUrl);
   await tabA.call("Page.navigate", { url: new URL("/account", input.fixtureUrl).href });
