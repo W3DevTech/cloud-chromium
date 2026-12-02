@@ -96,7 +96,9 @@ export default async function (task) {
       chromium = await launch(browserBinary);
     }
     const nativeRuntime: NativeCommandRuntime = {
-      apply: async (command) => chromium === undefined ? fixture.apply(command) : chromium.apply(command)
+      apply: async (command, assertAuthority) => chromium === undefined
+        ? fixture.apply(command)
+        : chromium.apply(command, assertAuthority)
     };
     const transport = new LocalCommandTransport(leases, actor, { tasks, nativeRuntime });
     commandServer = new BunCommandServer(new HttpCommandEndpoint(transport), {

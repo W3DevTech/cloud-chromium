@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The documented CLI example returned a bounded accessibility snapshot from the real Linux worker. It preserved the requested page identity and excluded editable values, iframe contents and the other tab. [Linux SDK snapshot evidence](evidence/native-client-linux-2026-12-02.md#worker-sdk-accessibility-snapshots).
+
 A Linux worker screenshot could undo a concurrent resize. The old size returned in eight of eight direct checks after both operations had replied successfully. The viewer test now distinguishes content width from window width and measures the requested size at the actual click. With the corrected Linux component, all eight resizes retained the requested dimensions. The new native regression test failed against the original component and passed with the correction. [Resize evidence](evidence/native-client-linux-2026-12-02.md#worker-resize-during-frame-capture).
 
 The Linux viewer switched between two network interfaces during an authenticated session and recovered on the second path in 559 ms. A subsequent control-plane restart fenced the original generation. [Network change and restart](evidence/native-login-restart-linux-2026-12-02.md#moving-the-live-viewer-to-a-second-network-path).

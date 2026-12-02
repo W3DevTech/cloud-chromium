@@ -79,7 +79,7 @@ if [[ -n ${CLOUD_CHROME_TEST_CHROME_BINARY:-} ]]; then
     bun test ./tests/integration/task-tabs-keep.test.ts \
     ./tests/integration/standalone-task-cli.test.ts ./tests/integration/cli-task-process.test.ts \
     ./tests/integration/chromium-file-upload.test.ts ./tests/integration/chromium-file-download.test.ts \
-    ./tests/integration/chromium-popup-dialogs.test.ts ./tests/integration/chromium-frame-refs.test.ts \
+    ./tests/integration/chromium-popup-dialogs.test.ts ./tests/integration/chromium-frame-refs.test.ts ./tests/integration/chromium-accessibility-snapshot.test.ts \
     ./services/control-plane/test/chromium-viewer-controls-real.test.ts \
     ./services/control-plane/test/chromium-viewer-frame-scope.test.ts \
     ./services/control-plane/test/space-runtime-manager.test.ts ./services/control-plane/test/chromium-transfer-real.test.ts \

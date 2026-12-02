@@ -1,5 +1,5 @@
 import { ContractErrorException } from "./error";
-import type { Page } from "./types";
+import type { Page, PageSummary } from "./types";
 
 /** An opaque, short-lived reference into one observed frame document. */
 export interface FrameNodeRef {
@@ -11,6 +11,25 @@ export interface FrameNodeRef {
 export interface FrameSnapshot {
   nodes: readonly FrameNodeRef[];
   truncated: boolean;
+}
+
+/** Fields shared by page-level accessibility observations. */
+export interface AccessibilitySnapshotNode {
+  role: string;
+  name?: string;
+  /** Present when the runtime can report a stable tree depth. */
+  depth?: number;
+}
+
+export interface AccessibilitySnapshot {
+  nodes: readonly AccessibilitySnapshotNode[];
+  /** Present when the runtime reports that its bounded tree was truncated. */
+  truncated?: boolean;
+}
+
+export interface PageSnapshot {
+  page: PageSummary;
+  snapshot: AccessibilitySnapshot;
 }
 
 function assertNonEmpty(value: unknown, field: string): void {

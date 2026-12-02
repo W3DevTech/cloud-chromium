@@ -224,6 +224,15 @@ setTimeout(() => location.replace('/coordinate'), 150);</script>`, {
       expect(navigation.title).toBe("Coordinate fixture");
 
       const page = space.page(navigation.pageId, navigation.documentGeneration);
+      const observation = await page.snapshot();
+      expect(observation.status).toBe("applied");
+      expect(observation.result).toMatchObject({
+        page: { pageId: navigation.pageId, documentGeneration: navigation.documentGeneration },
+        snapshot: { nodes: expect.arrayContaining([
+          expect.objectContaining({ role: "button", name: "Click by coordinate" })
+        ]) }
+      });
+
       const screenshot = await page.screenshot({ format: "png" });
       expect(screenshot.status).toBe("applied");
       const artifact = server.runtime?.artifactFor?.(screenshot.requestId, server.spaceId);

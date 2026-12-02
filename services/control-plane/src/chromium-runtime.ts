@@ -7,6 +7,8 @@ import { ChromiumFrameRefs } from "./chromium-frame-refs";
 import type { SpaceTabCheckpoint, TabCheckpointPage } from "./tab-checkpoints";
 import {
   ContractErrorException,
+  type AccessibilitySnapshot,
+  type AccessibilitySnapshotNode,
   type CommandEnvelope,
   type TransferRecord,
   type PageSummary
@@ -105,6 +107,11 @@ interface CdpPendingReply {
 }
 
 type CdpEventObserver = (message: CdpMessage) => void;
+
+const MAX_ACCESSIBILITY_SNAPSHOT_NODES = 200;
+const MAX_ACCESSIBILITY_SNAPSHOT_DEPTH = 12;
+const MAX_ACCESSIBILITY_SNAPSHOT_NAME_LENGTH = 256;
+const MAX_ACCESSIBILITY_TREE_SCAN_NODES = 4096;
 
 interface FrameStreamSink {
   pageId: string;
@@ -700,12 +707,15 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       case "page.mouse_click":
         await this.mouseClick(command, page);
         return {};
-      case "page.snapshot":
-        await this.evaluate({
-          ...command,
-          params: { expression: "document.documentElement.outerHTML" }
-        }, page);
-        return {};
+      case "page.snapshot": {
+        const snapshot = await this.accessibilitySnapshot(command, page, assertAuthority);
+        return {
+          result: {
+            page: this.pageSummary(page, command.spaceId, command.expectedRuntimeGeneration),
+            snapshot
+          }
+        };
+      }
       case "page.stream":
         return {};
       case "page.viewer_state":
@@ -1619,6 +1629,58 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     return this.evaluateExpression(expression, command.deadlineMs, page.sessionId);
   }
 
+  private async accessibilitySnapshot(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    assertAuthority?: () => void
+  ): Promise<AccessibilitySnapshot> {
+    if (assertAuthority === undefined) {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Page snapshots require current Space authority");
+    }
+    const documentGeneration = page.documentGeneration;
+    const frameId = page.mainFrameId;
+    const loaderId = page.loaderId;
+    if (frameId === undefined || loaderId === undefined) {
+      throw new ContractErrorException("RUNTIME_REPLACED", "Page document identity is unavailable");
+    }
+    const fence = () => {
+      assertAuthority();
+      if (Date.now() >= command.deadlineMs) {
+        throw new ContractErrorException("DEADLINE_EXCEEDED", "Accessibility snapshot deadline expired");
+      }
+      if (this.pages.get(page.pageId) !== page || page.lifecycleState !== "open" ||
+        page.documentGeneration !== documentGeneration ||
+        page.mainFrameId !== frameId || page.loaderId !== loaderId ||
+        command.expectedDocumentGeneration !== undefined &&
+          command.expectedDocumentGeneration !== documentGeneration) {
+        throw new ContractErrorException("REF_STALE", "Page changed while taking an accessibility snapshot");
+      }
+    };
+
+    fence();
+    const tree = await this.connection.send(
+      "Accessibility.getFullAXTree",
+      { frameId, depth: MAX_ACCESSIBILITY_SNAPSHOT_DEPTH + 1 },
+      page.sessionId,
+      command.deadlineMs - Date.now()
+    );
+    fence();
+
+    // Confirm the renderer still exposes the same top-level document even if
+    // its frame-navigation event is queued behind the AX response.
+    const frameTree = await this.connection.send(
+      "Page.getFrameTree", {}, page.sessionId, command.deadlineMs - Date.now()
+    );
+    const currentFrame = mainFrameIdentity(frameTree);
+    fence();
+    if (currentFrame.mainFrameId !== frameId || currentFrame.loaderId !== loaderId) {
+      throw new ContractErrorException("REF_STALE", "Page navigated while taking an accessibility snapshot");
+    }
+    const snapshot = serializeAccessibilityTree(tree.result?.nodes, frameId);
+    fence();
+    return snapshot;
+  }
+
   private async keyPress(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
     const params = asRecord(command.params);
     const key = requireString(params.key, "key");
@@ -2439,6 +2501,72 @@ function mainFrameIdentity(reply: CdpMessage): Pick<ChromiumPageTarget, "mainFra
     mainFrameId: stringFromRecord(tree.frame, "id"),
     loaderId: stringFromRecord(tree.frame, "loaderId")
   };
+}
+
+function serializeAccessibilityTree(value: unknown, mainFrameId: string): AccessibilitySnapshot {
+  if (!Array.isArray(value)) {
+    throw new ContractErrorException("RUNTIME_REPLACED", "Chromium accessibility tree is unavailable");
+  }
+  // getFullAXTree starts with the requested document root and returns its
+  // descendants in breadth-first order. Follow only edges from that root.
+  const root = value[0];
+  if (!isRecord(root) || typeof root.nodeId !== "string" ||
+    accessibilityValue(root.role)?.toLowerCase() !== "rootwebarea" || root.frameId !== mainFrameId) {
+    throw new ContractErrorException("REF_STALE", "Accessibility root no longer matches the main frame");
+  }
+  const nodesById = new Map<string, Record<string, unknown>>();
+  for (const node of value.slice(0, MAX_ACCESSIBILITY_TREE_SCAN_NODES)) {
+    if (isRecord(node) && typeof node.nodeId === "string") nodesById.set(node.nodeId, node);
+  }
+  const pending = [{ id: root.nodeId, depth: 0 }];
+  const visited = new Set<string>();
+  const nodes: AccessibilitySnapshotNode[] = [];
+  let truncated = value.length > MAX_ACCESSIBILITY_TREE_SCAN_NODES;
+  while (pending.length && nodes.length < MAX_ACCESSIBILITY_SNAPSHOT_NODES) {
+    const { id, depth } = pending.pop()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const node = nodesById.get(id);
+    if (!node) {
+      truncated = true;
+      continue;
+    }
+    const role = accessibilityValue(node.role);
+    if (node.frameId && node.frameId !== mainFrameId) continue;
+    if (node.ignored !== true && role) {
+      const name = boundedAccessibilityText(accessibilityValue(node.name) ?? "", MAX_ACCESSIBILITY_SNAPSHOT_NAME_LENGTH);
+      nodes.push({ role: boundedAccessibilityText(role, 64), ...(name ? { name } : {}), depth });
+    }
+    const children = node.childIds;
+    if (!Array.isArray(children) || !children.length) continue;
+    // Chromium can expose the contents of an input as descendant StaticText.
+    const editable = Array.isArray(node.properties) && node.properties.some(prop =>
+      isRecord(prop) && prop.name === "editable" && isRecord(prop.value) && prop.value.value);
+    if (editable || ["textbox", "searchbox", "combobox", "spinbutton", "slider",
+      "iframe", "iframepresentational"].includes(role?.toLowerCase() ?? "")) continue;
+    if (depth >= MAX_ACCESSIBILITY_SNAPSHOT_DEPTH) {
+      truncated = true;
+      continue;
+    }
+    const count = Math.min(children.length, MAX_ACCESSIBILITY_TREE_SCAN_NODES - pending.length);
+    if (count < children.length) truncated = true;
+    for (let index = count - 1; index >= 0; index--) {
+      if (typeof children[index] === "string") pending.push({ id: children[index], depth: depth + 1 });
+    }
+  }
+  return { nodes, truncated: truncated || pending.length > 0 };
+}
+
+function accessibilityValue(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (isRecord(value) && typeof value.value === "string") return value.value;
+  return undefined;
+}
+
+function boundedAccessibilityText(value: string, maxLength: number): string {
+  return Array.from(value.replace(/[\u0000-\u001f\u007f]/g, " ").trim())
+    .slice(0, maxLength)
+    .join("");
 }
 
 function viewerSurfaceRevision(page: ChromiumPageTarget): number {

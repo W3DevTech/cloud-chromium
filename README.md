@@ -21,7 +21,10 @@ bun test ./packages/contracts/test ./packages/sdk/test ./services/control-plane/
 The [control plane](services/control-plane/README.md) provides the standalone
 server and worker configuration. The [Task CLI](apps/cli/README.md) runs SDK
 scripts against a Space. The [auth server setup](services/auth-server/README.md)
-uses Dex and a public client with PKCE. The [Linux worker](infra/worker-image/README.md)
+uses Dex and a public client with PKCE. Dex is the minimum issuer used by the
+local and hosted integration fixtures; a production issuer, account directory
+and durable identity store have not been selected (D1 remains open). Do not use
+the fixture accounts for real user data. The [Linux worker](infra/worker-image/README.md)
 runs Chromium with a private profile volume.
 
 ## Native browser
@@ -39,6 +42,70 @@ The [macOS build workflow](.github/workflows/macos-fork-build.yml) records
 the depot_tools revision, dependency sync, SDK selection, GN arguments,
 headless launch and sidebar browser tests. Native tests and signed
 distribution have separate requirements. The prototype is under development.
+
+Identify an acceptance build by its outer commit, native fork gitlink,
+and source patch digest. At the `d689123` handoff base these were outer commit
+`d689123a87b0e8f16b6f2af3b9b83400511805a3`, fork
+`f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`, and patch SHA-256
+`b0976a0b766670cc4a98d0aab5e40514def5fb7642145b68cdeff1234b5ef56b`. Use these commands
+to identify the checkout being tested.
+
+```sh
+git rev-parse HEAD HEAD:deps/chromium
+shasum -a 256 scripts/chromium/macos-source.patch
+```
+
+The build workflows pin depot_tools to commit
+`55a39e603bee1ad299545508bc96e2a5d29d3cc4`. Chromium's `DEPS` file resolves
+the additional source repositories; Git submodule initialization alone does
+not fetch them. This reproduces the workflow's source and dependency setup in
+a disposable workspace (the `gclient sync` step downloads the full DEPS tree):
+
+```sh
+repo="$(git rev-parse --show-toplevel)"
+fork_sha="$(git rev-parse HEAD:deps/chromium)"
+work="$(mktemp -d)"
+mkdir -p "$work/chromium-workspace"
+git init -q "$work/depot_tools"
+git -C "$work/depot_tools" fetch --depth 1 \
+  https://chromium.googlesource.com/chromium/tools/depot_tools.git \
+  55a39e603bee1ad299545508bc96e2a5d29d3cc4
+git -C "$work/depot_tools" checkout --detach FETCH_HEAD
+DEPOT_TOOLS_UPDATE=0 "$work/depot_tools/ensure_bootstrap"
+export PATH="$work/depot_tools:$PATH" DEPOT_TOOLS_UPDATE=0
+cd "$work/chromium-workspace"
+git init -q chromium
+git -C chromium remote add origin https://github.com/W3Dev/chromium.git
+git -C chromium fetch --depth 1 origin "$fork_sha"
+git -C chromium checkout --detach FETCH_HEAD
+test "$(git -C chromium rev-parse HEAD)" = "$fork_sha"
+git -C chromium apply "$repo/scripts/chromium/macos-source.patch"
+git -C chromium diff --check
+ln -s chromium src
+gclient config --spec 'solutions = [{"name": "chromium", "url": "https://github.com/W3Dev/chromium.git", "managed": False}]'
+gclient sync --no-history --nohooks
+gclient runhooks
+gclient revinfo --actual --output-json=dependency-revisions.json
+```
+
+The pinned fork's `DEPS` file and hooks select dependencies for the host.
+Keep `dependency-revisions.json` with the build record. To compare a second
+checkout, repeat the setup on the same platform, sort the two JSON objects
+with `jq -S .`, and compare them with `diff -u`. Git dependencies have commit
+IDs. Other entries can identify a package or versioned object through its URL.
+Also record the Xcode/SDK version, GN arguments and build logs. [Resolved Linux dependencies](.agents/tasks/2026-09-11/01-prototype/evidence/native-linux-deps-2026-12-02.json).
+
+On an Apple Silicon Mac, select the Xcode SDK as described in the build
+workflow and put `sccache` 0.20.1 on `PATH`. From the workspace prepared above,
+run the same build, packaging and native test commands that the hosted job uses:
+
+```sh
+export GITHUB_WORKSPACE="$repo" RUNNER_TEMP="$work" DEPOT_TOOLS="$work/depot_tools"
+bash "$repo/infra/ci/build-macos-fork.sh"
+bash "$repo/infra/ci/verify-macos-fork.sh"
+```
+
+The packaged app and native test summary are in `$work`.
 
 ### Launching an Apple Silicon development artifact
 
@@ -75,21 +142,54 @@ Once both build jobs succeed, start a fresh relay using the setup above. Set `BU
 
 ```sh
 gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref main \
-  -f worker_network=native-wireguard -f mac_build_run_id="$BUILD_RUN_ID" -f linux_build_run_id="$BUILD_RUN_ID"
+  -f build_only=false -f worker_network=native-wireguard -f mac_build_run_id="$BUILD_RUN_ID" -f linux_build_run_id="$BUILD_RUN_ID"
 ```
 
-The workflow checks artifact provenance against the selected native source and build recipes, runs the Linux suite with a fresh Dex issuer, then connects the Mac. The `mac-linux-guest-resources` artifact records the tested arm64 executable and archive digests, the four journey outcomes, and worker CPU and memory samples. The `mac-linux-host-location` artifact records both hosts’ provider, region, revision and job URL. A standalone network probe verifies Dex discovery before the packaged client is available. The optional `runner-vm` route boots a Debian guest on the Mac. Software-emulated Linux timed out during fresh browser startup in preflight. [Native connectivity probe](.github/workflows/native-worker-network.yml) · [Guest preflight](.agents/tasks/2026-09-11/01-prototype/evidence/WP-06-private-worker-preflight-2026-12-01.md).
+The workflow checks artifact provenance against the selected native source and build recipes, runs the Linux suite with a fresh Dex issuer, then connects the Mac. The `mac-linux-guest-resources` artifact records the tested arm64 executable and archive digests, the five journey outcomes, and worker CPU and memory samples. The `mac-linux-host-location` artifact records both hosts’ provider, region, revision and job URL. A standalone network probe verifies Dex discovery before the packaged client is available. The optional `runner-vm` route boots a Debian guest on the Mac. Software-emulated Linux timed out during fresh browser startup in preflight. [Native connectivity probe](.github/workflows/native-worker-network.yml) · [Guest preflight](.agents/tasks/2026-09-11/01-prototype/evidence/WP-06-private-worker-preflight-2026-12-01.md).
+
+D2 remains open for production provider, region and budget. Cloud acceptance requires the operator-owned
+GitHub environment and temporary relay described in [CI setup](infra/ci/README.md);
+secret values are provisioned at run time and must not be copied into this
+repository.
 
 ## Updating Chromium
 
-Use a fresh checkout for a native upgrade. Commit the new public fork revision
-as the `deps/chromium` gitlink and regenerate the native patch against that
-revision. Resolve any changed Chromium APIs in the fork before generating the
-patch. Include the project's new native files in the patch. From a separate
-clean checkout of the candidate revision, run the two native setup commands
-above, then run `git -C deps/chromium diff --check` and the outer tests.
-The checkout helper and both native builds read the gitlink from the outer
-commit. When reporting an acceptance result, identify both source inputs:
+Use a fresh update branch and update the fork pin, patch and dependency record
+together. The patch-generation helper reads the fork gitlink from the current
+outer `HEAD`, so update it before regenerating the patch. Keep the temporary
+gitlink-only commit private until the patch is regenerated, then amend it so
+the published commit contains a matching fork pin and patch.
+
+```sh
+new_fork_sha=FULL_40_CHARACTER_W3DEV_CHROMIUM_SHA
+git -C deps/chromium fetch origin "$new_fork_sha"
+git -C deps/chromium checkout --detach "$new_fork_sha"
+git add deps/chromium
+git commit -m "Pin Chromium fork at $new_fork_sha"
+```
+
+Port the native changes from the previous patch onto the new fork revision.
+If the old base object is available, try a three-way apply; resolve conflicts
+in the Chromium working tree and review each changed API. Regenerate and
+validate the patch, then amend the gitlink commit. If the old base is missing,
+fetch it before the three-way apply or port the changes manually; do not keep
+partial `.rej` files or publish a patch that has not been applied to a clean
+checkout of the new base.
+
+```sh
+git -C deps/chromium apply --3way "$PWD/scripts/chromium/macos-source.patch"
+git -C deps/chromium diff --check
+candidate_patch="$(mktemp)"
+bash scripts/chromium/macos-source-patch.sh > "$candidate_patch"
+mv "$candidate_patch" scripts/chromium/macos-source.patch
+git add scripts/chromium/macos-source.patch
+git commit --amend --no-edit
+```
+
+From a clean checkout of the candidate outer commit, run the native setup and
+dependency comparison above, then check the source patch and run the outer
+tests. The checkout helper and both native builds read the gitlink from the
+outer commit. When reporting an acceptance result, identify both source inputs:
 
 ```sh
 git rev-parse HEAD HEAD:deps/chromium
@@ -107,8 +207,9 @@ cmp scripts/chromium/macos-source.patch "$candidate_patch"
 
 Run the full Actions workflow for the candidate, including the sidebar
 browser tests and the Mac client journey. Keep failed runs with the upgrade
-record. A successful build produces an unsigned development app for internal
-testing. Signing and notarization for public binary distribution are pending.
+record. The development app is for internal testing. Developer ID distribution signing
+and notarization remain open. The handoff still needs a successful packaged
+Mac-to-Linux run.
 
 ## License
 

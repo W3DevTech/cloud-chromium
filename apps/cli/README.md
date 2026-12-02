@@ -44,6 +44,26 @@ to construct a page handle for the saved label, supplying the current document
 generation if the page has navigated. Commands return receipts. Check the
 receipt status and throw if the command must succeed for the script to complete.
 
+The checked-in [page snapshot example](../../examples/sdk-page-snapshot.ts)
+is an executable CLI script. It reads a page ID and document generation from
+environment variables, sends `page.snapshot`, and returns the applied result.
+The Task must already be active and have a current lease/runtime generation.
+The selected page must be open in that Space.
+
+```sh
+export CLOUD_CHROME_COMMAND_URL=http://127.0.0.1:8787/product/commands
+export CLOUD_CHROME_PRODUCT_SESSION_PATH=/private/path/product-session.json
+export CLOUD_CHROME_EXAMPLE_PAGE_ID=page-1
+export CLOUD_CHROME_EXAMPLE_DOCUMENT_GENERATION=0
+bun apps/cli/src/entry.ts run --space space-a --task task-a \
+  --epoch 4 --runtime-generation 9 examples/sdk-page-snapshot.ts
+```
+
+Use the actual Space, active Task, current epoch/runtime generation, page ID
+and document generation from the authenticated control plane. For a development
+operator-token endpoint, use the operator command URL printed by the server,
+unset the product-session environment variables and set `CLOUD_CHROME_AUTH_TOKEN`. The CLI rejects non-loopback HTTP endpoints.
+
 Use `task.createPage(url)` for a tab the Task should own. On
 `task.finish()`, the server closes tabs created by the current Task unless
 their bound label has `keepOnFinish` set or the Task has released the tab.
