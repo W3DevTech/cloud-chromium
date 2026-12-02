@@ -15,7 +15,8 @@ export function serveNativeViewerFixture(port: number) {
     async fetch(request) {
       if (request.headers.has("authorization")) return new Response(null, { status: 400 });
       const { pathname } = new URL(request.url);
-      if (pathname === "/stale-queued-b" || pathname === "/stale-after-takeover-b") {
+      if (pathname === "/stale-queued-b" || pathname === "/stale-after-takeover-b" ||
+          pathname === "/stale-after-browser-restart-b") {
         stalePathRequests.set(pathname, (stalePathRequests.get(pathname) ?? 0) + 1);
       }
       const move = /^\/move-cancel\/([0-9a-f-]{36})\/(page|status|release)$/.exec(pathname);
