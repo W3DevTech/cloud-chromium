@@ -15745,7 +15745,7 @@ index 76f8e997d61b2..2aeb60e035727 100644
    raw_ptr<views::View> gemini_button_ = nullptr;
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
 diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
-index 0776c86a6cfad..e20dc18c1dd8f 100644
+index 0776c86a6cfad..1ffeefc42ab0a 100644
 --- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
 +++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
 @@ -110,6 +110,10 @@
@@ -15770,7 +15770,7 @@ index 0776c86a6cfad..e20dc18c1dd8f 100644
 +    // the same sidebar can act as an explicit reopen target. Other windows
 +    // and multi-tab window drags retain Chromium's normal behavior.
 +    BrowserView* source_browser_view =
-+        BrowserView::GetBrowserViewForContext(source_context_);
++        GetBrowserViewForContext(source_context_);
 +    const bool is_sole_tab_local_space_drag =
 +        is_dragging_all_tabs && model->count() == 1 &&
 +        source_browser_view &&
