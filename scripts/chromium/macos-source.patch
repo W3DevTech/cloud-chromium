@@ -15649,7 +15649,7 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..cee0aaabf721a281d6d42f80362f9073
        vertical_tab_strip_background_blur_backdrop_ = nullptr;
  
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e8a31f65f039b030ecaf892de3e1be365ccaad50 100644
+index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..0947f99792544e0fd0c9f0c45f12a36eea34c2b1 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -11,6 +11,7 @@
@@ -15703,12 +15703,18 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e8a31f65f039b030ecaf892de3e1be36
    resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
    resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(resize_area_);
-@@ -351,6 +379,35 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
+@@ -351,6 +379,41 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
    return top_button_container_->WillWrapDueToOverflow(available_width);
  }
  
 +void VerticalTabStripRegionView::SetProductSidebarView(
 +    std::unique_ptr<views::View> view) {
++  // Product Space windows expose the resize handle as part of their keyboard
++  // navigation. Keep ordinary Chrome's accessibility-only behavior when no
++  // product sidebar is installed.
++  resize_area_->SetFocusBehavior(
++      view ? views::View::FocusBehavior::ALWAYS
++           : views::View::FocusBehavior::ACCESSIBLE_ONLY);
 +  if (product_sidebar_view_) {
 +    views::View* old_product_sidebar_view = product_sidebar_view_;
 +    product_sidebar_view_ = nullptr;
@@ -15739,7 +15745,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e8a31f65f039b030ecaf892de3e1be36
  void VerticalTabStripRegionView::AddedToWidget() {
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
-@@ -742,7 +799,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
+@@ -742,7 +805,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
  
    std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
