@@ -19,6 +19,12 @@ jobs:
     # Runner disk capacity is recorded before checkout/sync; Chromium may exceed it.
     runs-on: macos-26
     timeout-minutes: 360
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_CACHE_TO: cloud-chromium-macos-26-arm64-v1
+      SCCACHE_GHA_CACHE_FROM: cloud-chromium-macos-26-arm64-v1
+      SCCACHE_GHA_VERSION: cloud-chromium-macos-26-arm64-v1
+      SCCACHE_GHA_RW_MODE: ${{ github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +47,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
+
+      - name: Set up the pinned compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.20.1
 
       - name: Verify the CLI credential store across processes
         env:
@@ -108,9 +119,22 @@ jobs:
       - name: Build Chromium and run headless page smoke
         run: |
           set -euxo pipefail
+          (
+            while sleep 900 </dev/null >/dev/null 2>&1; do
+              printf 'Periodic sccache statistics at %s\n' "$(date -u +%FT%TZ)"
+              sccache --show-stats || true
+            done
+          ) &
+          stats_monitor_pid=$!
+          stop_sccache_stats_monitor() {
+            kill "$stats_monitor_pid" 2>/dev/null || true
+            wait "$stats_monitor_pid" 2>/dev/null || true
+          }
+          trap stop_sccache_stats_monitor EXIT
           cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          test "$(sccache --version)" = "sccache 0.20.1"
           mkdir -p out/CloudChrome
-          printf '%s\n' 'is_debug = false' 'is_component_build = false' 'symbol_level = 0' 'blink_symbol_level = 0' 'v8_symbol_level = 0' > out/CloudChrome/args.gn
+          printf '%s\n' 'is_debug = false' 'is_component_build = false' 'symbol_level = 0' 'blink_symbol_level = 0' 'v8_symbol_level = 0' 'use_clang_modules = false' 'cc_wrapper = "sccache"' > out/CloudChrome/args.gn
           gn gen out/CloudChrome
           # Compile the product WebUI before pulling in the full browser graph.
           autoninja -C out/CloudChrome chrome/browser/resources/cloud_chrome_remote:resources
@@ -119,6 +143,9 @@ jobs:
             obj/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.o \
             obj/chrome/browser/cloud_chrome/browser_tests/space_sidebar_browsertest.o
           autoninja -C out/CloudChrome chrome
+          sccache --show-stats | tee "$RUNNER_TEMP/macos-sccache-stats.txt"
+          stop_sccache_stats_monitor
+          trap - EXIT
           APP="$PWD/out/CloudChrome/Chromium.app/Contents/MacOS/Chromium"
           test -x "$APP"
           "$APP" --version
@@ -164,10 +191,25 @@ jobs:
       - name: Verify native Space windows, profile restart and browser automation
         run: |
           set -euxo pipefail
+          (
+            while sleep 900 </dev/null >/dev/null 2>&1; do
+              printf 'Periodic sccache statistics at %s\n' "$(date -u +%FT%TZ)"
+              sccache --show-stats || true
+            done
+          ) &
+          stats_monitor_pid=$!
+          stop_sccache_stats_monitor() {
+            kill "$stats_monitor_pid" 2>/dev/null || true
+            wait "$stats_monitor_pid" 2>/dev/null || true
+          }
+          trap stop_sccache_stats_monitor EXIT
           cd "$RUNNER_TEMP/chromium-workspace/chromium"
           autoninja -C out/CloudChrome browser_tests
           out/CloudChrome/browser_tests --gtest_filter='SpaceSidebarBrowserTest.*:SpaceProfileManagerBrowserTest.*:DevToolsActionExecutorBrowserTest.*:SnapshotRefsBrowserTest.*' --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
           python3 "$GITHUB_WORKSPACE/scripts/verify-sidebar-results.py" "$RUNNER_TEMP/sidebar-results.json"
+          sccache --show-stats | tee "$RUNNER_TEMP/macos-sccache-stats.txt"
+          stop_sccache_stats_monitor
+          trap - EXIT
 
       - name: Upload build smoke result
         if: always()
@@ -178,4 +220,5 @@ jobs:
             ${{ runner.temp }}/chromium-smoke.html
             ${{ runner.temp }}/chromium-smoke.png
             ${{ runner.temp }}/sidebar-results.json
+            ${{ runner.temp }}/macos-sccache-stats.txt
           if-no-files-found: ignore

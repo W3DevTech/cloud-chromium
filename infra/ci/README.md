@@ -67,4 +67,22 @@ First dispatch **Native Mac and Linux private network** to verify pinned SSH and
 
 For a cold Chromium build, dispatch **Mac and Linux fork acceptance** with `build_only=true`. That run builds and verifies the two packages. When it succeeds, start a fresh relay lease and dispatch the workflow with the build run ID in both artifact inputs, `build_only=false`, and `worker_network=native-wireguard`. The client and worker can then use the full relay lease for product verification. A build-only run skips the two-machine journey.
 
+Both native build jobs use sccache 0.20.1 and Chromium’s supported GN setting
+`use_clang_modules=false` for the development packages. With the default
+Clang modules, the compiler cache rejected all 356 requests in a Linux probe.
+With modules disabled, a fresh build of
+`obj/base/base/unsafe_shared_memory_region.o` and its prerequisites issued
+576 cacheable compiler requests. Removing the target object and building it
+again produced one cache hit and a byte-identical object. These measurements
+used the pinned fork’s Clang on the approved Linux machine.
+
+The workflow writes compiler results to a platform-specific GitHub Actions
+cache on the public upstream main branch. Other refs use read-only mode.
+If a hosted job reaches its time limit, dispatch the build again and compare
+its cache statistics. Each job logs them every 15 minutes during compilation.
+Toolchain or compiler argument changes, cache eviction and service limits can
+cause misses. Dependency sync, generated files, linking, package verification
+and native acceptance still run. The workflow retains the repository's existing
+storage settings.
+
 The `mac-linux-guest-resources` artifact includes `mac-linux-journeys.tsv` after the Mac runner starts the product journeys. Each completed journey records its UTC start and finish, outer checkout revision, name and process exit status. The Actions log identifies setup or interruption failures that occur before a journey returns.

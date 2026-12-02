@@ -34,6 +34,12 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_CACHE_TO: cloud-chromium-linux-ubuntu-24.04-v1
+      SCCACHE_GHA_CACHE_FROM: cloud-chromium-linux-ubuntu-24.04-v1
+      SCCACHE_GHA_VERSION: cloud-chromium-linux-ubuntu-24.04-v1
+      SCCACHE_GHA_RW_MODE: ${{ github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +47,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
+      - name: Set up the pinned compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.20.1
       - name: Record Linux capacity and release unused Android SDK on the hosted runner
         run: |
           set -euxo pipefail
@@ -109,6 +119,13 @@ jobs:
             ${{ runner.temp }}/verified-linux/summary.tsv
             ${{ runner.temp }}/verified-linux/revisions.txt
             ${{ runner.temp }}/verified-linux/browser.txt
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-compiler-cache-stats
+          path: ${{ runner.temp }}/linux-sccache-stats.txt
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v4

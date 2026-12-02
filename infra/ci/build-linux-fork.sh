@@ -27,9 +27,25 @@ chromium/build/install-build-deps.sh --no-prompt --no-arm --no-chromeos-fonts
 gclient runhooks
 cd chromium
 output="$PWD/out/CloudWorker"
-gn gen "$output" --args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0'
+test "$(sccache --version)" = "sccache 0.20.1"
+gn gen "$output" --args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"'
+(
+  while sleep 900 </dev/null >/dev/null 2>&1; do
+    printf 'Periodic sccache statistics at %s\n' "$(date -u +%FT%TZ)"
+    sccache --show-stats || true
+  done
+) &
+stats_monitor_pid=$!
+stop_sccache_stats_monitor() {
+  kill "$stats_monitor_pid" 2>/dev/null || true
+  wait "$stats_monitor_pid" 2>/dev/null || true
+}
+trap stop_sccache_stats_monitor EXIT
 autoninja -C "$output" chrome/browser/resources/cloud_chrome_remote:resources
 autoninja -C "$output" chrome
+sccache --show-stats | tee "$RUNNER_TEMP/linux-sccache-stats.txt"
+stop_sccache_stats_monitor
+trap - EXIT
 echo 0 > "$workspace/build.exit"
 "$output/chrome" --version
 python3 "$repo/infra/worker-image/stage-fork-browser.py" "$output" "$workspace/bundle" \
