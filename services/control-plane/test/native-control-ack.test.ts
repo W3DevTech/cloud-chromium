@@ -352,6 +352,7 @@ describe("native paired-profile control acknowledgement", () => {
       profileRef: "native-profile-a", nativeInstanceId: "browser-process-a"
     });
     expect(await pending.json()).toMatchObject({
+      lease: null,
       transitions: [{
         transitionId: "delegate-a-1",
         spaceId: space.id,
@@ -437,6 +438,13 @@ describe("native paired-profile control acknowledgement", () => {
     expect(ack.status).toBe(200);
     expect((await controlPromise).status).toBe(200);
     expect(leases.get(space.id)?.epoch).toBe(initialLease.epoch + 1);
+    const attachedProfile = {
+      channelToken: paired.channelToken, localSpaceId: "local-a",
+      profileRef: "native-profile-a", nativeInstanceId: "browser-process-a"
+    };
+    const reattached = await gateway.handle("/product/native-spaces/pending",
+      request(attachedProfile), attachedProfile);
+    expect(await reattached.json()).toEqual({ lease: leases.get(space.id), transitions: [] });
     const unauthorizedIdempotentAck = await gateway.handle("/product/native-spaces/ack", new Request("https://worker.test/product/native-spaces/ack", {
       method: "POST",
       headers: {

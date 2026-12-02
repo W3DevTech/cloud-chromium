@@ -235,14 +235,15 @@ export class ProductGateway {
         this.acl.requireMembership(session.session, {
           spaceId: binding.spaceId, nowMs: this.now(), capability: "manage"
         });
-        if (binding.runtimeGeneration !== this.leases.get(binding.spaceId)?.runtimeGeneration) {
+        const lease = this.leases.get(binding.spaceId);
+        if (!lease || binding.runtimeGeneration !== lease.runtimeGeneration) {
           throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
         }
         if (binding.channelToken !== channelToken) {
           throw new ContractErrorException("NOT_AUTHORIZED", "Native profile binding is invalid");
         }
-        return json({ transitions: this.management?.nativeControl?.next(
-          channelToken, localSpaceId, profileRef) ?? [] });
+        const transitions = this.management?.nativeControl?.next(channelToken, localSpaceId, profileRef) ?? [];
+        return json({ lease: transitions.length === 0 ? lease : null, transitions });
       }
       if (path === "/product/native-spaces/ack") {
         this.assertNativeBridge(request);
