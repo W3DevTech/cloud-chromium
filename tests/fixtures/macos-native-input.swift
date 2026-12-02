@@ -45,6 +45,13 @@ case "button-center" where args.count >= 3:
         return AXUIElementCopyAttributeValue(element, name, &value) == .success ? value : nil
     }
     let browser = AXUIElementCreateApplication(pid)
+    // Chromium debounces requests from assistive technology for two seconds.
+    let enhanced = "AXEnhancedUserInterface" as CFString
+    let requested = AXUIElementSetAttributeValue(browser, enhanced, kCFBooleanTrue) == .success
+    defer {
+        if requested { _ = AXUIElementSetAttributeValue(browser, enhanced, kCFBooleanFalse) }
+    }
+    if requested { Thread.sleep(forTimeInterval: 2.3) }
     guard let focused = attribute(browser, kAXFocusedWindowAttribute as CFString),
           CFGetTypeID(focused) == AXUIElementGetTypeID(),
           let frame = window[kCGWindowBounds as String] as? [String: NSNumber],
@@ -53,11 +60,13 @@ case "button-center" where args.count >= 3:
     let names = Set(args.dropFirst(2))
     var centers: [CGPoint] = []
     var visited = 0
+    var buttons = 0
     while let element = nodes.popLast() {
         visited += 1
         guard visited <= 30000 else { exit(5) }
         let role = attribute(element, kAXRoleAttribute as CFString) as? String
         if role == (kAXButtonRole as String) {
+            buttons += 1
             let labels = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap {
                 attribute(element, $0 as CFString) as? String
             }
@@ -79,7 +88,11 @@ case "button-center" where args.count >= 3:
             nodes.append(contentsOf: children)
         }
     }
-    if centers.count == 1 { print(Int(centers[0].x), Int(centers[0].y)) }
+    if centers.count == 1 {
+        print(Int(centers[0].x), Int(centers[0].y))
+    } else {
+        fputs("AX visited \(visited) elements, \(buttons) buttons, \(centers.count) matches, enhanced request \(requested).\n", stderr)
+    }
 case "focus" where args.count == 2:
     print(windowId.uint32Value)
 case "enter" where args.count == 2:
