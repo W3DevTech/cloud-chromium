@@ -10653,10 +10653,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..30a282142f4c7f8d4fcb6514670d4f61bae2f5d8
+index 0000000000000000000000000000000000000000..9ec4cb4ae03d97f6ed2f292486017ba76f42882c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,1005 @@
+@@ -0,0 +1,1010 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -10885,7 +10885,7 @@ index 0000000000000000000000000000000000000000..30a282142f4c7f8d4fcb6514670d4f61
 +      production_sidebar->selector_for_testing()->space_button_for_testing(
 +          "space-vertical-tabs");
 +  ASSERT_NE(production_space_button, nullptr);
-+  EXPECT_TRUE(production_space_button->IsFocusable());
++  EXPECT_TRUE(production_space_button->GetViewAccessibility().IsAccessibilityFocusable());
 +  EXPECT_EQ(u"Space space-vertical-tabs",
 +            production_space_button->GetViewAccessibility().GetCachedName());
 +  EXPECT_FALSE(production_sidebar->compact_mode_for_testing());
@@ -11032,7 +11032,7 @@ index 0000000000000000000000000000000000000000..30a282142f4c7f8d4fcb6514670d4f61
 +  auto* unselected_tab =
 +      find_unselected_tab(find_unselected_tab, region_view->GetTabStripView());
 +  ASSERT_NE(unselected_tab, nullptr);
-+  EXPECT_TRUE(unselected_tab->IsFocusable());
++  EXPECT_TRUE(unselected_tab->GetViewAccessibility().IsAccessibilityFocusable());
 +  unselected_tab->RequestFocus();
 +  EXPECT_EQ(unselected_tab, focus_manager->GetFocusedView());
 +  EXPECT_TRUE(press(ui::VKEY_RETURN));
@@ -11387,7 +11387,7 @@ index 0000000000000000000000000000000000000000..30a282142f4c7f8d4fcb6514670d4f61
 +  ASSERT_NE(create, nullptr);
 +  ASSERT_TRUE(create->GetVisible());
 +  ASSERT_TRUE(create->IsDrawn());
-+  EXPECT_TRUE(create->IsFocusable());
++  EXPECT_TRUE(create->GetViewAccessibility().IsAccessibilityFocusable());
 +  EXPECT_EQ(u"Create local Space",
 +            create->GetViewAccessibility().GetCachedName());
 +
@@ -11396,10 +11396,15 @@ index 0000000000000000000000000000000000000000..30a282142f4c7f8d4fcb6514670d4f61
 +  ASSERT_NE(widget, nullptr);
 +  create->RequestFocus();
 +  ASSERT_EQ(create, widget->GetFocusManager()->GetFocusedView());
-+  ui::KeyEvent activate(ui::EventType::kKeyPressed, ui::VKEY_RETURN,
-+                        ui::EF_NONE);
-+  widget->OnKeyEvent(&activate);
-+  ASSERT_TRUE(activate.handled());
++  ui_controls::EnableUIControls();
++  base::ScopedClosureRunner reset_ui_controls(
++      base::BindOnce(&ui_controls::ResetUIControlsIfEnabled));
++  base::test::TestFuture<void> activated;
++  ASSERT_TRUE(ui_controls::SendKeyPressNotifyWhenDone(
++      widget->GetNativeWindow(), ui::VKEY_SPACE,
++      /*control=*/false, /*shift=*/false, /*alt=*/false, /*command=*/false,
++      activated.GetCallback()));
++  ASSERT_TRUE(activated.Wait());
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    for (const std::string& id : service->registry()->GetSpaceIds()) {
 +      if (id.starts_with("local-") &&
