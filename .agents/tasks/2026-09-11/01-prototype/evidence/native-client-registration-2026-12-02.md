@@ -13,3 +13,11 @@ env -u CLOUD_CHROME_TEST_DEX_ISSUER -u CLOUD_CHROME_TEST_CHROME_BINARY bun test 
 Both real Dex tests passed with 154 assertions. Registering a local product record required the configured owner's authenticated session and the native bridge credential. A different team's user with the bridge credential was denied, as was the owner with only the session. Ordinary product Space creation still returned a cloud Space. The new local record accepted profile binding and rejected both hosted runtime startup and worker credential issuance. After restarting the product service it retained local client ownership, remained available for rebind at a higher generation, and had no hosted Chromium runtime. The outer suites passed 217 tests with 1,166 assertions and 21 environment-dependent skips.
 
 The binding requests in this test came from its product HTTP client. Verification of pairing in Chromium's native UI, OS input in A and simultaneous SDK effects in B belongs to the two-window journey.
+
+## Authenticated native command delivery
+
+The same checks were repeated at `f97feda` with the native command broker integrated. The two real Go Dex tests passed with 164 assertions, and the outer suites passed 221 tests with 1,186 assertions and 21 skips. Typechecking and both test commands above exited 0. The two focused broker and control suites separately passed 12 tests with 99 assertions.
+
+The Linux HTTP test used two real Chromium profiles and verified each owner's pages before pairing. It then exercised the paired product HTTP handoff with an explicit protocol peer standing in for the native consumer. The peer received the caller's request ID and authenticated principal, returned a result, and retried its acknowledgment. A foreign authenticated user was denied before and after the valid acknowledgment. Invalid event cursors and error messages were rejected. Focused tests also verified that waiting for an undelivered command expires at the caller's deadline and that loss of a result after delivery returns an unknown outcome without replaying the effect.
+
+Native browser-process restart without a product service restart still needs its own instance fence and end-to-end verification.
