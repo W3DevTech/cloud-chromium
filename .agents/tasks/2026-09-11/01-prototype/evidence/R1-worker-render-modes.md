@@ -57,3 +57,16 @@ trap 'tc -s qdisc show dev lo' EXIT
 xvfb-run -a bun tests/integration/worker-render-modes.ts
 SH
 ```
+
+### Text in the received JPEG
+
+On December 2, the approved Linux host ran both commands above at outer revision `2a9b8a5` plus the glyph comparison in this revision. Both used the staged executable `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8` with the corrected content component `dfe784487d8e58f5b8903f85b318085fba74bbd7fe4b93853d268df601087b7a`. The synthetic fixture drew 12 px monospace and 16 px sans-serif black text on white and supplied its original 320 × 40 canvas raster. FFmpeg decoded the matching region from the last received JPEG. The test required at least 95% of decoded dark pixels to match the original text (precision) and at least 95% of the original dark pixels to survive capture (recall). Both images used the same intensity threshold of 128. This check covers the selected fonts, sizes and viewport at the worker's native resolution.
+
+| Connection and mode | First packet | Received packets/s | Matching dark pixels / source / decoded | Precision | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Loopback, headless | 281 ms | 4.10 | 1427 / 1466 / 1449 | 98.48% | 97.34% |
+| Loopback, headful Xvfb | 394 ms | 4.10 | 1427 / 1466 / 1449 | 98.48% | 97.34% |
+| Shaped loopback, headless | 1467 ms | 2.80 | 1427 / 1466 / 1449 | 98.48% | 97.34% |
+| Shaped loopback, headful Xvfb | 664 ms | 4.05 | 1427 / 1466 / 1449 | 98.48% | 97.34% |
+
+Every configuration received 12 distinct images and the two commands exited 0. Netem recorded ten packet drops across the shaped runs. As a negative control, shifting only the decoded crop one pixel horizontally made the headless check fail its glyph assertion with exit 1. The hosted runner will record its own measurements when the packaged Mac journey reaches the worker rendering comparison.
