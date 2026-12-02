@@ -108,3 +108,14 @@ Private report SHA-256 `9aa73fb47a0baa472a869b8e21fbf201fcd282aa6fec9b280b81806b
 A second private trace on the same Linux binary and outer revision timed every capture attempt in the signed-in journey. With the original capture and acceptance limits intact, the seven input-to-visible-frame samples were 1,191, 1,608, 1,282, 1,648, 1,486, 1,068 and 1,117 ms, giving 1,282 ms p50 and 1,648 ms p95. The test exited 1. Timing report SHA-256 `120ae7153c5789376aa00d80cffb3d8443d88ad7308de17838aea23c92eee42e`.
 
 In the slowest sample, the viewer requested a refresh while attempt 31 was active. Its screenshot returned after 745.532 ms, leaving 4.523 ms of the 750 ms capture budget for the final document and viewport checks. The check rejected the attempt after 749.934 ms and the sampler sent no packet for it. Attempt 32 started immediately, repeated the checks and capture, and produced a frame. Two of 32 observed post-capture checks were rejected during this measurement window. The trace establishes the extra capture in this sample. The 1,000 ms acceptance gate remains open.
+
+### Extra time for post-screenshot checks
+
+The private Linux candidate kept the original 750 ms screenshot deadline and allowed up to 150 ms more for final document and viewport verification. On the same staged browser and outer revision as the capture trace, typechecking and four focused scope tests passed. Two complete signed-in journeys retained the 1,000 ms acceptance threshold and passed their functional checks.
+
+| Post-screenshot allowance | All seven visible-frame samples (ms) | p50 | p95 | Journey exit |
+| --- | --- | ---: | ---: | ---: |
+| 150 ms | 582, 945, 733, 762, 959, 910, 1143 | 910 ms | 1143 ms | 1 |
+| 0 ms | 905, 958, 1629, 1780, 687, 855, 887 | 905 ms | 1780 ms | 1 |
+
+One candidate packet passed the final checks 2.237 ms after the original deadline. A separate screenshot command reached its own deadline at 750.453 ms before final verification started. CPU pressure differed between runs (PSI some avg10 of 0.81–1.00% for the candidate and 1.83–2.37% for the control). Both missed the target, so the public implementation retains the original deadline. Candidate diff SHA-256 `7281ca86987527ec9c4695078f1d8a43d5c8e7c26203034b460a1360d2e7e3f7`; control diff SHA-256 `26c832068ea6dac0168e81a4a73781e487aa37d0d6b394109710a87e28d96473`.
