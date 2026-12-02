@@ -13,7 +13,7 @@ The Linux worker fixture passed native registration on its first launch and afte
 
 The current Linux fork built and passed package checksum verification. Three sidebar tests passed, including per-Space presentation across restart. The create/reopen test reached a database lock after opening the initial tab. Native Dex sign-in and trusted viewer input reached the rendered remote surface. The full local viewer journey verified clipboard isolation, exact-byte file transfer, same-runtime reconnect, explicit logout and revocation when leaving the viewer. Its visible-frame p95 was 1,884 ms across seven inputs, above the 1,000 ms limit. [Linux native build and journey evidence](evidence/native-client-linux-2026-12-02.md).
 
-The rebuilt Linux fork passed all 34 browser integration tests and both Go Dex suites. [Linux verification results](evidence/linux-fork-verification-2026-12-01.md).
+The staged Linux fork passed all 34 real-browser tests (464 assertions) and both Go Dex suites (171 assertions) with strict atomic transfer enabled. TypeScript checking and all 222 enabled outer tests passed. [Linux verification results](evidence/native-client-linux-2026-12-02.md#full-staged-linux-regression).
 
 | Module | Verified | Remaining acceptance |
 | --- | --- | --- |
