@@ -21,3 +21,16 @@ Verification updated December 2, 2026. Hosted Intel and Apple Silicon Macs each 
 Use the [repository build and release instructions](../../../../../README.md) to record the outer commit, native gitlink and patch SHA-256. The [SDK Task example](../../../../../tests/fixtures/a4-task.ts) is the script used in the worker CLI proof. The [Mac-to-Linux workflow](../../../../../.github/workflows/mac-linux-acceptance.yml) builds the fork, provisions a private worker and runs the hosted client. The [passing connectivity run](https://github.com/W3DevTech/cloud-chromium/actions/runs/46762123088) records the verified network path.
 
 Use the [CLI guide](../../../../../apps/cli/README.md) for Task resumption, explicit file transfers, frame references and expected errors. The test issuer uses ephemeral accounts. Signing and notarization for public binary distribution remain open.
+
+## Reproduction from a fresh public checkout
+
+On December 2, the approved Linux x86_64 machine made a depth-one HTTPS clone of public main at `1e96a2478a1b0f98c5a11ca6bec461c9cd0d305f` with credential helpers disabled and no system or global Git configuration. Git status was clean before and after the run. The native gitlink was `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`.
+
+| Command | Expected and observed | Exit |
+| --- | --- | ---: |
+| `bun install` | Fresh workspace dependency links, Bun 1.4.2 and TypeScript 5.9.3 | 0 |
+| `bun run typecheck` | TypeScript sources and tests checked | 0 |
+| `bun test ./packages/contracts/test ./packages/sdk/test ./services/control-plane/test ./tests/integration` | README entry point passed 205 tests, 1,114 assertions, 21 environment-dependent skips | 0 |
+| `bash scripts/verify-linux.sh "$evidence/linux"` | Typecheck, 227 outer tests (22 environment-dependent skips), 39 real-browser tests (515 assertions), two real Dex identity tests (171 assertions) | 0 |
+
+The second invocation used a short private TMPDIR, strict conditional tab closure, the fixture's test issuer and CA, and the previously built Linux binary (Chromium 155.0.8052.0, SHA-256 `c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8`). The browser suite ran the SDK snapshot example in its own CLI process, verified background-tab frame selection and checked recovery and transfer against real Chromium. This run reproduces the outer setup and Linux browser verification. Building the native package from scratch and completing the hosted Mac product journey have separate evidence. Private run logs and the clean checkout are under `/data/cc-dec02-incremental.XB5RB1/public-handoff.WX38ib/`.
