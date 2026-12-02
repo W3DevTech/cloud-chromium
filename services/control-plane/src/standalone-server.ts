@@ -34,6 +34,8 @@ import type { SpaceLocation } from "@cloud-chrome/contracts";
 import { ProductGateway } from "./auth/product-gateway";
 import { SpaceAclService } from "./auth/space_acl";
 import { emptyTabCheckpointFile, type TabCheckpointFile } from "./tab-checkpoints";
+import { NativeControlAckRegistry } from "./native-control-ack";
+import { readNativeBridgeSecretFile } from "./native-bridge-secret";
 
 export interface StandaloneControlPlaneConfig {
   authToken: string;
@@ -76,6 +78,7 @@ export interface StandaloneControlPlaneConfig {
   skillDocument?: string;
   nowMs?: () => number;
   productIdentityProvider?: LoginProvider;
+  nativeBridgeToken?: string;
 }
 
 export interface StandaloneControlPlane {
@@ -236,6 +239,7 @@ interface StandaloneServices {
   leases: LeaseService;
   lease: ReturnType<LeaseService["grant"]>;
   fixture: LocalNativeFixture;
+  nativeControl: NativeControlAckRegistry;
 }
 
 interface StandaloneRuntimeServices {
@@ -309,7 +313,8 @@ function createStandaloneServices(config: StandaloneControlPlaneConfig): Standal
     tasks: new TaskRegistry(store),
     leases,
     lease,
-    fixture
+    fixture,
+    nativeControl: new NativeControlAckRegistry()
   };
 }
 
@@ -326,6 +331,7 @@ function createStandaloneControlPlaneWithRuntime(
     pageId,
     lease,
     fixture,
+    nativeControl,
     leases,
     principal,
     nowMs
@@ -368,6 +374,8 @@ function createStandaloneControlPlaneWithRuntime(
         new SpaceAclService(services.authorization), leases, nativeRuntime, nowMs, {
           memberships: services.authorization, leaseTtlMs: services.leaseTtlMs, tasks: services.tasks,
           owner: principal, persist: persistState,
+          nativeControl,
+          nativeBridgeToken: config.nativeBridgeToken,
           ...(spaceControl === undefined ? {} : {
             createSpace: () => spaceControl.create(),
             setRuntime: (id: string, action: "open" | "stop", assertAuthority: () => void,
@@ -480,6 +488,7 @@ async function prepareLocalState(
   const file = await LocalControlPlaneStateFile.acquire(path);
   try {
     const state = await file.persistence.load();
+    services.nativeControl = new NativeControlAckRegistry(state.nativeControl);
     const tabCheckpoints = await file.loadTabCheckpoints();
     if (config.remoteDestination !== undefined) {
       assertRemoteDestinationState(services, config.remoteDestination, state);
@@ -550,7 +559,8 @@ async function saveStandaloneState(
   services: StandaloneServices,
   file: LocalControlPlaneStateFile
 ): Promise<void> {
-  await file.saveFrom(services.spaces, services.authorization, services.store);
+  await file.saveFrom(services.spaces, services.authorization, services.store,
+    services.nativeControl.snapshot());
 }
 
 function registerRemoteDestination(
@@ -680,6 +690,9 @@ export function standaloneConfigFromEnvironment(
   if (authToken === undefined || authToken.trim().length === 0) {
     throw new Error("CLOUD_CHROME_AUTH_TOKEN is required");
   }
+  if (environment.CLOUD_CHROME_NATIVE_BRIDGE_TOKEN !== undefined) {
+    throw new Error("use a private token file for CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE");
+  }
   const remoteDestination = remoteDestinationFromEnvironment(environment);
   return {
     authToken,
@@ -709,6 +722,9 @@ export function standaloneConfigFromEnvironment(
     viewportHeight: optionalInteger(environment.CLOUD_CHROME_VIEWPORT_HEIGHT, "CLOUD_CHROME_VIEWPORT_HEIGHT"),
     startupTimeoutMs: optionalInteger(environment.CLOUD_CHROME_STARTUP_TIMEOUT_MS, "CLOUD_CHROME_STARTUP_TIMEOUT_MS"),
     statePath: environment.CLOUD_CHROME_STATE_PATH,
+    ...(environment.CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE === undefined ? {} : {
+      nativeBridgeToken: readNativeBridgeSecretFile(environment.CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE)
+    }),
     spacesPath: environment.CLOUD_CHROME_SPACES_PATH,
     ...(remoteDestination === undefined ? {} : { remoteDestination })
   };

@@ -11,6 +11,7 @@ import { WorkerTokenService } from "./worker_tokens";
 import {
   assertSubjectSessionActive, authenticateProductSession, type AuthenticatedSubject
 } from "./session";
+import type { NativeControlAckRegistry } from "../native-control-ack";
 
 export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
   ["/product/login/start", "POST"],
@@ -23,7 +24,10 @@ export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
   ["/product/control", "POST"],
   ["/product/commands", "POST"],
   ["/product/worker-tokens", "POST"],
-  ["/product/worker-command", "POST"]
+  ["/product/worker-command", "POST"],
+  ["/product/native-spaces/bind", "POST"],
+  ["/product/native-spaces/pending", "POST"],
+  ["/product/native-spaces/ack", "POST"]
 ]);
 
 const PRODUCT_PAGE_METHODS: ReadonlySet<string> = new Set([
@@ -69,6 +73,8 @@ export class ProductGateway {
         actor: AuthorizationActor
       ) => Promise<unknown>;
       persist?: () => Promise<void>;
+      nativeControl?: NativeControlAckRegistry;
+      nativeBridgeToken?: string;
     }
   ) {}
 
@@ -95,11 +101,102 @@ export class ProductGateway {
       }
       const session = await this.authenticate(request);
       if (path === "/product/logout") {
+        if (!await this.fenceAgentLeasesForLogout(session)) {
+          return json({ errorCode: "NATIVE_ACK_PENDING" }, 503);
+        }
         session.revoked = true;
         await this.provider.revokeSession({ sessionId: session.session.sessionId });
         return json({ status: "revoked" });
       }
       this.assertActive(session);
+      if (path === "/product/native-spaces/bind") {
+        this.assertNativeBridge(request);
+        const body = object(input);
+        const spaceId = string(body, "spaceId");
+        this.acl.requireActor(session.session, {
+          spaceId, nowMs: this.now(), capability: "manage"
+        });
+        if (this.management?.memberships.space(spaceId).location !== "local") {
+          throw new ContractErrorException("NOT_AUTHORIZED", "Only a native local Space can be paired");
+        }
+        const runtimeGeneration = positiveInteger(body, "runtimeGeneration");
+        if (this.leases.get(spaceId)?.runtimeGeneration !== runtimeGeneration) {
+          throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
+        }
+        let binding;
+        try {
+          binding = this.management?.nativeControl?.bind({
+            spaceId, localSpaceId: string(body, "localSpaceId"),
+            profileRef: string(body, "profileRef"), runtimeGeneration
+          });
+        } catch (error) {
+          if (error instanceof Error && (error.message === "native_space_binding_conflict" ||
+              error.message === "native_local_space_already_bound")) {
+            throw new ContractErrorException("INVALID_ARGUMENT", "Native profile is already paired");
+          }
+          throw error;
+        }
+        if (binding === undefined) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Native control is unavailable");
+        }
+        await this.management?.persist?.();
+        return json(binding, 201);
+      }
+      if (path === "/product/native-spaces/pending") {
+        this.assertNativeBridge(request);
+        const body = object(input);
+        const channelToken = string(body, "channelToken");
+        const localSpaceId = string(body, "localSpaceId");
+        const profileRef = string(body, "profileRef");
+        const matches = this.management?.nativeControl?.snapshot().bindings.filter((binding) =>
+          binding.localSpaceId === localSpaceId && binding.profileRef === profileRef) ?? [];
+        if (matches.length !== 1) {
+          throw new ContractErrorException("NOT_AUTHORIZED", "Native profile binding is invalid");
+        }
+        const binding = matches[0]!;
+        this.acl.requireMembership(session.session, {
+          spaceId: binding.spaceId, nowMs: this.now(), capability: "manage"
+        });
+        if (binding.runtimeGeneration !== this.leases.get(binding.spaceId)?.runtimeGeneration) {
+          throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
+        }
+        if (binding.channelToken !== channelToken) {
+          throw new ContractErrorException("NOT_AUTHORIZED", "Native profile binding is invalid");
+        }
+        return json({ transitions: this.management?.nativeControl?.next(
+          channelToken, localSpaceId, profileRef) ?? [] });
+      }
+      if (path === "/product/native-spaces/ack") {
+        this.assertNativeBridge(request);
+        const body = object(input);
+        const transitionId = string(body, "transitionId");
+        const transition = this.management?.nativeControl?.pendingTransitionById(transitionId) ??
+          this.management?.nativeControl?.completedTransition(transitionId);
+        const binding = transition === undefined
+          ? undefined : this.management?.nativeControl?.binding(transition.spaceId);
+        if (transition === undefined || binding === undefined ||
+            binding.localSpaceId !== string(body, "localSpaceId") ||
+            binding.profileRef !== string(body, "profileRef") ||
+            binding.channelToken !== string(body, "channelToken") ||
+            binding.runtimeGeneration !== transition.runtimeGeneration) {
+          throw new ContractErrorException("LEASE_STALE", "Native transition acknowledgement is stale");
+        }
+        this.assertActive(session);
+        this.acl.requireMembership(session.session, {
+          spaceId: transition.spaceId, nowMs: this.now(), capability: "manage"
+        });
+        if (binding.runtimeGeneration !== this.leases.get(binding.spaceId)?.runtimeGeneration) {
+          throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
+        }
+        const result = this.management?.nativeControl?.acknowledge(
+          string(body, "channelToken"), string(body, "localSpaceId"),
+          string(body, "profileRef"), transitionId);
+        if (result === undefined || result === "stale") {
+          throw new ContractErrorException("LEASE_STALE", "Native transition acknowledgement is stale");
+        }
+        await this.management?.persist?.();
+        return json({ status: result });
+      }
       if (path === "/product/spaces") {
         return json(this.acl.listSpaces(session.session, this.now()).map((space) => {
           const lease = this.leases.get(space.id);
@@ -120,6 +217,9 @@ export class ProductGateway {
       }
       if (path === "/product/commands") {
         const command = this.command(input);
+        if (this.management?.nativeControl?.isPending(command.spaceId)) {
+          throw new ContractErrorException("LEASE_STALE", "Native profile has not acknowledged the control transition");
+        }
         const actor = this.acl.requireActor(session.session, {
           spaceId: command.spaceId, nowMs: this.now(), capability: "control"
         });
@@ -187,12 +287,88 @@ export class ProductGateway {
       if (operation === "grant-agent") {
         result = memberships.grant({ spaceId, subjectId, teamId: actor.teamId, role: "agent", nowMs }, actor);
       } else if (operation === "revoke") {
-        memberships.revoke(spaceId, subjectId, actor);
-        if (this.leases.expireForSubject(spaceId, subjectId, nowMs)) {
+        const lease = this.leases.get(spaceId);
+        const binding = this.management.nativeControl?.binding(spaceId);
+        const pending = this.management.nativeControl?.pendingTransition(spaceId);
+        const transitionId = binding && (pending ||
+          (lease?.holder === "agent" && lease.principalId === subjectId))
+          ? string(body, "transitionId") : undefined;
+        const completed = transitionId === undefined
+          ? undefined : this.management.nativeControl?.completedTransition(transitionId);
+        if (binding && pending) {
+          const currentLease = this.leases.get(spaceId);
+          if (pending.transitionId !== transitionId || pending.holder !== "human" ||
+              pending.principalId !== actor.subjectId || pending.revokedSubjectId !== subjectId ||
+              pending.expectedEpoch !== body.expectedEpoch ||
+              currentLease?.holder !== pending.holder || currentLease.principalId !== pending.principalId ||
+              currentLease.epoch !== pending.epoch || currentLease.runtimeGeneration !== pending.runtimeGeneration ||
+              currentLease.expiresAtMs !== pending.expiresAtMs) {
+            throw new ContractErrorException("LEASE_STALE", "Paired native revocation retry does not match the pending transition");
+          }
+          memberships.revoke(spaceId, subjectId, actor);
+          this.workerTokens.revokeSpaceSubject(spaceId, subjectId);
+          await persist?.();
+          if (!await this.waitForNativeAcknowledgement(spaceId, transitionId!)) {
+            return json({ errorCode: "NATIVE_ACK_PENDING" }, 503);
+          }
+          this.assertActive(session);
+          this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "manage" });
           tasks.interruptActive(spaceId);
+          await persist?.();
+          return json({ status: "revoked", lease: this.leases.get(spaceId) });
         }
+        if (binding && completed) {
+          const current = this.leases.get(spaceId);
+          if (completed.holder !== "human" || completed.principalId !== actor.subjectId ||
+              completed.revokedSubjectId !== subjectId || completed.expectedEpoch !== body.expectedEpoch ||
+              current?.holder !== completed.holder || current.principalId !== completed.principalId ||
+              current.epoch !== completed.epoch || memberships.get(spaceId, subjectId) !== undefined) {
+            throw new ContractErrorException("LEASE_STALE", "Paired native revocation receipt does not match current state");
+          }
+          return json({ status: "revoked", lease: current });
+        }
+        const pairedAgentLease = binding !== undefined && lease?.holder === "agent" &&
+          lease.principalId === subjectId;
+        if (pairedAgentLease && (body.expectedEpoch !== lease!.epoch ||
+            lease!.runtimeGeneration !== binding!.runtimeGeneration)) {
+          throw new ContractErrorException("LEASE_STALE", "Paired native agent lease changed before revocation");
+        }
+        if (pairedAgentLease) {
+          const expectedEpoch = lease!.epoch;
+          const expiresAtMs = this.now() + leaseTtlMs;
+          this.management.nativeControl!.validate({
+            transitionId: transitionId!, spaceId, holder: "human", principalId: actor.subjectId,
+            expectedEpoch, epoch: expectedEpoch + 1, runtimeGeneration: lease!.runtimeGeneration,
+            expiresAtMs, revokedSubjectId: subjectId, previousPrincipalId: subjectId
+          });
+        }
+        memberships.revoke(spaceId, subjectId, actor);
         this.workerTokens.revokeSpaceSubject(spaceId, subjectId);
-        result = { status: "revoked" };
+        if (pairedAgentLease) {
+          const nextLease = this.leases.grant({
+            spaceId, principalId: actor.subjectId, holder: "human",
+            runtimeGeneration: lease!.runtimeGeneration, nowMs: this.now(), ttlMs: leaseTtlMs
+          }, actor);
+          const transition = {
+            transitionId: transitionId!, spaceId, holder: "human" as const,
+            principalId: actor.subjectId, expectedEpoch: lease!.epoch, epoch: nextLease.epoch,
+            runtimeGeneration: nextLease.runtimeGeneration, expiresAtMs: nextLease.expiresAtMs,
+            revokedSubjectId: subjectId, previousPrincipalId: subjectId
+          };
+          this.management.nativeControl!.prepare(transition);
+          await persist?.();
+          if (!await this.waitForNativeAcknowledgement(spaceId, transitionId!)) {
+            return json({ errorCode: "NATIVE_ACK_PENDING" }, 503);
+          }
+          this.assertActive(session);
+          this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "manage" });
+          tasks.interruptActive(spaceId);
+          await persist?.();
+          result = { status: "revoked", lease: this.leases.get(spaceId) };
+        } else {
+          if (this.leases.expireForSubject(spaceId, subjectId, nowMs)) tasks.interruptActive(spaceId);
+          result = { status: "revoked" };
+        }
       } else {
         throw new ContractErrorException("INVALID_ARGUMENT", "Unknown membership operation");
       }
@@ -206,39 +382,107 @@ export class ProductGateway {
     }
     const generation = body.expectedRuntimeGeneration;
     const current = this.leases.get(spaceId);
+    const binding = this.management.nativeControl?.binding(spaceId);
     if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1 ||
       typeof body.expectedEpoch !== "number" || !Number.isSafeInteger(body.expectedEpoch) || body.expectedEpoch < 1) {
       throw new ContractErrorException("INVALID_ARGUMENT", "Invalid runtime or lease fence");
     }
-    if (current?.runtimeGeneration !== generation || this.runtime?.runtimeGenerationFor?.(spaceId) !== generation) {
+    if (current?.runtimeGeneration !== generation || (binding
+        ? binding.runtimeGeneration !== generation
+        : this.runtime?.runtimeGenerationFor?.(spaceId) !== generation)) {
       throw new ContractErrorException("RUNTIME_REPLACED", "Space runtime generation changed");
+    }
+    const holder: "agent" | "human" = operation === "delegate" ? "agent" : "human";
+    const principalId = holder === "agent" ? string(body, "subjectId") : actor.subjectId;
+    const transitionId = binding === undefined ? undefined : string(body, "transitionId");
+    const pending = this.management.nativeControl?.pendingTransition(spaceId);
+    const completed = transitionId === undefined
+      ? undefined : this.management.nativeControl?.completedTransition(transitionId);
+    const retry = pending ?? completed;
+    if (binding && retry) {
+      if (retry.transitionId !== transitionId || retry.expectedEpoch !== body.expectedEpoch ||
+          retry.runtimeGeneration !== generation || retry.holder !== holder ||
+          retry.principalId !== principalId) {
+        throw new ContractErrorException("LEASE_STALE", "Paired native transition does not match this retry");
+      }
+      if (completed) {
+        const latest = this.leases.get(spaceId);
+        if (latest?.holder !== completed.holder || latest.principalId !== completed.principalId ||
+            latest.epoch !== completed.epoch || latest.runtimeGeneration !== completed.runtimeGeneration ||
+            latest.expiresAtMs !== completed.expiresAtMs) {
+          throw new ContractErrorException("LEASE_STALE", "Completed native transition has been superseded");
+        }
+        return json({ ...completed, heldByYou: completed.principalId === actor.subjectId });
+      }
+      if (!await this.waitForNativeAcknowledgement(spaceId, transitionId!)) {
+        return json({ errorCode: "NATIVE_ACK_PENDING" }, 503);
+      }
+      const committed = this.management.nativeControl!.completedTransition(transitionId!);
+      this.assertActive(session);
+      this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "manage" });
+      const latest = this.leases.get(spaceId);
+      if (!committed || latest?.holder !== committed.holder || latest.principalId !== committed.principalId ||
+          latest.epoch !== committed.epoch || latest.runtimeGeneration !== committed.runtimeGeneration ||
+          latest.expiresAtMs !== committed.expiresAtMs) {
+        throw new ContractErrorException("LEASE_STALE", "Acknowledged native transition has been superseded");
+      }
+      tasks.interruptActive(spaceId);
+      this.workerTokens.revokeSpaceSubject(spaceId, committed.previousPrincipalId ?? current.principalId);
+      await persist?.();
+      return json({ ...committed, heldByYou: committed.principalId === actor.subjectId });
+    }
+    if (pending) {
+      throw new ContractErrorException("LEASE_STALE", "Another paired native transition is pending");
     }
     if (current.epoch !== body.expectedEpoch) {
       throw new ContractErrorException("LEASE_STALE", "Space lease epoch changed");
     }
-    const holder = operation === "delegate" ? "agent" : "human";
-    const principalId = holder === "agent" ? string(body, "subjectId") : actor.subjectId;
     if (holder === "agent" && (current.holder !== "human" || current.principalId !== actor.subjectId ||
       current.expiresAtMs <= nowMs || memberships.get(spaceId, principalId)?.role !== "agent")) {
       throw new ContractErrorException("NOT_AUTHORIZED", "Delegation requires a current human lease and a registered agent");
     }
+    const proposed = binding ? {
+      transitionId: transitionId!, spaceId, holder, principalId,
+      expectedEpoch: current.epoch, epoch: current.epoch + 1,
+      runtimeGeneration: generation,
+      expiresAtMs: nowMs + (holder === "agent" ? Math.min(300_000, leaseTtlMs) : leaseTtlMs),
+      previousPrincipalId: current.principalId
+    } : undefined;
+    if (proposed) this.management.nativeControl!.validate(proposed);
     const lease = this.leases.grant({
       spaceId, principalId, holder, runtimeGeneration: generation, nowMs,
       ttlMs: holder === "agent" ? Math.min(300_000, leaseTtlMs) : leaseTtlMs
     }, actor);
+    if (binding) {
+      this.management.nativeControl!.prepare({ ...proposed!, ...lease });
+      await persist?.();
+      if (!await this.waitForNativeAcknowledgement(spaceId, transitionId!)) {
+        return json({ errorCode: "NATIVE_ACK_PENDING" }, 503);
+      }
+      this.assertActive(session);
+      this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "manage" });
+      const latest = this.leases.get(spaceId);
+      if (latest?.holder !== lease.holder || latest.principalId !== lease.principalId ||
+          latest.epoch !== lease.epoch || latest.runtimeGeneration !== lease.runtimeGeneration ||
+          latest.expiresAtMs !== lease.expiresAtMs) {
+        throw new ContractErrorException("LEASE_STALE", "Acknowledged native transition has been superseded");
+      }
+    }
     tasks.interruptActive(spaceId);
-    this.workerTokens.revokeSpaceSubject(spaceId, current.principalId);
+    this.workerTokens.revokeSpaceSubject(spaceId, proposed?.previousPrincipalId ?? current.principalId);
     await persist?.();
     return json({ ...lease, heldByYou: principalId === actor.subjectId });
   }
 
   async viewerTransport(request: Request, spaceId: string): Promise<LocalCommandTransport> {
+    this.assertNoPendingNativeTransition(spaceId);
     const session = await this.authenticate(request);
     const actor = this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "control" });
     return this.transport(session, actor);
   }
 
   async transferAuthority(request: Request, spaceId: string) {
+    this.assertNoPendingNativeTransition(spaceId);
     const session = await this.authenticate(request);
     const actor = this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "control" });
     return { actor, assertSessionActive: () => this.assertActive(session) };
@@ -283,9 +527,11 @@ export class ProductGateway {
     const nowMs = this.now();
     this.acl.requireMembership(session.session, { spaceId, nowMs, capability: "control" });
     const lease = this.leases.get(spaceId);
+    const binding = this.management?.nativeControl?.binding(spaceId);
     if (lease?.principalId !== session.session.subjectId || lease.expiresAtMs <= nowMs ||
       lease.runtimeGeneration !== runtimeGeneration ||
-      this.runtime?.runtimeGenerationFor?.(spaceId) !== runtimeGeneration) {
+      (binding ? binding.runtimeGeneration !== runtimeGeneration
+        : this.runtime?.runtimeGenerationFor?.(spaceId) !== runtimeGeneration)) {
       throw new ContractErrorException("NOT_AUTHORIZED", "The worker lease is unavailable");
     }
     const { token, claims } = this.workerTokens.issueForSubject(this.acl, session.session, {
@@ -300,6 +546,7 @@ export class ProductGateway {
   }
 
   private async dispatchWorker(request: Request, command: CommandEnvelope): Promise<Response> {
+    this.assertNoPendingNativeTransition(command.spaceId);
     const token = requireBearer(request);
     const authorization = () => ({
       token, audience: WORKER_AUDIENCE,
@@ -362,6 +609,101 @@ export class ProductGateway {
     return session;
   }
 
+  private assertNativeBridge(request: Request): void {
+    const expected = this.management?.nativeBridgeToken;
+    if (!expected || request.headers.get("x-cloud-chrome-native-bridge") !== expected) {
+      throw new ContractErrorException("NOT_AUTHORIZED", "Native bridge authentication is required");
+    }
+  }
+
+  private assertNoPendingNativeTransition(spaceId: string): void {
+    if (this.management?.nativeControl?.isPending(spaceId)) {
+      throw new ContractErrorException(
+        "LEASE_STALE", "Native profile has not acknowledged the control transition"
+      );
+    }
+  }
+
+  private async waitForNativeAcknowledgement(spaceId: string, transitionId: string): Promise<boolean> {
+    const registry = this.management?.nativeControl;
+    if (!registry) return false;
+    const acknowledged = await registry.waitForAcknowledgement(transitionId, 15_000);
+    if (!acknowledged && registry.pendingTransition(spaceId)?.transitionId !== transitionId) {
+      throw new ContractErrorException(
+        "RUNTIME_REPLACED", "The native profile transition was retired during runtime replacement"
+      );
+    }
+    return acknowledged;
+  }
+
+  private async fenceAgentLeasesForLogout(session: ActiveDispatch): Promise<boolean> {
+    const registry = this.management?.nativeControl;
+    if (registry === undefined) return true;
+    const subjectId = session.session.subjectId;
+    for (const binding of registry.snapshot().bindings) {
+      const current = this.leases.get(binding.spaceId);
+      const pending = registry.pendingTransition(binding.spaceId);
+      if (pending?.revokedSubjectId === subjectId) {
+        if (pending.holder !== "human" || current?.holder !== "human" ||
+            current.principalId !== pending.principalId || current.epoch !== pending.epoch ||
+            current.runtimeGeneration !== pending.runtimeGeneration || current.expiresAtMs !== pending.expiresAtMs) {
+          return false;
+        }
+        if (!await registry.waitForAcknowledgement(pending.transitionId, 15_000)) return false;
+        this.assertActive(session);
+        const latest = this.leases.get(binding.spaceId);
+        if (latest?.holder !== pending.holder || latest.principalId !== pending.principalId ||
+            latest.epoch !== pending.epoch || latest.runtimeGeneration !== pending.runtimeGeneration ||
+            latest.expiresAtMs !== pending.expiresAtMs) return false;
+        this.workerTokens.revokeSpaceSubject(binding.spaceId, subjectId);
+        this.management!.tasks.interruptActive(binding.spaceId);
+        await this.management!.persist?.();
+        continue;
+      }
+      if (current?.holder !== "agent" || current.principalId !== subjectId) continue;
+      if (binding.runtimeGeneration !== current.runtimeGeneration) {
+        throw new ContractErrorException("RUNTIME_REPLACED", "Paired Space runtime changed before logout");
+      }
+      const owner = this.management!.memberships.ownerActorForSpace(binding.spaceId);
+      if (pending) {
+        return false;
+      }
+      const transitionId = "logout-" + createHash("sha256")
+        .update(`${session.session.sessionId}\n${binding.spaceId}\n${current.epoch}`)
+        .digest("hex").slice(0, 40);
+      const completed = registry.completedTransition(transitionId);
+      if (completed) {
+        const latest = this.leases.get(binding.spaceId);
+        if (completed.revokedSubjectId !== subjectId || completed.holder !== "human" ||
+            completed.principalId !== owner.subjectId || latest?.epoch !== completed.epoch ||
+            latest.principalId !== completed.principalId) return false;
+        continue;
+      }
+      const nowMs = this.now();
+      const nextLease = this.leases.grant({
+        spaceId: binding.spaceId, principalId: owner.subjectId, holder: "human",
+        runtimeGeneration: current.runtimeGeneration, nowMs, ttlMs: this.management!.leaseTtlMs
+      }, owner);
+      registry.prepare({
+        transitionId, spaceId: binding.spaceId, holder: "human", principalId: owner.subjectId,
+        expectedEpoch: current.epoch, epoch: nextLease.epoch,
+        runtimeGeneration: nextLease.runtimeGeneration, expiresAtMs: nextLease.expiresAtMs,
+        revokedSubjectId: subjectId, previousPrincipalId: subjectId
+      });
+      this.workerTokens.revokeSpaceSubject(binding.spaceId, subjectId);
+      await this.management!.persist?.();
+      if (!await registry.waitForAcknowledgement(transitionId, 15_000)) return false;
+      this.assertActive(session);
+      const latest = this.leases.get(binding.spaceId);
+      if (latest?.holder !== "human" || latest.principalId !== owner.subjectId ||
+          latest.epoch !== nextLease.epoch || latest.runtimeGeneration !== nextLease.runtimeGeneration ||
+          latest.expiresAtMs !== nextLease.expiresAtMs) return false;
+      this.management!.tasks.interruptActive(binding.spaceId);
+      await this.management!.persist?.();
+    }
+    return true;
+  }
+
   private assertActive(session: ActiveDispatch): void {
     if (session.revoked) {
       throw new ContractErrorException("NOT_AUTHORIZED", "Product session is revoked");
@@ -393,6 +735,15 @@ function string(object: Record<string, unknown>, key: string): string {
   return value;
 }
 
+function positiveInteger(object: Record<string, unknown>, key: string): number {
+  const value = object[key];
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    throw new ContractErrorException("INVALID_ARGUMENT", `${key} must be a positive integer`);
+  }
+  return value;
+}
+
 function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
+import { createHash } from "node:crypto";

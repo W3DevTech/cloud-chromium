@@ -10,6 +10,7 @@ import {
 import type { SpaceAuthorizationService } from "./authorization";
 import type { SpaceRegistry } from "./spaces";
 import type { InMemoryStore } from "./store";
+import type { NativeControlAckState } from "./native-control-ack";
 import {
   emptyTabCheckpointFile,
   validateTabCheckpointFile,
@@ -87,12 +88,13 @@ export class LocalControlPlaneStateFile {
   saveFrom(
     spaces: SpaceRegistry,
     authorization: SpaceAuthorizationService,
-    store: InMemoryStore
+    store: InMemoryStore,
+    nativeControl?: NativeControlAckState
   ): ReturnType<JsonControlPlanePersistence["saveFrom"]> {
     if (this.closed) {
       return Promise.reject(new Error("control_plane_state_file_closed"));
     }
-    const save = this.persistence.saveFrom(spaces, authorization, store);
+    const save = this.persistence.saveFrom(spaces, authorization, store, nativeControl);
     this.pendingSave = save.then(() => undefined, () => undefined);
     return save;
   }

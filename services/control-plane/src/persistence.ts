@@ -11,6 +11,8 @@ import type { SpaceMembership, SpaceAuthorizationService } from "./authorization
 import type { RuntimeAllocation } from "./runtimes";
 import type { SpaceRecord, SpaceRegistry } from "./spaces";
 import type { InMemoryStore } from "./store";
+import type { NativeControlAckState } from "./native-control-ack";
+import { NativeControlAckRegistry } from "./native-control-ack";
 
 export interface ControlPlaneState {
   version: 1;
@@ -20,6 +22,7 @@ export interface ControlPlaneState {
   runtimes: RuntimeAllocation[];
   tasks: Task[];
   transfers: TransferRecord[];
+  nativeControl?: NativeControlAckState;
 }
 
 export interface ControlPlaneFileAdapter {
@@ -74,10 +77,11 @@ export class JsonControlPlanePersistence {
   saveFrom(
     spaces: SpaceRegistry,
     authorization: SpaceAuthorizationService,
-    store: InMemoryStore
+    store: InMemoryStore,
+    nativeControl?: NativeControlAckState
   ): Promise<ControlPlaneState> {
     return this.enqueue(async () => {
-      const state = captureState(spaces, authorization, store);
+      const state = captureState(spaces, authorization, store, nativeControl);
       validateState(state);
       await this.writeState(state);
       return cloneState(state);
@@ -127,7 +131,8 @@ export class JsonControlPlanePersistence {
 function captureState(
   spaces: SpaceRegistry,
   authorization: SpaceAuthorizationService,
-  store: InMemoryStore
+  store: InMemoryStore,
+  nativeControl?: NativeControlAckState
 ): ControlPlaneState {
   return {
     version: 1,
@@ -136,7 +141,8 @@ function captureState(
     leases: [...store.leases.values()].map(cloneLease),
     runtimes: [...store.runtimes.values()].map(cloneRuntime),
     tasks: [...store.tasks.values()].map(cloneTask),
-    transfers: [...store.transfers.values()].map(cloneTransfer)
+    transfers: [...store.transfers.values()].map(cloneTransfer),
+    ...(nativeControl === undefined ? {} : { nativeControl })
   };
 }
 
@@ -256,6 +262,19 @@ function validateState(state: ControlPlaneState): void {
     }
     transferIds.add(transfer.transferId);
     idempotencyKeys.add(transfer.idempotencyKey);
+  }
+  if (state.nativeControl !== undefined) {
+    try {
+      new NativeControlAckRegistry(state.nativeControl);
+      for (const binding of state.nativeControl.bindings) {
+        const pairedSpace = state.spaces.find((space) => space.id === binding.spaceId);
+        if (!pairedSpace || pairedSpace.location !== "local") {
+          throw new Error("native_binding_unknown_space");
+        }
+      }
+    } catch {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Native control snapshot is invalid");
+    }
   }
 }
 
@@ -406,7 +425,14 @@ function isStateShape(value: unknown): value is ControlPlaneState {
     Array.isArray(candidate.leases) &&
     Array.isArray(candidate.runtimes) &&
     Array.isArray(candidate.tasks) &&
-    Array.isArray(candidate.transfers);
+    Array.isArray(candidate.transfers) &&
+    (candidate.nativeControl === undefined || isNativeControlState(candidate.nativeControl));
+}
+
+function isNativeControlState(value: unknown): value is NativeControlAckState {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const state = value as Record<string, unknown>;
+  return Array.isArray(state.bindings) && Array.isArray(state.pending) && Array.isArray(state.completed);
 }
 
 function emptyState(): ControlPlaneState {
@@ -432,7 +458,16 @@ function cloneState(state: ControlPlaneState): ControlPlaneState {
     leases: state.leases.map(cloneLease),
     runtimes: state.runtimes.map(cloneRuntime),
     tasks: state.tasks.map(cloneTask),
-    transfers: state.transfers.map(cloneTransfer)
+    transfers: state.transfers.map(cloneTransfer),
+    ...(state.nativeControl === undefined ? {} : { nativeControl: cloneNativeControl(state.nativeControl) })
+  };
+}
+
+function cloneNativeControl(state: NativeControlAckState): NativeControlAckState {
+  return {
+    bindings: state.bindings.map((item) => ({ ...item })),
+    pending: state.pending.map((item) => ({ ...item })),
+    completed: state.completed.map((item) => ({ ...item }))
   };
 }
 

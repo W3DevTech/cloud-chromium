@@ -33,17 +33,18 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
     const spaces = new SpaceRegistry();
     const spaceA = spaces.create({
       id: "i2-team-a-private-space", teamId: "i2-team-a", ownerId: ownerA.subjectId,
-      profileRef: "profile-i2-team-a", location: "cloud"
+      profileRef: "profile-i2-team-a", location: "local"
     });
     const spaceB = spaces.create({
       id: "i2-team-b-private-space", teamId: "i2-team-b", ownerId: ownerB.subjectId,
-      profileRef: "profile-i2-team-b", location: "cloud"
+      profileRef: "profile-i2-team-b", location: "local"
     });
     const authorization = new SpaceAuthorizationService(spaces);
     const seededAt = Date.now();
     authorization.grantOwner(spaceA, seededAt);
     authorization.grantOwner(spaceB, seededAt);
     const store = new InMemoryStore();
+    const nativeBridgeToken = crypto.randomUUID();
     const leases = new LeaseService(store, authorization);
     for (const [space, owner] of [[spaceA, ownerA], [spaceB, ownerB]] as const) {
       leases.grant({
@@ -58,7 +59,8 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
         runtime: "chromium", hostname: "127.0.0.1", port: 0,
         authToken: crypto.randomUUID(), teamId: "i2-team-a", spaceId: "i2-team-a-private-space",
         principalId: ownerA.subjectId, chromeBinary: chromePath!, userDataRoot: root,
-        noSandbox: true, productIdentityProvider: provider, workerLocation: "cloud", statePath
+        noSandbox: true, productIdentityProvider: provider, workerLocation: "cloud", statePath,
+        nativeBridgeToken
       });
       expect((await request(server, "/product/runtime", {
         spaceId: "i2-team-a-private-space", action: "open"
@@ -66,6 +68,31 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
       expect((await request(server, "/product/runtime", {
         spaceId: "i2-team-b-private-space", action: "open"
       }, ownerB.sessionId)).status).toBe(200);
+
+      const localBinding = {
+        spaceId: "i2-team-a-private-space", localSpaceId: "native-local-a",
+        profileRef: "native-profile-a", runtimeGeneration: server.runtimeGeneration
+      };
+      expect((await request(server, "/product/native-spaces/bind", localBinding,
+        ownerA.sessionId)).status).toBe(403);
+      expect((await request(server, "/product/native-spaces/bind", localBinding,
+        ownerB.sessionId, nativeBridgeToken)).status).toBe(403);
+      const firstBindResponse = await request(server, "/product/native-spaces/bind", localBinding,
+        ownerA.sessionId, nativeBridgeToken);
+      expect(firstBindResponse.status).toBe(201);
+      const firstBinding = await firstBindResponse.json() as { channelToken: string };
+      expect(firstBinding.channelToken).toBeString();
+      expect((await request(server, "/product/native-spaces/bind", {
+        ...localBinding, spaceId: "i2-team-b-private-space"
+      }, ownerA.sessionId, nativeBridgeToken)).status).toBe(403);
+      expect((await request(server, "/product/native-spaces/bind", {
+        ...localBinding, spaceId: "i2-team-b-private-space"
+      }, ownerB.sessionId, nativeBridgeToken)).status).toBe(400);
+      const stalePoll = await request(server, "/product/native-spaces/pending", {
+        channelToken: "not-the-channel", localSpaceId: localBinding.localSpaceId,
+        profileRef: localBinding.profileRef
+      }, ownerA.sessionId, nativeBridgeToken);
+      expect([403, 409]).toContain(stalePoll.status);
       const aPages = await command(server, ownerA.sessionId, {
         spaceId: "i2-team-a-private-space", expectedEpoch: server.epoch,
         expectedRuntimeGeneration: server.runtimeGeneration, method: "pages.list", params: {}
@@ -121,6 +148,51 @@ test.skipIf(!issuerText || !credentialsPath || !chromePath)(
         spaceId: "i2-team-a-private-space", action: "open"
       }, ownerB.sessionId)).status).toBe(403);
 
+      const stateAfterPair = await new JsonControlPlanePersistence(statePath).load();
+      expect(stateAfterPair.nativeControl?.bindings).toHaveLength(1);
+      expect(stateAfterPair.nativeControl?.bindings[0]).toMatchObject({
+        spaceId: localBinding.spaceId, localSpaceId: localBinding.localSpaceId,
+        profileRef: localBinding.profileRef, runtimeGeneration: localBinding.runtimeGeneration
+      });
+      const stopResponse = await request(server, "/product/runtime", {
+        spaceId: localBinding.spaceId, action: "stop"
+      }, ownerA.sessionId);
+      expect(stopResponse.status).toBe(200);
+      const reopenResponse = await request(server, "/product/runtime", {
+        spaceId: localBinding.spaceId, action: "open"
+      }, ownerA.sessionId);
+      expect(reopenResponse.status).toBe(200);
+      const reopenedSpaces = await json(await request(server, "/product/spaces", undefined, ownerA.sessionId)) as
+        Array<{ id: string; runtimeGeneration: number }>;
+      const reopened = reopenedSpaces.find((space) => space.id === localBinding.spaceId)!;
+      expect(reopened.runtimeGeneration).toBeGreaterThan(localBinding.runtimeGeneration);
+      const reboundResponse = await request(server, "/product/native-spaces/bind", {
+        ...localBinding, runtimeGeneration: reopened.runtimeGeneration
+      }, ownerA.sessionId, nativeBridgeToken);
+      expect(reboundResponse.status).toBe(201);
+      const rebound = await reboundResponse.json() as { channelToken: string };
+      expect(rebound.channelToken).not.toBe(firstBinding.channelToken);
+      expect((await request(server, "/product/native-spaces/pending", {
+        channelToken: firstBinding.channelToken, localSpaceId: localBinding.localSpaceId,
+        profileRef: localBinding.profileRef
+      }, ownerA.sessionId, nativeBridgeToken)).status).toBe(403);
+      const stateAfterRebind = await new JsonControlPlanePersistence(statePath).load();
+      expect(stateAfterRebind.nativeControl?.bindings[0]).toMatchObject({
+        spaceId: localBinding.spaceId, runtimeGeneration: reopened.runtimeGeneration
+      });
+
+      const logoutResponse = await request(server, "/product/logout", {}, ownerA.sessionId);
+      expect(logoutResponse.status).toBe(200);
+      expect((await request(server, "/product/spaces", undefined, ownerA.sessionId)).status).toBe(403);
+      const ownerARelogin = await login(credentials[0]!);
+      const afterRelogin = await request(server, "/product/native-spaces/bind", {
+        ...localBinding, runtimeGeneration: reopened.runtimeGeneration
+      }, ownerARelogin.sessionId, nativeBridgeToken);
+      expect(afterRelogin.status).toBe(201);
+      expect((await afterRelogin.json() as { channelToken: string }).channelToken)
+        .toBe(rebound.channelToken);
+      expect((await request(server, "/product/spaces", undefined, ownerB.sessionId)).status).toBe(200);
+
       const screenshotRequestId = "synthetic-i2-space-export";
       const screenshot = await request(server, "/screenshot", {
         ...guessedA, requestId: screenshotRequestId, method: "page.screenshot", params: {}
@@ -143,13 +215,15 @@ async function request(
   control: Awaited<ReturnType<typeof createStandaloneControlPlaneAsync>>,
   path: string,
   body?: unknown,
-  bearer?: string
+  bearer?: string,
+  nativeBridgeToken?: string
 ): Promise<Response> {
   return fetch(new URL(path, control.commandUrl), {
     method: body === undefined ? "GET" : "POST",
     headers: {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
-      ...(bearer === undefined ? {} : { authorization: "Bearer " + bearer })
+      ...(bearer === undefined ? {} : { authorization: "Bearer " + bearer }),
+      ...(nativeBridgeToken === undefined ? {} : { "x-cloud-chrome-native-bridge": nativeBridgeToken })
     },
     body: body === undefined ? undefined : JSON.stringify(
       body !== null && typeof body === "object" && "protocolVersion" in body
