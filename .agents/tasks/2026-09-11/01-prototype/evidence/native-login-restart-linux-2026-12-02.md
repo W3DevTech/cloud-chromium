@@ -82,3 +82,9 @@ With the authenticated viewer streaming, the switch helper signaled a privileged
 | Full command | Exit 0. Combined log SHA-256 `ba1c0596e511193bdb4c8f14eadfba8516fbdb795cc06a190807cf1193c55101`. |
 
 A separate switch-only run also passed (520 ms recovery, 604 ms visible-frame p95, exit 0). The timings start at the explicit reconnect action. These runs cover a real Linux network path change on one host. The hosted Mac uses the private WireGuard workflow for its own acceptance.
+
+## Registered viewer timing report
+
+On December 2 the Linux x86_64 client and worker used the checksummed `c0a0df62…a0c8` fork and a fresh private Go Dex fixture. The client ran `bun tests/integration/native-login-smoke.ts --client-only --restart-checks` with the report patch on `d689123`, a pinned HTTPS gateway, and private SSH forwards. The report records timing values and phase names. The seven input-to-visible-frame observations were 861, 905, 825, 821, 769, 652 and 830 ms. Median was 825 ms and p95 was 905 ms, within the 1000 ms target for this run. Explicit disconnect and reconnection, including confirmation of the browser title and active session, took 675 ms. Recovery after a gateway restart took 1026 ms. These recovery durations have separate measurements and no input-latency threshold. [Timing artifact](native-viewer-timings-linux-2026-12-02.json).
+
+The remaining control-plane restart failed because the private local fixture helper used different ports from the running worker. This run records successful input and gateway phases and a failed overall journey. It ran on the approved Linux machine. The GitHub workflow will collect the same report from the packaged Mac during acceptance.

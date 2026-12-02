@@ -94,9 +94,27 @@ export interface NativeViewerDriver {
   scrollRemote(deltaX: number, deltaY: number): Promise<void>;
 }
 
+export interface NativeViewerLatencyReport {
+  phase: string;
+  window: "registered-viewer";
+  thresholdMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  passed: boolean;
+  samples: Array<{
+    index: number;
+    dispatchMs: number;
+    rendererTitleMs?: number;
+    viewerTitleMs: number;
+    visibleFrameMs: number;
+    longestAnimationFrameGapMs: number;
+  }>;
+}
+
 export async function exerciseNativeViewerPage(
   driver: NativeViewerDriver,
   recordLatencyFailure: (failure: Error) => void,
+  recordLatencyReport?: (report: NativeViewerLatencyReport) => Promise<void>,
 ): Promise<void> {
   const evaluateViewer = driver.evaluate;
   const title = "document.querySelector('#remote-title').textContent";
@@ -211,6 +229,22 @@ export async function exerciseNativeViewerPage(
   };
   const p50 = percentile(visibleFrameLatencies, 0.5);
   const p95 = percentile(visibleFrameLatencies, 0.95);
+  const latencyReport: NativeViewerLatencyReport = {
+    phase: "initial-visible-input",
+    window: "registered-viewer",
+    thresholdMs: p95Limit,
+    p50Ms: p50,
+    p95Ms: p95,
+    passed: p95 <= p95Limit,
+    samples: visibleFrameLatencies.map((visibleFrameMs, index) => ({
+      index: index + 1,
+      dispatchMs: dispatchLatencies[index]!,
+      ...(rendererTitleLatencies.length > 0 ? { rendererTitleMs: rendererTitleLatencies[index]! } : {}),
+      viewerTitleMs: viewerTitleLatencies[index]!,
+      visibleFrameMs,
+      longestAnimationFrameGapMs: longestViewerFrameGaps[index]!,
+    })),
+  };
   console.log(`Input latency ms (p50/p95, n=${visibleFrameLatencies.length}): ` +
     `dispatch ${percentile(dispatchLatencies, 0.5).toFixed(1)}/${percentile(dispatchLatencies, 0.95).toFixed(1)}, ` +
     (rendererTitleLatencies.length > 0
@@ -225,6 +259,7 @@ export async function exerciseNativeViewerPage(
     visibleFrame: visibleFrameLatencies,
     longestViewerAnimationFrameGap: longestViewerFrameGaps,
   })}`);
+  await recordLatencyReport?.(latencyReport);
   if (p95 > p95Limit) {
     recordLatencyFailure(new Error(`Input-to-visible-update p95 ${p95.toFixed(1)} ms exceeded ${p95Limit} ms`));
   }

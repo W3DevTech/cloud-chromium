@@ -11,7 +11,9 @@ import {
 import { OpenIdLoginProvider, type LoginStart, type ProductSession } from "../../packages/identity/src";
 import { authorizeDex, dexCallback, redirectUri, type FixtureLogin } from "../fixtures/dex-login";
 import { serveNativeViewerFixture } from "../fixtures/native-viewer-server";
-import { exerciseNativeViewerPage, type NativeViewerDriver } from "../fixtures/native-viewer-page";
+import {
+  exerciseNativeViewerPage, type NativeViewerDriver, type NativeViewerLatencyReport,
+} from "../fixtures/native-viewer-page";
 import {
   sshNativeCommandGate, serveNativeCommandGate,
   type NativeCommandGateControl, type NativeCommandGateServer,
@@ -436,6 +438,27 @@ let nativeCommandGateControl: NativeCommandGateControl | undefined;
 class RendererControlsOnlyComplete extends Error {}
 
 let latencyFailure: Error | undefined;
+type NativeLatencyPhase = NativeViewerLatencyReport | {
+  phase: string;
+  window: "registered-viewer";
+  recoveryMs: number;
+  thresholdMs: null;
+  passed: null;
+};
+const nativeLatencyPhases: NativeLatencyPhase[] = [];
+async function writeNativeLatencyReport(report: NativeLatencyPhase): Promise<void> {
+  const reportPath = process.env.CLOUD_CHROME_TEST_LATENCY_REPORT;
+  nativeLatencyPhases.push(report);
+  if (!reportPath) return;
+  assert(reportPath.startsWith("/"), "Latency report path must be absolute");
+  const artifact = {
+    schemaVersion: 1,
+    platform: process.platform,
+    phases: nativeLatencyPhases,
+  };
+  await writeFile(reportPath, `${JSON.stringify(artifact, null, 2)}\n`, { mode: 0o600 });
+  console.log("Native latency artifact updated");
+}
 
 try {
   if (process.platform === "linux") {
@@ -942,7 +965,7 @@ https://127.0.0.1:${caddyPort} {
   await exerciseNativeViewerPage(nativeViewerDriver(viewer, workerObserver), failure => {
     latencyFailure = failure;
     console.error("FAIL", failure.message);
-  });
+  }, writeNativeLatencyReport);
   if (legacyViewerTestAdapter) {
     if (latencyFailure) throw latencyFailure;
     console.log("PASS isolated renderer controls journey using the compiled legacy viewer control surface");
@@ -1067,6 +1090,7 @@ https://127.0.0.1:${caddyPort} {
   "viewer disconnect");
   await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
     target.title === "Cloud Tab Viewer"), "browser title clears remote state on explicit disconnect");
+  const explicitReconnectStarted = performance.now();
   await evaluate(viewer, `(() => {
     for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
       document.querySelector(selector).value = value;
@@ -1082,6 +1106,13 @@ https://127.0.0.1:${caddyPort} {
   "browser title restores remote state on reconnect");
   assert(await isSessionActive(nativeSessionId, undefined, gatewayOrigin),
     "Disconnect/reconnect unexpectedly revoked the product session");
+  await writeNativeLatencyReport({
+    phase: "same-runtime-reconnect",
+    window: "registered-viewer",
+    recoveryMs: Math.round(performance.now() - explicitReconnectStarted),
+    thresholdMs: null,
+    passed: null,
+  });
   console.log("PASS viewer disconnect and reconnect reuse the same runtime and product session");
 
   const interruptions: { name: string; command: string[] }[] = [];
@@ -1138,6 +1169,13 @@ https://127.0.0.1:${caddyPort} {
       "Warm reconnect did not issue a new stream generation");
     console.log("PASS " + interruption.name + " and warm reconnect restored the same Space, page and runtime in " +
       recoveryMs + " ms after reconnect");
+    await writeNativeLatencyReport({
+      phase: interruption.name === "network path change" ? "network-path-reconnect" : "gateway-restart-reconnect",
+      window: "registered-viewer",
+      recoveryMs,
+      thresholdMs: null,
+      passed: null,
+    });
     if (interruption.name === "network path change") {
       await waitFor(() => evaluate<boolean>(viewer,
         "document.querySelector('#stage').dataset.interactive === 'true'"), "interactive frame on the new network path");

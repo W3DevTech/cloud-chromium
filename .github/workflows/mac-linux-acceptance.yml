@@ -345,6 +345,7 @@ jobs:
         env:
           CLOUD_CHROME_TEST_EPHEMERAL_RUNNER: "1"
           CLOUD_CHROME_TEST_JOURNEY_REPORT: ${{ runner.temp }}/mac-linux-journeys.tsv
+          CLOUD_CHROME_TEST_LATENCY_REPORT: ${{ runner.temp }}/native-viewer-latency.json
           CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/mac/Chromium.app/Contents/MacOS/Chromium
         run: |
           set -euo pipefail
@@ -382,6 +383,7 @@ jobs:
           path: |
             ${{ runner.temp }}/guest-resources.tsv
             ${{ runner.temp }}/mac-linux-journeys.tsv
+            ${{ runner.temp }}/native-viewer-latency.json
             ${{ runner.temp }}/mac-tested-package.json
             ${{ runner.temp }}/guest-diagnostics.txt
           if-no-files-found: ignore

@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "platform": "linux",
+  "phases": [
+    {
+      "phase": "initial-visible-input",
+      "window": "registered-viewer",
+      "thresholdMs": 1000,
+      "p50Ms": 825,
+      "p95Ms": 905,
+      "passed": true,
+      "samples": [
+        {
+          "index": 1,
+          "dispatchMs": 242,
+          "viewerTitleMs": 553,
+          "visibleFrameMs": 861,
+          "longestAnimationFrameGapMs": 139
+        },
+        {
+          "index": 2,
+          "dispatchMs": 266,
+          "viewerTitleMs": 604,
+          "visibleFrameMs": 905,
+          "longestAnimationFrameGapMs": 156
+        },
+        {
+          "index": 3,
+          "dispatchMs": 273,
+          "viewerTitleMs": 550,
+          "visibleFrameMs": 825,
+          "longestAnimationFrameGapMs": 124
+        },
+        {
+          "index": 4,
+          "dispatchMs": 267,
+          "viewerTitleMs": 570,
+          "visibleFrameMs": 821,
+          "longestAnimationFrameGapMs": 190
+        },
+        {
+          "index": 5,
+          "dispatchMs": 216,
+          "viewerTitleMs": 489,
+          "visibleFrameMs": 769,
+          "longestAnimationFrameGapMs": 112
+        },
+        {
+          "index": 6,
+          "dispatchMs": 298,
+          "viewerTitleMs": 930,
+          "visibleFrameMs": 652,
+          "longestAnimationFrameGapMs": 138
+        },
+        {
+          "index": 7,
+          "dispatchMs": 271,
+          "viewerTitleMs": 565,
+          "visibleFrameMs": 830,
+          "longestAnimationFrameGapMs": 106
+        }
+      ]
+    },
+    {
+      "phase": "same-runtime-reconnect",
+      "window": "registered-viewer",
+      "recoveryMs": 675,
+      "thresholdMs": null,
+      "passed": null
+    },
+    {
+      "phase": "gateway-restart-reconnect",
+      "window": "registered-viewer",
+      "recoveryMs": 1026,
+      "thresholdMs": null,
+      "passed": null
+    }
+  ]
+}
