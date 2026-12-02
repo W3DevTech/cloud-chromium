@@ -133,10 +133,23 @@ if [[ -n ${CLOUD_CHROME_NATIVE_OUTPUT:-} ]]; then
     jq -e --arg name "$close_case" \
     '.per_iteration_data | length > 0 and all(.[]; .[$name][-1].status == "SUCCESS")' \
     "$evidence/atomic-close-results.json"
-  run_check capture "Coherent native screencast cadence and backpressure tests pass" \
+  capture_cases=(
+    CaptureScreenshotTest.ConcurrentResizeSurvivesViewportScreenshot
+    CaptureScreenshotTest.ScreencastRepeatsUnchangedSurface
+    CaptureScreenshotTest.ScreencastPacedBackpressure
+    CaptureScreenshotTest.ScreencastWithoutFrameRateIsIdle
+    CaptureScreenshotTest.ScreencastSendsLastRepaint
+  )
+  capture_filter=$(IFS=:; echo "${capture_cases[*]}")
+  run_check capture "Native capture preserves concurrent resizes and respects screencast backpressure" \
     timeout 240s testing/xvfb.py "$native_output/content_browsertests" --no-sandbox \
-    '--gtest_filter=CaptureScreenshotTest.ScreencastRepeatsUnchangedSurface:CaptureScreenshotTest.ScreencastPacedBackpressure:CaptureScreenshotTest.ScreencastWithoutFrameRateIsIdle:CaptureScreenshotTest.ScreencastSendsLastRepaint' \
-    --test-launcher-jobs=1 --test-launcher-timeout=60 --test-launcher-retry-limit=0
+    "--gtest_filter=$capture_filter" --test-launcher-jobs=1 --test-launcher-timeout=60 \
+    --test-launcher-retry-limit=0 --test-launcher-summary-output="$evidence/capture-results.json"
+  run_check capture-result "Each selected native capture test executed and passed" \
+    jq -e --arg cases "$capture_filter" \
+    '($cases | split(":")) as $names | .per_iteration_data | length > 0 and all(.[];
+      . as $iteration | all($names[]; $iteration[.][-1].status == "SUCCESS"))' \
+    "$evidence/capture-results.json"
 fi
 
 cat "$evidence/summary.tsv"
