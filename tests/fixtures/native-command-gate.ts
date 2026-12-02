@@ -60,20 +60,25 @@ export async function serveNativeCommandGate(
   const expectedHost = new URL(expectedOrigin).host;
   await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
   const paths = gatePaths(stateDirectory);
-  const sessionIds: string[] = [];
-  const seenSessionIds = new Set<string>();
-  const authObservations: NativeAuthorizationObservation[] = [];
-  const viewerObservations: NativeViewerSessionObservation[] = [];
   let stateWriteTail: Promise<void> = Promise.resolve();
-  const persist = async (path: string, value: unknown) => {
+  async function readEntries<T>(path: string): Promise<T[]> {
+    try {
+      return JSON.parse(await readFile(path, "utf8")) as T[];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  }
+  async function appendEntry<T>(path: string, value: T, limit?: number): Promise<void> {
     const operation = stateWriteTail.then(async () => {
-      const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-      await writeFile(temporary, JSON.stringify(value) + "\n", { mode: 0o600, flag: "wx" });
-      await rename(temporary, path);
+      const entries = await readEntries<T>(path);
+      entries.push(value);
+      const stored = limit === undefined ? entries : entries.slice(-limit);
+      await writeMarker(path, JSON.stringify(stored));
     });
     stateWriteTail = operation.catch(() => undefined);
     await operation;
-  };
+  }
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
@@ -104,11 +109,6 @@ export async function serveNativeCommandGate(
       forwardedUrl.search = requestUrl.search;
       const bearer = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
       const observesBearer = bearer !== undefined && requestUrl.pathname.startsWith("/product/");
-      if (observesBearer && !seenSessionIds.has(bearer)) {
-        seenSessionIds.add(bearer);
-        sessionIds.push(bearer);
-        await persist(paths.sessions, sessionIds);
-      }
       let viewerRequest: NativeViewerSessionObservation["request"] | undefined;
       if (requestUrl.pathname === "/viewer/session" && requestBytes !== undefined) {
         viewerRequest = sanitizeViewerSessionRequest(requestBytes);
@@ -121,6 +121,13 @@ export async function serveNativeCommandGate(
         signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS),
       });
       const responseBytes = await upstreamResponse.arrayBuffer();
+      if (request.method === "POST" && requestUrl.pathname === "/product/login/complete" &&
+          upstreamResponse.status === 201) {
+        const session = decodeJson(responseBytes) as { sessionId?: unknown } | undefined;
+        if (typeof session?.sessionId === "string" && session.sessionId) {
+          await appendEntry(paths.sessions, session.sessionId);
+        }
+      }
       const payload = decodeNextPayload(responseBytes);
       const armedId = await readMarker(paths.armed);
       if (requestUrl.pathname === NEXT_ROUTE && armedId !== undefined &&
@@ -133,17 +140,16 @@ export async function serveNativeCommandGate(
         await clearGate(paths, armedId);
       }
       if (observesBearer) {
-        authObservations.push({
+        await appendEntry<NativeAuthorizationObservation>(paths.authObservations, {
           host: requestHost,
           method: request.method,
           path: requestUrl.pathname,
           status: upstreamResponse.status,
-        });
-        await persist(paths.authObservations, authObservations.slice(-512));
+        }, 512);
       }
       if (viewerRequest !== undefined) {
         const viewerResponse = decodeJson(responseBytes) as Record<string, unknown> | undefined;
-        viewerObservations.push({
+        await appendEntry<NativeViewerSessionObservation>(paths.viewerObservations, {
           request: viewerRequest,
           status: upstreamResponse.status,
           ...(typeof viewerResponse?.status === "string" ? { requestStatus: viewerResponse.status } : {}),
@@ -151,8 +157,7 @@ export async function serveNativeCommandGate(
           ...(typeof viewerResponse?.runtimeGeneration === "number"
             ? { runtimeGeneration: viewerResponse.runtimeGeneration } : {}),
           ticketPresent: typeof viewerResponse?.ticket === "string",
-        });
-        await persist(paths.viewerObservations, viewerObservations.slice(-128));
+        }, 128);
       }
       const responseBody = upstreamResponse.status === 204 || upstreamResponse.status === 304
         ? null : responseBytes;
@@ -199,20 +204,21 @@ export async function serveNativeCommandGate(
         }
         await clearGate(paths, activeId);
       }
+      await stateWriteTail;
       await Promise.all([
         rm(paths.sessions, { force: true }),
         rm(paths.authObservations, { force: true }),
         rm(paths.viewerObservations, { force: true }),
       ]);
     },
-    async sessionCount() { return sessionIds.length; },
+    async sessionCount() { return (await readEntries<string>(paths.sessions)).length; },
     async sessionAt(index) {
       assert(Number.isSafeInteger(index) && index >= 0, "Invalid private test session index");
-      return sessionIds[index];
+      return (await readEntries<string>(paths.sessions))[index];
     },
-    async authorizationObservations() { return authObservations.map(value => ({ ...value })); },
+    async authorizationObservations() { return readEntries<NativeAuthorizationObservation>(paths.authObservations); },
     async viewerSessionObservations() {
-      return viewerObservations.map(value => ({ ...value, request: { ...value.request } }));
+      return readEntries<NativeViewerSessionObservation>(paths.viewerObservations);
     },
     async stop(force) {
       await server.stop(force);

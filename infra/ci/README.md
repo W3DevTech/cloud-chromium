@@ -1,6 +1,6 @@
 # Native viewer login fixture
 
-The isolated Debian guest starts a private Go Dex issuer, loopback-only control
+The Linux worker starts a private Go Dex issuer, loopback-only control
 plane, TLS gateway, and remote fixture. The workspace must be checked out at
 `~/project`, and the guest browser must be installed as
 `/opt/cloud-chromium/chrome`.
@@ -12,12 +12,15 @@ bash ~/project/infra/ci/start-native-login-fixture.sh
 ```
 
 This reserves ports 19443 (Dex), 18443 (HTTPS product and worker gateway),
-18888 (remote fixture), and 8787 (loopback control plane) in the guest.
+18888 (remote fixture), 8787 (control plane), and 8788 (private test observer).
 The native browser opens port 49152 on the Mac for its loopback callback. The fixture's private handoff directory is
 `~/ci-fixture/native-login`. It contains temporary Dex credentials, public TLS
 certificates, and the current Space scope. It also contains private service
-logs, profile data, and restart configuration; copy only `client.env`,
-`dex/credentials.json`, `dex/issuer.crt`, and `worker.crt` to the Mac client.
+logs, profile data, and restart configuration. The Mac workflow copies
+`client.env`, `dex/credentials.json`, `dex/issuer.crt`, and `worker.crt` over
+pinned SSH. For native profile pairing it also copies `native-bridge.token`
+into the temporary Mac fixture directory with mode 0600. The worker uses
+the same private configuration for its first launch and after a restart.
 Never upload the directory or its contents as CI artifacts.
 
 On the macOS runner, run:

@@ -989,7 +989,7 @@ https://worker.test:${caddyPort} {
   const teardownSessionId = await waitFor(async () =>
     nativeCommandGateControl!.sessionAt(secondSessionRequestStart), "second browser product session");
   assert(teardownSessionId);
-  assert(teardownSessionId, "Second browser login did not use a new product session");
+  assert(teardownSessionId !== nativeSessionId, "Second browser login reused the revoked product session");
   assert(await isSessionActive(teardownSessionId, productProvider, gatewayOrigin));
   let finalSessionId = teardownSessionId;
 
@@ -1002,13 +1002,13 @@ https://worker.test:${caddyPort} {
     await waitFor(() => evaluate<boolean>(viewer,
       `document.readyState === 'complete' && !!document.querySelector('#sign-in')`),
     "fresh viewer after control-plane restart");
+    const freshSessionRequestStart = await nativeCommandGateControl.sessionCount();
     await click(viewer, "sign-in");
     await completeDexLogin(viewer, pages, issuer, credentials[0]!);
     await waitFor(() => evaluate<boolean>(viewer,
       `document.querySelector('#account-status').textContent.startsWith('Signed in')`),
     "fresh product session after restart", 25_000);
 
-    const freshSessionRequestStart = await nativeCommandGateControl.sessionCount();
     for (const [selector, key] of Object.entries({
       "#space-id": "CLOUD_CHROME_TEST_SPACE_ID",
       "#page-id": "CLOUD_CHROME_TEST_PAGE_ID",
@@ -1049,7 +1049,7 @@ https://worker.test:${caddyPort} {
     const freshSessionId = await waitFor(async () =>
       nativeCommandGateControl!.sessionAt(freshSessionRequestStart), "fresh product session after restart", 15_000);
     assert(freshSessionId);
-    assert.notEqual(freshSessionId, teardownSessionId);
+    assert(freshSessionId !== teardownSessionId, "Product service restart reused the revoked session");
     assert(await isSessionActive(freshSessionId, undefined, gatewayOrigin));
     finalSessionId = freshSessionId;
     console.log("PASS product API rejects the prior runtime generation after restart");

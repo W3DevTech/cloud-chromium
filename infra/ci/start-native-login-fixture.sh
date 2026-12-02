@@ -81,22 +81,7 @@ echo "$!" > "$state/native-command-gate.pid"
 auth_token="$(openssl rand -hex 32)"
 openssl rand -hex 32 | tr -d '\n' > "$state/native-bridge.token"
 chmod 0600 "$state/native-bridge.token"
-export CLOUD_CHROME_AUTH_TOKEN="$auth_token"
-export CLOUD_CHROME_RUNTIME=chromium
-export CLOUD_CHROME_CONTROL_HOST=127.0.0.1
-export CLOUD_CHROME_CONTROL_PORT=8787
-export CLOUD_CHROME_NO_SANDBOX=false
-export CLOUD_CHROME_HEADLESS=true
-export CLOUD_CHROME_CHROME_BINARY=/opt/cloud-chromium/chrome
-export CLOUD_CHROME_USER_DATA_ROOT="$state/profiles"
-export CLOUD_CHROME_STATE_PATH="$state/control-state.json"
-export CLOUD_CHROME_WORKER_LOCATION=cloud
-export CLOUD_CHROME_FIXTURE_URL=http://127.0.0.1:18888/
-export CLOUD_CHROME_OIDC_ISSUER=https://127.0.0.1:19443/dex
-export CLOUD_CHROME_OIDC_CLIENT_ID=cloud-chromium
-export CLOUD_CHROME_OIDC_REDIRECT_URI=http://127.0.0.1:49152/callback
-export CLOUD_CHROME_PRINCIPAL_ID="$(cat "$state/dex/owner-subject")"
-export NODE_EXTRA_CA_CERTS="$state/dex/issuer.crt"
+owner_subject="$(cat "$state/dex/owner-subject")"
 cat > "$state/server.env" <<ENV
 CLOUD_CHROME_AUTH_TOKEN=$auth_token
 CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE=$state/native-bridge.token
@@ -113,10 +98,13 @@ CLOUD_CHROME_FIXTURE_URL=http://127.0.0.1:18888/
 CLOUD_CHROME_OIDC_ISSUER=https://127.0.0.1:19443/dex
 CLOUD_CHROME_OIDC_CLIENT_ID=cloud-chromium
 CLOUD_CHROME_OIDC_REDIRECT_URI=http://127.0.0.1:49152/callback
-CLOUD_CHROME_PRINCIPAL_ID=$CLOUD_CHROME_PRINCIPAL_ID
-NODE_EXTRA_CA_CERTS=$NODE_EXTRA_CA_CERTS
+CLOUD_CHROME_PRINCIPAL_ID=$owner_subject
+NODE_EXTRA_CA_CERTS=$state/dex/issuer.crt
 ENV
 chmod 0600 "$state/server.env"
+set -a
+source "$state/server.env"
+set +a
 install -m 0700 infra/ci/restart-native-login-control-plane.sh "$state/restart-control-plane.sh"
 nohup bun services/control-plane/src/serve-entry.ts \
   > "$state/logs/control-plane.log" 2>&1 < /dev/null &

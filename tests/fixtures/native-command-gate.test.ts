@@ -27,7 +27,10 @@ describe("native command gate fixture", () => {
         if (new URL(request.url).pathname === "/product/native-spaces/commands/next") {
           return Response.json({ command: { requestId: "request-gated-1", command: { method: "page.goto" } } });
         }
-        return Response.json({ accepted: true }, { status: 201 });
+        if (new URL(request.url).pathname === "/product/login/complete") {
+          return Response.json({ sessionId: "private-synthetic-session" }, { status: 201 });
+        }
+        return Response.json([]);
       },
     });
     stateDirectory = await mkdtemp(join(tmpdir(), "native-command-gate-test-"));
@@ -36,14 +39,19 @@ describe("native command gate fixture", () => {
 
     const auth = await fetch(`http://127.0.0.1:${gate.port}/product/login/complete`, {
       method: "POST",
-      headers: { authorization: "Bearer private-synthetic-session", "x-forwarded-host": "worker.test" },
+      headers: { "x-forwarded-host": "worker.test" },
       body: "{}",
     });
     expect(auth.status).toBe(201);
     expect(await gate.sessionCount()).toBe(1);
     expect(await gate.sessionAt(0)).toBe("private-synthetic-session");
+    const list = await fetch(`http://127.0.0.1:${gate.port}/product/spaces`, {
+      headers: { authorization: "Bearer unrelated-request-token", "x-forwarded-host": "worker.test" },
+    });
+    expect(list.status).toBe(200);
+    expect(await gate.sessionCount()).toBe(1);
     expect(await gate.authorizationObservations()).toEqual([{
-      host: "worker.test", method: "POST", path: "/product/login/complete", status: 201,
+      host: "worker.test", method: "GET", path: "/product/spaces", status: 200,
     }]);
 
     await gate.arm("request-gated-1");
@@ -62,5 +70,9 @@ describe("native command gate fixture", () => {
     });
     expect(foreignHost.status).toBe(421);
     expect(await gate.sessionAt(0)).toBe("private-synthetic-session");
+    await gate.cleanup();
+    expect(await gate.sessionCount()).toBe(0);
+    expect(await gate.sessionAt(0)).toBeUndefined();
+    expect(await gate.authorizationObservations()).toEqual([]);
   });
 });
