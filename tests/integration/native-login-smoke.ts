@@ -713,8 +713,12 @@ https://127.0.0.1:${caddyPort} {
     assert.notEqual(productA.spaceId, productB.spaceId,
       "A and B must be two freshly created product Spaces");
 
+    const windowIdForTarget = async (targetId: string): Promise<number> => {
+      const result = await browserControl.call("Browser.getWindowForTarget", { targetId });
+      return result.windowId as number;
+    };
     const localA = await createLocalSpaceFromSidebar({
-      browserUserDataDir: profile, cdp: viewer, pages, device,
+      browserUserDataDir: profile, cdp: viewer, pages, windowIdForTarget, device,
     });
     const cdpA = await connectCdp(localA.page.webSocketDebuggerUrl);
     sockets.push(cdpA.socket);
@@ -725,7 +729,7 @@ https://127.0.0.1:${caddyPort} {
     await cdpA.call("Runtime.enable");
 
     const localB = await createLocalSpaceFromSidebar({
-      browserUserDataDir: profile, cdp: cdpA, pages, device,
+      browserUserDataDir: profile, cdp: cdpA, pages, windowIdForTarget, device,
     });
     const cdpB = await connectCdp(localB.page.webSocketDebuggerUrl);
     sockets.push(cdpB.socket);

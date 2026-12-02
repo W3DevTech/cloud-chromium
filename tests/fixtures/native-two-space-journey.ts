@@ -30,37 +30,37 @@ export async function createLocalSpaceFromSidebar(input: {
   browserUserDataDir: string;
   cdp: CdpConnection;
   pages(): Promise<NativePairPageTarget[]>;
+  windowIdForTarget(targetId: string): Promise<number>;
   device: SpaceWindowInput;
 }): Promise<{ id: string; page: NativePairPageTarget; createButtonY: number }> {
   await input.cdp.call("Page.bringToFront");
   const before = await readLocalSpaces(input.browserUserDataDir);
-  const targetsBefore = new Set((await input.pages()).map(page => page.id));
-  // The Create local Space button is in the left native sidebar. Probe only
-  // its narrow column and verify the durable catalog changed after each click.
-  let createdId: string | undefined;
-  let createButtonY: number | undefined;
+  const originalPages = (await input.pages()).filter(page => page.type === "page");
+  const targetsBefore = new Set(originalPages.map(page => page.id));
+  const windowsBefore = new Set(await Promise.all(
+    originalPages.map(page => input.windowIdForTarget(page.id))
+  ));
+  // A new native window appears before Chromium flushes its catalog to disk.
   for (const y of [65, 95, 125, 155, 185, 215, 245]) {
     input.device.click(38, y);
-    try {
-      createdId = await waitFor(async () => {
-        const after = await readLocalSpaces(input.browserUserDataDir);
-        return after.find(id => !before.includes(id));
-      }, "native sidebar Create local Space action", 700);
-      if (createdId) {
-        createButtonY = y;
-        break;
+    const deadline = Date.now() + 2000;
+    do {
+      for (const page of await input.pages()) {
+        if (page.type !== "page" || targetsBefore.has(page.id)) continue;
+        if (windowsBefore.has(await input.windowIdForTarget(page.id))) continue;
+        const id = await waitFor(async () => {
+          const created = (await readLocalSpaces(input.browserUserDataDir))
+            .filter(value => !before.includes(value));
+          assert(created.length <= 1, "Sidebar probe created more than one local Space");
+          return created[0];
+        }, "durable local Space catalog write", 10_000);
+        assert(id);
+        return { id, page, createButtonY: y };
       }
-    } catch {
-      // The next point remains within the native sidebar column; no browser
-      // service or Local State write is used to create the profile.
-    }
+      await Bun.sleep(75);
+    } while (Date.now() < deadline);
   }
-  assert(createdId, "Native sidebar click did not create a durable local Space");
-  assert(createButtonY !== undefined);
-  const page = await waitFor(async () => (await input.pages()).find(target =>
-    !targetsBefore.has(target.id) && target.type === "page"), "new native Space browser window", 20_000);
-  assert(page, "Native local Space creation did not open a browser window");
-  return { id: createdId, page, createButtonY };
+  throw new Error("Native sidebar action did not open a new profile window");
 }
 
 async function readLocalSpaces(userDataDir: string): Promise<string[]> {
