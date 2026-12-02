@@ -118,6 +118,8 @@ Linux also verified that closing one target during a document-identity lookup pr
 
 WebRTC and WSS each decoded all 24 trusted click updates under independently verified Linux traffic shaping. One constrained trial failed scroll fidelity and a later one passed. The packaged JPEG viewer retains its separate latency gate. [Transport comparison](evidence/WP-07-webrtc-wss-loopback-netem-linux-2026-12-02.md).
 
+The approved Linux machine linked both final drag-fix targets and staged Chromium 155.0.8052.0. All 122 patch paths matched the public native postimages. [Linux build and source identity](evidence/native-client-linux-2026-12-02.md#final-drag-fix-linux-build-and-source-verification).
+
 ### Partial-credit breakdown
 
 Each key result carries one point. Eleven results have full credit on their stated scope. Fourteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
