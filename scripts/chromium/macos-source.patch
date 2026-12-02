@@ -15035,10 +15035,10 @@ index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6f3f629d50bce3e6c203e797cd18be328a6509d
+index 0000000000000000000000000000000000000000..29084de466666726125f60e4c4f4bddee5a4d032
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
-@@ -0,0 +1,1743 @@
+@@ -0,0 +1,1754 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16472,7 +16472,8 @@ index 0000000000000000000000000000000000000000..e6f3f629d50bce3e6c203e797cd18be3
 +  RequestJson("POST", "/product/native-spaces/commands/next", std::move(body),
 +              200,
 +              base::BindOnce(&CloudChromeLoginHandler::OnNativeCommandPoll,
-+                             weak_factory_.GetWeakPtr()));
++                             weak_factory_.GetWeakPtr()),
++              0, JsonRequestKind::kCommandPoll);
 +}
 +
 +void CloudChromeLoginHandler::OnNativeCommandPoll(
@@ -16674,8 +16675,22 @@ index 0000000000000000000000000000000000000000..e6f3f629d50bce3e6c203e797cd18be3
 +  ++loader_generation_;
 +  loader_.reset();
 +  sidebar_list_loader_.reset();
++  command_poll_loader_.reset();
 +  if (list_spaces_callback_) {
 +    std::move(list_spaces_callback_).Run({});
++  }
++}
++
++std::unique_ptr<network::SimpleURLLoader>& CloudChromeLoginHandler::LoaderFor(
++    JsonRequestKind kind) {
++  switch (kind) {
++    case JsonRequestKind::kSession:
++      return loader_;
++    case JsonRequestKind::kSidebarList:
++      return sidebar_list_loader_;
++    case JsonRequestKind::kCommandPoll:
++      // A held command must not delay a human takeover and its native ACK.
++      return command_poll_loader_;
 +  }
 +}
 +
@@ -16687,9 +16702,7 @@ index 0000000000000000000000000000000000000000..e6f3f629d50bce3e6c203e797cd18be3
 +    base::OnceCallback<void(std::optional<std::string>)> callback,
 +    int alternate_status,
 +    JsonRequestKind kind) {
-+  // A read of the sidebar catalog can overlap an authenticated native poll.
-+  auto& loader =
-+      kind == JsonRequestKind::kSidebarList ? sidebar_list_loader_ : loader_;
++  auto& loader = LoaderFor(kind);
 +  if (loader) {
 +    std::move(callback).Run(std::nullopt);
 +    return;
@@ -16746,9 +16759,7 @@ index 0000000000000000000000000000000000000000..e6f3f629d50bce3e6c203e797cd18be3
 +            if (!handler || handler->loader_generation_ != request_generation) {
 +              return;
 +            }
-+            auto& current_loader = kind == JsonRequestKind::kSidebarList
-+                                       ? handler->sidebar_list_loader_
-+                                       : handler->loader_;
++            auto& current_loader = handler->LoaderFor(kind);
 +            if (!current_loader) {
 +              return;
 +            }
@@ -16784,10 +16795,10 @@ index 0000000000000000000000000000000000000000..e6f3f629d50bce3e6c203e797cd18be3
 +}  // namespace cloud_chrome::remote
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..26fb35c378d8c53ce6698427a99711d216abdc02
+index 0000000000000000000000000000000000000000..f90f24c745ff27b6afd4a7fb0cc8d7b650a244fd
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,161 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16855,8 +16866,9 @@ index 0000000000000000000000000000000000000000..26fb35c378d8c53ce6698427a99711d2
 +                base::DictValue body,
 +                base::OnceCallback<void(std::optional<std::string>)> callback);
 +  void OnListSpaces(std::optional<std::string> response_body);
-+  enum class JsonRequestKind { kSession, kSidebarList };
++  enum class JsonRequestKind { kSession, kSidebarList, kCommandPoll };
 +  void CancelJsonRequests();
++  std::unique_ptr<network::SimpleURLLoader>& LoaderFor(JsonRequestKind kind);
 +  void RequestJson(
 +      std::string method,
 +      std::string path,
@@ -16915,6 +16927,7 @@ index 0000000000000000000000000000000000000000..26fb35c378d8c53ce6698427a99711d2
 +  std::string pairing_product_space_id_;
 +  std::unique_ptr<network::SimpleURLLoader> loader_;
 +  std::unique_ptr<network::SimpleURLLoader> sidebar_list_loader_;
++  std::unique_ptr<network::SimpleURLLoader> command_poll_loader_;
 +  std::unique_ptr<base::ScopedFD> callback_listener_;
 +  std::shared_ptr<std::atomic_bool> callback_cancelled_;
 +  std::string flow_id_;

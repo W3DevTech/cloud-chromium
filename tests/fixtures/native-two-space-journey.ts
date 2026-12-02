@@ -323,7 +323,7 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   await expectLeaseFenced(queuedCommand, "Queued stale B SDK navigation");
   const directStale = await remotePage.goto(new URL("/stale-after-takeover-b", input.fixtureUrl).href);
   assert.equal(directStale.status, "failed", "Direct stale B SDK command did not fail as a receipt");
-  assert.equal(directStale.errorCode, "LEASE_STALE", "Direct stale B SDK receipt has the wrong fence code");
+  assert.equal(directStale.errorCode, "NOT_AUTHORIZED", "Former agent was not denied as a non-holder");
   assert.equal(await evaluate<string>(b.localTabCdp!, "document.title"), "Second document",
     "A fenced SDK command navigated B after takeover");
   const fixtureObservations = await (await fetch(new URL("/observations", input.fixtureUrl), {
