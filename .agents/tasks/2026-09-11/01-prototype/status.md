@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The hosted Ubuntu package build restored its first checkpoint and resumed compilation. On Mac, archive validation stopped at an Xcode SDK symlink. The corrected archive reader passed an extraction rehearsal with the actual checkpoint, and a hosted Mac retry is running. [Checkpoint results and retry](evidence/native-build-cache-2026-12-02.md#restoring-the-first-checkpoints).
+
 The Linux candidate passed its native cross-Space drop test and both confirmation choices with a direct pointer move. A continuous 35-step drag detached the tab while crossing an empty section of the sidebar. Physical drag acceptance remains open. [Gesture results](evidence/native-client-linux-2026-12-02.md#continuous-pointer-motion-during-a-cross-space-drag).
 
 With 1,024 kbit/s bandwidth, 50 ms delay and 0.5% configured loss, the authenticated Linux viewer measured 2,416 ms input-to-visible-frame p95. The ordinary sample in the same run passed at 701 ms. The complete standalone smoke exited 0. [Measured latency and traffic](evidence/R1-transport-decision.md#authenticated-input-with-constrained-bandwidth-and-packet-loss).
