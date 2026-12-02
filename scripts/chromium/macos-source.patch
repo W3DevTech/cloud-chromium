@@ -10653,7 +10653,7 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..ac8170bf7b0449e8d255bc573219807f3718c3de
+index 0000000000000000000000000000000000000000..30a282142f4c7f8d4fcb6514670d4f61bae2f5d8
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 @@ -0,0 +1,1005 @@
@@ -11624,7 +11624,7 @@ index 0000000000000000000000000000000000000000..ac8170bf7b0449e8d255bc573219807f
 +    EXPECT_TRUE(source_view->IsPointInVisibleCrossSpaceSidebarBounds(
 +        sidebar_gap_point));
 +    gfx::Rect source_sidebar_bounds = source_sidebar->GetVisibleBounds();
-+    views::View::ConvertRectToScreen(source_sidebar, &source_sidebar_bounds);
++    ::views::View::ConvertRectToScreen(source_sidebar, &source_sidebar_bounds);
 +    EXPECT_FALSE(source_view->IsPointInVisibleCrossSpaceSidebarBounds(
 +        gfx::Point(source_sidebar_bounds.right() + 1,
 +                   sidebar_gap_point.y())));
