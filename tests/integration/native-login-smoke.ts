@@ -349,12 +349,17 @@ async function connectWorkerPageObserver(cdpPort: number, url: string): Promise<
 
 async function selectLocalFile(cdp: CdpConnection, path: string): Promise<void> {
   chooserBackendNodeId = undefined;
-  const point = await evaluate<{ x: number; y: number }>(cdp, `(() => {
+  await cdp.call("Page.bringToFront");
+  const point = await waitFor(() => evaluate<{ x: number; y: number } | null>(cdp, `(() => {
     const input = document.querySelector('#local-file');
+    if (!input || input.disabled || document.visibilityState !== 'visible') return null;
     input.scrollIntoView({block:'center'});
     const rect = input.getBoundingClientRect();
-    return {x:rect.left + 25, y:(rect.top + rect.bottom) / 2};
-  })()`);
+    const x = rect.left + 25;
+    const y = (rect.top + rect.bottom) / 2;
+    return document.elementFromPoint(x, y) === input ? {x, y} : null;
+  })()`), "visible, enabled local file chooser control");
+  assert(point);
   await trustedClick(cdp, point);
   const backendNodeId = await waitFor(async () => chooserBackendNodeId, "native file chooser");
   assert(backendNodeId);
