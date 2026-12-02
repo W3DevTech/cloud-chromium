@@ -14,7 +14,7 @@ guard CGPreflightPostEventAccess() else {
     exit(3)
 }
 let action = args[1]
-let pickerOperation = action == "select-file" || action == "cancel-file-picker" || action == "picker-state"
+let pickerOperation = ["select-file", "save-in-directory", "cancel-file-picker", "picker-state"].contains(action)
 guard app.isActive && (pickerOperation || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid) else {
     fputs("The acceptance browser is not the foreground application.\n", stderr)
     exit(4)
@@ -77,9 +77,11 @@ func windowPoint(_ xArg: String, _ yArg: String) -> CGPoint {
 }
 
 switch args[1] {
-case "select-file" where args.count == 3:
-    guard FileManager.default.fileExists(atPath: args[2]) else { exit(2) }
-    // Open NSOpenPanel's native Go to Folder sheet and enter the exact fixture path.
+case "select-file", "save-in-directory":
+    var directory: ObjCBool = false
+    guard args.count == 3, FileManager.default.fileExists(atPath: args[2], isDirectory: &directory),
+          directory.boolValue == (action == "save-in-directory") else { exit(2) }
+    // Both panels support Go to Folder. For saving, keep the suggested filename.
     sendKey(5, flags: [.maskCommand, .maskShift])
     Thread.sleep(forTimeInterval: 0.35)
     sendText(args[2])

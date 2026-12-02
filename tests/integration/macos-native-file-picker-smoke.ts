@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { macosBrowserInput } from "../fixtures/macos-input";
+import { macosBrowserInput, promptForMacDownloads } from "../fixtures/macos-input";
 
 assert.equal(process.platform, "darwin", "This probe exercises the native macOS file panel");
 assert.equal(process.env.GITHUB_ACTIONS, "true", "Run this probe on the isolated hosted Mac");
@@ -79,7 +79,10 @@ const scratch = await mkdtemp(join(tmpdir(), "cloud-chrome-macos-file-picker-"))
 const profile = join(scratch, "profile");
 const uploadPath = join(scratch, "picker-fixture.bin");
 const uploadBytes = new Uint8Array([0x13, 0x00, 0x52, 0xff, 0x2a]);
-await mkdir(profile);
+const defaultDownloads = join(scratch, "default-downloads");
+const selectedDownloads = join(scratch, "selected-downloads");
+await promptForMacDownloads(profile, defaultDownloads);
+await mkdir(selectedDownloads);
 await writeFile(uploadPath, uploadBytes, { mode: 0o600 });
 let uploaded: Uint8Array | undefined;
 let uploadCount = 0;
@@ -93,6 +96,12 @@ const server = Bun.serve({
       ready = true;
       return new Response(null, { status: 204 });
     }
+    if (path === "/download") {
+      return new Response(uploadBytes, { headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": 'attachment; filename="fixture.bin"',
+      } });
+    }
     if (path === "/upload" && request.method === "POST") {
       uploaded = new Uint8Array(await request.arrayBuffer());
       uploadCount += 1;
@@ -103,6 +112,7 @@ const server = Bun.serve({
         <style>body{font:18px sans-serif;padding:32px}button{width:360px;height:80px;margin:12px}</style>
         <button id="choose" aria-label="Open native file picker">Choose fixture file</button>
         <button id="cancel" aria-label="Open cancellation picker">Open picker to cancel</button>
+        <button aria-label="Save fixture download" onclick="location.href='/download'">Save fixture download</button>
         <input id="file" type="file" hidden><input id="cancel-file" type="file" hidden>
         <script>
           const fileInput=document.querySelector('#file');
@@ -247,6 +257,18 @@ try {
   assert.equal(uploadCount, 1, "Canceled picker caused another upload");
   assert.deepEqual(uploaded, uploadBytes, "Canceling the second picker changed the uploaded fixture bytes");
   console.log("PASS hosted macOS NSOpenPanel selected the synthetic file, uploaded exact bytes, and canceled a second picker");
+
+  const saveButton = await waitFor(async () => input.buttonCenter("Save fixture download"), "accessible save trigger");
+  assert(saveButton);
+  input.click(saveButton.x, saveButton.y);
+  await waitFor(async () => input.pickerState(selectedDownloads).sheets > 0, "native Save panel");
+  input.saveInDirectory(selectedDownloads);
+  const saved = await waitFor(() => readFile(join(selectedDownloads, "fixture.bin")).catch(() => undefined),
+    "file saved to selected folder");
+  assert(saved);
+  assert.deepEqual(new Uint8Array(saved), uploadBytes);
+  assert.equal(await Bun.file(join(defaultDownloads, "fixture.bin")).exists(), false);
+  console.log("PASS native Save panel wrote the five fixture bytes to the selected folder");
 } finally {
   cdp?.close();
   server.stop(true);

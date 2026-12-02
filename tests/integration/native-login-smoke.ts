@@ -19,7 +19,7 @@ import {
   type NativeCommandGateControl, type NativeCommandGateServer,
 } from "../fixtures/native-command-gate";
 import { spaceWindowInput } from "../fixtures/space-window-input";
-import { macosBrowserInput } from "../fixtures/macos-input";
+import { macosBrowserInput, promptForMacDownloads } from "../fixtures/macos-input";
 import {
   createLocalSpaceFromSidebar, exerciseNativeTwoSpaceJourney, signInAndPairNativeProfile,
   exerciseNativeCrossSpaceDrag,
@@ -584,6 +584,8 @@ https://127.0.0.1:${caddyPort} {
   }
 
   const profile = join(scratch, "viewer-profile");
+  const defaultDownloads = join(scratch, "default-downloads");
+  if (process.platform === "darwin") await promptForMacDownloads(profile, defaultDownloads);
   const bridgeFile = bridgeSecret?.path ?? process.env.CLOUD_CHROME_TEST_BRIDGE_FILE;
   if (nativeSpaceJourney) assert(bridgeFile, "Native pairing needs its private bridge-token file");
   const browserArgs = [
@@ -689,9 +691,11 @@ https://127.0.0.1:${caddyPort} {
   if (process.platform !== "darwin") {
     await viewer.call("Page.setInterceptFileChooserDialog", { enabled: true });
   }
-  await viewer.call("Browser.setDownloadBehavior", {
-    behavior: "allow", downloadPath: downloadDirectory, eventsEnabled: true,
-  });
+  if (process.platform !== "darwin") {
+    await viewer.call("Browser.setDownloadBehavior", {
+      behavior: "allow", downloadPath: downloadDirectory, eventsEnabled: true,
+    });
+  }
   const browserSessionStart = await nativeCommandGateControl.sessionCount();
 
   if (legacyViewerTestAdapter) {
@@ -1031,6 +1035,11 @@ https://127.0.0.1:${caddyPort} {
   assert.equal(await evaluate<string>(viewer,
     `document.elementFromPoint(${savePoint.x}, ${savePoint.y})?.id`), "file-save");
   await trustedClick(viewer, savePoint);
+  if (macNativePicker) {
+    const picker = macNativePicker;
+    await waitFor(async () => picker.pickerState(downloadDirectory).sheets > 0, "visible native Save panel");
+    picker.saveInDirectory(downloadDirectory);
+  }
   const downloadedBytes = await waitFor(async () =>
     readFile(downloadDestination).catch(() => undefined), "saved local download", 15_000)
     .catch(error => {
@@ -1038,6 +1047,7 @@ https://127.0.0.1:${caddyPort} {
       throw error;
     });
   assert(downloadedBytes);
+  if (macNativePicker) assert.equal(await Bun.file(join(defaultDownloads, "fixture.bin")).exists(), false);
   assert.deepEqual(new Uint8Array(downloadedBytes), downloadBytes);
   console.log("PASS selected remote download was saved by explicit user click with exact bytes");
 

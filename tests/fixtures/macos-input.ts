@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+export async function promptForMacDownloads(profile: string, defaultDirectory: string) {
+  const target = join(profile, "Default");
+  await mkdir(target, { recursive: true });
+  await mkdir(defaultDirectory, { recursive: true });
+  await writeFile(join(target, "Preferences"), JSON.stringify({
+    download: { prompt_for_download: true, default_directory: defaultDirectory },
+  }), { flag: "wx", mode: 0o600 });
+}
 
 export function macosBrowserInput(scratch: string, browserPid: number) {
   assert(process.platform === "darwin" && process.env.GITHUB_ACTIONS === "true",
@@ -44,6 +54,7 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
       };
     },
     selectFile(path: string) { run("select-file", path); },
+    saveInDirectory(path: string) { run("save-in-directory", path); },
     cancelFilePicker() { run("cancel-file-picker"); },
     focusedWindow() {
       const window = run("focus");
