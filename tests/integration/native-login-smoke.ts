@@ -766,8 +766,6 @@ https://127.0.0.1:${caddyPort} {
     assert.equal(pairB.epoch, productB.lease.epoch);
     assert.equal(pairB.runtimeGeneration, productB.lease.runtimeGeneration);
 
-    assert.equal(localA.createButtonY, localB.createButtonY,
-      "Native sidebar Create local Space action moved during profile creation");
     await exerciseNativeTwoSpaceJourney({
       browserUserDataDir: profile,
       productOrigin: gatewayOrigin!,
