@@ -8419,10 +8419,10 @@ index 0000000000000000000000000000000000000000..9b01b43283c30aaf7882d2ad089bb956
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..81f5aceeff22b338840652cccbb43793ffca23be
+index 0000000000000000000000000000000000000000..cd50ac0c2ad8075b047b8ae603864722251f2665
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,59 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8438,10 +8438,6 @@ index 0000000000000000000000000000000000000000..81f5aceeff22b338840652cccbb43793
 +
 +class BrowserWindowInterface;
 +
-+namespace views {
-+class NativeWidgetMacEventMonitor;
-+}  // namespace views
-+
 +namespace ui {
 +class Event;
 +}  // namespace ui
@@ -8456,7 +8452,7 @@ index 0000000000000000000000000000000000000000..81f5aceeff22b338840652cccbb43793
 +// one browser window and classifies its native responder/hit-test target so
 +// page input is blocked without consuming the sidebar or other windows.
 +class SpaceInputEventHandlerMac final
-+    : public views::NativeWidgetMacEventMonitor::Client {
++    : public ::views::NativeWidgetMacEventMonitor::Client {
 + public:
 +  SpaceInputEventHandlerMac(BrowserWindowInterface* browser_window,
 +                            const SpaceRegistry* registry,
@@ -8464,11 +8460,11 @@ index 0000000000000000000000000000000000000000..81f5aceeff22b338840652cccbb43793
 +  SpaceInputEventHandlerMac(const SpaceInputEventHandlerMac&) = delete;
 +  SpaceInputEventHandlerMac& operator=(const SpaceInputEventHandlerMac&) =
 +      delete;
-+  ~SpaceInputEventHandlerMac() override;
++  ~SpaceInputEventHandlerMac();
 +
 +  bool is_attached_for_testing() const { return event_monitor_ != nullptr; }
 +
-+  // views::NativeWidgetMacEventMonitor::Client:
++  // ::views::NativeWidgetMacEventMonitor::Client:
 +  void NativeWidgetMacEventMonitorOnEvent(ui::Event* event,
 +                                          bool target_is_this_window,
 +                                          bool* event_handled) override;
@@ -8477,7 +8473,7 @@ index 0000000000000000000000000000000000000000..81f5aceeff22b338840652cccbb43793
 +  void OnBrowserDidClose(BrowserWindowInterface* browser_window);
 +
 +  raw_ptr<BrowserWindowInterface> browser_window_ = nullptr;
-+  std::unique_ptr<views::NativeWidgetMacEventMonitor> event_monitor_;
++  std::unique_ptr<::views::NativeWidgetMacEventMonitor> event_monitor_;
 +  std::unique_ptr<SpaceInputGate> owned_input_gate_;
 +  std::unique_ptr<base::CallbackListSubscription>
 +      browser_close_subscription_;
@@ -8488,7 +8484,7 @@ index 0000000000000000000000000000000000000000..81f5aceeff22b338840652cccbb43793
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_MAC_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.mm b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..c079bf5a8fb428b05726a2a04c403f6216890e2e
+index 0000000000000000000000000000000000000000..8cfc9ef25fa0fe32c53d29e3f20e72e2dc94fd5e
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.mm
 @@ -0,0 +1,159 @@
@@ -8556,8 +8552,8 @@ index 0000000000000000000000000000000000000000..c079bf5a8fb428b05726a2a04c403f62
 +      ui::LocatedEvent::FromIfValid(&event);
 +  BrowserView* browser_view =
 +      BrowserView::GetBrowserViewForBrowser(browser_window);
-+  views::Widget* widget = browser_view ? browser_view->GetWidget() : nullptr;
-+  views::View* root_view = widget ? widget->GetRootView() : nullptr;
++  ::views::Widget* widget = browser_view ? browser_view->GetWidget() : nullptr;
++  ::views::View* root_view = widget ? widget->GetRootView() : nullptr;
 +  if (!located_event || !root_view) {
 +    return false;
 +  }
@@ -8565,12 +8561,12 @@ index 0000000000000000000000000000000000000000..c079bf5a8fb428b05726a2a04c403f62
 +  // The event arrives over remote Cocoa's UI mojom. Its ui::Event survives the
 +  // IPC hop, but NSEvent itself does not. Hit-test the serialized root-view
 +  // location and match the native view hosted by the active WebContents.
-+  views::View* hit_view =
++  ::views::View* hit_view =
 +      root_view->GetEventHandlerForPoint(located_event->root_location());
-+  if (!views::IsViewClass<views::NativeViewHost>(hit_view)) {
++  if (!::views::IsViewClass<::views::NativeViewHost>(hit_view)) {
 +    return false;
 +  }
-+  auto* native_view_host = static_cast<views::NativeViewHost*>(hit_view);
++  auto* native_view_host = static_cast<::views::NativeViewHost*>(hit_view);
 +  TabListInterface* tab_list = TabListInterface::From(browser_window);
 +  if (!tab_list) {
 +    return false;
@@ -8597,7 +8593,7 @@ index 0000000000000000000000000000000000000000..c079bf5a8fb428b05726a2a04c403f62
 +    return;
 +  }
 +
-+  auto* native_host = views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
++  auto* native_host = ::views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
 +      browser_window_->GetWindow()->GetNativeWindow());
 +  if (!native_host) {
 +    return;
@@ -10479,7 +10475,7 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..28b54450527706243ed04433b9a524e7a448060a
+index 0000000000000000000000000000000000000000..ef491aa412fcc7954d5351ec8fc77926f3fd1075
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 @@ -0,0 +1,686 @@
@@ -10943,7 +10939,7 @@ index 0000000000000000000000000000000000000000..28b54450527706243ed04433b9a524e7
 +  OmniboxView* omnibox = owner_view->GetLocationBarView()->GetOmniboxView();
 +  ASSERT_NE(omnibox, nullptr);
 +  omnibox->SetUserText(std::u16string());
-+  omnibox->RequestFocus();
++  omnibox->SetFocus(/*is_user_initiated=*/true);
 +  ASSERT_TRUE(ui_controls::SendKeyPress(
 +      owner_window->GetWindow()->GetNativeWindow(), ui::VKEY_X,
 +      /*control=*/false, /*shift=*/false, /*alt=*/false, /*command=*/false));
