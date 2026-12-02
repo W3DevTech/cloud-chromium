@@ -390,6 +390,8 @@ let nativeCommandGateControl: NativeCommandGateControl | undefined;
 
 class RendererControlsOnlyComplete extends Error {}
 
+let latencyFailure: Error | undefined;
+
 try {
   if (process.platform === "linux") {
     xvfb = Bun.spawn(["Xvfb", "-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp"], {
@@ -861,8 +863,12 @@ https://127.0.0.1:${caddyPort} {
     workerObserver = await connectWorkerPageObserver(workerCdpPort, fixture!.url.href);
     sockets.push(workerObserver.socket);
   }
-  await exerciseNativeViewerPage(nativeViewerDriver(viewer, workerObserver));
+  await exerciseNativeViewerPage(nativeViewerDriver(viewer, workerObserver), failure => {
+    latencyFailure = failure;
+    console.error("FAIL", failure.message);
+  });
   if (legacyViewerTestAdapter) {
+    if (latencyFailure) throw latencyFailure;
     console.log("PASS isolated renderer controls journey using the compiled legacy viewer control surface");
     throw new RendererControlsOnlyComplete();
   }
@@ -964,7 +970,7 @@ https://127.0.0.1:${caddyPort} {
     `document.querySelector('#surface').hidden && !document.querySelector('#connection').elements.namedItem('space-id').disabled`),
   "viewer disconnect");
   await waitFor(async () => (await pages()).some(target => target.id === viewerPage.id &&
-    target.title === "Cloud tab · Disconnected"), "browser title clears remote state on disconnect");
+    target.title === "Cloud Tab Viewer"), "browser title clears remote state on explicit disconnect");
   await evaluate(viewer, `(() => {
     for (const [selector, value] of Object.entries(${JSON.stringify(connectionValues)})) {
       document.querySelector(selector).value = value;
@@ -1202,7 +1208,11 @@ https://127.0.0.1:${caddyPort} {
     observedViewerSessionRequests: (await nativeCommandGateControl.viewerSessionObservations()).length,
     webSocketStatuses: webSocketHandshakes,
   }));
+  if (latencyFailure) throw latencyFailure;
 } catch (error) {
+  if (latencyFailure && error !== latencyFailure) {
+    throw new AggregateError([latencyFailure, error], "Native viewer acceptance failed");
+  }
   if (!(error instanceof RendererControlsOnlyComplete)) throw error;
 } finally {
   for (const socket of sockets) socket.close();

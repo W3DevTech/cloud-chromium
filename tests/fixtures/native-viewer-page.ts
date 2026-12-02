@@ -92,7 +92,10 @@ export interface NativeViewerDriver {
   scrollRemote(deltaX: number, deltaY: number): Promise<void>;
 }
 
-export async function exerciseNativeViewerPage(driver: NativeViewerDriver): Promise<void> {
+export async function exerciseNativeViewerPage(
+  driver: NativeViewerDriver,
+  recordLatencyFailure: (failure: Error) => void,
+): Promise<void> {
   const evaluateViewer = driver.evaluate;
   const title = "document.querySelector('#remote-title').textContent";
   const ready = "!document.querySelector('#go').disabled";
@@ -206,7 +209,7 @@ export async function exerciseNativeViewerPage(driver: NativeViewerDriver): Prom
     `viewer-title ${percentile(viewerTitleLatencies, 0.5).toFixed(1)}/${percentile(viewerTitleLatencies, 0.95).toFixed(1)}, ` +
     `visible-frame ${p50.toFixed(1)}/${p95.toFixed(1)} ms`);
   if (p95 > p95Limit) {
-    throw new Error(`Input-to-visible-update p95 ${p95.toFixed(1)} ms exceeded ${p95Limit} ms`);
+    recordLatencyFailure(new Error(`Input-to-visible-update p95 ${p95.toFixed(1)} ms exceeded ${p95Limit} ms`));
   }
   await waitFor(ready, "clipboard controls");
   await driver.clickElement("#clipboard-controls summary");
