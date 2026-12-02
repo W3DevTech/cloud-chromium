@@ -32,7 +32,7 @@ export async function createLocalSpaceFromSidebar(input: {
   pages(): Promise<NativePairPageTarget[]>;
   windowIdForTarget(targetId: string): Promise<number>;
   device: SpaceWindowInput;
-}): Promise<{ id: string; page: NativePairPageTarget; createButtonY: number }> {
+}): Promise<{ id: string; page: NativePairPageTarget }> {
   await input.cdp.call("Page.bringToFront");
   const before = await readLocalSpaces(input.browserUserDataDir);
   const originalPages = (await input.pages()).filter(page => page.type === "page");
@@ -41,40 +41,32 @@ export async function createLocalSpaceFromSidebar(input: {
     originalPages.map(page => input.windowIdForTarget(page.id))
   ));
   // A new native window appears before Chromium flushes its catalog to disk.
-  const device = input.device;
-  const namedButton = "buttonCenter" in device
-    ? await waitFor(async () => device.buttonCenter("Create local Space"), "native Create local Space button")
-    : undefined;
-  const points = namedButton ? [namedButton] : [65, 95, 125, 155, 185, 215, 245].map(y => ({ x: 38, y }));
-  for (const { x, y } of points) {
-    device.click(x, y);
-    const deadline = Date.now() + (namedButton ? 10_000 : 2000);
-    do {
-      for (const page of await input.pages()) {
-        if (page.type !== "page" || targetsBefore.has(page.id)) continue;
-        if (windowsBefore.has(await input.windowIdForTarget(page.id))) continue;
-        const id = await waitFor(async () => {
-          const created = (await readLocalSpaces(input.browserUserDataDir))
-            .filter(value => !before.includes(value));
-          assert(created.length <= 1, "Sidebar probe created more than one local Space");
-          return created[0];
-        }, "durable local Space catalog write", 10_000);
-        assert(id);
-        return { id, page, createButtonY: y };
-      }
-      await Bun.sleep(75);
-    } while (Date.now() < deadline);
-  }
-  throw new Error("Native sidebar action did not open a new profile window");
+  const button = await waitFor(async () => input.device.buttonCenter("Create local Space"), "native Create local Space button");
+  assert(button);
+  input.device.click(button.x, button.y);
+  const page = await waitFor(async () => {
+    for (const candidate of await input.pages()) {
+      if (candidate.type === "page" && !targetsBefore.has(candidate.id) &&
+          !windowsBefore.has(await input.windowIdForTarget(candidate.id))) return candidate;
+    }
+  }, "new profile window after clicking Create local Space");
+  assert(page);
+  const id = await waitFor(async () => {
+    const created = [...(await readLocalSpaces(input.browserUserDataDir)).keys()].filter(value => !before.has(value));
+    assert(created.length <= 1, "Creating a local Space added multiple catalog entries");
+    return created[0];
+  }, "durable local Space catalog write", 10_000);
+  assert(id);
+  return { id, page };
 }
 
-async function readLocalSpaces(userDataDir: string): Promise<string[]> {
+async function readLocalSpaces(userDataDir: string): Promise<Map<string, string>> {
   const state = JSON.parse(await readFile(join(userDataDir, "Local State"), "utf8")) as {
     cloud_chrome?: { local_spaces?: Array<{ id?: unknown; name?: unknown }> };
   };
-  return (state.cloud_chrome?.local_spaces ?? []).flatMap(space =>
+  return new Map((state.cloud_chrome?.local_spaces ?? []).flatMap(space =>
     typeof space.id === "string" && typeof space.name === "string" && space.name.trim()
-      ? [space.id] : []);
+      ? [[space.id, space.name] as const] : []));
 }
 
 /** Signs in and pairs through the real native viewer UI and typed Mojo handler. */
@@ -168,7 +160,6 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   device: SpaceWindowInput;
   commandGate: NativeCommandGateControl;
   bridgeToken: string;
-  sidebarCreateY: number;
   initialUiSessionIds: readonly [string, string];
   restartBrowser(): Promise<{ browserPid: number; device: SpaceWindowInput }>;
   track(cdp: CdpConnection): void;
@@ -407,7 +398,6 @@ async function exerciseNativeBrowserProcessRestart(input: {
   device: SpaceWindowInput;
   commandGate: NativeCommandGateControl;
   bridgeToken: string;
-  sidebarCreateY: number;
   initialUiSessionIds: readonly [string, string];
   restartBrowser(): Promise<{ browserPid: number; device: SpaceWindowInput }>;
   track(cdp: CdpConnection): void;
@@ -427,7 +417,8 @@ async function exerciseNativeBrowserProcessRestart(input: {
     "A and B were not owned by the same browser process before restart");
   const oldBChannel = oldBindingB.channelToken;
   const oldNativeInstance = oldBindingB.nativeInstanceId;
-  const localSpaceIds = (await readLocalSpaces(input.browserUserDataDir)).sort();
+  const catalog = await readLocalSpaces(input.browserUserDataDir);
+  const localSpaceIds = [...catalog.keys()];
   assert.deepEqual(new Set(localSpaceIds), new Set([a.localSpaceId, b.localSpaceId]));
 
   const gatewayBefore = await input.gatewayFetch(new URL("/healthz", input.productOrigin));
@@ -540,30 +531,19 @@ async function exerciseNativeBrowserProcessRestart(input: {
 
   for (const localSpaceId of localSpaceIds) {
     if (profileWindows.has(localSpaceId)) continue;
-    const rowIndex = localSpaceIds.indexOf(localSpaceId);
-    const baseY = input.sidebarCreateY + (rowIndex + 1) * 32;
-    let reopened = false;
-    for (const offset of [-5, 0, 5]) {
-      await sidebarPage.call("Page.bringToFront");
-      const catalogBefore = await readLocalSpaces(input.browserUserDataDir);
-      restarted.device.click(38, baseY + offset);
-      try {
-        await waitFor(async () => {
-          await inspectTargets();
-          const catalogAfter = await readLocalSpaces(input.browserUserDataDir);
-          assert.deepEqual(catalogAfter.sort(), catalogBefore.sort(),
-            "Restart recovery sidebar click created a new local Space");
-          return profileWindows.has(localSpaceId);
-        }, "native sidebar reopened a persisted local Space profile", 2_500);
-      } catch (error) {
-        if (!(error instanceof Error) || !error.message.startsWith("Timed out:")) throw error;
-      }
-      if (profileWindows.has(localSpaceId)) {
-        reopened = true;
-        break;
-      }
-    }
-    assert(reopened, "The native sidebar could not reopen a persisted local Space after browser restart");
+    const name = catalog.get(localSpaceId);
+    assert(name, "Missing persisted Space display name");
+    await sidebarPage.call("Page.bringToFront");
+    const labels = ["", " (human control)", " (agent control)", " (unowned)", " (expired)"].map(suffix => name + suffix);
+    const button = await waitFor(async () => restarted.device.buttonCenter(...labels), "persisted Space button in the active window");
+    assert(button);
+    restarted.device.click(button.x, button.y);
+    await waitFor(async () => {
+      await inspectTargets();
+      assert.deepEqual(await readLocalSpaces(input.browserUserDataDir), catalog,
+        "Selecting a persisted Space changed the local catalog");
+      return profileWindows.has(localSpaceId);
+    }, "native sidebar opened the matching on-disk Space profile", 15_000);
   }
 
   const cdpA = profileWindows.get(a.localSpaceId);

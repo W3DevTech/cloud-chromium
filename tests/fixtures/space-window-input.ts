@@ -11,6 +11,16 @@ export function spaceWindowInput(scratch: string, browserPid: number) {
   const executable = join(scratch, "x11-input-driver");
   compileX11InputDriver(join(import.meta.dir, "x11-input-driver.c"), executable);
   return {
+    buttonCenter(...names: string[]) {
+      const result = Bun.spawnSync(["python3", join(import.meta.dir, "x11-button-center.py"),
+        String(browserPid), ...names], { stderr: "inherit", timeout: 10_000 });
+      assert.equal(result.exitCode, 0, "Could not read the active browser's AT-SPI buttons");
+      const coordinates = result.stdout.toString().trim();
+      if (!coordinates) return undefined;
+      const [x, y] = coordinates.split(" ").map(Number);
+      assert(Number.isSafeInteger(x) && Number.isSafeInteger(y), "Invalid X11 button bounds");
+      return { x, y };
+    },
     focusedWindow: () => x11FocusedWindow(executable),
     click: (x: number, y: number) => x11Click(executable, x, y),
     address: () => x11Hotkey(executable, "ctrl+l"),

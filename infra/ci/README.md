@@ -49,6 +49,14 @@ For an already-running HTTPS control origin without the guest restart check,
 `tests/integration/native-login-smoke.ts --client-only` can run with the
 `CLOUD_CHROME_TEST_*` environment described in `services/auth-server/README.md`.
 
+On Linux, the two-Space client locates native sidebar buttons through AT-SPI. The browser and the helper need the same session bus, Xvfb, XTest, and a Python 3 interpreter with PyGObject and the Atspi 2.0 typelib. With the Dex test environment configured, start the local two-Space check from the repository root:
+
+```sh
+dbus-run-session -- bun tests/integration/native-login-smoke.ts --two-space-smoke
+```
+
+The test creates its own Xvfb display. The hosted Mac uses the focused window's accessibility tree and Quartz.
+
 ### Native Actions worker over WireGuard
 
 Select `worker_network=native-wireguard` in **Mac and Linux fork acceptance** to run the Mac client on Apple Silicon and the packaged Linux worker on a separate Ubuntu Actions runner. Both jobs make outbound WireGuard connections to a temporary relay on the approved Linux host. The relay forwards TCP 2222 between those peers. SSH pins the Ubuntu host key and forwards the issuer, product service and website fixture on loopback. Each runner records its own placement in the resulting artifacts.

@@ -410,6 +410,7 @@ try {
     const displayNumber = displayText.split("\n", 1)[0];
     assert(/^\d+$/.test(displayNumber), "Xvfb returned an invalid display number");
     browserEnv = { ...process.env, DISPLAY: `:${displayNumber}` };
+    if (twoSpaceSmoke) browserEnv.ACCESSIBILITY_ENABLED = "1";
     process.env.DISPLAY = browserEnv.DISPLAY;
     console.log("Using an isolated Xvfb display for device clipboard verification");
   }
@@ -521,6 +522,7 @@ https://127.0.0.1:${caddyPort} {
     browserBinary, ...(!clientOnly ? ["--no-sandbox"] : []), "--disable-gpu",
     "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*",
     ...(process.platform === "linux" ? ["--ozone-platform=x11"] : []),
+    ...(process.platform === "linux" && twoSpaceSmoke ? ["--force-renderer-accessibility"] : []),
     "--enable-features=CloudChromeRemoteViewer", "--allow-chrome-scheme-url",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0",
     ...(process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES
@@ -788,7 +790,6 @@ https://127.0.0.1:${caddyPort} {
       device,
       commandGate,
       bridgeToken: nativeBridgeToken,
-      sidebarCreateY: localA.createButtonY,
       initialUiSessionIds: [pairASessionId, pairBSessionId],
       restartBrowser: async () => {
         const previousBrowser = browser!;
