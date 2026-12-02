@@ -86,10 +86,10 @@ index fb8a1adba55187e35b717c0a23142d067e6116b1..79cb8392182d8f170ecdfcfd99653fa6
  
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..df06940ca742d08035b5d9081b84cc43ebe84b62
+index 0000000000000000000000000000000000000000..52e3d08e01c9e22419021a47139f45e07894ee63
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,180 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -125,6 +125,8 @@ index 0000000000000000000000000000000000000000..df06940ca742d08035b5d9081b84cc43
 +    "automation/devtools_action_executor.h",
 +    "automation/devtools_client_adapter.cc",
 +    "automation/devtools_client_adapter.h",
++    "automation/native_page_runtime.cc",
++    "automation/native_page_runtime.h",
 +    "automation/ref_lifecycle_observer.cc",
 +    "automation/ref_lifecycle_observer.h",
 +    "automation/ref_registry.cc",
@@ -138,7 +140,10 @@ index 0000000000000000000000000000000000000000..df06940ca742d08035b5d9081b84cc43
 +  ]
 +  public_deps = [
 +    ":space_control_lease",
++    ":spaces",
 +    "//base",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/tabs:tab_strip",
 +    "//components/viz/common",
 +    "//content/public/browser",
 +    "//skia",
@@ -2820,6 +2825,1105 @@ index 0000000000000000000000000000000000000000..640406db968f889d8937c5c68caf8baa
 +}  // namespace
 +
 +}  // namespace cloud_chrome::automation
+diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6b1fdb65e
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
+@@ -0,0 +1,911 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/automation/native_page_runtime.h"
++
++#include <algorithm>
++#include <cmath>
++#include <limits>
++#include <set>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "ui/accessibility/ax_enum_util.h"
++#include "ui/base/page_transition_types.h"
++#include "url/gurl.h"
++
++namespace cloud_chrome::automation {
++namespace {
++
++constexpr char kProtocolVersion[] = "v1";
++constexpr size_t kMaxRequestIdBytes = 128;
++constexpr size_t kMaxPageIdBytes = 256;
++constexpr size_t kMaxSnapshotNodes = 2048;
++constexpr base::TimeDelta kMaxCommandDuration = base::Seconds(120);
++constexpr base::TimeDelta kMaxSnapshotDuration = base::Seconds(20);
++
++NativePageRuntime::Error ErrorFor(std::string code, std::string message) {
++  return {.code = std::move(code), .message = std::move(message)};
++}
++
++std::optional<uint64_t> ReadSafeUnsigned(const base::Value* value) {
++  if (!value) {
++    return std::nullopt;
++  }
++  if (const std::optional<int> integer = value->GetIfInt()) {
++    if (*integer < 0) {
++      return std::nullopt;
++    }
++    return static_cast<uint64_t>(*integer);
++  }
++  const std::optional<double> number = value->GetIfDouble();
++  if (!number || !std::isfinite(*number) || *number < 0 ||
++      std::trunc(*number) != *number || *number > 9007199254740991.0) {
++    return std::nullopt;
++  }
++  return static_cast<uint64_t>(*number);
++}
++
++int CurrentNavigationEntryId(content::WebContents* web_contents) {
++  if (!web_contents) {
++    return 0;
++  }
++  content::NavigationEntry* entry =
++      web_contents->GetController().GetLastCommittedEntry();
++  return entry ? entry->GetUniqueID() : 0;
++}
++
++std::string CurrentUrl(content::WebContents* web_contents) {
++  return web_contents ? web_contents->GetLastCommittedURL().spec()
++                      : std::string();
++}
++
++}  // namespace
++
++class NativePageRuntime::PageObserver final
++    : public content::WebContentsObserver {
++ public:
++  PageObserver(base::WeakPtr<NativePageRuntime> runtime,
++               std::string page_id,
++               content::WebContents* web_contents)
++      : content::WebContentsObserver(web_contents),
++        runtime_(std::move(runtime)),
++        page_id_(std::move(page_id)) {}
++
++  PageObserver(const PageObserver&) = delete;
++  PageObserver& operator=(const PageObserver&) = delete;
++  ~PageObserver() override = default;
++
++  bool BeginNavigation(base::Time deadline,
++                       base::OnceCallback<void(bool)> callback) {
++    if (navigation_callback_) {
++      return false;
++    }
++    navigation_callback_ = std::move(callback);
++    navigation_timer_.Start(
++        FROM_HERE,
++        std::max(base::Milliseconds(1), deadline - base::Time::Now()),
++        base::BindOnce(&PageObserver::OnNavigationTimeout,
++                       weak_factory_.GetWeakPtr()));
++    return true;
++  }
++
++  void SetNavigationId(int64_t navigation_id) {
++    if (!navigation_callback_) {
++      return;
++    }
++    navigation_id_ = navigation_id;
++    if (completed_navigation_ &&
++        completed_navigation_->first == navigation_id) {
++      FinishNavigation(completed_navigation_->second);
++    }
++  }
++
++  void CancelNavigation() { FinishNavigation(/*committed=*/false); }
++
++  void DidFinishNavigation(content::NavigationHandle* handle) override {
++    if (!handle || !handle->IsInPrimaryMainFrame()) {
++      return;
++    }
++    if (handle->HasCommitted() && !handle->IsSameDocument() && runtime_) {
++      runtime_->OnDocumentNavigation(page_id_, web_contents());
++    }
++    if (!navigation_callback_) {
++      return;
++    }
++    const int64_t navigation_id = handle->GetNavigationId();
++    const bool committed = handle->HasCommitted();
++    if (navigation_id_ && *navigation_id_ == navigation_id) {
++      FinishNavigation(committed);
++      return;
++    }
++    if (!navigation_id_) {
++      completed_navigation_ = std::make_pair(navigation_id, committed);
++    }
++  }
++
++  void WebContentsDestroyed() override {
++    FinishNavigation(/*committed=*/false);
++    if (runtime_) {
++      runtime_->OnPageDestroyed(page_id_);
++    }
++  }
++
++ private:
++  void OnNavigationTimeout() { FinishNavigation(/*committed=*/false); }
++
++  void FinishNavigation(bool committed) {
++    navigation_timer_.Stop();
++    navigation_id_.reset();
++    completed_navigation_.reset();
++    if (navigation_callback_) {
++      std::move(navigation_callback_).Run(committed);
++    }
++  }
++
++  base::WeakPtr<NativePageRuntime> runtime_;
++  const std::string page_id_;
++  base::OneShotTimer navigation_timer_;
++  base::OnceCallback<void(bool)> navigation_callback_;
++  std::optional<int64_t> navigation_id_;
++  std::optional<std::pair<int64_t, bool>> completed_navigation_;
++  base::WeakPtrFactory<PageObserver> weak_factory_{this};
++};
++
++NativePageRuntime::NativePageRuntime(
++    base::WeakPtr<spaces::SpaceBrowserService> service,
++    std::string local_space_id,
++    std::string product_space_id,
++    std::string channel_token,
++    std::string profile_ref,
++    uint64_t runtime_generation)
++    : service_(std::move(service)),
++      local_space_id_(std::move(local_space_id)),
++      product_space_id_(std::move(product_space_id)),
++      channel_token_(std::move(channel_token)),
++      profile_ref_(std::move(profile_ref)),
++      runtime_generation_(runtime_generation) {}
++
++NativePageRuntime::~NativePageRuntime() {
++  weak_factory_.InvalidateWeakPtrs();
++}
++
++base::expected<NativePageRuntime::ParsedCommand, NativePageRuntime::Error>
++NativePageRuntime::ParseCommand(base::DictValue command, base::Time now) {
++  const std::string* protocol = command.FindString("protocolVersion");
++  const std::string* request_id = command.FindString("requestId");
++  const std::string* space_id = command.FindString("spaceId");
++  const std::string* method = command.FindString("method");
++  const std::string* page_id = command.FindString("pageId");
++  if (!protocol || *protocol != kProtocolVersion || !request_id ||
++      request_id->empty() || request_id->size() > kMaxRequestIdBytes ||
++      !space_id || space_id->empty() || !method || method->empty()) {
++    return base::unexpected(ErrorFor(
++        "INVALID_ARGUMENT", "native page command envelope is invalid"));
++  }
++  if (*method != "pages.list" && *method != "page.snapshot" &&
++      *method != "page.goto" && *method != "page.wait_for") {
++    return base::unexpected(
++        ErrorFor("INVALID_ARGUMENT",
++                 "native profile does not support this page method"));
++  }
++  if (*method != "pages.list" &&
++      (!page_id || page_id->empty() || page_id->size() > kMaxPageIdBytes)) {
++    return base::unexpected(ErrorFor(
++        "INVALID_ARGUMENT", "page commands require a valid native pageId"));
++  }
++  const std::optional<uint64_t> epoch =
++      ReadSafeUnsigned(command.Find("expectedEpoch"));
++  const std::optional<uint64_t> generation =
++      ReadSafeUnsigned(command.Find("expectedRuntimeGeneration"));
++  const std::optional<uint64_t> deadline_ms =
++      ReadSafeUnsigned(command.Find("deadlineMs"));
++  const base::DictValue* params = command.FindDict("params");
++  if (!epoch || *epoch == 0 || !generation || *generation == 0 ||
++      !deadline_ms || !params ||
++      *deadline_ms >
++          static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
++    return base::unexpected(ErrorFor(
++        "INVALID_ARGUMENT", "native page command is missing a valid fence"));
++  }
++  const base::Time deadline = base::Time::FromMillisecondsSinceUnixEpoch(
++      static_cast<int64_t>(*deadline_ms));
++  if (deadline <= now) {
++    return base::unexpected(
++        ErrorFor("DEADLINE_EXCEEDED", "native page command deadline expired"));
++  }
++  if (deadline - now > kMaxCommandDuration) {
++    return base::unexpected(ErrorFor(
++        "INVALID_ARGUMENT", "native page command deadline exceeds the limit"));
++  }
++
++  std::optional<uint64_t> document_generation;
++  if (const base::Value* value = command.Find("expectedDocumentGeneration")) {
++    document_generation = ReadSafeUnsigned(value);
++    if (!document_generation) {
++      return base::unexpected(ErrorFor(
++          "INVALID_ARGUMENT", "expectedDocumentGeneration must be an integer"));
++    }
++  }
++
++  ParsedCommand parsed;
++  parsed.request_id = *request_id;
++  parsed.space_id = *space_id;
++  parsed.method = *method;
++  parsed.page_id = page_id ? *page_id : std::string();
++  parsed.expected_epoch = *epoch;
++  parsed.expected_runtime_generation = *generation;
++  parsed.expected_document_generation = document_generation;
++  parsed.deadline = deadline;
++  parsed.params = params->Clone();
++  return base::ok(std::move(parsed));
++}
++
++std::optional<NativePageRuntime::Error> NativePageRuntime::ValidateAuthority(
++    Profile* profile,
++    std::string_view principal_id,
++    const ParsedCommand& command) const {
++  if (!service_ || !profile || principal_id.empty()) {
++    return ErrorFor("NOT_AUTHORIZED",
++                    "native profile authority is unavailable");
++  }
++  const auto binding = service_->GetNativeSpaceBinding(local_space_id_);
++  const std::optional<std::string> profile_local_space =
++      service_->GetLocalSpaceForProfile(profile);
++  if (!binding || binding->product_space_id != product_space_id_ ||
++      binding->local_space_id != local_space_id_ ||
++      binding->channel_token != channel_token_ ||
++      binding->profile_ref != profile_ref_ ||
++      binding->native_instance_id != service_->native_instance_id() ||
++      binding->runtime_generation != runtime_generation_ ||
++      profile->GetPath().AsUTF8Unsafe() != profile_ref_ ||
++      !profile_local_space || *profile_local_space != local_space_id_) {
++    return ErrorFor("RUNTIME_REPLACED",
++                    "native Space/profile binding is no longer current");
++  }
++  if (command.expected_runtime_generation != runtime_generation_ ||
++      command.request_id.empty()) {
++    return ErrorFor("RUNTIME_REPLACED",
++                    "native page command has a stale runtime generation");
++  }
++  const auto* leases = service_->control_leases();
++  if (!leases) {
++    return ErrorFor("NOT_AUTHORIZED", "native control lease is unavailable");
++  }
++  switch (leases->CheckCommand(local_space_id_, command.expected_epoch,
++                               command.expected_runtime_generation,
++                               base::Time::Now())) {
++    case spaces::SpaceControlLeaseRegistry::FenceResult::kNotAuthorized:
++      return ErrorFor("NOT_AUTHORIZED", "native Space has no active lease");
++    case spaces::SpaceControlLeaseRegistry::FenceResult::kLeaseStale:
++      return ErrorFor("LEASE_STALE", "native Space lease epoch is stale");
++    case spaces::SpaceControlLeaseRegistry::FenceResult::kRuntimeReplaced:
++      return ErrorFor("RUNTIME_REPLACED",
++                      "native Space runtime generation is stale");
++    case spaces::SpaceControlLeaseRegistry::FenceResult::kAllowed:
++      break;
++  }
++  const auto lease = leases->GetLease(local_space_id_);
++  if (!lease ||
++      lease->holder != spaces::SpaceControlLeaseRegistry::Holder::kAgent ||
++      lease->principal_id != principal_id) {
++    return ErrorFor(
++        "NOT_AUTHORIZED",
++        "native page command principal does not hold the agent lease");
++  }
++  if (command.deadline <= base::Time::Now()) {
++    return ErrorFor("DEADLINE_EXCEEDED",
++                    "native page command deadline expired");
++  }
++  return std::nullopt;
++}
++
++std::string NativePageRuntime::PageId(
++    content::WebContents* web_contents) const {
++  if (!web_contents) {
++    return {};
++  }
++  return base::StrCat({"native-", local_space_id_, "-",
++                       web_contents->GetUniqueToken().ToString()});
++}
++
++NativePageRuntime::ResolvedPage NativePageRuntime::FindPage(
++    std::string_view page_id) {
++  ResolvedPage resolved;
++  if (!service_ || !service_->registry() ||
++      !GlobalBrowserCollection::GetInstance()) {
++    return resolved;
++  }
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [&](BrowserWindowInterface* browser) {
++        if (!browser || !browser->GetTabStripModel()) {
++          return true;
++        }
++        const auto bound_space =
++            service_->registry()->GetSpaceForBrowserWindow(browser);
++        if (!bound_space || *bound_space != local_space_id_) {
++          return true;
++        }
++        TabStripModel* tabs = browser->GetTabStripModel();
++        for (int index = 0; index < tabs->count(); ++index) {
++          content::WebContents* web_contents = tabs->GetWebContentsAt(index);
++          if (!web_contents || PageId(web_contents) != page_id) {
++            continue;
++          }
++          resolved.web_contents = web_contents;
++          resolved.page_id = std::string(page_id);
++          resolved.state = &SyncPageState(page_id, web_contents);
++          resolved.active = browser->IsActive() &&
++                            tabs->GetActiveWebContents() == web_contents;
++          EnsurePageObserver(std::string(page_id), web_contents);
++          return false;
++        }
++        return true;
++      });
++  return resolved;
++}
++
++NativePageRuntime::PageState& NativePageRuntime::SyncPageState(
++    std::string_view page_id,
++    content::WebContents* web_contents) {
++  PageState& state = page_states_[std::string(page_id)];
++  const int entry_id = CurrentNavigationEntryId(web_contents);
++  const std::string url = CurrentUrl(web_contents);
++  if (!state.initialized) {
++    state.document_generation =
++        entry_id > 0 ? static_cast<uint64_t>(entry_id) : 1;
++    state.last_navigation_entry_id = entry_id;
++    state.last_url = url;
++    state.initialized = true;
++  } else if (state.last_navigation_entry_id != entry_id ||
++             state.last_url != url) {
++    state.document_generation = entry_id > 0 ? static_cast<uint64_t>(entry_id)
++                                             : state.document_generation + 1;
++    state.last_navigation_entry_id = entry_id;
++    state.last_url = url;
++  }
++  return state;
++}
++
++void NativePageRuntime::EnsurePageObserver(std::string page_id,
++                                           content::WebContents* web_contents) {
++  if (!page_observers_.contains(page_id)) {
++    page_observers_.emplace(
++        page_id, std::make_unique<PageObserver>(weak_factory_.GetWeakPtr(),
++                                                page_id, web_contents));
++  }
++}
++
++void NativePageRuntime::OnDocumentNavigation(
++    std::string_view page_id,
++    content::WebContents* web_contents) {
++  if (!web_contents) {
++    return;
++  }
++  PageState& state = page_states_[std::string(page_id)];
++  const int entry_id = CurrentNavigationEntryId(web_contents);
++  if (!state.initialized) {
++    state.document_generation =
++        entry_id > 0 ? static_cast<uint64_t>(entry_id) : 1;
++    state.initialized = true;
++  } else {
++    state.document_generation = entry_id > 0 ? static_cast<uint64_t>(entry_id)
++                                             : state.document_generation + 1;
++  }
++  state.last_navigation_entry_id = entry_id;
++  state.last_url = CurrentUrl(web_contents);
++}
++
++void NativePageRuntime::OnPageDestroyed(std::string page_id) {
++  page_states_.erase(page_id);
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&NativePageRuntime::RemovePageObserver,
++                     weak_factory_.GetWeakPtr(), std::move(page_id)));
++}
++
++void NativePageRuntime::RemovePageObserver(std::string page_id) {
++  page_observers_.erase(page_id);
++}
++
++base::DictValue NativePageRuntime::PageSummary(
++    std::string_view page_id,
++    content::WebContents* web_contents,
++    bool active,
++    uint64_t runtime_generation) {
++  PageState& state = SyncPageState(page_id, web_contents);
++  base::DictValue summary;
++  summary.Set("pageId", std::string(page_id));
++  summary.Set("spaceId", product_space_id_);
++  summary.Set("runtimeGeneration", static_cast<int>(runtime_generation));
++  summary.Set("documentGeneration",
++              static_cast<int>(state.document_generation));
++  summary.Set("transferGeneration",
++              static_cast<int>(state.document_generation));
++  summary.Set("url", CurrentUrl(web_contents));
++  summary.Set("title", base::UTF16ToUTF8(web_contents->GetTitle()));
++  summary.Set("active", active);
++  summary.Set("lifecycleState", "open");
++  return summary;
++}
++
++void NativePageRuntime::Execute(Profile* profile,
++                                std::string principal_id,
++                                base::DictValue command,
++                                Callback callback) {
++  auto parsed = ParseCommand(std::move(command), base::Time::Now());
++  if (!parsed.has_value()) {
++    std::move(callback).Run(base::unexpected(std::move(parsed.error())));
++    return;
++  }
++  if (parsed->space_id != product_space_id_) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("NOT_AUTHORIZED",
++                 "native page command targets another product Space")));
++    return;
++  }
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, *parsed)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  switch (parsed->method == "pages.list"      ? 0
++          : parsed->method == "page.snapshot" ? 1
++          : parsed->method == "page.goto"     ? 2
++                                              : 3) {
++    case 0:
++      ExecuteList(profile, *parsed, std::move(principal_id),
++                  std::move(callback));
++      return;
++    case 1:
++      ExecuteSnapshot(profile, std::move(*parsed), std::move(principal_id),
++                      std::move(callback));
++      return;
++    case 2:
++      ExecuteGoto(profile, std::move(*parsed), std::move(principal_id),
++                  std::move(callback));
++      return;
++    case 3:
++      ExecuteWait(profile, std::move(*parsed), std::move(principal_id),
++                  std::move(callback));
++      return;
++  }
++}
++
++void NativePageRuntime::ExecuteList(Profile* profile,
++                                    const ParsedCommand& command,
++                                    std::string principal_id,
++                                    Callback callback) {
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  if (!service_ || !service_->registry() ||
++      !GlobalBrowserCollection::GetInstance()) {
++    std::move(callback).Run(base::unexpected(ErrorFor(
++        "RUNTIME_REPLACED", "native browser window registry is unavailable")));
++    return;
++  }
++  base::ListValue pages;
++  base::Value active_page_id;
++  std::set<std::string, std::less<>> live_pages;
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [&](BrowserWindowInterface* browser) {
++        if (!browser || !browser->GetTabStripModel()) {
++          return true;
++        }
++        const auto bound_space =
++            service_->registry()->GetSpaceForBrowserWindow(browser);
++        if (!bound_space || *bound_space != local_space_id_) {
++          return true;
++        }
++        TabStripModel* tabs = browser->GetTabStripModel();
++        for (int index = 0; index < tabs->count(); ++index) {
++          content::WebContents* web_contents = tabs->GetWebContentsAt(index);
++          if (!web_contents) {
++            continue;
++          }
++          const std::string page_id = PageId(web_contents);
++          live_pages.insert(page_id);
++          EnsurePageObserver(page_id, web_contents);
++          const bool active = browser->IsActive() &&
++                              tabs->GetActiveWebContents() == web_contents;
++          pages.Append(
++              PageSummary(page_id, web_contents, active, runtime_generation_));
++          if (active) {
++            active_page_id = base::Value(page_id);
++          }
++        }
++        return true;
++      });
++  for (auto it = page_states_.begin(); it != page_states_.end();) {
++    if (!live_pages.contains(it->first)) {
++      it = page_states_.erase(it);
++    } else {
++      ++it;
++    }
++  }
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  base::DictValue result;
++  result.Set("result", base::DictValue()
++                           .Set("pages", std::move(pages))
++                           .Set("activePageId", std::move(active_page_id)));
++  std::move(callback).Run(base::ok(std::move(result)));
++}
++
++void NativePageRuntime::ExecuteSnapshot(Profile* profile,
++                                        ParsedCommand command,
++                                        std::string principal_id,
++                                        Callback callback) {
++  ResolvedPage page = FindPage(command.page_id);
++  if (!page.web_contents || !page.state) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native page is no longer open in this Space")));
++    return;
++  }
++  const uint64_t document_generation = page.state->document_generation;
++  if (command.expected_document_generation &&
++      *command.expected_document_generation != document_generation) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native page document generation is stale")));
++    return;
++  }
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  const base::TimeDelta timeout =
++      std::min(kMaxSnapshotDuration, command.deadline - base::Time::Now());
++  snapshot_builder_.Request(
++      page.web_contents, kMaxSnapshotNodes, timeout,
++      SnapshotBuilder::CrossFramePolicy::kSameOriginDirectDescendants,
++      base::BindOnce(&NativePageRuntime::OnSnapshot, weak_factory_.GetWeakPtr(),
++                     profile, std::move(command), std::move(principal_id),
++                     page.page_id, document_generation, std::move(callback)));
++}
++
++void NativePageRuntime::ExecuteWait(Profile* profile,
++                                    ParsedCommand command,
++                                    std::string principal_id,
++                                    Callback callback) {
++  const std::string* condition = command.params.FindString("condition");
++  if (!condition ||
++      !(condition->starts_with("text:") || condition->starts_with("text="))) {
++    std::move(callback).Run(base::unexpected(ErrorFor(
++        "INVALID_ARGUMENT", "native page.wait_for supports text: conditions")));
++    return;
++  }
++  std::string expected_text = condition->substr(5);
++  base::TrimWhitespaceASCII(expected_text, base::TRIM_ALL, &expected_text);
++  if (expected_text.empty() || expected_text.size() > 4096 ||
++      std::any_of(expected_text.begin(), expected_text.end(), [](char c) {
++        const unsigned char value = static_cast<unsigned char>(c);
++        return value < 0x20 || value == 0x7f;
++      })) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("INVALID_ARGUMENT", "native page.wait_for text is invalid")));
++    return;
++  }
++  base::Time wait_deadline = command.deadline;
++  if (const base::Value* timeout_value = command.params.Find("timeoutMs")) {
++    const std::optional<uint64_t> timeout_ms = ReadSafeUnsigned(timeout_value);
++    if (!timeout_ms || *timeout_ms == 0 || *timeout_ms > 120000) {
++      std::move(callback).Run(base::unexpected(ErrorFor(
++          "INVALID_ARGUMENT", "wait timeoutMs must be between 1 and 120000")));
++      return;
++    }
++    wait_deadline =
++        std::min(wait_deadline,
++                 base::Time::Now() +
++                     base::Milliseconds(static_cast<int64_t>(*timeout_ms)));
++  }
++  ResolvedPage page = FindPage(command.page_id);
++  if (!page.web_contents || !page.state) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native page is no longer open in this Space")));
++    return;
++  }
++  const uint64_t document_generation = page.state->document_generation;
++  if (command.expected_document_generation &&
++      *command.expected_document_generation != document_generation) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native page document generation is stale")));
++    return;
++  }
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  PollWait(profile, std::move(command), std::move(principal_id), page.page_id,
++           document_generation, std::move(expected_text), wait_deadline,
++           std::move(callback));
++}
++
++void NativePageRuntime::PollWait(Profile* profile,
++                                 ParsedCommand command,
++                                 std::string principal_id,
++                                 std::string page_id,
++                                 uint64_t document_generation,
++                                 std::string expected_text,
++                                 base::Time wait_deadline,
++                                 Callback callback) {
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  ResolvedPage page = FindPage(page_id);
++  if (!page.web_contents || !page.state ||
++      page.state->document_generation != document_generation ||
++      (command.expected_document_generation &&
++       *command.expected_document_generation != document_generation)) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native page changed while waiting")));
++    return;
++  }
++  if (base::Time::Now() >= wait_deadline) {
++    std::move(callback).Run(base::unexpected(ErrorFor(
++        "DEADLINE_EXCEEDED", "native page wait condition deadline expired")));
++    return;
++  }
++  const base::TimeDelta snapshot_timeout =
++      std::min(base::Seconds(2), wait_deadline - base::Time::Now());
++  if (snapshot_timeout < base::Milliseconds(1)) {
++    std::move(callback).Run(base::unexpected(ErrorFor(
++        "DEADLINE_EXCEEDED", "native page wait condition deadline expired")));
++    return;
++  }
++  snapshot_builder_.Request(
++      page.web_contents, kMaxSnapshotNodes, snapshot_timeout,
++      SnapshotBuilder::CrossFramePolicy::kSameOriginDirectDescendants,
++      base::BindOnce(&NativePageRuntime::OnWaitSnapshot,
++                     weak_factory_.GetWeakPtr(), profile, std::move(command),
++                     std::move(principal_id), std::move(page_id),
++                     document_generation, std::move(expected_text),
++                     wait_deadline, std::move(callback)));
++}
++
++void NativePageRuntime::OnWaitSnapshot(Profile* profile,
++                                       ParsedCommand command,
++                                       std::string principal_id,
++                                       std::string page_id,
++                                       uint64_t document_generation,
++                                       std::string expected_text,
++                                       base::Time wait_deadline,
++                                       Callback callback,
++                                       SnapshotBuilder::Result snapshot) {
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  ResolvedPage page = FindPage(page_id);
++  if (!page.web_contents || !page.state ||
++      page.state->document_generation != document_generation ||
++      (command.expected_document_generation &&
++       *command.expected_document_generation != document_generation)) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native page changed while waiting")));
++    return;
++  }
++  if (base::Time::Now() >= wait_deadline) {
++    std::move(callback).Run(base::unexpected(ErrorFor(
++        "DEADLINE_EXCEEDED", "native page wait condition deadline expired")));
++    return;
++  }
++  if (!snapshot.has_value()) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("OUTCOME_UNKNOWN", snapshot.error().message)));
++    return;
++  }
++  const SnapshotBuilder::Node* matched = nullptr;
++  for (const SnapshotBuilder::Node& node : snapshot->nodes) {
++    if (node.name == expected_text || node.value == expected_text) {
++      matched = &node;
++      break;
++    }
++  }
++  if (matched) {
++    base::DictValue result;
++    result.Set(
++        "result",
++        base::DictValue()
++            .Set("matched", true)
++            .Set("text", matched->name.empty() ? matched->value : matched->name)
++            .Set("page", PageSummary(page_id, page.web_contents, page.active,
++                                     runtime_generation_)));
++    std::move(callback).Run(base::ok(std::move(result)));
++    return;
++  }
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&NativePageRuntime::PollWait, weak_factory_.GetWeakPtr(),
++                     profile, std::move(command), std::move(principal_id),
++                     std::move(page_id), document_generation,
++                     std::move(expected_text), wait_deadline,
++                     std::move(callback)),
++      base::Milliseconds(50));
++}
++
++void NativePageRuntime::OnSnapshot(Profile* profile,
++                                   ParsedCommand command,
++                                   std::string principal_id,
++                                   std::string page_id,
++                                   uint64_t document_generation,
++                                   Callback callback,
++                                   SnapshotBuilder::Result snapshot) {
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  ResolvedPage page = FindPage(page_id);
++  if (!page.web_contents || !page.state ||
++      page.state->document_generation != document_generation ||
++      (command.expected_document_generation &&
++       *command.expected_document_generation != document_generation)) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native page changed during its AX snapshot")));
++    return;
++  }
++  if (!snapshot.has_value()) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("INVALID_ARGUMENT", snapshot.error().message)));
++    return;
++  }
++
++  base::ListValue nodes;
++  for (const SnapshotBuilder::Node& node : snapshot->nodes) {
++    base::ListValue children;
++    for (int32_t child_id : node.child_ids) {
++      children.Append(child_id);
++    }
++    base::DictValue node_value;
++    node_value.Set("ref",
++                   base::DictValue()
++                       .Set("snapshotGeneration",
++                            static_cast<int>(node.ref.snapshot_generation))
++                       .Set("nodeId", node.ref.node_id));
++    node_value.Set("role", ui::ToString(node.role));
++    node_value.Set("name", node.name);
++    node_value.Set("value", node.value);
++    node_value.Set("childIds", std::move(children));
++    nodes.Append(std::move(node_value));
++  }
++  base::DictValue snapshot_value;
++  snapshot_value.Set("generation", static_cast<int>(snapshot->generation));
++  snapshot_value.Set("rootId", snapshot->root_id);
++  snapshot_value.Set(
++      "crossFramePolicy",
++      snapshot->cross_frame_policy ==
++              SnapshotBuilder::CrossFramePolicy::kSameOriginDirectDescendants
++          ? "same-origin-direct-descendants"
++          : "all");
++  snapshot_value.Set("nodes", std::move(nodes));
++  base::DictValue result;
++  result.Set("result",
++             base::DictValue()
++                 .Set("page", PageSummary(page_id, page.web_contents,
++                                          page.active, runtime_generation_))
++                 .Set("snapshot", std::move(snapshot_value)));
++  std::move(callback).Run(base::ok(std::move(result)));
++}
++
++void NativePageRuntime::ExecuteGoto(Profile* profile,
++                                    ParsedCommand command,
++                                    std::string principal_id,
++                                    Callback callback) {
++  const std::string* url_text = command.params.FindString("url");
++  const GURL url(url_text ? *url_text : std::string());
++  if (!url.is_valid() ||
++      !(url.SchemeIsHTTPOrHTTPS() || url.spec() == "about:blank")) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("INVALID_ARGUMENT",
++                 "native page.goto accepts only HTTP(S) or about:blank URLs")));
++    return;
++  }
++  ResolvedPage page = FindPage(command.page_id);
++  if (!page.web_contents || !page.state) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native page is no longer open in this Space")));
++    return;
++  }
++  if (command.expected_document_generation &&
++      *command.expected_document_generation !=
++          page.state->document_generation) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native page document generation is stale")));
++    return;
++  }
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  EnsurePageObserver(command.page_id, page.web_contents);
++  const std::string page_id = command.page_id;
++  PageObserver* observer = page_observers_.at(page_id).get();
++  if (!observer->BeginNavigation(
++          command.deadline,
++          base::BindOnce(&NativePageRuntime::OnGoto, weak_factory_.GetWeakPtr(),
++                         profile, std::move(command), std::move(principal_id),
++                         page_id, std::move(callback)))) {
++    std::move(callback).Run(base::unexpected(ErrorFor(
++        "NOT_AUTHORIZED", "native page already has a pending navigation")));
++    return;
++  }
++  base::WeakPtr<content::NavigationHandle> navigation =
++      page.web_contents->GetController().LoadURL(
++          url, content::Referrer(), ui::PAGE_TRANSITION_TYPED, std::string());
++  if (!navigation) {
++    observer->CancelNavigation();
++    return;
++  }
++  observer->SetNavigationId(navigation->GetNavigationId());
++}
++
++void NativePageRuntime::OnGoto(Profile* profile,
++                               ParsedCommand command,
++                               std::string principal_id,
++                               std::string page_id,
++                               Callback callback,
++                               bool committed) {
++  if (!committed) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("OUTCOME_UNKNOWN",
++                 "native navigation did not report a committed result")));
++    return;
++  }
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    error->code = "OUTCOME_UNKNOWN";
++    error->message =
++        "native navigation completed while Space authority was changing";
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  ResolvedPage page = FindPage(page_id);
++  if (!page.web_contents || !page.state) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("OUTCOME_UNKNOWN", "native page closed during navigation")));
++    return;
++  }
++  if (std::optional<Error> error =
++          ValidateAuthority(profile, principal_id, command)) {
++    error->code = "OUTCOME_UNKNOWN";
++    error->message = "native page navigation outcome is not safely reportable";
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  base::DictValue result;
++  result.Set("result", PageSummary(page_id, page.web_contents, page.active,
++                                   runtime_generation_));
++  std::move(callback).Run(base::ok(std::move(result)));
++}
++
++}  // namespace cloud_chrome::automation
+diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime.h b/chrome/browser/cloud_chrome/automation/native_page_runtime.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c8630d638
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/automation/native_page_runtime.h
+@@ -0,0 +1,176 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_NATIVE_PAGE_RUNTIME_H_
++#define CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_NATIVE_PAGE_RUNTIME_H_
++
++#include <cstdint>
++#include <map>
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "base/types/expected.h"
++#include "base/values.h"
++#include "chrome/browser/cloud_chrome/automation/snapshot_builder.h"
++
++class Profile;
++
++namespace content {
++class NavigationHandle;
++class WebContents;
++}  // namespace content
++
++namespace cloud_chrome::spaces {
++class SpaceBrowserService;
++}  // namespace cloud_chrome::spaces
++
++namespace cloud_chrome::automation {
++
++// Executes a deliberately small product page surface inside the real native
++// profile bound to one Space. It never accepts a DevTools target or browser
++// profile path from the command envelope.
++class NativePageRuntime final {
++ public:
++  struct Error {
++    std::string code;
++    std::string message;
++  };
++
++  using Result = base::expected<base::DictValue, Error>;
++  using Callback = base::OnceCallback<void(Result)>;
++
++  NativePageRuntime(base::WeakPtr<spaces::SpaceBrowserService> service,
++                    std::string local_space_id,
++                    std::string product_space_id,
++                    std::string channel_token,
++                    std::string profile_ref,
++                    uint64_t runtime_generation);
++  NativePageRuntime(const NativePageRuntime&) = delete;
++  NativePageRuntime& operator=(const NativePageRuntime&) = delete;
++  ~NativePageRuntime();
++
++  void Execute(Profile* profile,
++               std::string principal_id,
++               base::DictValue command,
++               Callback callback);
++
++ private:
++  class PageObserver;
++
++  struct PageState {
++    uint64_t document_generation = 1;
++    int last_navigation_entry_id = 0;
++    std::string last_url;
++    bool initialized = false;
++  };
++
++  struct ResolvedPage {
++    raw_ptr<content::WebContents> web_contents = nullptr;
++    std::string page_id;
++    raw_ptr<PageState> state = nullptr;
++    bool active = false;
++  };
++
++  struct ParsedCommand {
++    std::string request_id;
++    std::string space_id;
++    std::string method;
++    std::string page_id;
++    uint64_t expected_epoch = 0;
++    uint64_t expected_runtime_generation = 0;
++    std::optional<uint64_t> expected_document_generation;
++    base::Time deadline;
++    base::DictValue params;
++  };
++
++  static base::expected<ParsedCommand, Error> ParseCommand(
++      base::DictValue command,
++      base::Time now);
++  std::optional<Error> ValidateAuthority(Profile* profile,
++                                         std::string_view principal_id,
++                                         const ParsedCommand& command) const;
++  std::string PageId(content::WebContents* web_contents) const;
++  ResolvedPage FindPage(std::string_view page_id);
++  PageState& SyncPageState(std::string_view page_id,
++                           content::WebContents* web_contents);
++  void EnsurePageObserver(std::string page_id,
++                          content::WebContents* web_contents);
++  void OnDocumentNavigation(std::string_view page_id,
++                            content::WebContents* web_contents);
++  void OnPageDestroyed(std::string page_id);
++  void RemovePageObserver(std::string page_id);
++  base::DictValue PageSummary(std::string_view page_id,
++                              content::WebContents* web_contents,
++                              bool active,
++                              uint64_t runtime_generation);
++  void ExecuteList(Profile* profile,
++                   const ParsedCommand& command,
++                   std::string principal_id,
++                   Callback callback);
++  void ExecuteSnapshot(Profile* profile,
++                       ParsedCommand command,
++                       std::string principal_id,
++                       Callback callback);
++  void ExecuteGoto(Profile* profile,
++                   ParsedCommand command,
++                   std::string principal_id,
++                   Callback callback);
++  void ExecuteWait(Profile* profile,
++                   ParsedCommand command,
++                   std::string principal_id,
++                   Callback callback);
++  void PollWait(Profile* profile,
++                ParsedCommand command,
++                std::string principal_id,
++                std::string page_id,
++                uint64_t document_generation,
++                std::string expected_text,
++                base::Time wait_deadline,
++                Callback callback);
++  void OnWaitSnapshot(Profile* profile,
++                      ParsedCommand command,
++                      std::string principal_id,
++                      std::string page_id,
++                      uint64_t document_generation,
++                      std::string expected_text,
++                      base::Time wait_deadline,
++                      Callback callback,
++                      SnapshotBuilder::Result snapshot);
++  void OnSnapshot(Profile* profile,
++                  ParsedCommand command,
++                  std::string principal_id,
++                  std::string page_id,
++                  uint64_t document_generation,
++                  Callback callback,
++                  SnapshotBuilder::Result snapshot);
++  void OnGoto(Profile* profile,
++              ParsedCommand command,
++              std::string principal_id,
++              std::string page_id,
++              Callback callback,
++              bool committed);
++
++  base::WeakPtr<spaces::SpaceBrowserService> service_;
++  const std::string local_space_id_;
++  const std::string product_space_id_;
++  const std::string channel_token_;
++  const std::string profile_ref_;
++  const uint64_t runtime_generation_;
++  SnapshotBuilder snapshot_builder_;
++  std::map<std::string, PageState, std::less<>> page_states_;
++  std::map<std::string, std::unique_ptr<PageObserver>, std::less<>>
++      page_observers_;
++  base::WeakPtrFactory<NativePageRuntime> weak_factory_{this};
++};
++
++}  // namespace cloud_chrome::automation
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_NATIVE_PAGE_RUNTIME_H_
 diff --git a/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.cc b/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..c86ecf91740194da280a5c536f6682f7b9df6ecc
@@ -5264,10 +6368,10 @@ index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c067
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..8259c5d8099c938ca57ca5902707bc0324b89012
+index 0000000000000000000000000000000000000000..81c6c56d2303af38472fccef14f9fa69af84b0f0
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,452 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5295,16 +6399,21 @@ index 0000000000000000000000000000000000000000..8259c5d8099c938ca57ca5902707bc03
 +namespace {
 +
 +constexpr char kLocalSpacesPref[] = "cloud_chrome.local_spaces";
++constexpr char kNativeSpaceBindingsPref[] =
++    "cloud_chrome.native_space_bindings";
 +
 +}  // namespace
 +
 +SpaceBrowserService::SpaceBrowserService()
-+    : registry_(&control_leases_), browser_controller_(&registry_) {
++    : registry_(&control_leases_),
++      browser_controller_(&registry_),
++      native_instance_id_(base::Uuid::GenerateRandomV4().AsLowercaseString()) {
 +  if (g_browser_process && g_browser_process->profile_manager()) {
 +    profile_manager_ = std::make_unique<SpaceProfileManager>(
 +        g_browser_process->profile_manager());
 +  }
 +  LoadLocalSpaces();
++  LoadNativeSpaceBindings();
 +  RestoreLocalSpaceProfiles();
 +}
 +
@@ -5318,8 +6427,8 @@ index 0000000000000000000000000000000000000000..8259c5d8099c938ca57ca5902707bc03
 +
 +std::unique_ptr<SpaceSidebarController>
 +SpaceBrowserService::CreateSidebarController() {
-+  return std::make_unique<SpaceSidebarController>(&registry_,
-+                                                   &control_leases_,
++  return std::make_unique<SpaceSidebarController>(
++      &registry_, &control_leases_,
 +      base::BindRepeating(
 +          [](base::WeakPtr<SpaceBrowserService> service,
 +             std::string_view space_id) {
@@ -5365,13 +6474,12 @@ index 0000000000000000000000000000000000000000..8259c5d8099c938ca57ca5902707bc03
 +            }
 +            service->browser_controller_.CreateWindowForSpace(
 +                id, profile,
-+                base::BindOnce(
-+                    [](BrowserWindowInterface* created) {
-+                      if (created && created->GetWindow()) {
-+                        created->GetWindow()->Show();
-+                        created->GetWindow()->Activate();
-+                      }
-+                    }));
++                base::BindOnce([](BrowserWindowInterface* created) {
++                  if (created && created->GetWindow()) {
++                    created->GetWindow()->Show();
++                    created->GetWindow()->Activate();
++                  }
++                }));
 +          },
 +          weak_ptr_factory_.GetWeakPtr(), std::string(space_id)));
 +}
@@ -5379,6 +6487,7 @@ index 0000000000000000000000000000000000000000..8259c5d8099c938ca57ca5902707bc03
 +void SpaceBrowserService::RegisterLocalStatePrefs(
 +    PrefRegistrySimple* registry) {
 +  registry->RegisterListPref(kLocalSpacesPref);
++  registry->RegisterListPref(kNativeSpaceBindingsPref);
 +}
 +
 +void SpaceBrowserService::LoadLocalSpaces() {
@@ -5402,6 +6511,57 @@ index 0000000000000000000000000000000000000000..8259c5d8099c938ca57ca5902707bc03
 +  }
 +}
 +
++void SpaceBrowserService::LoadNativeSpaceBindings() {
++  if (!g_browser_process || !g_browser_process->local_state()) {
++    return;
++  }
++  for (const base::Value& value :
++       g_browser_process->local_state()->GetList(kNativeSpaceBindingsPref)) {
++    const base::DictValue* entry = value.GetIfDict();
++    if (!entry) {
++      continue;
++    }
++    const std::string* local_space_id = entry->FindString("localSpaceId");
++    const std::string* product_space_id = entry->FindString("productSpaceId");
++    const std::string* profile_ref = entry->FindString("profileRef");
++    const std::string* channel_token = entry->FindString("channelToken");
++    const std::string* native_instance_id =
++        entry->FindString("nativeInstanceId");
++    const std::optional<int> runtime_generation =
++        entry->FindInt("runtimeGeneration");
++    if (!local_space_id || !product_space_id || !profile_ref ||
++        !channel_token || !runtime_generation || *runtime_generation < 1 ||
++        !SpaceProfileManager::IsValidSpaceId(*local_space_id) ||
++        !SpaceProfileManager::IsValidSpaceId(*product_space_id) ||
++        !local_space_id->starts_with("local-") || channel_token->empty() ||
++        channel_token->size() > 256 ||
++        GetLocalSpaceName(*local_space_id).empty()) {
++      continue;
++    }
++    NativeSpaceBinding binding{
++        .local_space_id = *local_space_id,
++        .product_space_id = *product_space_id,
++        .profile_ref = *profile_ref,
++        .channel_token = *channel_token,
++        .native_instance_id = native_instance_id ? *native_instance_id : "",
++        .runtime_generation = static_cast<uint64_t>(*runtime_generation),
++    };
++    bool collision = false;
++    for (const auto& [existing_local_id, existing] : native_bindings_) {
++      if (existing_local_id != binding.local_space_id &&
++          (existing.product_space_id == binding.product_space_id ||
++           existing.profile_ref == binding.profile_ref)) {
++        collision = true;
++        break;
++      }
++    }
++    if (collision) {
++      continue;
++    }
++    native_bindings_.emplace(binding.local_space_id, std::move(binding));
++  }
++}
++
 +void SpaceBrowserService::PersistLocalSpaces() {
 +  if (!g_browser_process || !g_browser_process->local_state()) {
 +    return;
@@ -5411,7 +6571,27 @@ index 0000000000000000000000000000000000000000..8259c5d8099c938ca57ca5902707bc03
 +    entries.Append(base::DictValue().Set("id", id).Set("name", name));
 +  }
 +  g_browser_process->local_state()->SetList(kLocalSpacesPref,
-+                                             std::move(entries));
++                                            std::move(entries));
++  PersistNativeSpaceBindings();
++}
++
++void SpaceBrowserService::PersistNativeSpaceBindings() {
++  if (!g_browser_process || !g_browser_process->local_state()) {
++    return;
++  }
++  base::ListValue entries;
++  for (const auto& [local_space_id, binding] : native_bindings_) {
++    entries.Append(base::DictValue()
++                       .Set("localSpaceId", local_space_id)
++                       .Set("productSpaceId", binding.product_space_id)
++                       .Set("profileRef", binding.profile_ref)
++                       .Set("channelToken", binding.channel_token)
++                       .Set("nativeInstanceId", binding.native_instance_id)
++                       .Set("runtimeGeneration",
++                            static_cast<int>(binding.runtime_generation)));
++  }
++  g_browser_process->local_state()->SetList(kNativeSpaceBindingsPref,
++                                            std::move(entries));
 +}
 +
 +void SpaceBrowserService::RestoreLocalSpaceProfiles() {
@@ -5438,8 +6618,8 @@ index 0000000000000000000000000000000000000000..8259c5d8099c938ca57ca5902707bc03
 +  }
 +  const std::string id =
 +      "local-" + base::Uuid::GenerateRandomV4().AsLowercaseString();
-+  const std::string name = "Local Space " +
-+                           base::NumberToString(next_local_space_number_++);
++  const std::string name =
++      "Local Space " + base::NumberToString(next_local_space_number_++);
 +  local_spaces_.emplace_back(id, name);
 +  PersistLocalSpaces();
 +  profile_manager_->EnsureProfile(
@@ -5451,24 +6631,205 @@ index 0000000000000000000000000000000000000000..8259c5d8099c938ca57ca5902707bc03
 +                }
 +                service->browser_controller_.CreateWindowForSpace(
 +                    space_id, profile,
-+                    base::BindOnce(
-+                        [](BrowserWindowInterface* created) {
-+                          if (created && created->GetWindow()) {
-+                            created->GetWindow()->Show();
-+                            created->GetWindow()->Activate();
-+                          }
-+                        }));
++                    base::BindOnce([](BrowserWindowInterface* created) {
++                      if (created && created->GetWindow()) {
++                        created->GetWindow()->Show();
++                        created->GetWindow()->Activate();
++                      }
++                    }));
 +              },
 +              weak_ptr_factory_.GetWeakPtr(), id));
++}
++
++bool SpaceBrowserService::BindProductSpaceForWindow(
++    BrowserWindowInterface* browser_window,
++    std::string product_space_id,
++    std::string channel_token,
++    uint64_t runtime_generation) {
++  if (!browser_window || !browser_window->GetProfile() ||
++      !SpaceControlLeaseRegistry::IsValidSpaceId(product_space_id) ||
++      channel_token.empty() || channel_token.size() > 256 ||
++      runtime_generation == 0) {
++    return false;
++  }
++  const std::optional<std::string> local_space_id =
++      registry_.GetSpaceForBrowserWindow(browser_window);
++  if (!local_space_id || !local_space_id->starts_with("local-") ||
++      registry_.GetProfile(*local_space_id) != browser_window->GetProfile() ||
++      GetLocalSpaceName(*local_space_id).empty()) {
++    return false;
++  }
++
++  const std::string profile_ref =
++      browser_window->GetProfile()->GetPath().AsUTF8Unsafe();
++  auto existing = native_bindings_.find(*local_space_id);
++  if (existing != native_bindings_.end() &&
++      (existing->second.product_space_id != product_space_id ||
++       existing->second.profile_ref != profile_ref)) {
++    return false;
++  }
++  for (const auto& [bound_local_id, binding] : native_bindings_) {
++    if (bound_local_id != *local_space_id &&
++        (binding.product_space_id == product_space_id ||
++         binding.profile_ref == profile_ref)) {
++      return false;
++    }
++  }
++
++  native_bindings_[*local_space_id] = NativeSpaceBinding{
++      .local_space_id = *local_space_id,
++      .product_space_id = std::move(product_space_id),
++      .profile_ref = profile_ref,
++      .channel_token = std::move(channel_token),
++      .native_instance_id = native_instance_id_,
++      .runtime_generation = runtime_generation,
++  };
++  PersistNativeSpaceBindings();
++  return true;
++}
++
++bool SpaceBrowserService::BindProductSpaceForProfile(
++    Profile* profile,
++    std::string product_space_id,
++    std::string channel_token,
++    uint64_t runtime_generation) {
++  if (!profile ||
++      !SpaceControlLeaseRegistry::IsValidSpaceId(product_space_id) ||
++      channel_token.empty() || channel_token.size() > 256 ||
++      runtime_generation == 0) {
++    return false;
++  }
++  const std::optional<std::string> local_space_id =
++      registry_.GetSpaceForProfile(profile);
++  if (!local_space_id || !local_space_id->starts_with("local-") ||
++      registry_.GetProfile(*local_space_id) != profile ||
++      GetLocalSpaceName(*local_space_id).empty()) {
++    return false;
++  }
++  const std::string profile_ref = profile->GetPath().AsUTF8Unsafe();
++  auto existing = native_bindings_.find(*local_space_id);
++  if (existing != native_bindings_.end() &&
++      (existing->second.product_space_id != product_space_id ||
++       existing->second.profile_ref != profile_ref)) {
++    return false;
++  }
++  for (const auto& [bound_local_id, binding] : native_bindings_) {
++    if (bound_local_id != *local_space_id &&
++        (binding.product_space_id == product_space_id ||
++         binding.profile_ref == profile_ref)) {
++      return false;
++    }
++  }
++  native_bindings_[*local_space_id] = NativeSpaceBinding{
++      .local_space_id = *local_space_id,
++      .product_space_id = std::move(product_space_id),
++      .profile_ref = profile_ref,
++      .channel_token = std::move(channel_token),
++      .native_instance_id = native_instance_id_,
++      .runtime_generation = runtime_generation,
++  };
++  PersistNativeSpaceBindings();
++  return true;
++}
++
++SpaceControlLeaseRegistry::ApplyResult
++SpaceBrowserService::ApplyProductControlLease(Profile* profile,
++                                              std::string_view product_space_id,
++                                              std::string_view holder,
++                                              std::string principal_id,
++                                              uint64_t epoch,
++                                              base::Time expires_at,
++                                              uint64_t runtime_generation) {
++  const std::optional<std::string> local_space_id =
++      registry_.GetSpaceForProfile(profile);
++  if (!profile || !local_space_id) {
++    return SpaceControlLeaseRegistry::ApplyResult::kInvalidLease;
++  }
++  const auto binding = GetNativeSpaceBinding(*local_space_id);
++  if (!binding || binding->product_space_id != product_space_id ||
++      binding->profile_ref != profile->GetPath().AsUTF8Unsafe() ||
++      binding->runtime_generation != runtime_generation) {
++    return SpaceControlLeaseRegistry::ApplyResult::kStaleRuntimeGeneration;
++  }
++  SpaceControlLeaseRegistry::Holder native_holder;
++  if (holder == "human") {
++    native_holder = SpaceControlLeaseRegistry::Holder::kHuman;
++  } else if (holder == "agent") {
++    native_holder = SpaceControlLeaseRegistry::Holder::kAgent;
++  } else if (holder == "unowned") {
++    native_holder = SpaceControlLeaseRegistry::Holder::kUnowned;
++  } else {
++    return SpaceControlLeaseRegistry::ApplyResult::kInvalidLease;
++  }
++  return control_leases_.ApplyAuthoritativeLease({
++      .space_id = *local_space_id,
++      .holder = native_holder,
++      .principal_id = std::move(principal_id),
++      .epoch = epoch,
++      .expires_at = expires_at,
++      .runtime_generation = runtime_generation,
++  });
++}
++
++void SpaceBrowserService::ClearProductControlLease(Profile* profile) {
++  if (!profile) {
++    return;
++  }
++  const std::optional<std::string> local_space_id =
++      registry_.GetSpaceForProfile(profile);
++  if (local_space_id && native_bindings_.contains(*local_space_id)) {
++    control_leases_.ClearForProfileShutdown(*local_space_id);
++  }
++}
++
++std::optional<std::string> SpaceBrowserService::GetLocalSpaceForProfile(
++    Profile* profile) const {
++  const std::optional<std::string> local_space_id =
++      registry_.GetSpaceForProfile(profile);
++  if (!local_space_id || !local_space_id->starts_with("local-") ||
++      GetLocalSpaceName(*local_space_id).empty()) {
++    return std::nullopt;
++  }
++  return local_space_id;
++}
++
++std::optional<SpaceBrowserService::NativeSpaceBinding>
++SpaceBrowserService::GetNativeSpaceBinding(
++    std::string_view local_space_id) const {
++  auto it = native_bindings_.find(local_space_id);
++  return it == native_bindings_.end()
++             ? std::nullopt
++             : std::optional<NativeSpaceBinding>(it->second);
++}
++
++bool SpaceBrowserService::ClaimNativeCommandConsumer(
++    std::string_view local_space_id,
++    std::string consumer_id) {
++  if (local_space_id.empty() || consumer_id.empty() ||
++      !GetNativeSpaceBinding(local_space_id)) {
++    return false;
++  }
++  auto [it, inserted] = native_command_consumers_.try_emplace(
++      std::string(local_space_id), std::move(consumer_id));
++  return inserted || it->second == consumer_id;
++}
++
++void SpaceBrowserService::ReleaseNativeCommandConsumer(
++    std::string_view local_space_id,
++    std::string_view consumer_id) {
++  auto it = native_command_consumers_.find(local_space_id);
++  if (it != native_command_consumers_.end() && it->second == consumer_id) {
++    native_command_consumers_.erase(it);
++  }
 +}
 +
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.h b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff04ca3f3db303204e1f8160bf144cfe84a3d193
+index 0000000000000000000000000000000000000000..e69878f823ee46b1089daebd989c22a3205f555e
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,122 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5476,7 +6837,11 @@ index 0000000000000000000000000000000000000000..ff04ca3f3db303204e1f8160bf144cfe
 +#ifndef CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_SERVICE_H_
 +#define CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_SERVICE_H_
 +
++#include <cstdint>
++#include <functional>
++#include <map>
 +#include <memory>
++#include <optional>
 +#include <string>
 +#include <string_view>
 +#include <utility>
@@ -5508,9 +6873,7 @@ index 0000000000000000000000000000000000000000..ff04ca3f3db303204e1f8160bf144cfe
 +
 +  SpaceControlLeaseRegistry* control_leases() { return &control_leases_; }
 +  SpaceRegistry* registry() { return &registry_; }
-+  SpaceBrowserController* browser_controller() {
-+    return &browser_controller_;
-+  }
++  SpaceBrowserController* browser_controller() { return &browser_controller_; }
 +
 +  // Creates a controller whose registry and lease state are shared with the
 +  // browser process, while selection state is local to the caller/window.
@@ -5524,6 +6887,44 @@ index 0000000000000000000000000000000000000000..ff04ca3f3db303204e1f8160bf144cfe
 +  // its isolated profile in a focused normal browser window.
 +  void CreateLocalSpace();
 +
++  struct NativeSpaceBinding {
++    std::string local_space_id;
++    std::string product_space_id;
++    std::string profile_ref;
++    std::string channel_token;
++    std::string native_instance_id;
++    uint64_t runtime_generation = 0;
++  };
++
++  // Pairs the browser window's already-registered local Space with an
++  // account-authorized product Space. The local Space identity comes from the
++  // browser-owned registry, never from renderer input.
++  bool BindProductSpaceForWindow(BrowserWindowInterface* browser_window,
++                                 std::string product_space_id,
++                                 std::string channel_token,
++                                 uint64_t runtime_generation);
++  bool BindProductSpaceForProfile(Profile* profile,
++                                  std::string product_space_id,
++                                  std::string channel_token,
++                                  uint64_t runtime_generation);
++  SpaceControlLeaseRegistry::ApplyResult ApplyProductControlLease(
++      Profile* profile,
++      std::string_view product_space_id,
++      std::string_view holder,
++      std::string principal_id,
++      uint64_t epoch,
++      base::Time expires_at,
++      uint64_t runtime_generation);
++  void ClearProductControlLease(Profile* profile);
++  std::optional<std::string> GetLocalSpaceForProfile(Profile* profile) const;
++  std::optional<NativeSpaceBinding> GetNativeSpaceBinding(
++      std::string_view local_space_id) const;
++  const std::string& native_instance_id() const { return native_instance_id_; }
++  bool ClaimNativeCommandConsumer(std::string_view local_space_id,
++                                  std::string consumer_id);
++  void ReleaseNativeCommandConsumer(std::string_view local_space_id,
++                                    std::string_view consumer_id);
++
 +  // Registers the durable local catalog before BrowserViews are constructed.
 +  static void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
 +
@@ -5531,12 +6932,17 @@ index 0000000000000000000000000000000000000000..ff04ca3f3db303204e1f8160bf144cfe
 +  SpaceControlLeaseRegistry control_leases_;
 +  SpaceRegistry registry_;
 +  SpaceBrowserController browser_controller_;
++  const std::string native_instance_id_;
 +  std::unique_ptr<SpaceProfileManager> profile_manager_;
++  std::map<std::string, std::string, std::less<>> native_command_consumers_;
 +  std::vector<std::pair<std::string, std::string>> local_spaces_;
++  std::map<std::string, NativeSpaceBinding, std::less<>> native_bindings_;
 +  size_t next_local_space_number_ = 1;
 +
 +  void LoadLocalSpaces();
++  void LoadNativeSpaceBindings();
 +  void PersistLocalSpaces();
++  void PersistNativeSpaceBindings();
 +  void RestoreLocalSpaceProfiles();
 +  std::string GetLocalSpaceName(std::string_view space_id) const;
 +
@@ -8499,10 +9905,10 @@ index 0000000000000000000000000000000000000000..2585df8aac29ce7dc5745103deb666bc
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.cc b/chrome/browser/cloud_chrome/spaces/space_registry.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b893870b76878f57f1f13dfe9f4438c32188f9db
+index 0000000000000000000000000000000000000000..aa5b7eff7d081cb6b6a491216dc71e682aac7693
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.cc
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,412 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8692,6 +10098,19 @@ index 0000000000000000000000000000000000000000..b893870b76878f57f1f13dfe9f4438c3
 +Profile* SpaceRegistry::GetProfile(std::string_view space_id) const {
 +  const Binding* binding = Find(space_id);
 +  return binding ? binding->profile.get() : nullptr;
++}
++
++std::optional<std::string> SpaceRegistry::GetSpaceForProfile(
++    Profile* profile) const {
++  if (!profile) {
++    return std::nullopt;
++  }
++  for (const auto& [space_id, binding] : bindings_) {
++    if (binding.profile == profile) {
++      return space_id;
++    }
++  }
++  return std::nullopt;
 +}
 +
 +BrowserWindowInterface* SpaceRegistry::GetBrowserWindow(
@@ -8904,10 +10323,10 @@ index 0000000000000000000000000000000000000000..b893870b76878f57f1f13dfe9f4438c3
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.h b/chrome/browser/cloud_chrome/spaces/space_registry.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5cba236d294d63333d2cbafa8380e6d8f07d80e0
+index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae62462cd1d
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,150 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -9020,6 +10439,7 @@ index 0000000000000000000000000000000000000000..5cba236d294d63333d2cbafa8380e6d8
 +  const Binding* Find(std::string_view space_id) const;
 +  Binding* Find(std::string_view space_id);
 +  Profile* GetProfile(std::string_view space_id) const;
++  std::optional<std::string> GetSpaceForProfile(Profile* profile) const;
 +  BrowserWindowInterface* GetBrowserWindow(std::string_view space_id) const;
 +  std::optional<std::string> GetSpaceForBrowserWindow(
 +      BrowserWindowInterface* browser_window) const;
@@ -10214,10 +11634,10 @@ index 0000000000000000000000000000000000000000..d2abffe7f9da973fe8e823ae889ccea6
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/controls.ts b/chrome/browser/resources/cloud_chrome_remote/controls.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..eb9233af8071cc0d28560c50071414f2f2382d12
+index 0000000000000000000000000000000000000000..16b55643041e3800b7b2c1674cecef79639503ee
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/controls.ts
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,532 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -10352,6 +11772,17 @@ index 0000000000000000000000000000000000000000..eb9233af8071cc0d28560c50071414f2
 +    url.value = state?.url ?? '';
 +  }
 +  title.textContent = state?.title ?? '';
++  if (state) {
++    // The existing vertical tab strip and its accessible tab name follow the
++    // WebContents title. Keep the product state ahead of the remote page text.
++    const pageTitle = state.title.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
++                          .replace(/\s+/g, ' ').trim();
++    const label = state.canControl ? 'Cloud tab · Control available' :
++                                     'Cloud tab · View only';
++    document.title = pageTitle ? label + ' · ' + pageTitle : label;
++  } else if (active) {
++    document.title = 'Cloud tab · Checking control';
++  }
 +  viewport.textContent = state ?
 +      `${Math.round(state.viewportWidth)} × ${Math.round(state.viewportHeight)}` : '';
 +  url.disabled = go.disabled = reload.disabled = resize.disabled = !ready;
@@ -10794,10 +12225,10 @@ index 0000000000000000000000000000000000000000..2e1efb8bd85c671224bea0a853003dbb
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/index.html b/chrome/browser/resources/cloud_chrome_remote/index.html
 new file mode 100644
-index 0000000000000000000000000000000000000000..087c2f831242593c8b5978ba6e36bd0ef43850db
+index 0000000000000000000000000000000000000000..ca0e8382451e8401ae27dd145f66f8a745a9809c
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/index.html
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,140 @@
 +<!doctype html>
 +<!-- Copyright 2026 The Chromium Authors
 +     Use of this source code is governed by a BSD-style license that can be
@@ -10825,6 +12256,18 @@ index 0000000000000000000000000000000000000000..087c2f831242593c8b5978ba6e36bd0e
 +    </div>
 +  </header>
 +  <main>
++    <section id="native-pair" aria-labelledby="native-pair-heading">
++      <h2 id="native-pair-heading">Pair this browser Space</h2>
++      <p>Pair the current isolated browser profile with an active Space you own.</p>
++      <label>Product Space
++        <select id="native-pair-space" disabled>
++          <option value="">Sign in to load Spaces</option>
++        </select>
++      </label>
++      <button id="native-pair-action" type="button" disabled>Pair this profile</button>
++      <button id="native-create-space" type="button" disabled>Create and pair a local Space</button>
++      <p id="native-pair-status" role="status">Not paired</p>
++    </section>
 +    <form id="connection" autocomplete="off">
 +      <fieldset id="settings">
 +        <legend>Connection</legend>
@@ -11369,10 +12812,10 @@ index 0000000000000000000000000000000000000000..17462c657968a437b121a4a8a68b911b
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/viewer.css b/chrome/browser/resources/cloud_chrome_remote/viewer.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c61adfdce5035090ba49fa79bffddb362226fe8
+index 0000000000000000000000000000000000000000..b5b7b54f72c1f29543cd35d376e03662b71269bb
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/viewer.css
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,337 @@
 +/* Copyright 2026 The Chromium Authors
 + * Use of this source code is governed by a BSD-style license that can be
 + * found in the LICENSE file. */
@@ -11449,6 +12892,29 @@ index 0000000000000000000000000000000000000000..0c61adfdce5035090ba49fa79bffddb3
 +#connection {
 +  grid-column: 1 / -1;
 +  grid-template-columns: minmax(13rem, 19rem) minmax(0, 1fr);
++}
++
++#native-pair {
++  border: 1px solid var(--edge);
++  display: grid;
++  gap: .6rem;
++  grid-column: 1 / -1;
++  grid-template-columns: minmax(13rem, 19rem) minmax(0, 1fr);
++  padding: 1rem;
++}
++
++#native-pair h2,
++#native-pair p {
++  grid-column: 1 / -1;
++  margin: 0;
++}
++
++#native-pair label {
++  align-self: center;
++}
++
++#native-pair-status {
++  align-self: center;
 +}
 +
 +#connection > #connection-actions {
@@ -11689,16 +13155,16 @@ index 0000000000000000000000000000000000000000..0c61adfdce5035090ba49fa79bffddb3
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/viewer.ts b/chrome/browser/resources/cloud_chrome_remote/viewer.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db7e1f515b
+index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a75c5a01a
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/viewer.ts
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,545 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +import {controlsFramePresented, startControls, stopControls} from './controls.js';
-+import {PageHandlerFactory, PageHandlerRemote} from './cloud_chrome_remote.mojom-webui.js';
++import {PageHandlerFactory, PageHandlerRemote, ViewerOperation} from './cloud_chrome_remote.mojom-webui.js';
 +import type {WorkerEndpoint} from './endpoint.js';
 +import {loopbackWorkerEndpoint, pinnedWorkerEndpoint, workerUrl} from './endpoint.js';
 +import {resetMove, startMove} from './moves.js';
@@ -11707,15 +13173,21 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +
 +interface Connection extends TabTarget {
 +  endpoint: WorkerEndpoint;
-+  token: string;
 +  epoch: number;
 +}
 +
 +interface ProductSession {
-+  sessionId: string;
 +  subjectId: string;
 +  expiresAtMs: number;
 +  credentialType: 'product-session';
++}
++
++interface PairableSpace {
++  id: string;
++  name: string;
++  runtimeGeneration: number;
++  epoch: number;
++  expiresAtMs: number;
 +}
 +
 +const form = document.querySelector<HTMLFormElement>('#connection')!;
@@ -11733,6 +13205,10 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +const signOut = document.querySelector<HTMLButtonElement>('#sign-out')!;
 +const accountStatus = document.querySelector<HTMLParagraphElement>('#account-status')!;
 +const connectButton = document.querySelector<HTMLButtonElement>('#connect')!;
++const nativePairSpace = document.querySelector<HTMLSelectElement>('#native-pair-space')!;
++const nativePairAction = document.querySelector<HTMLButtonElement>('#native-pair-action')!;
++const nativeCreateSpace = document.querySelector<HTMLButtonElement>('#native-create-space')!;
++const nativePairStatus = document.querySelector<HTMLParagraphElement>('#native-pair-status')!;
 +const portInput = input('port');
 +const configuredOrigin = document.querySelector<HTMLMetaElement>(
 +    'meta[name="cloud-worker-origin"]')?.content;
@@ -11745,6 +13221,7 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +
 +let selected: Connection|null = null;
 +let productSession: ProductSession|null = null;
++let pairableSpaces: PairableSpace[] = [];
 +let active: AbortController|null = null;
 +let socket: WebSocket|null = null;
 +let connectTimeout: number|undefined;
@@ -11756,31 +13233,37 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +function readSelection(): Connection|null {
 +  const endpoint = configuredOrigin === '' ?
 +      loopbackWorkerEndpoint(portInput.valueAsNumber) : pinnedEndpoint;
-+  const token = productSession?.sessionId ?? '';
 +  const spaceId = input('space-id').value.trim();
 +  const pageId = input('page-id').value.trim();
 +  const epoch = input('lease-epoch').valueAsNumber;
 +  const runtimeGeneration = input('runtime-generation').valueAsNumber;
 +  if (!endpoint || !Number.isSafeInteger(epoch) || epoch < 0 ||
 +      !Number.isSafeInteger(runtimeGeneration) || runtimeGeneration < 0 ||
-+      !token || !spaceId || !pageId) {
++      !productSession || productSession.expiresAtMs <= Date.now() || !spaceId || !pageId) {
 +    return null;
 +  }
-+  return {endpoint, token, epoch, spaceId, pageId, runtimeGeneration};
++  return {endpoint, epoch, spaceId, pageId, runtimeGeneration};
 +}
 +
-+function fetchWorker(config: Connection, path: string, init: RequestInit): Promise<Response> {
-+  const endpoint = workerUrl(config.endpoint.http, path);
-+  const headers = new Headers(init.headers);
-+  headers.set('authorization', `Bearer ${config.token}`);
-+  return fetch(endpoint, {
-+    ...init,
-+    headers,
-+    credentials: 'omit',
-+    redirect: 'error',
-+    cache: 'no-store',
-+    referrerPolicy: 'no-referrer',
-+  });
++let nextViewerRequestId = 0;
++
++async function requestViewer(operation: ViewerOperation, signal: AbortSignal,
++                             body = '', transferId = ''): Promise<Response> {
++  signal.throwIfAborted();
++  const id = nextViewerRequestId = (nextViewerRequestId + 1) >>> 0;
++  const cancel = () => loginHandler.cancelViewerRequest(id);
++  signal.addEventListener('abort', cancel, {once: true});
++  try {
++    const {status, responseBody} =
++        await loginHandler.viewerRequest(id, operation, transferId, body);
++    signal.throwIfAborted();
++    if (status < 200 || status > 599) {
++      throw new Error('viewer_transport_unavailable');
++    }
++    return new Response(responseBody || null, {status});
++  } finally {
++    signal.removeEventListener('abort', cancel);
++  }
 +}
 +
 +function stop(message: string, canReconnect: boolean) {
@@ -11798,6 +13281,7 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +                                            'Connect to a worker to see its tab.';
 +  scope.textContent = 'Observe only';
 +  status.textContent = message;
++  document.title = canReconnect ? 'Cloud tab · Disconnected' : 'Cloud Tab Viewer';
 +  if (!canReconnect) {
 +    resetMove();
 +    selected = null;
@@ -11884,12 +13368,12 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +        placeholder.textContent = 'Waiting for the first frame.';
 +        status.textContent = 'Waiting for pixels';
 +        startMove(config, async (path, signal, body) => {
-+          const response = await fetchWorker(config, path, {
-+            method: body ? 'POST' : 'GET',
-+            headers: body ? {'content-type': 'application/json'} : undefined,
-+            signal: AbortSignal.any([signal, AbortSignal.timeout(body ? 32_000 : 6_000)]),
-+            body: body ? JSON.stringify(body) : undefined,
-+          });
++          const operation = path === '/product/spaces' ? ViewerOperation.kListSpaces :
++              path === '/transfers' ? ViewerOperation.kMoveTab : ViewerOperation.kReadMove;
++          const response = await requestViewer(
++              operation, AbortSignal.any([signal, AbortSignal.timeout(body ? 32_000 : 6_000)]),
++              body ? JSON.stringify(body) : '',
++              operation === ViewerOperation.kReadMove ? path.slice('/transfers/'.length) : '');
 +          if (!response.ok) {
 +            throw new Error('move_request_failed');
 +          }
@@ -11937,11 +13421,8 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +async function sendCommand(current: AbortController, config: Connection,
 +                           command: ViewerCommand): Promise<unknown> {
 +  const requestId = crypto.randomUUID();
-+  const response = await fetchWorker(config, '/viewer/command', {
-+    method: 'POST',
-+    headers: {'content-type': 'application/json'},
-+    signal: AbortSignal.any([current.signal, AbortSignal.timeout(5500)]),
-+    body: JSON.stringify({
++  const response = await requestViewer(ViewerOperation.kViewerCommand,
++      AbortSignal.any([current.signal, AbortSignal.timeout(5500)]), JSON.stringify({
 +      protocolVersion: 'v1',
 +      requestId,
 +      spaceId: config.spaceId,
@@ -11953,8 +13434,7 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +          {expectedDocumentGeneration: command.documentGeneration} : {}),
 +      params: 'params' in command ? command.params : {},
 +      deadlineMs: Date.now() + 5000,
-+    }),
-+  });
++    }));
 +  if (!response.ok) {
 +    throw new Error('viewer_command_failed');
 +  }
@@ -11977,6 +13457,7 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +  actions.hidden = false;
 +  reconnect.hidden = true;
 +  status.textContent = 'Connecting';
++  document.title = 'Cloud tab · Connecting';
 +  placeholder.textContent = 'Requesting a viewing session.';
 +  connectTimeout = window.setTimeout(() => {
 +    if (!current.signal.aborted) {
@@ -11985,11 +13466,8 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +  }, 10_000);
 +
 +  try {
-+    const response = await fetchWorker(config, '/viewer/session', {
-+      method: 'POST',
-+      headers: {'content-type': 'application/json'},
-+      signal: current.signal,
-+      body: JSON.stringify({
++    const response = await requestViewer(ViewerOperation.kOpenViewer, current.signal,
++        JSON.stringify({
 +        protocolVersion: 'v1',
 +        requestId: crypto.randomUUID(),
 +        spaceId: config.spaceId,
@@ -11999,8 +13477,7 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +        method: 'page.stream',
 +        params: {frameProtocol: DOCUMENT_JPEG_PROTOCOL},
 +        deadlineMs: Date.now() + 8000,
-+      }),
-+    });
++      }));
 +    if (current.signal.aborted) {
 +      return;
 +    }
@@ -12069,15 +13546,16 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +  accountStatus.textContent = 'Opening secure sign-in…';
 +  try {
 +    const result = await loginHandler.signIn();
-+    if (!result.session) throw new Error('sign_in_failed');
 +    const session = result.session;
++    if (!session) {
++      throw new Error('sign_in_failed');
++    }
 +    const sessionInfo: ProductSession = {
-+      sessionId: session.sessionId,
 +      subjectId: session.subjectId,
 +      expiresAtMs: session.expiresAtMs,
 +      credentialType: session.credentialType as 'product-session',
 +    };
-+    if (sessionInfo.credentialType !== 'product-session' || !sessionInfo.sessionId ||
++    if (sessionInfo.credentialType !== 'product-session' ||
 +        !sessionInfo.subjectId || sessionInfo.expiresAtMs <= Date.now()) {
 +      throw new Error('invalid_session');
 +    }
@@ -12086,11 +13564,83 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +    signIn.hidden = true;
 +    cancelSignIn.hidden = true;
 +    signOut.hidden = false;
++    nativeCreateSpace.disabled = false;
 +    connectButton.disabled = false;
++    await refreshPairableSpaces();
 +  } catch {
 +    accountStatus.textContent = 'Sign-in failed. Try again.';
 +    signIn.disabled = false;
 +    cancelSignIn.hidden = true;
++  }
++});
++nativePairAction.addEventListener('click', async () => {
++  const spaceId = nativePairSpace.value;
++  const space = pairableSpaces.find(entry => entry.id === spaceId);
++  if (!space || !productSession) {
++    nativePairStatus.textContent = 'Sign in and choose an active Space you own.';
++    return;
++  }
++  nativePairAction.disabled = true;
++  nativeCreateSpace.disabled = true;
++  nativePairStatus.textContent = 'Pairing this browser profile…';
++  try {
++    const response = await loginHandler.pairNativeSpace(space.id);
++    const result = response.result;
++    if (!result.success || result.status !== 'paired' ||
++        result.productSpaceId !== space.id || !result.localSpaceId) {
++      throw new Error('pairing_mismatch');
++    }
++    await refreshPairableSpaces();
++    const currentSpace = pairableSpaces.find(entry => entry.id === space.id);
++    if (!currentSpace ||
++        Number(result.runtimeGeneration) !== currentSpace.runtimeGeneration) {
++      throw new Error('paired_space_generation_mismatch');
++    }
++    nativePairSpace.value = currentSpace.id;
++    input('space-id').value = currentSpace.id;
++    input('lease-epoch').value = String(currentSpace.epoch);
++    input('runtime-generation').value = String(currentSpace.runtimeGeneration);
++    nativePairStatus.textContent = result.controlReady ?
++        `Paired local profile ${result.localSpaceId}` :
++        `Paired local profile ${result.localSpaceId}; waiting for a fresh control lease.`;
++  } catch {
++    nativePairStatus.textContent = 'Pairing failed or the Space changed. Refresh Spaces and retry.';
++  } finally {
++    nativePairAction.disabled = false;
++    nativeCreateSpace.disabled = productSession === null;
++  }
++});
++nativePairSpace.addEventListener('change', () => {
++  nativePairAction.disabled = !nativePairSpace.value;
++});
++nativeCreateSpace.addEventListener('click', async () => {
++  nativeCreateSpace.disabled = true;
++  nativePairAction.disabled = true;
++  nativePairStatus.textContent = 'Creating and pairing a local Space…';
++  try {
++    const response = await loginHandler.createAndPairNativeSpace();
++    const result = response.result;
++    if (!result.success || !result.localSpaceId || !result.productSpaceId ||
++        !result.runtimeGeneration) {
++      throw new Error('local_space_pair_failed');
++    }
++    await refreshPairableSpaces();
++    const space = pairableSpaces.find(item => item.id === result.productSpaceId);
++    if (!space || Number(result.runtimeGeneration) !== space.runtimeGeneration) {
++      throw new Error('created_space_not_visible_or_stale');
++    }
++    nativePairSpace.value = space.id;
++    input('space-id').value = space.id;
++    input('lease-epoch').value = String(space.epoch);
++    input('runtime-generation').value = String(space.runtimeGeneration);
++    nativePairStatus.textContent = result.controlReady ?
++        `Created and paired local profile ${result.localSpaceId}` :
++        `Created and paired local profile ${result.localSpaceId}; waiting for a fresh control lease.`;
++  } catch {
++    nativePairStatus.textContent = 'Local Space creation failed or could not be paired.';
++  } finally {
++    nativeCreateSpace.disabled = productSession === null;
++    nativePairAction.disabled = !nativePairSpace.value;
 +  }
 +});
 +cancelSignIn.addEventListener('click', async () => {
@@ -12110,6 +13660,12 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +    return;
 +  }
 +  productSession = null;
++  pairableSpaces = [];
++  nativePairSpace.replaceChildren(new Option('Sign in to load Spaces', ''));
++  nativePairSpace.disabled = true;
++  nativePairAction.disabled = true;
++  nativeCreateSpace.disabled = true;
++  nativePairStatus.textContent = 'Not paired';
 +  connectButton.disabled = true;
 +  signOut.hidden = true;
 +  signOut.disabled = false;
@@ -12120,6 +13676,34 @@ index 0000000000000000000000000000000000000000..1f691f4612faef38e7731ef804ca49db
 +  status.textContent = 'Signed out';
 +});
 +window.addEventListener('pagehide', () => stop('Disconnected', false));
++
++async function refreshPairableSpaces() {
++  try {
++    const response = await loginHandler.listNativeSpaces();
++    pairableSpaces = response.spaces.map(space => ({
++      id: space.id,
++      name: space.name,
++      runtimeGeneration: Number(space.runtimeGeneration),
++      epoch: Number(space.epoch),
++      expiresAtMs: space.expiresAtMs,
++    }));
++    nativePairSpace.replaceChildren(
++        new Option('Choose an active Space', ''),
++        ...pairableSpaces.map(space => new Option(space.name, space.id)));
++    nativePairSpace.disabled = pairableSpaces.length === 0;
++    nativePairAction.disabled = pairableSpaces.length === 0;
++    nativeCreateSpace.disabled = productSession === null;
++    nativePairStatus.textContent = pairableSpaces.length === 0 ?
++        'No active Space with a current human lease is available.' : 'Not paired';
++  } catch {
++    pairableSpaces = [];
++    nativePairSpace.replaceChildren(new Option('Spaces unavailable', ''));
++    nativePairSpace.disabled = true;
++    nativePairAction.disabled = true;
++    nativeCreateSpace.disabled = productSession === null;
++    nativePairStatus.textContent = 'Could not load active Spaces.';
++  }
++}
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..9d102dcc8e679eadc01001299159e78eb541fdf9 100644
 --- a/chrome/browser/ui/BUILD.gn
@@ -13299,10 +14883,10 @@ index 62b07dca0834562cb0393b09e4754a7d40af68a2..6e90fbb742d4c2980623fc3ba4d25e7a
    map.AddWebUIConfig(std::make_unique<CustomizeChromeUIConfig>());
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/BUILD.gn b/chrome/browser/ui/webui/cloud_chrome_remote/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2b625ac6760277905615c751c71fd060a73ab4f
+index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63ad3ab290
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/BUILD.gn
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,45 @@
 +# Copyright 2026 The Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -13332,7 +14916,12 @@ index 0000000000000000000000000000000000000000..e2b625ac6760277905615c751c71fd06
 +  ]
 +  deps = [
 +    "//base",
++    "//chrome/browser:browser_process",
++    "//chrome/browser:global_features",
++    "//chrome/browser/cloud_chrome:automation",
++    "//chrome/browser/cloud_chrome:spaces",
 +    "//chrome/browser/cloud_chrome:identity",
++    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/resources/cloud_chrome_remote:resources",
 +    "//content/public/common",
 +    "//net",
@@ -13345,32 +14934,34 @@ index 0000000000000000000000000000000000000000..e2b625ac6760277905615c751c71fd06
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb46678beccb9e
+index 0000000000000000000000000000000000000000..43acdedd688c0e61dc22b5eda4f660d501de2c74
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,1731 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h"
-+#include "chrome/browser/ui/webui/cloud_chrome_remote/worker_origin.h"
 +
-+#include <algorithm>
 +#include <fcntl.h>
 +#include <netinet/in.h>
 +#include <poll.h>
 +#include <sys/socket.h>
 +#include <unistd.h>
 +
++#include <algorithm>
 +#include <array>
 +#include <atomic>
++#include <cmath>
 +#include <cstdint>
 +#include <optional>
++#include <string>
 +#include <string_view>
 +#include <utility>
 +
 +#include "base/command_line.h"
++#include "base/files/file_path.h"
 +#include "base/files/scoped_file.h"
 +#include "base/functional/bind.h"
 +#include "base/json/json_reader.h"
@@ -13380,12 +14971,20 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +#include "base/strings/string_util.h"
 +#include "base/task/thread_pool.h"
 +#include "base/time/time.h"
++#include "base/unguessable_token.h"
++#include "base/uuid.h"
 +#include "build/build_config.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/webui/cloud_chrome_remote/worker_origin.h"
 +#include "content/public/browser/browser_context.h"
 +#include "content/public/browser/page_navigator.h"
 +#include "content/public/browser/storage_partition.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/browser/web_ui.h"
++#include "net/base/load_flags.h"
 +#include "net/http/http_response_headers.h"
 +#include "net/traffic_annotation/network_traffic_annotation.h"
 +#include "services/network/public/cpp/resource_request.h"
@@ -13396,14 +14995,84 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +#include "url/gurl.h"
 +#include "url/origin.h"
 +
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
++
 +namespace cloud_chrome::remote {
++using cloud_chrome::spaces::SpaceControlLeaseRegistry;
 +namespace {
 +
 +constexpr char kProductOriginSwitch[] = "cloud-chrome-product-origin";
 +constexpr char kProductIssuerSwitch[] = "cloud-chrome-product-issuer";
++constexpr char kNativeBridgeTokenFileSwitch[] =
++    "cloud-chrome-native-bridge-token-file";
 +constexpr char kRedirectUri[] = "http://127.0.0.1:49152/callback";
 +constexpr char kCompletedRedirectUri[] = "http://127.0.0.1:49152/complete";
 +constexpr size_t kMaxCallbackBytes = 16 * 1024;
++constexpr size_t kMaxNativeBridgeTokenBytes = 256;
++constexpr base::TimeDelta kNativeControlPollInterval = base::Seconds(2);
++
++std::optional<std::string> ReadNativeBridgeToken() {
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  const std::string configured =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++          kNativeBridgeTokenFileSwitch);
++  if (configured.empty()) {
++    return std::nullopt;
++  }
++  const base::FilePath token_path = base::FilePath::FromUTF8Unsafe(configured);
++  if (!token_path.IsAbsolute() || token_path.BaseName().empty() ||
++      token_path.ReferencesParent() || token_path.BaseName().value() == "." ||
++      token_path.BaseName().value() == ".." ||
++      token_path.BaseName().value().find('/') != std::string::npos) {
++    return std::nullopt;
++  }
++  base::ScopedFD directory(
++      open(token_path.DirName().value().c_str(),
++           O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW));
++  if (!directory.is_valid()) {
++    return std::nullopt;
++  }
++  struct stat directory_info = {};
++  if (fstat(directory.get(), &directory_info) != 0 ||
++      !S_ISDIR(directory_info.st_mode) || directory_info.st_uid != geteuid() ||
++      (directory_info.st_mode & 0777) != 0700) {
++    return std::nullopt;
++  }
++  base::ScopedFD token_file(openat(directory.get(),
++                                   token_path.BaseName().value().c_str(),
++                                   O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
++  if (!token_file.is_valid()) {
++    return std::nullopt;
++  }
++  struct stat token_info = {};
++  if (fstat(token_file.get(), &token_info) != 0 ||
++      !S_ISREG(token_info.st_mode) || token_info.st_uid != geteuid() ||
++      (token_info.st_mode & 0777) != 0600 || token_info.st_size <= 0 ||
++      token_info.st_size > static_cast<off_t>(kMaxNativeBridgeTokenBytes)) {
++    return std::nullopt;
++  }
++  std::string token(static_cast<size_t>(token_info.st_size), '\0');
++  size_t offset = 0;
++  while (offset < token.size()) {
++    const ssize_t count =
++        read(token_file.get(), token.data() + offset, token.size() - offset);
++    if (count <= 0) {
++      return std::nullopt;
++    }
++    offset += static_cast<size_t>(count);
++  }
++  if (token.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuv"
++                              "wxyz0123456789._~-") != std::string::npos) {
++    return std::nullopt;
++  }
++  return token;
++#else
++  return std::nullopt;
++#endif
++}
 +
 +constexpr net::NetworkTrafficAnnotationTag kLoginTrafficAnnotation =
 +    net::DefineNetworkTrafficAnnotation("cloud_chrome_product_login", R"(
@@ -13412,8 +15081,8 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +        description:
 +          "Completes the Cloud Chromium product login through its configured "
 +          "control-plane origin."
-+        trigger: "The user chooses Sign in or Sign out in the native viewer."
-+        data: "OIDC authorization code or opaque product session."
++        trigger: "The user chooses sign in, sign out, or Space pairing in the native viewer; the browser polls control transitions while paired."
++        data: "OIDC authorization code, product session, or a scoped native Space pairing and control lease."
 +        destination: OTHER
 +        destination_other:
 +          "The product control-plane origin configured by the browser operator."
@@ -13429,8 +15098,8 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +  const std::string configured =
 +      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
 +          kProductOriginSwitch);
-+  if (configured.empty() || configured.find_first_of("@\\ \t\r\n?#") !=
-+                                std::string::npos) {
++  if (configured.empty() ||
++      configured.find_first_of("@\\ \t\r\n?#") != std::string::npos) {
 +    return std::nullopt;
 +  }
 +  const GURL url(configured);
@@ -13456,8 +15125,8 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +  const std::string configured =
 +      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
 +          kProductIssuerSwitch);
-+  if (configured.empty() || configured.find_first_of("@\\ \t\r\n?#") !=
-+                                std::string::npos) {
++  if (configured.empty() ||
++      configured.find_first_of("@\\ \t\r\n?#") != std::string::npos) {
 +    return std::nullopt;
 +  }
 +  const GURL issuer(configured);
@@ -13530,7 +15199,8 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +  const std::string body = "This sign-in callback was rejected.";
 +  const std::string response =
 +      "HTTP/1.1 " + std::string(accepted ? "200 OK" : "400 Bad Request") +
-+      "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n"
++      "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: "
++      "no-store\r\n"
 +      "Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n"
 +      "Connection: close\r\nContent-Length: " +
 +      base::NumberToString(body.size()) + "\r\n\r\n" + body;
@@ -13560,7 +15230,7 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +  request->headers.SetHeader("Authorization", "Bearer " + session_id);
 +  request->headers.SetHeader("Content-Type", "application/json");
 +  auto loader = network::SimpleURLLoader::Create(std::move(request),
-+                                                  kLoginTrafficAnnotation);
++                                                 kLoginTrafficAnnotation);
 +  loader->AttachStringForUpload("{}", "application/json");
 +  auto factory = browser_context->GetDefaultStoragePartition()
 +                     ->GetURLLoaderFactoryForBrowserProcess();
@@ -13568,11 +15238,10 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +  auto* loader_ptr = loader.get();
 +  loader_ptr->DownloadToString(
 +      factory_ptr,
-+      base::BindOnce(
-+          [](std::unique_ptr<network::SimpleURLLoader>,
-+             scoped_refptr<network::SharedURLLoaderFactory>,
-+             std::optional<std::string>) {},
-+          std::move(loader), std::move(factory)),
++      base::BindOnce([](std::unique_ptr<network::SimpleURLLoader>,
++                        scoped_refptr<network::SharedURLLoaderFactory>,
++                        std::optional<std::string>) {},
++                     std::move(loader), std::move(factory)),
 +      64 * 1024);
 +}
 +
@@ -13584,9 +15253,8 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +  std::optional<cloud_chrome::identity::LoginCallback> accepted_callback;
 +  while (!cancelled->load() && base::TimeTicks::Now() < deadline) {
 +    pollfd ready{.fd = server_fd.get(), .events = POLLIN};
-+    const int wait_ms = static_cast<int>(
-+        std::min<int64_t>(
-+            (deadline - base::TimeTicks::Now()).InMilliseconds(), 500));
++    const int wait_ms = static_cast<int>(std::min<int64_t>(
++        (deadline - base::TimeTicks::Now()).InMilliseconds(), 500));
 +    if (poll(&ready, 1, std::max(wait_ms, 1)) <= 0) {
 +      continue;
 +    }
@@ -13622,7 +15290,8 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +                 : headers.substr(first_end + 2),
 +             "\r\n", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL)) {
 +      constexpr std::string_view kHostPrefix = "Host: ";
-+      if (base::StartsWith(line, kHostPrefix, base::CompareCase::INSENSITIVE_ASCII)) {
++      if (base::StartsWith(line, kHostPrefix,
++                           base::CompareCase::INSENSITIVE_ASCII)) {
 +        if (!host.empty()) {
 +          host = {};
 +          break;
@@ -13636,7 +15305,8 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +      const std::string response =
 +          "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
 +          "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
-+          "X-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: " +
++          "X-Content-Type-Options: nosniff\r\nConnection: "
++          "close\r\nContent-Length: " +
 +          base::NumberToString(body.size()) + "\r\n\r\n" + body;
 +#if BUILDFLAG(IS_MAC)
 +      int no_sigpipe = 1;
@@ -13665,21 +15335,162 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +CloudChromeLoginHandler::CloudChromeLoginHandler(
 +    content::WebUI* web_ui,
 +    mojo::PendingReceiver<mojom::PageHandler> receiver)
-+    : web_ui_(web_ui), receiver_(this, std::move(receiver)) {}
++    : web_ui_(web_ui),
++      receiver_(this, std::move(receiver)),
++      native_command_consumer_id_(base::UnguessableToken::Create().ToString()) {
++}
 +CloudChromeLoginHandler::~CloudChromeLoginHandler() {
++  native_control_poll_timer_.Stop();
++  if (g_browser_process && g_browser_process->GetFeatures()) {
++    if (auto* service =
++            g_browser_process->GetFeatures()->space_browser_service()) {
++      service->ReleaseNativeCommandConsumer(paired_local_space_id_,
++                                            native_command_consumer_id_);
++    }
++  }
++  if (!paired_local_space_id_.empty() && web_ui_ && web_ui_->GetWebContents()) {
++    auto* profile = Profile::FromBrowserContext(
++        web_ui_->GetWebContents()->GetBrowserContext());
++    if (g_browser_process && g_browser_process->GetFeatures() && profile) {
++      if (auto* service =
++              g_browser_process->GetFeatures()->space_browser_service()) {
++        service->ClearProductControlLease(profile);
++      }
++    }
++  }
 +  if (callback_cancelled_) {
 +    callback_cancelled_->store(true);
 +  }
 +  if (!session_id_.empty()) {
-+    RevokeSessionOnTeardown(web_ui_ ? web_ui_->GetWebContents()->GetBrowserContext()
-+                                    : nullptr,
++    RevokeSessionOnTeardown(web_ui_ && web_ui_->GetWebContents()
++                                ? web_ui_->GetWebContents()->GetBrowserContext()
++                                : nullptr,
 +                            product_origin_, session_id_);
 +  }
 +}
 +
++void CloudChromeLoginHandler::ViewerRequest(uint32_t request_id,
++                                            mojom::ViewerOperation operation,
++                                            const std::string& transfer_id,
++                                            const std::string& body,
++                                            ViewerRequestCallback callback) {
++  constexpr size_t kMaxJsonBytes = 512 * 1024;
++  const auto origin = ProductOrigin();
++  if (!origin || url::Origin::Create(*origin).Serialize() != product_origin_ ||
++      session_id_.empty() || sign_out_callback_ ||
++      viewer_requests_.size() >= 16 || viewer_requests_.contains(request_id) ||
++      body.size() > kMaxJsonBytes) {
++    std::move(callback).Run(0, "");
++    return;
++  }
++  std::string path;
++  bool post = false;
++  switch (operation) {
++    case mojom::ViewerOperation::kOpenViewer:
++      path = "/viewer/session";
++      post = true;
++      break;
++    case mojom::ViewerOperation::kViewerCommand:
++      path = "/viewer/command";
++      post = true;
++      break;
++    case mojom::ViewerOperation::kListSpaces:
++      path = "/product/spaces";
++      break;
++    case mojom::ViewerOperation::kMoveTab:
++      path = "/transfers";
++      post = true;
++      break;
++    case mojom::ViewerOperation::kReadMove: {
++      const auto id = base::Uuid::ParseLowercase(transfer_id);
++      if (!id.is_valid()) {
++        std::move(callback).Run(0, "");
++        return;
++      }
++      path = "/transfers/" + id.AsLowercaseString();
++      break;
++    }
++  }
++  if ((operation != mojom::ViewerOperation::kReadMove &&
++       !transfer_id.empty()) ||
++      (post
++           ? !base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC).has_value()
++           : !body.empty())) {
++    std::move(callback).Run(0, "");
++    return;
++  }
++
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = origin->Resolve(path);
++  request->method = post ? "POST" : "GET";
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  request->redirect_mode = network::mojom::RedirectMode::kError;
++  request->load_flags = net::LOAD_DISABLE_CACHE;
++  request->headers.SetHeader("Authorization", "Bearer " + session_id_);
++  constexpr auto annotation =
++      net::DefineNetworkTrafficAnnotation("cloud_chrome_remote_viewer", R"(
++      semantics {
++        sender: "Cloud Chromium remote tab viewer"
++        description: "Displays and controls the selected remote browser tab."
++        trigger: "A signed-in user connects a viewer, interacts with the remote tab or moves a tab."
++        data: "Product session, selected Space and page, control input and explicitly selected file data."
++        destination: OTHER
++        destination_other: "The product worker origin configured by the browser operator."
++      }
++      policy {
++        cookies_allowed: NO
++        setting: "Disconnect the viewer or sign out to stop viewer requests."
++        policy_exception_justification: "Access requires explicit product configuration and user sign-in."
++      })");
++  auto loader =
++      network::SimpleURLLoader::Create(std::move(request), annotation);
++  loader->SetAllowHttpErrorResults(true);
++  loader->SetTimeoutDuration(base::Seconds(32));
++  if (post) {
++    loader->AttachStringForUpload(body, "application/json");
++  }
++  auto* raw_loader = loader.get();
++  viewer_requests_.emplace(
++      request_id, PendingViewerRequest{std::move(loader), std::move(callback)});
++  auto factory = web_ui_->GetWebContents()
++                     ->GetBrowserContext()
++                     ->GetDefaultStoragePartition()
++                     ->GetURLLoaderFactoryForBrowserProcess();
++  raw_loader->DownloadToString(
++      factory.get(),
++      base::BindOnce(&CloudChromeLoginHandler::OnViewerResponse,
++                     weak_factory_.GetWeakPtr(), request_id),
++      kMaxJsonBytes);
++}
++
++void CloudChromeLoginHandler::OnViewerResponse(
++    uint32_t request_id,
++    std::optional<std::string> body) {
++  auto it = viewer_requests_.find(request_id);
++  if (it == viewer_requests_.end()) {
++    return;
++  }
++  auto pending = std::move(it->second);
++  viewer_requests_.erase(it);
++  const auto* response = pending.loader->ResponseInfo();
++  const int status = body && response && response->headers
++                         ? response->headers->response_code()
++                         : 0;
++  std::move(pending.callback).Run(status, body.value_or(""));
++}
++
++void CloudChromeLoginHandler::CancelViewerRequest(uint32_t request_id) {
++  auto it = viewer_requests_.find(request_id);
++  if (it == viewer_requests_.end()) {
++    return;
++  }
++  auto callback = std::move(it->second.callback);
++  viewer_requests_.erase(it);
++  std::move(callback).Run(0, "");
++}
++
 +void CloudChromeLoginHandler::SignIn(SignInCallback callback) {
 +  if (sign_in_callback_ || !session_id_.empty()) {
-+    std::move(callback).Run(nullptr);
 +    return;
 +  }
 +  sign_in_callback_ = std::move(callback);
@@ -13706,20 +15517,20 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +
 +void CloudChromeLoginHandler::OnLoginStart(
 +    std::optional<std::string> response_body) {
-+  auto response = response_body
-+                      ? base::JSONReader::ReadDict(*response_body,
-+                                                   base::JSON_PARSE_RFC)
-+                      : std::nullopt;
++  auto response = response_body ? base::JSONReader::ReadDict(
++                                      *response_body, base::JSON_PARSE_RFC)
++                                : std::nullopt;
 +  if (!response) {
 +    RejectLogin("The product provider did not start sign-in");
 +    return;
 +  }
-+  const std::string* authorization_url = response->FindString("authorizationUrl");
++  const std::string* authorization_url =
++      response->FindString("authorizationUrl");
 +  const std::string* flow_id = response->FindString("flowId");
 +  const std::string* state = response->FindString("state");
 +  const GURL authorization(authorization_url ? *authorization_url : "");
-+  if (!IsIssuerAuthorizationUrl(authorization) ||
-+      !flow_id || flow_id->empty() || !state || state->empty()) {
++  if (!IsIssuerAuthorizationUrl(authorization) || !flow_id ||
++      flow_id->empty() || !state || state->empty()) {
 +    RejectLogin("The product provider returned an invalid sign-in request");
 +    return;
 +  }
@@ -13769,10 +15580,9 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +
 +void CloudChromeLoginHandler::OnLoginComplete(
 +    std::optional<std::string> response_body) {
-+  auto response = response_body
-+                      ? base::JSONReader::ReadDict(*response_body,
-+                                                   base::JSON_PARSE_RFC)
-+                      : std::nullopt;
++  auto response = response_body ? base::JSONReader::ReadDict(
++                                      *response_body, base::JSON_PARSE_RFC)
++                                : std::nullopt;
 +  const std::string* session_id =
 +      response ? response->FindString("sessionId") : nullptr;
 +  const std::string* subject_id =
@@ -13780,53 +15590,975 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +  const std::optional<double> expiry =
 +      response ? response->FindDouble("expiresAtMs") : std::nullopt;
 +  if (!response || !session_id || session_id->empty() || !subject_id ||
-+      subject_id->empty() || !expiry || *expiry <= base::Time::Now().InMillisecondsSinceUnixEpoch()) {
++      subject_id->empty() || !expiry ||
++      *expiry <= base::Time::Now().InMillisecondsSinceUnixEpoch()) {
 +    RejectLogin("Product sign-in could not be completed");
 +    return;
 +  }
 +  session_id_ = *session_id;
 +  subject_id_ = *subject_id;
 +  auto session = mojom::ProductSession::New();
-+  session->session_id = session_id_;
 +  session->subject_id = subject_id_;
 +  session->expires_at_ms = *expiry;
 +  session->credential_type = "product-session";
 +  std::move(sign_in_callback_).Run(std::move(session));
++  ReattachNativeSpace();
 +}
 +
 +void CloudChromeLoginHandler::SignOut(SignOutCallback callback) {
 +  if (sign_out_callback_) {
-+    std::move(callback).Run(false);
 +    return;
 +  }
 +  sign_out_callback_ = std::move(callback);
++  while (!viewer_requests_.empty()) {
++    CancelViewerRequest(viewer_requests_.begin()->first);
++  }
 +  if (session_id_.empty()) {
 +    std::move(sign_out_callback_).Run(true);
 +    return;
 +  }
++  native_control_poll_timer_.Stop();
++  native_control_poll_in_flight_ = false;
++  ++loader_generation_;
++  loader_.reset();
 +  base::DictValue body;
 +  PostJson("/product/logout", std::move(body),
 +           base::BindOnce(&CloudChromeLoginHandler::OnLogout,
 +                          weak_factory_.GetWeakPtr()));
 +}
 +
-+void CloudChromeLoginHandler::CancelSignIn() {
-+  if (!sign_in_callback_) {
++void CloudChromeLoginHandler::CreateAndPairNativeSpace(
++    CreateAndPairNativeSpaceCallback callback) {
++  if (session_id_.empty() || pairing_callback_ || loader_) {
++    std::move(callback).Run(mojom::NativePairingResult::New(
++        false, "not_signed_in_or_pairing_busy", "", "", "", false));
 +    return;
 +  }
++  const std::optional<std::string> bridge_token = ReadNativeBridgeToken();
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  const std::optional<std::string> local_space_id =
++      service ? service->GetLocalSpaceForProfile(profile) : std::nullopt;
++  if (!bridge_token || !profile || !local_space_id ||
++      ProductOrigin() == std::nullopt) {
++    std::move(callback).Run(mojom::NativePairingResult::New(
++        false, "native_pairing_unavailable", "", "", "", false));
++    return;
++  }
++  native_bridge_token_ = *bridge_token;
++  pairing_callback_ = std::move(callback);
++  RequestJson("POST", "/product/native-spaces/create", base::DictValue(), 201,
++              base::BindOnce(&CloudChromeLoginHandler::OnCreateNativeSpace,
++                             weak_factory_.GetWeakPtr()));
++}
++
++void CloudChromeLoginHandler::OnCreateNativeSpace(
++    std::optional<std::string> response_body) {
++  const auto response =
++      response_body
++          ? base::JSONReader::ReadDict(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const std::string* space_id =
++      response ? response->FindString("spaceId") : nullptr;
++  const std::string* location =
++      response ? response->FindString("location") : nullptr;
++  const std::optional<int> generation =
++      response ? response->FindInt("runtimeGeneration") : std::nullopt;
++  if (!space_id || !SpaceControlLeaseRegistry::IsValidSpaceId(*space_id) ||
++      !location || *location != "local" || !generation || *generation < 1) {
++    ResolvePairing("local_space_creation_failed", false);
++    return;
++  }
++  pairing_product_space_id_ = *space_id;
++  RequestJson("GET", "/product/spaces", base::DictValue(), 200,
++              base::BindOnce(&CloudChromeLoginHandler::OnPairSpaceList,
++                             weak_factory_.GetWeakPtr(), *space_id));
++}
++
++void CloudChromeLoginHandler::CancelSignIn() {
 +  RejectLogin("Sign-in canceled");
++}
++
++void CloudChromeLoginHandler::ListNativeSpaces(
++    ListNativeSpacesCallback callback) {
++  if (session_id_.empty() || list_spaces_callback_) {
++    std::move(callback).Run({});
++    return;
++  }
++  list_spaces_callback_ = std::move(callback);
++  RequestJson("GET", "/product/spaces", base::DictValue(), 200,
++              base::BindOnce(&CloudChromeLoginHandler::OnListSpaces,
++                             weak_factory_.GetWeakPtr()));
++}
++
++void CloudChromeLoginHandler::OnListSpaces(
++    std::optional<std::string> response_body) {
++  std::vector<mojom::ProductSpaceOptionPtr> result;
++  const auto response =
++      response_body
++          ? base::JSONReader::Read(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const base::ListValue* spaces = response ? response->GetIfList() : nullptr;
++  if (spaces) {
++    for (const base::Value& value : *spaces) {
++      const base::DictValue* space = value.GetIfDict();
++      const std::string* id = space ? space->FindString("id") : nullptr;
++      const std::string* name = space ? space->FindString("name") : nullptr;
++      const std::string* location =
++          space ? space->FindString("location") : nullptr;
++      const std::string* lifecycle =
++          space ? space->FindString("lifecycleState") : nullptr;
++      const std::optional<int> generation =
++          space ? space->FindInt("runtimeGeneration") : std::nullopt;
++      const base::DictValue* lease = space ? space->FindDict("lease") : nullptr;
++      const std::string* holder = lease ? lease->FindString("holder") : nullptr;
++      const bool held_by_you =
++          lease && lease->FindBool("heldByYou").value_or(false);
++      const std::optional<int> epoch =
++          lease ? lease->FindInt("epoch") : std::nullopt;
++      const std::optional<double> expiry =
++          lease ? lease->FindDouble("expiresAtMs") : std::nullopt;
++      if (!id || id->empty() || id->size() > 128 || !location ||
++          *location != "local" || !generation || *generation < 1 ||
++          !lifecycle || *lifecycle != "active" || !holder ||
++          *holder != "human" || !held_by_you || !epoch || *epoch < 1 ||
++          !expiry || !std::isfinite(*expiry) ||
++          *expiry <= base::Time::Now().InMillisecondsSinceUnixEpoch()) {
++        continue;
++      }
++      const std::optional<int> lease_generation =
++          lease->FindInt("runtimeGeneration");
++      if (!lease_generation || *lease_generation != *generation) {
++        continue;
++      }
++      result.push_back(mojom::ProductSpaceOption::New(
++          *id, name ? *name : *id, base::NumberToString(*generation),
++          base::NumberToString(*epoch), *expiry));
++    }
++  }
++  if (list_spaces_callback_) {
++    std::move(list_spaces_callback_).Run(std::move(result));
++  }
++}
++
++void CloudChromeLoginHandler::ReattachNativeSpace(bool force_rebind) {
++  if (session_id_.empty()) {
++    return;
++  }
++  const std::optional<std::string> bridge_token = ReadNativeBridgeToken();
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  const std::optional<std::string> local_space_id =
++      service ? service->GetLocalSpaceForProfile(profile) : std::nullopt;
++  if (!bridge_token || !profile || !service || !local_space_id) {
++    return;
++  }
++  const auto binding = service->GetNativeSpaceBinding(*local_space_id);
++  if (!binding || binding->profile_ref != profile->GetPath().AsUTF8Unsafe() ||
++      binding->channel_token.empty()) {
++    return;
++  }
++  native_bridge_token_ = *bridge_token;
++  paired_local_space_id_ = binding->local_space_id;
++  paired_product_space_id_ = binding->product_space_id;
++  paired_channel_token_ = binding->channel_token;
++  paired_profile_ref_ = binding->profile_ref;
++  paired_runtime_generation_ = binding->runtime_generation;
++  RequestJson(
++      "GET", "/product/spaces", base::DictValue(), 200,
++      base::BindOnce(&CloudChromeLoginHandler::OnReattachSpaceList,
++                     weak_factory_.GetWeakPtr(), binding->local_space_id,
++                     binding->product_space_id, binding->profile_ref,
++                     (force_rebind || binding->native_instance_id !=
++                                          service->native_instance_id()
++                          ? 0
++                          : binding->runtime_generation)));
++}
++
++void CloudChromeLoginHandler::OnReattachSpaceList(
++    std::string local_space_id,
++    std::string product_space_id,
++    std::string profile_ref,
++    uint64_t previous_runtime_generation,
++    std::optional<std::string> response_body) {
++  const auto response =
++      response_body
++          ? base::JSONReader::Read(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const base::ListValue* spaces = response ? response->GetIfList() : nullptr;
++  const base::DictValue* selected = nullptr;
++  if (spaces) {
++    for (const base::Value& value : *spaces) {
++      const base::DictValue* space = value.GetIfDict();
++      const std::string* id = space ? space->FindString("id") : nullptr;
++      if (id && *id == product_space_id) {
++        selected = space;
++        break;
++      }
++    }
++  }
++  const std::optional<int> generation =
++      selected ? selected->FindInt("runtimeGeneration") : std::nullopt;
++  const std::string* location =
++      selected ? selected->FindString("location") : nullptr;
++  const std::string* lifecycle =
++      selected ? selected->FindString("lifecycleState") : nullptr;
++  if (!selected || !location || *location != "local" || !generation ||
++      *generation < 1 || !lifecycle || *lifecycle != "active") {
++    return;
++  }
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  if (!service) {
++    return;
++  }
++  const auto current_generation = static_cast<uint64_t>(*generation);
++  if (current_generation != previous_runtime_generation) {
++    base::DictValue body;
++    body.Set("spaceId", product_space_id);
++    body.Set("localSpaceId", local_space_id);
++    body.Set("profileRef", profile_ref);
++    body.Set("nativeInstanceId", service->native_instance_id());
++    body.Set("expectedChannelToken", paired_channel_token_);
++    body.Set("runtimeGeneration", *generation);
++    RequestJson(
++        "POST", "/product/native-spaces/bind", std::move(body), 201,
++        base::BindOnce(&CloudChromeLoginHandler::OnReattachBindResponse,
++                       weak_factory_.GetWeakPtr(), local_space_id,
++                       product_space_id, profile_ref, current_generation),
++        200);
++    return;
++  }
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  const base::DictValue* lease = selected->FindDict("lease");
++  const std::string* holder = lease ? lease->FindString("holder") : nullptr;
++  const bool held_by_you =
++      lease && lease->FindBool("heldByYou").value_or(false);
++  const std::optional<int> epoch =
++      lease ? lease->FindInt("epoch") : std::nullopt;
++  const std::optional<int> lease_generation =
++      lease ? lease->FindInt("runtimeGeneration") : std::nullopt;
++  const std::optional<double> expiry =
++      lease ? lease->FindDouble("expiresAtMs") : std::nullopt;
++  bool control_ready = false;
++  if (profile && service && holder && *holder == "human" && held_by_you &&
++      epoch && *epoch > 0 && lease_generation &&
++      static_cast<uint64_t>(*lease_generation) == current_generation &&
++      expiry && std::isfinite(*expiry) &&
++      *expiry > base::Time::Now().InMillisecondsSinceUnixEpoch()) {
++    const auto applied = service->ApplyProductControlLease(
++        profile, product_space_id, "human", subject_id_,
++        static_cast<uint64_t>(*epoch),
++        base::Time::FromMillisecondsSinceUnixEpoch(
++            static_cast<int64_t>(*expiry)),
++        current_generation);
++    control_ready =
++        applied == SpaceControlLeaseRegistry::ApplyResult::kApplied ||
++        applied == SpaceControlLeaseRegistry::ApplyResult::kIdempotent;
++  }
++  native_control_poll_timer_.Start(
++      FROM_HERE, kNativeControlPollInterval,
++      base::BindRepeating(&CloudChromeLoginHandler::PollNativeControl,
++                          weak_factory_.GetWeakPtr()));
++  PollNativeControl();
++  if (pairing_callback_ && pairing_product_space_id_ == product_space_id) {
++    ResolvePairing("paired", true, control_ready);
++  }
++}
++
++void CloudChromeLoginHandler::OnReattachBindResponse(
++    std::string local_space_id,
++    std::string product_space_id,
++    std::string profile_ref,
++    uint64_t runtime_generation,
++    std::optional<std::string> response_body) {
++  const auto response =
++      response_body
++          ? base::JSONReader::ReadDict(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const std::string* channel_token =
++      response ? response->FindString("channelToken") : nullptr;
++  const std::optional<int> response_generation =
++      response ? response->FindInt("runtimeGeneration") : std::nullopt;
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  if (!channel_token || channel_token->empty() || !response_generation ||
++      *response_generation < 1 ||
++      static_cast<uint64_t>(*response_generation) < runtime_generation ||
++      !profile || !service ||
++      profile->GetPath().AsUTF8Unsafe() != profile_ref ||
++      service->GetLocalSpaceForProfile(profile) != local_space_id ||
++      !service->BindProductSpaceForProfile(
++          profile, product_space_id, *channel_token,
++          static_cast<uint64_t>(*response_generation))) {
++    return;
++  }
++  native_page_runtime_.reset();
++  paired_local_space_id_ = local_space_id;
++  paired_product_space_id_ = product_space_id;
++  paired_channel_token_ = *channel_token;
++  paired_profile_ref_ = profile_ref;
++  paired_runtime_generation_ = static_cast<uint64_t>(*response_generation);
++  EnsureNativePageRuntime();
++  RequestJson("GET", "/product/spaces", base::DictValue(), 200,
++              base::BindOnce(&CloudChromeLoginHandler::OnReattachSpaceList,
++                             weak_factory_.GetWeakPtr(), local_space_id,
++                             product_space_id, profile_ref,
++                             paired_runtime_generation_));
++}
++
++void CloudChromeLoginHandler::PairNativeSpace(
++    const std::string& product_space_id,
++    PairNativeSpaceCallback callback) {
++  if (session_id_.empty() || pairing_callback_) {
++    std::move(callback).Run(
++        mojom::NativePairingResult::New(false, "not_signed_in_or_pairing_busy",
++                                        "", product_space_id, "", false));
++    return;
++  }
++  if (!SpaceControlLeaseRegistry::IsValidSpaceId(product_space_id)) {
++    std::move(callback).Run(mojom::NativePairingResult::New(
++        false, "invalid_space_id", "", product_space_id, "", false));
++    return;
++  }
++  const std::optional<std::string> bridge_token = ReadNativeBridgeToken();
++  if (!bridge_token) {
++    std::move(callback).Run(mojom::NativePairingResult::New(
++        false, "native_pairing_unavailable", "", product_space_id, "", false));
++    return;
++  }
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  const std::optional<std::string> local_space_id =
++      service ? service->GetLocalSpaceForProfile(profile) : std::nullopt;
++  if (!profile || !local_space_id || ProductOrigin() == std::nullopt) {
++    std::move(callback).Run(
++        mojom::NativePairingResult::New(false, "current_profile_not_pairable",
++                                        "", product_space_id, "", false));
++    return;
++  }
++  native_bridge_token_ = *bridge_token;
++  pairing_callback_ = std::move(callback);
++  pairing_product_space_id_ = product_space_id;
++  RequestJson("GET", "/product/spaces", base::DictValue(), 200,
++              base::BindOnce(&CloudChromeLoginHandler::OnPairSpaceList,
++                             weak_factory_.GetWeakPtr(), product_space_id));
++}
++
++void CloudChromeLoginHandler::OnPairSpaceList(
++    std::string product_space_id,
++    std::optional<std::string> response_body) {
++  const auto response =
++      response_body
++          ? base::JSONReader::Read(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const base::ListValue* spaces = response ? response->GetIfList() : nullptr;
++  const base::DictValue* selected = nullptr;
++  if (spaces) {
++    for (const base::Value& value : *spaces) {
++      const base::DictValue* space = value.GetIfDict();
++      const std::string* id = space ? space->FindString("id") : nullptr;
++      if (id && *id == product_space_id) {
++        selected = space;
++        break;
++      }
++    }
++  }
++  const std::optional<int> generation =
++      selected ? selected->FindInt("runtimeGeneration") : std::nullopt;
++  const std::string* location =
++      selected ? selected->FindString("location") : nullptr;
++  const std::string* lifecycle =
++      selected ? selected->FindString("lifecycleState") : nullptr;
++  const base::DictValue* lease =
++      selected ? selected->FindDict("lease") : nullptr;
++  const std::string* lease_holder =
++      lease ? lease->FindString("holder") : nullptr;
++  const bool held_by_you =
++      lease && lease->FindBool("heldByYou").value_or(false);
++  const std::optional<int> lease_epoch =
++      lease ? lease->FindInt("epoch") : std::nullopt;
++  const std::optional<double> lease_expiry =
++      lease ? lease->FindDouble("expiresAtMs") : std::nullopt;
++  const std::optional<int> lease_generation =
++      lease ? lease->FindInt("runtimeGeneration") : std::nullopt;
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  const std::optional<std::string> local_space_id =
++      service ? service->GetLocalSpaceForProfile(profile) : std::nullopt;
++  if (!selected || !location || *location != "local" || !generation ||
++      *generation < 1 || !lifecycle || *lifecycle != "active" ||
++      !lease_holder || *lease_holder != "human" || !held_by_you ||
++      !lease_epoch || *lease_epoch < 1 || !lease_expiry ||
++      !std::isfinite(*lease_expiry) ||
++      *lease_expiry <= base::Time::Now().InMillisecondsSinceUnixEpoch() ||
++      !lease_generation || *lease_generation != *generation || !profile ||
++      !service || !local_space_id) {
++    ResolvePairing("product_space_not_active_or_not_owned", false);
++    return;
++  }
++  const std::string profile_ref = profile->GetPath().AsUTF8Unsafe();
++  const auto current_binding = service->GetNativeSpaceBinding(*local_space_id);
++  base::DictValue body;
++  body.Set("spaceId", product_space_id);
++  body.Set("localSpaceId", *local_space_id);
++  body.Set("profileRef", profile_ref);
++  body.Set("nativeInstanceId", service->native_instance_id());
++  body.Set("expectedChannelToken",
++           current_binding ? current_binding->channel_token : std::string());
++  body.Set("runtimeGeneration", *generation);
++  RequestJson(
++      "POST", "/product/native-spaces/bind", std::move(body), 201,
++      base::BindOnce(&CloudChromeLoginHandler::OnPairBindResponse,
++                     weak_factory_.GetWeakPtr(), product_space_id,
++                     *local_space_id, static_cast<uint64_t>(*generation)),
++      200);
++}
++
++void CloudChromeLoginHandler::OnPairBindResponse(
++    std::string product_space_id,
++    std::string local_space_id,
++    uint64_t runtime_generation,
++    std::optional<std::string> response_body) {
++  const auto response =
++      response_body
++          ? base::JSONReader::ReadDict(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const std::string* channel_token =
++      response ? response->FindString("channelToken") : nullptr;
++  const std::optional<int> response_generation =
++      response ? response->FindInt("runtimeGeneration") : std::nullopt;
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  if (!channel_token || channel_token->empty() || channel_token->size() > 256 ||
++      !response_generation || *response_generation < 1 ||
++      static_cast<uint64_t>(*response_generation) < runtime_generation ||
++      !profile || !service ||
++      !service->BindProductSpaceForProfile(
++          profile, product_space_id, *channel_token,
++          static_cast<uint64_t>(*response_generation))) {
++    ResolvePairing("native_binding_rejected", false);
++    return;
++  }
++  native_page_runtime_.reset();
++  const auto binding = service->GetNativeSpaceBinding(local_space_id);
++  if (!binding || binding->product_space_id != product_space_id ||
++      binding->profile_ref != profile->GetPath().AsUTF8Unsafe() ||
++      binding->native_instance_id != service->native_instance_id() ||
++      binding->channel_token != *channel_token ||
++      binding->runtime_generation !=
++          static_cast<uint64_t>(*response_generation)) {
++    ResolvePairing("native_binding_mismatch", false);
++    return;
++  }
++  paired_local_space_id_ = local_space_id;
++  paired_product_space_id_ = product_space_id;
++  paired_channel_token_ = *channel_token;
++  paired_profile_ref_ = binding->profile_ref;
++  paired_runtime_generation_ = static_cast<uint64_t>(*response_generation);
++  EnsureNativePageRuntime();
++  pairing_product_space_id_ = product_space_id;
++  RequestJson("GET", "/product/spaces", base::DictValue(), 200,
++              base::BindOnce(&CloudChromeLoginHandler::OnReattachSpaceList,
++                             weak_factory_.GetWeakPtr(), local_space_id,
++                             product_space_id, paired_profile_ref_,
++                             paired_runtime_generation_));
++}
++
++void CloudChromeLoginHandler::ResolvePairing(std::string status,
++                                             bool success,
++                                             bool control_ready) {
++  if (!pairing_callback_) {
++    return;
++  }
++  auto result = mojom::NativePairingResult::New(
++      success, std::move(status), paired_local_space_id_,
++      success ? paired_product_space_id_ : pairing_product_space_id_,
++      success ? base::NumberToString(paired_runtime_generation_)
++              : std::string(),
++      control_ready);
++  pairing_product_space_id_.clear();
++  std::move(pairing_callback_).Run(std::move(result));
++}
++
++void CloudChromeLoginHandler::PollNativeControl() {
++  if (session_id_.empty() || native_bridge_token_.empty() ||
++      paired_channel_token_.empty() || native_control_poll_in_flight_ ||
++      loader_) {
++    return;
++  }
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  if (!service) {
++    return;
++  }
++  native_control_poll_in_flight_ = true;
++  base::DictValue body;
++  body.Set("channelToken", paired_channel_token_);
++  body.Set("localSpaceId", paired_local_space_id_);
++  body.Set("profileRef", paired_profile_ref_);
++  body.Set("nativeInstanceId", service->native_instance_id());
++  RequestJson("POST", "/product/native-spaces/pending", std::move(body), 200,
++              base::BindOnce(&CloudChromeLoginHandler::OnNativeControlPoll,
++                             weak_factory_.GetWeakPtr()),
++              409);
++}
++
++void CloudChromeLoginHandler::OnNativeControlPoll(
++    std::optional<std::string> response_body) {
++  native_control_poll_in_flight_ = false;
++  const auto response =
++      response_body
++          ? base::JSONReader::ReadDict(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const std::string* error_code =
++      response ? response->FindString("errorCode") : nullptr;
++  if (error_code && *error_code == "RUNTIME_REPLACED") {
++    auto* profile = web_ui_ && web_ui_->GetWebContents()
++                        ? Profile::FromBrowserContext(
++                              web_ui_->GetWebContents()->GetBrowserContext())
++                        : nullptr;
++    auto* service =
++        g_browser_process && g_browser_process->GetFeatures()
++            ? g_browser_process->GetFeatures()->space_browser_service()
++            : nullptr;
++    if (profile && service) {
++      // The old lease must stop authorizing local input before asking the
++      // product service to bind this profile to the replacement runtime.
++      service->ClearProductControlLease(profile);
++      native_page_runtime_.reset();
++      completed_native_commands_.clear();
++      completed_native_command_order_.clear();
++      active_native_request_id_.clear();
++      ReattachNativeSpace(/*force_rebind=*/true);
++    }
++    return;
++  }
++  // `/pending` is authenticated against the exact channel, profile, process,
++  // and product Space. Its committed lease snapshot restores native authority
++  // after a WebUI handler reload, before any newer queued transition is
++  // applied.
++  {
++    const base::DictValue* lease =
++        response ? response->FindDict("lease") : nullptr;
++    if (lease) {
++      auto* profile = web_ui_ && web_ui_->GetWebContents()
++                          ? Profile::FromBrowserContext(
++                                web_ui_->GetWebContents()->GetBrowserContext())
++                          : nullptr;
++      auto* service =
++          g_browser_process && g_browser_process->GetFeatures()
++              ? g_browser_process->GetFeatures()->space_browser_service()
++              : nullptr;
++      const auto binding =
++          service ? service->GetNativeSpaceBinding(paired_local_space_id_)
++                  : std::nullopt;
++      const std::string* lease_space_id = lease->FindString("spaceId");
++      const std::string* holder = lease->FindString("holder");
++      const std::string* principal_id = lease->FindString("principalId");
++      const std::optional<int> epoch = lease->FindInt("epoch");
++      const std::optional<int> generation = lease->FindInt("runtimeGeneration");
++      const std::optional<double> expiry = lease->FindDouble("expiresAtMs");
++      if (!profile || !service || !binding ||
++          binding->local_space_id != paired_local_space_id_ ||
++          binding->product_space_id != paired_product_space_id_ ||
++          binding->profile_ref != paired_profile_ref_ ||
++          binding->channel_token != paired_channel_token_ ||
++          binding->native_instance_id != service->native_instance_id() ||
++          binding->runtime_generation != paired_runtime_generation_ ||
++          profile->GetPath().AsUTF8Unsafe() != paired_profile_ref_ ||
++          service->GetLocalSpaceForProfile(profile) != paired_local_space_id_ ||
++          !lease_space_id || *lease_space_id != paired_product_space_id_ ||
++          !holder ||
++          (*holder != "human" && *holder != "agent" && *holder != "unowned") ||
++          !principal_id || !epoch || *epoch < 1 || !generation ||
++          static_cast<uint64_t>(*generation) != paired_runtime_generation_ ||
++          !expiry || !std::isfinite(*expiry) ||
++          *expiry <= base::Time::Now().InMillisecondsSinceUnixEpoch()) {
++        return;
++      }
++      const auto applied = service->ApplyProductControlLease(
++          profile, *lease_space_id, *holder, *principal_id,
++          static_cast<uint64_t>(*epoch),
++          base::Time::FromMillisecondsSinceUnixEpoch(
++              static_cast<int64_t>(*expiry)),
++          static_cast<uint64_t>(*generation));
++      if (applied != SpaceControlLeaseRegistry::ApplyResult::kApplied &&
++          applied != SpaceControlLeaseRegistry::ApplyResult::kIdempotent &&
++          applied != SpaceControlLeaseRegistry::ApplyResult::kStaleEpoch) {
++        return;
++      }
++    }
++  }
++  const base::ListValue* transitions =
++      response ? response->FindList("transitions") : nullptr;
++  if (!transitions || transitions->empty()) {
++    if (transitions) {
++      PollNativeCommand();
++    }
++    return;
++  }
++  const base::DictValue* transition = transitions->front().GetIfDict();
++  const std::string* transition_id =
++      transition ? transition->FindString("transitionId") : nullptr;
++  const std::string* space_id =
++      transition ? transition->FindString("spaceId") : nullptr;
++  const std::string* holder =
++      transition ? transition->FindString("holder") : nullptr;
++  const std::string* principal_id =
++      transition ? transition->FindString("principalId") : nullptr;
++  const std::optional<int> epoch =
++      transition ? transition->FindInt("epoch") : std::nullopt;
++  const std::optional<int> generation =
++      transition ? transition->FindInt("runtimeGeneration") : std::nullopt;
++  const std::optional<double> expiry =
++      transition ? transition->FindDouble("expiresAtMs") : std::nullopt;
++  if (!transition_id || transition_id->empty() || !space_id ||
++      *space_id != paired_product_space_id_ || !holder || !epoch ||
++      *epoch < 1 || !generation || *generation < 1 ||
++      static_cast<uint64_t>(*generation) != paired_runtime_generation_ ||
++      !expiry || !std::isfinite(*expiry) ||
++      *expiry <= base::Time::Now().InMillisecondsSinceUnixEpoch()) {
++    return;
++  }
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  if (!profile || !service) {
++    return;
++  }
++  const auto applied = service->ApplyProductControlLease(
++      profile, *space_id, *holder, principal_id ? *principal_id : std::string(),
++      static_cast<uint64_t>(*epoch),
++      base::Time::FromMillisecondsSinceUnixEpoch(static_cast<int64_t>(*expiry)),
++      static_cast<uint64_t>(*generation));
++  if (applied != SpaceControlLeaseRegistry::ApplyResult::kApplied &&
++      applied != SpaceControlLeaseRegistry::ApplyResult::kIdempotent) {
++    return;
++  }
++  base::DictValue body;
++  body.Set("channelToken", paired_channel_token_);
++  body.Set("localSpaceId", paired_local_space_id_);
++  body.Set("profileRef", paired_profile_ref_);
++  body.Set("nativeInstanceId", service->native_instance_id());
++  body.Set("transitionId", *transition_id);
++  RequestJson("POST", "/product/native-spaces/ack", std::move(body), 200,
++              base::BindOnce(&CloudChromeLoginHandler::OnNativeControlAck,
++                             weak_factory_.GetWeakPtr()));
++}
++
++void CloudChromeLoginHandler::OnNativeControlAck(std::optional<std::string>) {
++  PollNativeCommand();
++}
++
++void CloudChromeLoginHandler::EnsureNativePageRuntime() {
++  if (paired_local_space_id_.empty() || paired_product_space_id_.empty() ||
++      paired_channel_token_.empty() || paired_profile_ref_.empty() ||
++      !web_ui_ || !web_ui_->GetWebContents() || !g_browser_process ||
++      !g_browser_process->GetFeatures()) {
++    native_page_runtime_.reset();
++    return;
++  }
++  auto* profile = Profile::FromBrowserContext(
++      web_ui_->GetWebContents()->GetBrowserContext());
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  if (!profile || !service ||
++      profile->GetPath().AsUTF8Unsafe() != paired_profile_ref_ ||
++      service->GetLocalSpaceForProfile(profile) != paired_local_space_id_) {
++    if (service) {
++      service->ReleaseNativeCommandConsumer(paired_local_space_id_,
++                                            native_command_consumer_id_);
++    }
++    native_page_runtime_.reset();
++    return;
++  }
++  const auto binding = service->GetNativeSpaceBinding(paired_local_space_id_);
++  if (!binding || binding->product_space_id != paired_product_space_id_ ||
++      binding->profile_ref != paired_profile_ref_ ||
++      binding->channel_token != paired_channel_token_ ||
++      binding->runtime_generation != paired_runtime_generation_) {
++    service->ReleaseNativeCommandConsumer(paired_local_space_id_,
++                                          native_command_consumer_id_);
++    native_page_runtime_.reset();
++    return;
++  }
++  if (!service->ClaimNativeCommandConsumer(paired_local_space_id_,
++                                           native_command_consumer_id_)) {
++    native_page_runtime_.reset();
++    return;
++  }
++  if (!native_page_runtime_) {
++    native_page_runtime_ =
++        std::make_unique<cloud_chrome::automation::NativePageRuntime>(
++            service->GetWeakPtr(), paired_local_space_id_,
++            paired_product_space_id_, paired_channel_token_,
++            paired_profile_ref_, paired_runtime_generation_);
++  }
++}
++
++void CloudChromeLoginHandler::PollNativeCommand() {
++  EnsureNativePageRuntime();
++  if (!active_native_request_id_.empty() && !loader_ &&
++      !native_command_execution_in_flight_) {
++    auto completed = completed_native_commands_.find(active_native_request_id_);
++    if (completed != completed_native_commands_.end()) {
++      SendNativeCommandResult(active_native_request_id_,
++                              completed->second.Clone());
++      return;
++    }
++  }
++  if (session_id_.empty() || native_bridge_token_.empty() ||
++      paired_channel_token_.empty() || native_command_poll_in_flight_ ||
++      native_command_execution_in_flight_ || loader_ || !native_page_runtime_) {
++    return;
++  }
++  base::DictValue body;
++  body.Set("channelToken", paired_channel_token_);
++  body.Set("localSpaceId", paired_local_space_id_);
++  body.Set("profileRef", paired_profile_ref_);
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  if (!service) {
++    return;
++  }
++  body.Set("nativeInstanceId", service->native_instance_id());
++  native_command_poll_in_flight_ = true;
++  RequestJson("POST", "/product/native-spaces/commands/next", std::move(body),
++              200,
++              base::BindOnce(&CloudChromeLoginHandler::OnNativeCommandPoll,
++                             weak_factory_.GetWeakPtr()));
++}
++
++void CloudChromeLoginHandler::OnNativeCommandPoll(
++    std::optional<std::string> response_body) {
++  native_command_poll_in_flight_ = false;
++  const auto response =
++      response_body
++          ? base::JSONReader::ReadDict(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const base::DictValue* queued =
++      response ? response->FindDict("command") : nullptr;
++  if (!queued) {
++    return;
++  }
++  const std::string* request_id = queued->FindString("requestId");
++  const std::string* principal_id = queued->FindString("principalId");
++  const base::DictValue* command = queued->FindDict("command");
++  if (!request_id || request_id->empty() || request_id->size() > 128 ||
++      !principal_id || principal_id->empty() || !command) {
++    // A malformed queue item cannot be safely acknowledged or executed.
++    return;
++  }
++  active_native_request_id_ = *request_id;
++  auto cached = completed_native_commands_.find(*request_id);
++  if (cached != completed_native_commands_.end()) {
++    SendNativeCommandResult(*request_id, cached->second.Clone());
++    return;
++  }
++  if (!web_ui_ || !web_ui_->GetWebContents()) {
++    return;
++  }
++  auto* profile = Profile::FromBrowserContext(
++      web_ui_->GetWebContents()->GetBrowserContext());
++  EnsureNativePageRuntime();
++  if (!profile || !native_page_runtime_) {
++    active_native_request_id_.clear();
++    return;
++  }
++  native_command_execution_in_flight_ = true;
++  native_page_runtime_->Execute(
++      profile, *principal_id, command->Clone(),
++      base::BindOnce(&CloudChromeLoginHandler::OnNativeCommandExecuted,
++                     weak_factory_.GetWeakPtr(), *request_id));
++}
++
++void CloudChromeLoginHandler::OnNativeCommandExecuted(
++    std::string request_id,
++    cloud_chrome::automation::NativePageRuntime::Result result) {
++  if (request_id.empty() || request_id != active_native_request_id_) {
++    return;
++  }
++  native_command_execution_in_flight_ = false;
++  base::DictValue result_body;
++  if (result.has_value()) {
++    const base::Value* payload = result->Find("result");
++    if (!payload) {
++      result_body.Set("error", base::DictValue()
++                                   .Set("code", "OUTCOME_UNKNOWN")
++                                   .Set("message", "native result was empty"));
++    } else {
++      result_body.Set("result",
++                      base::DictValue().Set("result", payload->Clone()));
++    }
++  } else {
++    std::string code = result.error().code;
++    static constexpr std::string_view kCodes[] = {
++        "NOT_AUTHORIZED",   "LEASE_STALE",       "RUNTIME_REPLACED",
++        "REF_STALE",        "DEADLINE_EXCEEDED", "OUTCOME_UNKNOWN",
++        "INVALID_ARGUMENT", "RESYNC_REQUIRED"};
++    if (std::find(std::begin(kCodes), std::end(kCodes), code) ==
++        std::end(kCodes)) {
++      code = "OUTCOME_UNKNOWN";
++    }
++    result_body.Set("error", base::DictValue()
++                                 .Set("code", std::move(code))
++                                 .Set("message", result.error().message));
++  }
++  completed_native_commands_.insert_or_assign(request_id, result_body.Clone());
++  completed_native_command_order_.push_back(request_id);
++  while (completed_native_command_order_.size() > 32) {
++    const std::string expired = completed_native_command_order_.front();
++    completed_native_command_order_.erase(
++        completed_native_command_order_.begin());
++    if (expired != request_id) {
++      completed_native_commands_.erase(expired);
++    }
++  }
++  SendNativeCommandResult(std::move(request_id), std::move(result_body));
++}
++
++void CloudChromeLoginHandler::SendNativeCommandResult(
++    std::string request_id,
++    base::DictValue result_body) {
++  base::DictValue body;
++  body.Set("channelToken", paired_channel_token_);
++  body.Set("localSpaceId", paired_local_space_id_);
++  body.Set("profileRef", paired_profile_ref_);
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  if (!service) {
++    return;
++  }
++  body.Set("nativeInstanceId", service->native_instance_id());
++  body.Set("requestId", request_id);
++  for (auto [key, value] : result_body) {
++    body.Set(key, std::move(value));
++  }
++  RequestJson("POST", "/product/native-spaces/commands/result", std::move(body),
++              200,
++              base::BindOnce(&CloudChromeLoginHandler::OnNativeCommandResult,
++                             weak_factory_.GetWeakPtr()));
++}
++
++void CloudChromeLoginHandler::OnNativeCommandResult(
++    std::optional<std::string> response_body) {
++  const auto response =
++      response_body
++          ? base::JSONReader::ReadDict(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const std::string* status =
++      response ? response->FindString("status") : nullptr;
++  if (status && *status == "accepted") {
++    completed_native_commands_.clear();
++    completed_native_command_order_.clear();
++    active_native_request_id_.clear();
++    native_command_execution_in_flight_ = false;
++    PollNativeControl();
++  }
 +}
 +
 +void CloudChromeLoginHandler::OnLogout(
 +    std::optional<std::string> response_body) {
-+  const auto response = response_body
-+                            ? base::JSONReader::ReadDict(*response_body,
-+                                                         base::JSON_PARSE_RFC)
-+                            : std::nullopt;
-+  const std::string* status = response ? response->FindString("status") : nullptr;
++  const auto response =
++      response_body
++          ? base::JSONReader::ReadDict(*response_body, base::JSON_PARSE_RFC)
++          : std::nullopt;
++  const std::string* status =
++      response ? response->FindString("status") : nullptr;
 +  if (!status || *status != "revoked") {
++    // Keep the existing session and native binding alive when logout fails.
++    // Resume lease delivery so the local gate cannot get stuck with an
++    // obsolete lease while the UI still reports that the user is signed in.
++    if (!paired_channel_token_.empty() && !native_bridge_token_.empty()) {
++      native_control_poll_timer_.Start(
++          FROM_HERE, kNativeControlPollInterval,
++          base::BindRepeating(&CloudChromeLoginHandler::PollNativeControl,
++                              weak_factory_.GetWeakPtr()));
++      PollNativeControl();
++    }
 +    std::move(sign_out_callback_).Run(false);
 +    return;
++  }
++  native_control_poll_timer_.Stop();
++  native_control_poll_in_flight_ = false;
++  if (web_ui_ && web_ui_->GetWebContents() && g_browser_process &&
++      g_browser_process->GetFeatures()) {
++    auto* profile = Profile::FromBrowserContext(
++        web_ui_->GetWebContents()->GetBrowserContext());
++    if (auto* service =
++            g_browser_process->GetFeatures()->space_browser_service()) {
++      service->ClearProductControlLease(profile);
++    }
++  }
++  native_bridge_token_.clear();
++  paired_local_space_id_.clear();
++  paired_product_space_id_.clear();
++  paired_channel_token_.clear();
++  paired_profile_ref_.clear();
++  paired_runtime_generation_ = 0;
++  native_page_runtime_.reset();
++  completed_native_commands_.clear();
++  completed_native_command_order_.clear();
++  active_native_request_id_.clear();
++  native_command_poll_in_flight_ = false;
++  if (g_browser_process && g_browser_process->GetFeatures()) {
++    if (auto* service =
++            g_browser_process->GetFeatures()->space_browser_service()) {
++      service->ReleaseNativeCommandConsumer(paired_local_space_id_,
++                                            native_command_consumer_id_);
++    }
 +  }
 +  session_id_.clear();
 +  subject_id_.clear();
@@ -13837,8 +16569,31 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +    std::string path,
 +    base::DictValue body,
 +    base::OnceCallback<void(std::optional<std::string>)> callback) {
++  const int expected_status = path == "/product/logout" ? 200 : 201;
++  RequestJson("POST", std::move(path), std::move(body), expected_status,
++              std::move(callback));
++}
++
++void CloudChromeLoginHandler::RequestJson(
++    std::string method,
++    std::string path,
++    base::DictValue body,
++    int expected_status,
++    base::OnceCallback<void(std::optional<std::string>)> callback,
++    int alternate_status) {
++  if (loader_) {
++    std::move(callback).Run(std::nullopt);
++    return;
++  }
++  const uint64_t request_generation = ++loader_generation_;
 +  std::string body_json;
-+  if (!base::JSONWriter::Write(body, &body_json)) {
++  if (method != "GET" && !base::JSONWriter::Write(body, &body_json)) {
++    std::move(callback).Run(std::nullopt);
++    return;
++  }
++  const bool native_bridge_request =
++      path.starts_with("/product/native-spaces/");
++  if (native_bridge_request && native_bridge_token_.empty()) {
 +    std::move(callback).Run(std::nullopt);
 +    return;
 +  }
@@ -13846,15 +16601,23 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +  request->url = GURL(product_origin_ + path);
 +  request->redirect_mode = network::mojom::RedirectMode::kError;
 +  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
-+  request->method = "POST";
++  request->method = method;
 +  if (!session_id_.empty()) {
 +    request->headers.SetHeader("Authorization", "Bearer " + session_id_);
 +  }
-+  request->headers.SetHeader("Content-Type", "application/json");
++  if (native_bridge_request) {
++    request->headers.SetHeader("x-cloud-chrome-native-bridge",
++                               native_bridge_token_);
++  }
++  if (method != "GET") {
++    request->headers.SetHeader("Content-Type", "application/json");
++  }
 +  loader_ = network::SimpleURLLoader::Create(std::move(request),
-+                                              kLoginTrafficAnnotation);
++                                             kLoginTrafficAnnotation);
 +  loader_->SetAllowHttpErrorResults(true);
-+  loader_->AttachStringForUpload(std::move(body_json), "application/json");
++  if (method != "GET") {
++    loader_->AttachStringForUpload(std::move(body_json), "application/json");
++  }
 +  auto factory = web_ui_->GetWebContents()
 +                     ->GetBrowserContext()
 +                     ->GetDefaultStoragePartition()
@@ -13863,42 +16626,55 @@ index 0000000000000000000000000000000000000000..cb18b8da58af9bfb26362ee340eb4667
 +  loader_->DownloadToString(
 +      factory_ptr,
 +      base::BindOnce(
-+          [](std::unique_ptr<network::SimpleURLLoader>* loader,
++          [](base::WeakPtr<CloudChromeLoginHandler> handler,
++             uint64_t request_generation,
 +             scoped_refptr<network::SharedURLLoaderFactory> keep_factory,
-+             int expected_status,
++             int expected_status, int alternate_status,
 +             base::OnceCallback<void(std::optional<std::string>)> callback,
 +             std::optional<std::string> body) {
-+            const auto* response = (*loader)->ResponseInfo();
++            // A newer request may replace this one after cancellation. Ignore
++            // stale callbacks so they cannot reset its loader or alter state.
++            if (!handler || handler->loader_generation_ != request_generation ||
++                !handler->loader_) {
++              return;
++            }
++            const auto* response = handler->loader_->ResponseInfo();
 +            if (!response || !response->headers ||
-+                response->headers->response_code() != expected_status) {
++                (response->headers->response_code() != expected_status &&
++                 response->headers->response_code() != alternate_status)) {
 +              body.reset();
 +            }
-+            loader->reset();
++            handler->loader_.reset();
 +            std::move(callback).Run(std::move(body));
 +          },
-+          &loader_, std::move(factory),
-+          path == "/product/logout" ? 200 : 201,
-+          std::move(callback)),
++          weak_factory_.GetWeakPtr(), request_generation, std::move(factory),
++          expected_status, alternate_status, std::move(callback)),
 +      64 * 1024);
 +}
 +
 +void CloudChromeLoginHandler::RejectLogin(const std::string& reason) {
-+  weak_factory_.InvalidateWeakPtrs();
++  ++loader_generation_;
 +  loader_.reset();
++  if (callback_cancelled_) {
++    callback_cancelled_->store(true);
++  }
 +  callback_listener_.reset();
 +  if (callback_cancelled_) {
 +    callback_cancelled_->store(true);
 +  }
-+  if (sign_in_callback_) std::move(sign_in_callback_).Run(nullptr);
++  if (!sign_in_callback_) {
++    return;
++  }
++  std::move(sign_in_callback_).Run(nullptr);
 +}
 +
 +}  // namespace cloud_chrome::remote
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9864c92a2f4f6869878ba7c9741f9a532faa5849
+index 0000000000000000000000000000000000000000..6901a11d4d90c10fef0324dca3589b97944b2361
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,155 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -13907,22 +16683,29 @@ index 0000000000000000000000000000000000000000..9864c92a2f4f6869878ba7c9741f9a53
 +#define CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_CLOUD_CHROME_LOGIN_HANDLER_H_
 +
 +#include <atomic>
++#include <cstdint>
++#include <map>
 +#include <memory>
 +#include <optional>
 +#include <string>
++#include <vector>
 +
 +#include "base/files/scoped_file.h"
 +#include "base/functional/callback.h"
-+#include "base/memory/weak_ptr.h"
 +#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/timer/timer.h"
 +#include "base/values.h"
++#include "chrome/browser/cloud_chrome/automation/native_page_runtime.h"
 +#include "chrome/browser/cloud_chrome/identity/login_callback.h"
 +#include "chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom.h"
-+#include "mojo/public/cpp/bindings/receiver.h"
 +#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/receiver.h"
 +#include "services/network/public/cpp/simple_url_loader.h"
 +
-+namespace content { class WebUI; }
++namespace content {
++class WebUI;
++}
 +
 +namespace cloud_chrome::remote {
 +
@@ -13934,9 +16717,20 @@ index 0000000000000000000000000000000000000000..9864c92a2f4f6869878ba7c9741f9a53
 +  CloudChromeLoginHandler& operator=(const CloudChromeLoginHandler&) = delete;
 +  ~CloudChromeLoginHandler() override;
 +
++  void ViewerRequest(uint32_t request_id,
++                     mojom::ViewerOperation operation,
++                     const std::string& transfer_id,
++                     const std::string& body,
++                     ViewerRequestCallback callback) override;
++  void CancelViewerRequest(uint32_t request_id) override;
 +  void SignIn(SignInCallback callback) override;
 +  void CancelSignIn() override;
 +  void SignOut(SignOutCallback callback) override;
++  void CreateAndPairNativeSpace(
++      CreateAndPairNativeSpaceCallback callback) override;
++  void ListNativeSpaces(ListNativeSpacesCallback callback) override;
++  void PairNativeSpace(const std::string& product_space_id,
++                       PairNativeSpaceCallback callback) override;
 +
 + private:
 +  void OnLoginStart(std::optional<std::string> response_body);
@@ -13944,14 +16738,65 @@ index 0000000000000000000000000000000000000000..9864c92a2f4f6869878ba7c9741f9a53
 +      std::optional<cloud_chrome::identity::LoginCallback> callback);
 +  void OnLoginComplete(std::optional<std::string> response_body);
 +  void OnLogout(std::optional<std::string> response_body);
-+  void PostJson(std::string path, base::DictValue body,
++  void PostJson(std::string path,
++                base::DictValue body,
 +                base::OnceCallback<void(std::optional<std::string>)> callback);
++  void OnListSpaces(std::optional<std::string> response_body);
++  void RequestJson(
++      std::string method,
++      std::string path,
++      base::DictValue body,
++      int expected_status,
++      base::OnceCallback<void(std::optional<std::string>)> callback,
++      int alternate_status = 0);
++  void OnPairSpaceList(std::string product_space_id,
++                       std::optional<std::string> response_body);
++  void OnCreateNativeSpace(std::optional<std::string> response_body);
++  void ReattachNativeSpace(bool force_rebind = false);
++  void OnReattachSpaceList(std::string local_space_id,
++                           std::string product_space_id,
++                           std::string profile_ref,
++                           uint64_t previous_runtime_generation,
++                           std::optional<std::string> response_body);
++  void OnReattachBindResponse(std::string local_space_id,
++                              std::string product_space_id,
++                              std::string profile_ref,
++                              uint64_t runtime_generation,
++                              std::optional<std::string> response_body);
++  void OnPairBindResponse(std::string product_space_id,
++                          std::string local_space_id,
++                          uint64_t runtime_generation,
++                          std::optional<std::string> response_body);
++  void PollNativeControl();
++  void OnNativeControlPoll(std::optional<std::string> response_body);
++  void OnNativeControlAck(std::optional<std::string> response_body);
++  void PollNativeCommand();
++  void OnNativeCommandPoll(std::optional<std::string> response_body);
++  void OnNativeCommandExecuted(
++      std::string request_id,
++      cloud_chrome::automation::NativePageRuntime::Result result);
++  void SendNativeCommandResult(std::string request_id,
++                               base::DictValue result_body);
++  void OnNativeCommandResult(std::optional<std::string> response_body);
++  void EnsureNativePageRuntime();
++  void ResolvePairing(std::string status,
++                      bool success,
++                      bool control_ready = false);
 +  void RejectLogin(const std::string& reason);
 +
++  struct PendingViewerRequest {
++    std::unique_ptr<network::SimpleURLLoader> loader;
++    ViewerRequestCallback callback;
++  };
++  void OnViewerResponse(uint32_t request_id, std::optional<std::string> body);
++  std::map<uint32_t, PendingViewerRequest> viewer_requests_;
 +  raw_ptr<content::WebUI> web_ui_;
 +  mojo::Receiver<mojom::PageHandler> receiver_;
 +  SignInCallback sign_in_callback_;
 +  SignOutCallback sign_out_callback_;
++  PairNativeSpaceCallback pairing_callback_;
++  ListNativeSpacesCallback list_spaces_callback_;
++  std::string pairing_product_space_id_;
 +  std::unique_ptr<network::SimpleURLLoader> loader_;
 +  std::unique_ptr<base::ScopedFD> callback_listener_;
 +  std::shared_ptr<std::atomic_bool> callback_cancelled_;
@@ -13961,6 +16806,24 @@ index 0000000000000000000000000000000000000000..9864c92a2f4f6869878ba7c9741f9a53
 +  std::string product_origin_;
 +  std::string session_id_;
 +  std::string subject_id_;
++  std::string native_bridge_token_;
++  uint64_t loader_generation_ = 0;
++  std::string paired_local_space_id_;
++  std::string paired_product_space_id_;
++  std::string paired_channel_token_;
++  std::string paired_profile_ref_;
++  uint64_t paired_runtime_generation_ = 0;
++  std::string native_command_consumer_id_;
++  std::unique_ptr<cloud_chrome::automation::NativePageRuntime>
++      native_page_runtime_;
++  std::map<std::string, base::DictValue, std::less<>>
++      completed_native_commands_;
++  std::vector<std::string> completed_native_command_order_;
++  std::string active_native_request_id_;
++  base::RepeatingTimer native_control_poll_timer_;
++  bool native_control_poll_in_flight_ = false;
++  bool native_command_poll_in_flight_ = false;
++  bool native_command_execution_in_flight_ = false;
 +  base::WeakPtrFactory<CloudChromeLoginHandler> weak_factory_{this};
 +};
 +
@@ -13969,10 +16832,10 @@ index 0000000000000000000000000000000000000000..9864c92a2f4f6869878ba7c9741f9a53
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_CLOUD_CHROME_LOGIN_HANDLER_H_
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
 new file mode 100644
-index 0000000000000000000000000000000000000000..f50f8e5299799781a90aad31d707cbf8802bc780
+index 0000000000000000000000000000000000000000..9a3d88b6aded43b77417e38b51312605f06460c3
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,53 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -13980,16 +16843,47 @@ index 0000000000000000000000000000000000000000..f50f8e5299799781a90aad31d707cbf8
 +module cloud_chrome.remote.mojom;
 +
 +struct ProductSession {
-+  string session_id;
 +  string subject_id;
 +  double expires_at_ms;
 +  string credential_type;
 +};
 +
++struct ProductSpaceOption {
++  string id;
++  string name;
++  string runtime_generation;
++  string epoch;
++  double expires_at_ms;
++};
++
++struct NativePairingResult {
++  bool success;
++  string status;
++  string local_space_id;
++  string product_space_id;
++  string runtime_generation;
++  bool control_ready;
++};
++
++enum ViewerOperation {
++  kOpenViewer,
++  kViewerCommand,
++  kListSpaces,
++  kMoveTab,
++  kReadMove,
++};
++
 +interface PageHandler {
++  // URLs, credentials and HTTP headers are chosen by the browser process.
++  ViewerRequest(uint32 request_id, ViewerOperation operation, string transfer_id,
++                string body) => (int32 status, string response_body);
++  CancelViewerRequest(uint32 request_id);
 +  SignIn() => (ProductSession? session);
 +  CancelSignIn();
 +  SignOut() => (bool success);
++  CreateAndPairNativeSpace() => (NativePairingResult result);
++  ListNativeSpaces() => (array<ProductSpaceOption> spaces);
++  PairNativeSpace(string product_space_id) => (NativePairingResult result);
 +};
 +
 +interface PageHandlerFactory {
