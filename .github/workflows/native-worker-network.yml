@@ -64,6 +64,7 @@ jobs:
           bundle=$(mktemp -d "$RUNNER_TEMP/issuer-client.XXXXXX")
           trap 'kill "$forward" 2>/dev/null || true; rm -rf "$bundle"' EXIT
           scp -F "$config" linux-worker:network-probe-dex/credentials.json "$bundle/credentials.json"
+          bun install --ignore-scripts
           NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/issuer.crt" bun services/auth-server/fixture-owner.ts \
             "$issuer" "$bundle/credentials.json" > "$bundle/mac-subject"
           ssh -F "$config" linux-worker 'cat "$HOME/network-probe-dex/owner-subject"' > "$bundle/linux-subject"
