@@ -15,6 +15,8 @@ The complete authenticated two-Space journey passed on the approved Linux machin
 
 Dragging a Space’s sidebar to a different width, collapsing it, and reopening it after restart also restored the correct profile-specific presentation. [Window and resize checks](evidence/native-client-linux-2026-12-02.md#dragging-and-restoring-the-native-sidebar-in-a-space-window).
 
+On December 2, GitHub stopped the Ubuntu package job for revision `94f2c8a` after six hours. At the final logged step Siso had reached 33,909 of 69,689 actions. The job started at 23:39:06 UTC on December 1 and ended at 05:39:42 UTC on December 2 with conclusion `cancelled`. It produced no worker package. [Linux build log and timeout annotation](https://github.com/W3DevTech/cloud-chromium/actions/runs/46771771230/job/143086871026).
+
 The matching hosted Mac and Linux package builds use public revision `8618728`, including the profile restart fix and the rendered Mac smoke check. It includes the browser-owned viewer requests and the command consumer for ordinary tabs in paired native profiles. The acceptance harness at `4d7eb4d` exercises two windows, OS input in A, authenticated SDK navigation in B, takeover during a queued command, and regrant. Hosted acceptance remains pending. [Paired package build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46801482533).
 
 The Linux worker fixture passed native registration on its first launch and after service restart in a separate sandboxed Debian VM. After the owner reopened the cloud Space, the HTTPS product suite passed eight groups, including live stream revocation and WSS reconnect. [Worker fixture results](evidence/native-worker-network/README.md#worker-first-launch-and-restart-with-native-registration).
