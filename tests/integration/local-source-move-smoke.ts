@@ -8,6 +8,7 @@ import { readProductCredential } from "../../apps/cli/src/product-session";
 import { signInThroughFixture } from "../fixtures/cli-sign-in";
 import type { FixtureLogin } from "../fixtures/dex-login";
 
+const sourcePlatform = process.platform === "darwin" ? "macOS" : process.platform;
 const chrome = process.env.CLOUD_CHROME_TEST_CHROME_BINARY;
 const issuer = process.env.CLOUD_CHROME_TEST_DEX_ISSUER;
 const credentialsPath = process.env.CLOUD_CHROME_TEST_DEX_CREDENTIALS;
@@ -234,9 +235,9 @@ try {
   assert.deepEqual(JSON.parse(replay.stdout).result, acknowledged);
   sourcePages = (await localCommand("pages.list")).pages;
   assert(sourcePages.some((page) => page.pageId === spareTab.pageId && page.url === cancelUrl &&
-    /account c/i.test(page.title)), "Cancelling the in-flight transfer lost the Mac source tab or account");
-  console.log("PASS cancellation during Linux destination navigation retained the Mac source and replayed the same receipt");
-  console.log("PASS owner-authenticated Mac source tab moved to the HTTPS guest with independent destination account and native atomic close");
+    /account c/i.test(page.title)), "Cancelling the in-flight transfer lost the source tab or account");
+  console.log(`PASS cancellation during Linux destination navigation retained the ${sourcePlatform} source and replayed the same receipt`);
+  console.log(`PASS owner-authenticated ${sourcePlatform} source tab moved to the HTTPS worker with independent destination account and native atomic close`);
 } finally {
   try {
     if (destinationSession !== undefined) {
