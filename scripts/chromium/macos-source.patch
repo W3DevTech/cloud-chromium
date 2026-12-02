@@ -26,10 +26,18 @@ index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..afed799db7a18094ff609befdfc14b7c
            New &amp;Incognito window
          </message>
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..1d5cbb3837b5a2101fe1f4f93b1a866607c1fde8 100644
+index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..5c5a1abc870e45d8fcb6fa324296272b53643f70 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1272,6 +1272,10 @@ source_set("core") {
+@@ -947,6 +947,7 @@ source_set("core") {
+     "//chrome/browser/browsing_data:constants",
+     "//chrome/browser/btm",
+     "//chrome/browser/component_updater",
++    "//chrome/browser/cloud_chrome:spaces",
+     "//chrome/browser/content_settings",
+     "//chrome/browser/content_settings:content_settings_factory",
+     "//chrome/browser/context_hub",
+@@ -1272,6 +1273,10 @@ source_set("core") {
      "//ui/webui/tracked_element",
    ]
  
@@ -40,7 +48,7 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..1d5cbb3837b5a2101fe1f4f93b1a8666
    if (!is_android) {
      public_deps = [
        "//chrome/browser/ui/omnibox/omnibox_everywhere:impl",
-@@ -2090,6 +2094,7 @@ source_set("browser") {
+@@ -2090,6 +2095,7 @@ source_set("browser") {
      "//chrome/browser/btm",
      "//chrome/browser/btm:impl",
      "//chrome/browser/client_hints",
@@ -48,7 +56,7 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..1d5cbb3837b5a2101fe1f4f93b1a8666
      "//chrome/browser/collaboration:impl",
      "//chrome/browser/collaboration/comments:impl",
      "//chrome/browser/collaboration/messaging:impl",
-@@ -2617,6 +2622,7 @@ source_set("browser") {
+@@ -2617,6 +2623,7 @@ source_set("browser") {
        "//chrome/browser/ui/tabs/saved_tab_groups:impl",
        "//chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl",
        "//chrome/browser/ui/views/app_menu:impl",
@@ -86,10 +94,10 @@ index fb8a1adba55187e35b717c0a23142d067e6116b1..79cb8392182d8f170ecdfcfd99653fa6
  
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..52e3d08e01c9e22419021a47139f45e07894ee63
+index 0000000000000000000000000000000000000000..6e64f0370320cad6329a391af4af21a3ac8e81e0
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,181 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -177,7 +185,10 @@ index 0000000000000000000000000000000000000000..52e3d08e01c9e22419021a47139f45e0
 +    "//components/prefs:prefs",
 +  ]
 +  deps = [
++    "//chrome/browser:browser_process",
 +    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles/keep_alive",
++    "//chrome/browser/tab_list",
 +    "//crypto",
 +  ]
 +
@@ -187,7 +198,6 @@ index 0000000000000000000000000000000000000000..52e3d08e01c9e22419021a47139f45e0
 +      "spaces/space_input_event_handler.h",
 +    ]
 +    deps += [
-+      "//chrome/browser/tab_list",
 +      "//components/tabs:public",
 +      "//content/public/browser",
 +      "//ui/aura",
@@ -202,7 +212,6 @@ index 0000000000000000000000000000000000000000..52e3d08e01c9e22419021a47139f45e0
 +      "spaces/space_input_event_handler_mac.mm",
 +    ]
 +    deps += [
-+      "//chrome/browser/tab_list",
 +      "//components/tabs:public",
 +      "//content/public/browser",
 +      "//ui/base",
@@ -6167,10 +6176,10 @@ index 0000000000000000000000000000000000000000..296e609f726dac16778ff26c46873742
 +}  // namespace cloud_chrome::identity
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc b/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c18bfee2242b870cd2781d46951a84b7830b25d
+index 0000000000000000000000000000000000000000..c7917dd5d161115af6b3d64e66524c6a1e8aef04
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,129 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -6181,29 +6190,13 @@ index 0000000000000000000000000000000000000000..9c18bfee2242b870cd2781d46951a84b
 +
 +#include "base/functional/bind.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
-+#include "chrome/browser/ui/browser_tabstrip.h"
-+#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/tab_list/tab_list_interface.h"
 +#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/profiles/profile.h"
-+#include "chrome/common/pref_names.h"
-+#include "components/prefs/pref_service.h"
 +#include "ui/base/base_window.h"
 +
 +namespace cloud_chrome::spaces {
-+
-+namespace {
-+
-+void EnableVerticalTabsForSpaceProfile(Profile* profile) {
-+  PrefService* profile_prefs = profile->GetPrefs();
-+  const auto* vertical_tabs_pref =
-+      profile_prefs->FindPreference(prefs::kVerticalTabsEnabled);
-+  if (vertical_tabs_pref && vertical_tabs_pref->IsDefaultValue()) {
-+    profile_prefs->SetBoolean(prefs::kVerticalTabsEnabled, true);
-+  }
-+}
-+
-+}  // namespace
 +
 +SpaceBrowserController::SpaceBrowserController(SpaceRegistry* registry)
 +    : registry_(registry ? registry->GetWeakPtr() : nullptr) {}
@@ -6235,7 +6228,6 @@ index 0000000000000000000000000000000000000000..9c18bfee2242b870cd2781d46951a84b
 +  }
 +
 +  pending_creations_.emplace(space_id, std::move(callback));
-+  EnableVerticalTabsForSpaceProfile(profile);
 +
 +  BrowserWindowCreateParams create_params(*profile,
 +                                           /*from_user_gesture=*/false);
@@ -6284,9 +6276,14 @@ index 0000000000000000000000000000000000000000..9c18bfee2242b870cd2781d46951a84b
 +
 +  // Space windows skip global session restoration; ensure the accepted window
 +  // still opens with one normal tab. Do not duplicate a tab Chromium created.
-+  if (browser_window && browser_window->GetTabStripModel() &&
-+      browser_window->GetTabStripModel()->empty()) {
-+    chrome::AddTabAt(browser_window, GURL(), -1, /*foreground=*/true);
++  if (browser_window) {
++    TabListInterface* tab_list = TabListInterface::From(browser_window);
++    if (!tab_list) {
++      CloseRejectedWindow(browser_window);
++      browser_window = nullptr;
++    } else if (tab_list->GetTabCount() == 0) {
++      tab_list->OpenTab(GURL(), /*index=*/-1, /*foreground=*/true);
++    }
 +  }
 +
 +  if (callback) {
@@ -6377,10 +6374,10 @@ index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c067
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..81c6c56d2303af38472fccef14f9fa69af84b0f0
+index 0000000000000000000000000000000000000000..523442ececfc7f8f4b903762a1af04172df948e7
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,497 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -6396,6 +6393,7 @@ index 0000000000000000000000000000000000000000..81c6c56d2303af38472fccef14f9fa69
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_profile_manager.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -6478,7 +6476,8 @@ index 0000000000000000000000000000000000000000..81c6c56d2303af38472fccef14f9fa69
 +      base::BindOnce(
 +          [](base::WeakPtr<SpaceBrowserService> service, std::string id,
 +             Profile* profile) {
-+            if (!service || !profile) {
++            if (!service || !profile ||
++                !service->KeepLocalSpaceProfileAlive(id, profile)) {
 +              return;
 +            }
 +            service->browser_controller_.CreateWindowForSpace(
@@ -6491,6 +6490,27 @@ index 0000000000000000000000000000000000000000..81c6c56d2303af38472fccef14f9fa69
 +                }));
 +          },
 +          weak_ptr_factory_.GetWeakPtr(), std::string(space_id)));
++}
++
++void SpaceBrowserService::RemoveLocalSpace(std::string_view space_id) {
++  auto entry = local_spaces_.begin();
++  while (entry != local_spaces_.end() && entry->first != space_id) {
++    ++entry;
++  }
++  if (entry == local_spaces_.end()) {
++    return;
++  }
++
++  BrowserWindowInterface* browser_window = registry_.GetBrowserWindow(space_id);
++  registry_.RemoveSpace(space_id);
++  if (browser_window && browser_window->GetWindow()) {
++    browser_window->GetWindow()->Close();
++  }
++  local_space_keep_alives_.erase(std::string(space_id));
++  native_bindings_.erase(std::string(space_id));
++  native_command_consumers_.erase(std::string(space_id));
++  local_spaces_.erase(entry);
++  PersistLocalSpaces();
 +}
 +
 +void SpaceBrowserService::RegisterLocalStatePrefs(
@@ -6612,13 +6632,34 @@ index 0000000000000000000000000000000000000000..81c6c56d2303af38472fccef14f9fa69
 +        id, base::BindOnce(
 +                [](base::WeakPtr<SpaceBrowserService> service,
 +                   std::string space_id, Profile* profile) {
-+                  if (service && profile) {
++                  if (service && profile &&
++                      service->KeepLocalSpaceProfileAlive(space_id, profile)) {
 +                    service->registry_.BindProfile(std::move(space_id),
 +                                                   profile);
 +                  }
 +                },
 +                weak_ptr_factory_.GetWeakPtr(), id));
 +  }
++}
++
++bool SpaceBrowserService::KeepLocalSpaceProfileAlive(
++    std::string_view space_id,
++    Profile* profile) {
++  if (!profile || GetLocalSpaceName(space_id).empty()) {
++    return false;
++  }
++  auto existing = local_space_keep_alives_.find(space_id);
++  if (existing != local_space_keep_alives_.end()) {
++    return existing->second && existing->second->profile() == profile;
++  }
++  auto keep_alive = ScopedProfileKeepAlive::TryAcquire(
++      profile, ProfileKeepAliveOrigin::kCloudChromeSpace);
++  if (!keep_alive) {
++    return false;
++  }
++  local_space_keep_alives_.emplace(std::string(space_id),
++                                   std::move(keep_alive));
++  return true;
 +}
 +
 +void SpaceBrowserService::CreateLocalSpace() {
@@ -6635,7 +6676,8 @@ index 0000000000000000000000000000000000000000..81c6c56d2303af38472fccef14f9fa69
 +      id, base::BindOnce(
 +              [](base::WeakPtr<SpaceBrowserService> service,
 +                 std::string space_id, Profile* profile) {
-+                if (!service || !profile) {
++                if (!service || !profile ||
++                    !service->KeepLocalSpaceProfileAlive(space_id, profile)) {
 +                  return;
 +                }
 +                service->browser_controller_.CreateWindowForSpace(
@@ -6835,10 +6877,10 @@ index 0000000000000000000000000000000000000000..81c6c56d2303af38472fccef14f9fa69
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.h b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e69878f823ee46b1089daebd989c22a3205f555e
+index 0000000000000000000000000000000000000000..193427ab27ca5c949dd3b7d9543b90a8e490274a
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,129 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -6859,6 +6901,7 @@ index 0000000000000000000000000000000000000000..e69878f823ee46b1089daebd989c22a3
 +#include "base/memory/weak_ptr.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_controller.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
 +
 +class PrefRegistrySimple;
@@ -6891,6 +6934,9 @@ index 0000000000000000000000000000000000000000..e69878f823ee46b1089daebd989c22a3
 +  // Activates the already-bound browser window for a Space. This is a
 +  // presentation hook; it does not create, move, or rebind a Space.
 +  void ActivateSpace(std::string_view space_id);
++
++  // Removes a persisted local Space and releases its profile lifetime hold.
++  void RemoveLocalSpace(std::string_view space_id);
 +
 +  // Creates a user-owned local Space, persists its stable identity, and opens
 +  // its isolated profile in a focused normal browser window.
@@ -6944,6 +6990,8 @@ index 0000000000000000000000000000000000000000..e69878f823ee46b1089daebd989c22a3
 +  const std::string native_instance_id_;
 +  std::unique_ptr<SpaceProfileManager> profile_manager_;
 +  std::map<std::string, std::string, std::less<>> native_command_consumers_;
++  std::map<std::string, std::unique_ptr<ScopedProfileKeepAlive>, std::less<>>
++      local_space_keep_alives_;
 +  std::vector<std::pair<std::string, std::string>> local_spaces_;
 +  std::map<std::string, NativeSpaceBinding, std::less<>> native_bindings_;
 +  size_t next_local_space_number_ = 1;
@@ -6953,6 +7001,7 @@ index 0000000000000000000000000000000000000000..e69878f823ee46b1089daebd989c22a3
 +  void PersistLocalSpaces();
 +  void PersistNativeSpaceBindings();
 +  void RestoreLocalSpaceProfiles();
++  bool KeepLocalSpaceProfileAlive(std::string_view space_id, Profile* profile);
 +  std::string GetLocalSpaceName(std::string_view space_id) const;
 +
 +  base::WeakPtrFactory<SpaceBrowserService> weak_ptr_factory_{this};
@@ -8819,10 +8868,10 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_profile_manager.cc b/chrome/browser/cloud_chrome/spaces/space_profile_manager.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..93b965b59204cd083b200052e5db118980cd2e42
+index 0000000000000000000000000000000000000000..69547cc4ea766ac1ae434047a9f0a516ef70ca4e
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_profile_manager.cc
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,168 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8880,10 +8929,17 @@ index 0000000000000000000000000000000000000000..93b965b59204cd083b200052e5db1189
 +
 +  auto loaded = loaded_profiles_.find(space_id);
 +  if (loaded != loaded_profiles_.end()) {
-+    if (callback) {
-+      std::move(callback).Run(loaded->second);
++    if (loaded->second->lifecycle_state() !=
++        Profile::LifecycleState::kPendingDestruction) {
++      if (callback) {
++        std::move(callback).Run(loaded->second);
++      }
++      return;
 +    }
-+    return;
++    // The browser window can close before ProfileManager has finished
++    // destroying its Profile. Do not hand a shutting-down Profile back to a
++    // reopened Space; CreateProfileAsync queues behind that destruction.
++    loaded_profiles_.erase(loaded);
 +  }
 +
 +  auto [pending, inserted] = pending_callbacks_.try_emplace(space_id);
@@ -8894,9 +8950,12 @@ index 0000000000000000000000000000000000000000..93b965b59204cd083b200052e5db1189
 +
 +  const base::FilePath profile_path = ProfilePathForSpace(space_id);
 +  if (Profile* profile = profile_manager_->GetProfileByPath(profile_path)) {
-+    ObserveProfile(profile);
-+    OnProfileInitialized(std::move(space_id), profile);
-+    return;
++    if (profile->lifecycle_state() !=
++        Profile::LifecycleState::kPendingDestruction) {
++      ObserveProfile(profile);
++      OnProfileInitialized(std::move(space_id), profile);
++      return;
++    }
 +  }
 +
 +  profile_manager_->CreateProfileAsync(
@@ -9067,10 +9126,10 @@ index 0000000000000000000000000000000000000000..1c31187b5151ab69876bf36a9fd72577
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_PROFILE_MANAGER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2585df8aac29ce7dc5745103deb666bc6d3148c0
+index 0000000000000000000000000000000000000000..4154942b4ffe958f714372afdcb5d4b0eef26243
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc
-@@ -0,0 +1,837 @@
+@@ -0,0 +1,843 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -9087,6 +9146,7 @@ index 0000000000000000000000000000000000000000..2585df8aac29ce7dc5745103deb666bc
 +#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_util.h"
 +#include "base/task/thread_pool/thread_pool_instance.h"
++#include "base/test/run_until.h"
 +#include "base/test/scoped_feature_list.h"
 +#include "base/test/test_future.h"
 +#include "base/threading/thread_restrictions.h"
@@ -9429,12 +9489,16 @@ index 0000000000000000000000000000000000000000..2585df8aac29ce7dc5745103deb666bc
 +  ASSERT_NE(profile_b, nullptr);
 +  ASSERT_NE(unbound_profile, nullptr);
 +
-+  auto create_window = [](Profile* profile) {
++  auto create_window = [this](Profile* profile) {
 +    base::test::TestFuture<BrowserWindowInterface*> future;
 +    BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/false);
 +    params.should_trigger_session_restore = false;
 +    CreateBrowserWindow(std::move(params), future.GetCallback());
-+    return future.Get();
++    BrowserWindowInterface* window = future.Get();
++    if (window) {
++      AddBlankTabAndShow(window);
++    }
++    return window;
 +  };
 +  // This same-profile browser exists before the Space is bound. Binding the
 +  // profile must adopt it as a child but leave room for the controller's
@@ -9524,8 +9588,9 @@ index 0000000000000000000000000000000000000000..2585df8aac29ce7dc5745103deb666bc
 +  EXPECT_EQ(SpaceInputGate::Decision::kUnknownWindow,
 +            input_gate.CheckHumanInput(unbound_window));
 +
-+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(child_a));
-+  ASSERT_TRUE(child_a->GetWindow()->IsActive());
++  child_a->GetWindow()->Activate();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return child_a->GetWindow()->IsActive(); }));
 +  EXPECT_EQ(canonical_a, registry.GetBrowserWindow("space-child-a"));
 +  EXPECT_EQ(std::optional<std::string>("space-child-a"),
 +            registry.GetSpaceForBrowserWindow(child_a));
@@ -10484,7 +10549,7 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a4ca5a28007cc036a7dbc98f679d47f5c805037
+index 0000000000000000000000000000000000000000..c63da0e8181a690fb37f50dcfa5c127547831a5b
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 @@ -0,0 +1,688 @@
@@ -11172,7 +11237,7 @@ index 0000000000000000000000000000000000000000..0a4ca5a28007cc036a7dbc98f679d47f
 +    return id && *id == created_id && entry->FindString("name") != nullptr;
 +  }));
 +  CloseBrowserSynchronously(service->registry()->GetBrowserWindow(created_id));
-+  service->registry()->RemoveSpace(created_id);
++  service->RemoveLocalSpace(created_id);
 +}
 +
 +}  // namespace cloud_chrome::spaces
@@ -11591,6 +11656,35 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..3addb2a572a56fb3c261c7402bb786c8
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
+diff --git a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc b/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc
+index 210e73b316090c7a064689092c19f33b4b2b602e..4dac2b86f7397e8f064ec20840ff891e3ec5f744 100644
+--- a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc
++++ b/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc
+@@ -93,6 +93,8 @@ std::ostream& operator<<(std::ostream& out,
+       return out << "kFetchKeepAlive";
+     case ProfileKeepAliveOrigin::kOmniboxEverywhere:
+       return out << "kOmniboxEverywhere";
++    case ProfileKeepAliveOrigin::kCloudChromeSpace:
++      return out << "kCloudChromeSpace";
+   }
+   NOTREACHED();
+ }
+diff --git a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.h b/chrome/browser/profiles/keep_alive/profile_keep_alive_types.h
+index 5582ae1d0febd9ad2d9ecc9d62c64390b89fb992..267f3b6c410c489d0bffb2445f956f6f941698f7 100644
+--- a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.h
++++ b/chrome/browser/profiles/keep_alive/profile_keep_alive_types.h
+@@ -190,7 +190,10 @@ enum class ProfileKeepAliveOrigin {
+   // alive.
+   kOmniboxEverywhere = 46,
+ 
+-  kMaxValue = kOmniboxEverywhere,
++  // A registered local Cloud Space owns a persistent isolated profile.
++  kCloudChromeSpace = 47,
++
++  kMaxValue = kCloudChromeSpace,
+ };
+ // LINT.ThenChange(/tools/metrics/histograms/metadata/profile/enums.xml)
+ 
 diff --git a/chrome/browser/resources/BUILD.gn b/chrome/browser/resources/BUILD.gn
 index c76bba135901cf2ff205e59ffe58a74a4031eae3..a5bd3811d5893da0cdb170c79f3325dfd1dd20f0 100644
 --- a/chrome/browser/resources/BUILD.gn
@@ -17725,3 +17819,15 @@ index 2e760ba9619b95ff1e913b07dd561817d48cfafb..79aa202956160de54da4c8aa5680fec5
    "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/components/resources.grd": {
      "META": {"sizes": {"includes": [5]}},
      "includes": [3720],
+diff --git a/tools/metrics/histograms/metadata/profile/enums.xml b/tools/metrics/histograms/metadata/profile/enums.xml
+index e5bcc98644391ccca56ecd123343d36065e46830..6cd33d212be996f60b181ad0a2cad799c6e3b7d3 100644
+--- a/tools/metrics/histograms/metadata/profile/enums.xml
++++ b/tools/metrics/histograms/metadata/profile/enums.xml
+@@ -430,6 +430,7 @@ chromium-metrics-reviews@google.com.
+   <int value="44" label="kWebAppDatabaseCorruptionRecovery"/>
+   <int value="45" label="kFetchKeepAlive"/>
+   <int value="46" label="kOmniboxEverywhere"/>
++  <int value="47" label="kCloudChromeSpace"/>
+ </enum>
+ 
+ <!-- LINT.IfChange(ProfileLockStatus) -->
