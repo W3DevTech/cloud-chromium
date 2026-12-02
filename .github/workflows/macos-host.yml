@@ -1,65 +1,46 @@
-name: macOS build host
-on:
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: Hosted Mac for the process and installed-browser profile lock test
-        type: choice
-        default: macos-26
-        options:
-          - macos-26
-          - macos-26-intel
-  push:
-    branches:
-      - feat/mac-arm64-check-20261201
-    paths:
-      - ".github/workflows/macos-host.yml"
+name: Reproduce native dependency handoff
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  host:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 10
+  reproduce:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     steps:
-      - name: Record Mac build capacity
-        run: |
-          set -eu
-          echo "Repository: $GITHUB_REPOSITORY at $GITHUB_SHA"
-          uname -sm
-          sw_vers
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-version
-          sysctl hw.ncpu hw.memsize
-          df -k "$RUNNER_TEMP"
-          ls -d /Applications/Xcode*.app
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - name: Record platform and prepare the disposable runner
+        run: |
+          uname -sm
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            xcodebuild -version
+            xcrun --sdk macosx --show-sdk-version
+          elif [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${ANDROID_HOME:-}" == /usr/local/lib/android/sdk ]]; then
+            sudo rm -rf /usr/local/lib/android/sdk
+          fi
+          df -h /
+      - name: Execute the published source and dependency setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > "$RUNNER_TEMP/readme-setup.sh"
+          from pathlib import Path
+          blocks = [p.split("\n```", 1)[0] for p in Path("README.md").read_text().split("```sh\n")[1:]]
+          scripts = [s for s in blocks if "gclient revinfo --actual" in s]
+          assert len(scripts) == 1
+          print(scripts[0])
+          PY
+          source "$RUNNER_TEMP/readme-setup.sh"
+          jq -e --arg rev "$fork_sha" '.chromium.rev == $rev and length > 1' dependency-revisions.json
+          jq -S . dependency-revisions.json > "$RUNNER_TEMP/resolved-dependencies.json"
+      - uses: actions/upload-artifact@v4
         with:
-          bun-version: 1.4.2
-      - name: Verify the Mac profile lock with the installed browser
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: |
-          set -euo pipefail
-          test -x "$CLOUD_CHROME_TEST_CHROME_BINARY"
-          bash infra/ci/macos-client-identity.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$(uname -m)"
-          bun install --ignore-scripts
-          bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
-      - name: Check that the Apple Silicon verifier rejects an Intel-only executable
-        if: runner.arch == 'ARM64'
-        run: |
-          set -euo pipefail
-          printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("test browser"); return 0; }' |
-            xcrun clang -arch x86_64 -x c - -o "$RUNNER_TEMP/intel-only"
-          test "$(lipo -archs "$RUNNER_TEMP/intel-only")" = x86_64
-          if bash infra/ci/macos-client-identity.sh "$RUNNER_TEMP/intel-only" arm64; then exit 1; fi
-      - name: Verify foreground OS input in the hosted Mac session
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: bun tests/integration/macos-native-input-smoke.ts
-      - name: Verify native NSOpenPanel selection and cancellation
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: bun tests/integration/macos-native-file-picker-smoke.ts
+          name: resolved-dependencies-${{ matrix.runner }}
+          path: ${{ runner.temp }}/resolved-dependencies.json
+          if-no-files-found: error
+          retention-days: 7
