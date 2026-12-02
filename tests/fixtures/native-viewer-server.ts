@@ -3,6 +3,7 @@ import { nativeViewerFixtureHtml } from "./native-viewer-page";
 /** Loopback page, file endpoints and controlled subresource for the native viewer journey. */
 export function serveNativeViewerFixture(port: number) {
   let uploaded: ArrayBuffer | undefined;
+  let uploadCount = 0;
   const clipboardEvents = { ready: false, copy: 0, paste: 0, selection: "" };
   const stalePathRequests = new Map<string, number>();
   const heldTransfers = new Map<string, () => void>();
@@ -45,6 +46,7 @@ export function serveNativeViewerFixture(port: number) {
       }
       if (pathname === "/received" && request.method === "POST") {
         uploaded = await request.arrayBuffer();
+        uploadCount++;
         return new Response(null, { status: 204 });
       }
       if (pathname === "/clipboard-events" && request.method === "POST") {
@@ -104,8 +106,10 @@ export function serveNativeViewerFixture(port: number) {
           }
         }
         case "/received":
-          return uploaded ? new Response(uploaded, { headers: { "cache-control": "no-store" } })
-            : new Response(null, { status: 404 });
+          return new Response(uploaded ?? null, {
+            status: uploaded ? 200 : 404,
+            headers: { "cache-control": "no-store", "x-fixture-upload-count": String(uploadCount) },
+          });
         case "/download":
           return new Response(new Uint8Array([0, 33, 255, 64, 128]), { headers: {
             "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="fixture.bin"',

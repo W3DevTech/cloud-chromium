@@ -351,7 +351,7 @@ async function connectWorkerPageObserver(cdpPort: number, url: string): Promise<
   return observer;
 }
 
-async function selectLocalFile(cdp: CdpConnection, path: string): Promise<void> {
+async function openLocalFilePanel(cdp: CdpConnection, path: string): Promise<void> {
   chooserBackendNodeId = undefined;
   const chooserCountBeforeClick = chooserOpenedCount;
   await cdp.call("Page.bringToFront");
@@ -371,7 +371,13 @@ async function selectLocalFile(cdp: CdpConnection, path: string): Promise<void> 
       "native macOS file chooser opened");
     const picker = macNativePicker;
     await waitFor(async () => picker.pickerState(path).sheets > 0, "visible native file panel");
-    picker.selectFile(path);
+  }
+}
+
+async function selectLocalFile(cdp: CdpConnection, path: string): Promise<void> {
+  await openLocalFilePanel(cdp, path);
+  if (macNativePicker) {
+    macNativePicker.selectFile(path);
     return;
   }
   const backendNodeId = await waitFor(async () => chooserBackendNodeId, "native file chooser");
@@ -911,21 +917,41 @@ https://127.0.0.1:${caddyPort} {
     ? process.env.CLOUD_CHROME_TEST_REMOTE_URL!
     : fixture!.url.href;
   await evaluate(viewer, `(document.querySelector('#file-controls').open = true, true)`);
+  const uploadsBeforeSelection = (await readFixtureUpload(remoteFixtureUrl)).count;
+  if (macNativePicker) {
+    await evaluate(viewer, `(() => {
+      const field = document.querySelector('#local-file');
+      window.__nativeFileCanceled = false;
+      field.addEventListener('cancel', event => { window.__nativeFileCanceled = event.isTrusted; }, {once: true});
+      return true;
+    })()`);
+    await openLocalFilePanel(viewer, uploadPath);
+    macNativePicker.cancelFilePicker();
+    await waitFor(() => evaluate<boolean>(viewer,
+      "window.__nativeFileCanceled && !document.querySelector('#local-file').files.length && document.querySelector('#file-upload').disabled"),
+    "trusted native cancellation leaves the viewer file control empty");
+  }
   await selectLocalFile(viewer, oversizedPath);
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#file-status').textContent.includes('256 KiB')`),
   "oversized file chooser rejection");
   assert.equal(await evaluate<boolean>(viewer,
     `document.querySelector('#local-file').files.length === 0`), true);
+  assert.equal((await readFixtureUpload(remoteFixtureUrl)).count, uploadsBeforeSelection,
+    "The worker received an upload before the user submitted a valid file");
   await selectLocalFile(viewer, uploadPath);
   await click(viewer, "file-upload");
   await clickRemotePoint(viewer, 60, 38);
   await waitFor(() => evaluate<boolean>(viewer,
     `document.querySelector('#file-status').textContent === 'File selected in the remote tab.'`),
   "remote file field upload");
-  const receivedBytes = await waitFor(async () => readFixtureUpload(remoteFixtureUrl),
-    "uploaded fixture bytes", 15_000);
-  assert.deepEqual(receivedBytes, uploadBytes);
+  const received = await waitFor(async () => {
+    const current = await readFixtureUpload(remoteFixtureUrl);
+    return current.count > uploadsBeforeSelection ? current : undefined;
+  }, "new upload received by the worker", 15_000);
+  assert(received);
+  assert.equal(received.count, uploadsBeforeSelection + 1, "The user action produced duplicate uploads");
+  assert.deepEqual(received.bytes, uploadBytes);
   console.log("PASS native file chooser selected a local file and uploaded exact bytes to the remote page");
 
   await selectLocalFile(viewer, uploadPath);
@@ -1283,13 +1309,15 @@ async function isSessionActive(
   return response.ok;
 }
 
-async function readFixtureUpload(baseUrl: string): Promise<Uint8Array | undefined> {
+async function readFixtureUpload(baseUrl: string): Promise<{ count: number; bytes?: Uint8Array }> {
   const response = await fetch(new URL("/received", baseUrl), {
     cache: "no-store", credentials: "omit", redirect: "error",
     signal: AbortSignal.timeout(8_000),
   });
-  if (!response.ok) return undefined;
-  return new Uint8Array(await response.arrayBuffer());
+  assert(response.ok || response.status === 404, "Worker upload observation failed");
+  const count = response.headers.get("x-fixture-upload-count");
+  assert(count && /^\d+$/.test(count) && Number.isSafeInteger(Number(count)), "Missing worker upload count");
+  return { count: Number(count), bytes: response.ok ? new Uint8Array(await response.arrayBuffer()) : undefined };
 }
 
 async function getProductSpaces(
