@@ -128,3 +128,5 @@ CLOUD_CHROME_XTEST_HELPER="$helper" "$output/browser_tests" --no-sandbox \
   '--gtest_filter=SpaceInputEventHandlerBrowserTest.*:SpaceSidebarBrowserTest.*:SpaceProfileManagerBrowserTest.*:DevToolsActionExecutorBrowserTest.*:SnapshotRefsBrowserTest.*' \
   --test-launcher-summary-output="$evidence/suite.json"
 ```
+
+In the full authenticated two-Space smoke on the same staged app, the restarted process exposed Chromium’s profile picker. After its list loaded, the harness located exactly one card for the original shell profile, clicked its visible button and verified that a normal browser page opened. The test stopped during the next step: clicking the expected sidebar row did not reopen the first persisted Space within the timeout. The command exited 1 before post-restart reauthentication and old-channel rejection.

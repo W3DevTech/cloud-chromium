@@ -468,6 +468,62 @@ async function exerciseNativeBrowserProcessRestart(input: {
 
   await inspectTargets();
   if (!sidebarPage) {
+    const pickerTarget = (await input.pages()).find(target =>
+      target.type === "browser_ui" && target.url.startsWith("chrome://profile-picker/"));
+    if (pickerTarget) {
+      const picker = await input.connect(pickerTarget.webSocketDebuggerUrl);
+      input.track(picker);
+      await picker.call("Page.enable");
+      await picker.call("Runtime.enable");
+      const expectedShellProfile = await realpath(join(input.browserUserDataDir, "Default"));
+      const pickerCardScan = `(() => {
+        const app = document.querySelector('profile-picker-app');
+        const main = app?.shadowRoot?.querySelector('profile-picker-main-view');
+        const cards = [...(main?.shadowRoot?.querySelectorAll('profile-card') ?? [])];
+        const matches = cards.filter(card => card.profileState?.profilePath === ${JSON.stringify(expectedShellProfile)});
+        if (matches.length !== 1) return {loaded: main?.profilesListLoaded_ === true,
+          cardCount: cards.length, matchCount: matches.length, buttonCount: 0};
+        const button = matches[0].shadowRoot?.querySelector('#profileCardButton');
+        if (!(button instanceof HTMLElement) || button.id !== 'profileCardButton') {
+          return {loaded: main?.profilesListLoaded_ === true,
+            cardCount: cards.length, matchCount: 1, buttonCount: 0};
+        }
+        button.scrollIntoView({block: 'center', inline: 'center'});
+        const rect = button.getBoundingClientRect();
+        return {loaded: main?.profilesListLoaded_ === true,
+          cardCount: cards.length, matchCount: 1, buttonCount: 1,
+          x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2};
+      })()`;
+      const profileCard = await waitFor(async () => {
+        const state = await evaluate<{
+          loaded: boolean; cardCount: number; matchCount: number; buttonCount: number; x?: number; y?: number;
+        }>(picker, pickerCardScan);
+        return state.loaded ? state : undefined;
+      }, "profile cards loaded in Chromium profile picker");
+      assert(profileCard, "Chromium profile picker never finished loading its profile cards");
+      assert.equal(profileCard.matchCount, 1,
+        `Profile picker must contain one original shell profile card (cards=${profileCard.cardCount}, matches=${profileCard.matchCount})`);
+      assert.equal(profileCard.buttonCount, 1,
+        "Original shell profile card did not expose its actual profileCardButton");
+      assert(Number.isFinite(profileCard.x) && Number.isFinite(profileCard.y),
+        "Original shell profile button has no visible hit target");
+      await picker.call("Input.dispatchMouseEvent", {
+        type: "mouseMoved", x: profileCard.x, y: profileCard.y,
+      });
+      await picker.call("Input.dispatchMouseEvent", {
+        type: "mousePressed", x: profileCard.x, y: profileCard.y,
+        button: "left", clickCount: 1,
+      });
+      await picker.call("Input.dispatchMouseEvent", {
+        type: "mouseReleased", x: profileCard.x, y: profileCard.y,
+        button: "left", clickCount: 1,
+      });
+      await waitFor(async () => (await input.pages()).some(target => target.type === "page"),
+        "normal browser page after selecting the original shell profile", 20_000);
+      await inspectTargets();
+    }
+  }
+  if (!sidebarPage) {
     const rootTarget = (await input.pages()).find(target => target.type === "page");
     assert(rootTarget, "Restarted browser has no native browser window");
     sidebarPage = await input.connect(rootTarget.webSocketDebuggerUrl);
