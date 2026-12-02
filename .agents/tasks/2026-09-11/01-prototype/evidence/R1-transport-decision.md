@@ -18,7 +18,7 @@ A second diagnostic compared direct WebRTC to VP8 `VideoEncoder`/`VideoDecoder` 
 
 The paired test also delivered a trusted 132-pixel scroll on both paths. Its thresholded pixel-mask text check found 12 px monospace precision/recall of 0.897/0.934–0.935 for WebRTC and 0.995–0.997/0.940–0.941 for VP8-over-WSS. For 16 px sans-serif, the corresponding ranges were 0.869–0.872/0.895–0.897 and 0.994–0.995/0.939. This check is not OCR and is separate from the product JPEG text result: the Linux JPEG rendering check measured 0.9848 precision and 0.9734 recall for its own glyph comparison. [JPEG text evidence](R1-worker-render-modes.md#text-in-the-received-jpeg).
 
-The authenticated product JPEG viewer also passed moving the live session onto a second network path in 559 ms. [JPEG network-path evidence](native-login-restart-linux-2026-12-02.md#moving-the-live-viewer-to-a-second-network-path). The paired WSS video result still has no product authorization, lease, registered viewer, external network path, relay, loss or reconnect coverage; it therefore does not replace the JPEG transport or add automatic fallback. Keep `document-jpeg-v1` as the initial transport pending an integrated comparison under those conditions.
+The authenticated product JPEG viewer also passed moving the live session onto a second network path in 559 ms. [JPEG network-path evidence](native-login-restart-linux-2026-12-02.md#moving-the-live-viewer-to-a-second-network-path). That initial WSS run covered a direct local path without product authorization, lease handling, a registered viewer, network shaping or reconnect; it therefore does not replace the JPEG transport or add automatic fallback. Keep `document-jpeg-v1` as the initial transport pending an integrated comparison under those conditions.
 
 ## Authenticated JPEG frame timing on Linux
 
@@ -153,3 +153,9 @@ A second pair reversed the order of the previous trial and added measurement pat
 | Public baseline second | 870 / 2633 | 1030, 1656, 2457, 656, 519, 640, 594 | 1 |
 
 The baseline's slowest pixel appeared 2,457 ms after the renderer received the trusted click. Automation setup explains only part of the full 2,633 ms observation. The private candidate again exceeded the full 1,000 ms budget. Both runs completed the remaining authenticated journeys. The fixture at `95b9c65` records the additional timing for the packaged Mac run. The production capture path still uses both browser-observed boundaries.
+
+### Matched bandwidth, delay and loss on Linux
+
+On December 2, the approved Linux machine gave the WebRTC UDP and WSS TCP media paths separate 1,024 kbit/s queues, each with 50 ms delay and 0.5% configured loss. The 800×600 synthetic fixture ran both transports against the same captured tab. The network namespace kept the automation connection outside the two shaped queues.
+
+In the first constrained trial both paths decoded all 24 trusted clicks. Click-to-decoded-frame p95 was 498 ms for WebRTC and 671 ms for WSS. Neither decoded scroll image met the mean absolute pixel-error threshold, and the run exited 1. The final runner check passed scroll with p95s of 460 and 649 ms respectively. The queue counters confirmed packet drops on both media paths in each trial. The unshaped validation also showed substantial timing variation. These are capture and decode measurements. The authenticated JPEG viewer retains its own end-to-end gate and its selected transport. [Commands, samples and queue counters](WP-07-webrtc-wss-loopback-netem-linux-2026-12-02.md).

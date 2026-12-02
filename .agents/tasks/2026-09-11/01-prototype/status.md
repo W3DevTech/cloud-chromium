@@ -116,6 +116,8 @@ An exited worker now ends DevTools startup discovery on both fixed and ephemeral
 
 Linux also verified that closing one target during a document-identity lookup preserves atomic transfer support on the other live tabs. [Two-fork regression](evidence/i2-v2-cross-team-linux-2026-12-01/README.md#atomic-transfer-after-another-browser-target-closes).
 
+WebRTC and WSS each decoded all 24 trusted click updates under independently verified Linux traffic shaping. One constrained trial failed scroll fidelity and a later one passed. The packaged JPEG viewer retains its separate latency gate. [Transport comparison](evidence/WP-07-webrtc-wss-loopback-netem-linux-2026-12-02.md).
+
 ### Partial-credit breakdown
 
 Each key result carries one point. Eleven results have full credit on their stated scope. Fourteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
