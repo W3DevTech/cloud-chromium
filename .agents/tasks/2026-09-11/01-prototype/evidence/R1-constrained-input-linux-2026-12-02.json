@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "platform": "linux",
+  "phases": [
+    {
+      "phase": "initial-visible-input",
+      "window": "registered-viewer",
+      "thresholdMs": 1000,
+      "p50Ms": 600,
+      "p95Ms": 701,
+      "passed": true,
+      "samples": [
+        {
+          "index": 1,
+          "dispatchMs": 160,
+          "rendererTitleMs": 212,
+          "viewerTitleMs": 318,
+          "visibleFrameMs": 647,
+          "longestAnimationFrameGapMs": 87
+        },
+        {
+          "index": 2,
+          "dispatchMs": 170,
+          "rendererTitleMs": 164,
+          "viewerTitleMs": 306,
+          "visibleFrameMs": 591,
+          "longestAnimationFrameGapMs": 116
+        },
+        {
+          "index": 3,
+          "dispatchMs": 109,
+          "rendererTitleMs": 134,
+          "viewerTitleMs": 234,
+          "visibleFrameMs": 600,
+          "longestAnimationFrameGapMs": 86
+        },
+        {
+          "index": 4,
+          "dispatchMs": 215,
+          "rendererTitleMs": 239,
+          "viewerTitleMs": 338,
+          "visibleFrameMs": 701,
+          "longestAnimationFrameGapMs": 94
+        },
+        {
+          "index": 5,
+          "dispatchMs": 165,
+          "rendererTitleMs": 178,
+          "viewerTitleMs": 307,
+          "visibleFrameMs": 476,
+          "longestAnimationFrameGapMs": 91
+        },
+        {
+          "index": 6,
+          "dispatchMs": 174,
+          "rendererTitleMs": 179,
+          "viewerTitleMs": 293,
+          "visibleFrameMs": 621,
+          "longestAnimationFrameGapMs": 91
+        },
+        {
+          "index": 7,
+          "dispatchMs": 153,
+          "rendererTitleMs": 167,
+          "viewerTitleMs": 305,
+          "visibleFrameMs": 507,
+          "longestAnimationFrameGapMs": 88
+        }
+      ]
+    },
+    {
+      "phase": "bandwidth-loss-visible-input",
+      "window": "registered-viewer",
+      "egressRateKbit": 1024,
+      "addedDelayMs": 50,
+      "lossPercent": 0.5,
+      "traffic": {
+        "bytes": 1208647,
+        "packets": 2846,
+        "drops": 14
+      },
+      "controlBeforeP50Ms": 532,
+      "controlBeforeP95Ms": 614,
+      "p50Ms": 1966,
+      "p95Ms": 2416,
+      "samplesMs": [
+        1966,
+        1501,
+        1808,
+        1455,
+        1976,
+        2002,
+        2416
+      ],
+      "controlAfterP50Ms": 557,
+      "controlAfterP95Ms": 595,
+      "recoverySamplesMs": [
+        566,
+        595,
+        526,
+        463,
+        544,
+        563,
+        557
+      ]
+    },
+    {
+      "phase": "same-runtime-reconnect",
+      "window": "registered-viewer",
+      "recoveryMs": 588,
+      "thresholdMs": null,
+      "passed": null
+    },
+    {
+      "phase": "gateway-restart-reconnect",
+      "window": "registered-viewer",
+      "recoveryMs": 730,
+      "thresholdMs": null,
+      "passed": null
+    }
+  ]
+}

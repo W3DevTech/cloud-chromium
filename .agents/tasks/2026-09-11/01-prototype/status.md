@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+With 1,024 kbit/s bandwidth, 50 ms delay and 0.5% configured loss, the authenticated Linux viewer measured 2,416 ms input-to-visible-frame p95. The ordinary sample in the same run passed at 701 ms. The complete standalone smoke exited 0. [Measured latency and traffic](evidence/R1-transport-decision.md#authenticated-input-with-constrained-bandwidth-and-packet-loss).
+
 The hosted Apple Silicon Mac switched between two WireGuard peers. Ubuntu observed the expected source address on each route, and both routes passed pinned SSH, TLS issuer discovery and PKCE sign-in. The packaged viewer still needs to demonstrate stream recovery and trusted input after the switch. [Two-route evidence](evidence/native-worker-network/README.md#two-wireguard-routes-from-the-hosted-apple-silicon-mac).
 
 The authenticated Linux client measured 98.39% precision and 97.35% recall for synthetic text in the decoded viewer canvas. The one-pixel-shifted control failed the 95% threshold as expected. The private-network journey passed through native sidebar selection, worker restart and session revocation. [Canvas text and latency measurements](evidence/R1-transport-decision.md#text-in-the-authenticated-viewer-canvas).
