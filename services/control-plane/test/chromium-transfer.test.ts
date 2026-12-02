@@ -1,4 +1,11 @@
 import { expect, test } from "bun:test";
+import { DeterministicTestProvider } from "@cloud-chrome/identity";
+import { ProductGateway } from "../src/auth/product-gateway";
+import { SpaceAclService } from "../src/auth/space_acl";
+import { TaskRegistry } from "../src/tasks";
+import { NativeTabTransfers } from "../src/native-tab-transfers";
+import { NativeCommandBridge } from "../src/native-command-bridge";
+import { NativeControlAckRegistry } from "../src/native-control-ack";
 import type { TransferRecord } from "@cloud-chrome/contracts";
 import {
   ChromiumTransferCoordinator,
@@ -226,4 +233,165 @@ test("destination replacement after readiness prevents source close", async () =
   f.tabs.afterOpen = () => { f.generations.set("destination", 2); };
   expect((await f.execute()).failureReason).toBe("RUNTIME_REPLACED");
   expect(f.tabs.closed).toBe(false);
+});
+
+function nativeFixture() {
+  const spaces = new SpaceRegistry();
+  const store = new InMemoryStore();
+  const authorization = new SpaceAuthorizationService(spaces);
+  const leases = new LeaseService(store, authorization);
+  for (const id of ["source", "destination"]) {
+    const space = spaces.create({ id, teamId: owner.teamId, ownerId: owner.subjectId, profileRef: id,
+      ...(id === "source" ? { location: "local", runtimeHost: "native-client" } : { location: "cloud" }) });
+    authorization.grantOwner(space, 100);
+    leases.grant({ spaceId: id, principalId: owner.subjectId, holder: "human",
+      runtimeGeneration: 1, nowMs: 100, ttlMs: 60000 }, owner);
+  }
+  const registry = new NativeControlAckRegistry();
+  const binding = registry.bind({ spaceId: "source", localSpaceId: "local", profileRef: "source",
+    nativeInstanceId: "browser", runtimeGeneration: 1 });
+  const commands = new NativeCommandBridge(() => 100);
+  const tabs = new Tabs();
+  const transfers = new TransferService(store, { spaces, authorization });
+  const native = new NativeTabTransfers(transfers, spaces, authorization, leases, {
+    runtimeGenerationFor: id => id === "destination" ? 1 : undefined,
+    withTransferRuntime: async (id, generation, operation) => {
+      expect([id, generation]).toEqual(["destination", 1]);
+      return operation(tabs);
+    },
+    withTransferRuntimes: async () => { throw new Error("unexpected paired worker lock"); }
+  }, () => 100);
+  const input = { sourceHandle: "opaque", destinationSpaceId: "destination", transferId: "move" };
+  const ctx = { binding, registry, commands, actor: owner, assertSessionActive() {} };
+  const snapshot = { lifecycleState: "open", pageId: "page", tabGeneration: 1,
+    documentIdentity: "doc", url: "https://example.test/" };
+  async function respond(method: string, result: unknown) {
+    for (let i = 0; i < 50; i++) {
+      const queued = commands.next(binding);
+      if (queued) {
+        expect(queued.command.method).toBe(method);
+        expect(queued.command.params).toMatchObject(input);
+        expect(commands.complete(binding, queued.requestId, { result }, undefined)).toBe("accepted");
+        return queued.command.params;
+      }
+      await Bun.sleep(1);
+    }
+    throw new Error("Expected native command " + method);
+  }
+  return { ctx, input, snapshot, native, respond, tabs, transfers, authorization, leases, store };
+}
+
+test("a native selection opens one worker tab and closes only its original document after readiness", async () => {
+  const f = nativeFixture();
+  const start = () => f.native.handle({ ...f.input, action: "start" }, f.ctx);
+  const first = start();
+  const duplicate = start();
+  await f.respond("transfer.sourceSnapshot", f.snapshot);
+  await f.respond("transfer.sourceSnapshot", f.snapshot);
+  expect(f.tabs.opened).toBe(true);
+  await f.respond("transfer.sourceSnapshot", f.snapshot);
+  const params = await f.respond("transfer.closeIfUnchanged", { closed: true });
+  expect(params).toMatchObject({ pageId: "page", tabGeneration: 1, documentIdentity: "doc", url: f.snapshot.url });
+  expect((await first).phase).toBe("completed");
+  expect((await duplicate).phase).toBe("completed");
+  expect(f.tabs.allocations.size).toBe(1);
+  expect((await f.native.handle({ ...f.input, action: "status" }, f.ctx)).phase).toBe("completed");
+  await expect(f.native.handle({ ...f.input, sourceHandle: "different", action: "retry" }, f.ctx))
+    .rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+});
+
+test("a native source rejects privileged URLs before allocating a worker tab", async () => {
+  const f = nativeFixture();
+  const pending = f.native.handle({ ...f.input, action: "start" }, f.ctx);
+  await f.respond("transfer.sourceSnapshot", { ...f.snapshot, url: "chrome://settings/" });
+  await expect(pending).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+  expect(f.tabs.allocations.size).toBe(0);
+});
+
+test("cancelling while native selection is pending never closes the source", async () => {
+  const f = nativeFixture();
+  const started = f.native.handle({ ...f.input, action: "start" }, f.ctx);
+  const cancel = f.native.handle({ ...f.input, action: "cancel" }, f.ctx);
+  await f.respond("transfer.sourceSnapshot", f.snapshot);
+  expect((await cancel).phase).toBe("cancelled");
+  expect((await started).phase).toBe("cancelled");
+  expect(f.ctx.commands.next(f.ctx.binding)).toBeUndefined();
+});
+
+test("replacing the selected document retains the native tab after destination readiness", async () => {
+  const f = nativeFixture();
+  const started = f.native.handle({ ...f.input, action: "start" }, f.ctx);
+  await f.respond("transfer.sourceSnapshot", f.snapshot);
+  await f.respond("transfer.sourceSnapshot", { ...f.snapshot, documentIdentity: "replacement" });
+  const result = await started;
+  expect(result.phase).toBe("failed");
+  expect(result.result.destinationReady).toBe(true);
+  expect(f.ctx.commands.next(f.ctx.binding)).toBeUndefined();
+});
+
+test("retiring the native binding prevents pending transfer delivery", async () => {
+  const f = nativeFixture();
+  const started = f.native.handle({ ...f.input, action: "start" }, f.ctx);
+  f.ctx.registry.bind({ ...f.ctx.binding, nativeInstanceId: "replacement-browser" });
+  expect(f.ctx.commands.next(f.ctx.binding)).toBeUndefined();
+  await expect(started).rejects.toMatchObject({ code: "RUNTIME_REPLACED" });
+  expect(f.tabs.allocations.size).toBe(0);
+});
+
+test("the product gateway routes a paired browser move through its authenticated command channel", async () => {
+  const f = nativeFixture();
+  const provider = new DeterministicTestProvider({ nowMs: 100 });
+  const redirectUri = "cloud-chrome://login";
+  const login = provider.beginLogin({ redirectUri });
+  const code = provider.approveLogin({ flowId: login.flowId, subjectId: owner.subjectId });
+  const session = await provider.completeLogin({ flowId: login.flowId, state: login.state, redirectUri, code });
+  const gateway = new ProductGateway(provider, new SpaceAclService(f.authorization), f.leases, undefined,
+    () => 100, { memberships: f.authorization, leaseTtlMs: 60000, tasks: new TaskRegistry(f.store),
+      owner, nativeControl: f.ctx.registry, nativeTransfers: f.native, nativeBridgeToken: "fixture-bridge" });
+  const post = (suffix: string, body: object) => {
+    const path = "/product/native-spaces/" + suffix;
+    return gateway.handle(path, new Request("https://worker.test" + path, { method: "POST",
+      headers: { authorization: "Bearer " + session.sessionId, "x-cloud-chrome-native-bridge": "fixture-bridge" },
+      body: JSON.stringify(body) }), body);
+  };
+  const binding = f.ctx.binding;
+  const start = { ...f.input, ...binding, action: "start" };
+  expect((await post("transfers", { ...start, channelToken: "wrong" })).status).toBe(403);
+  const started = post("transfers", start);
+  let closed = false;
+  for (let i = 0; i < 50 && !closed; i++) {
+    const next = await post("commands/next", binding);
+    expect(next.status).toBe(200);
+    const { command } = await next.json() as { command: { requestId: string; command: { method: string } } | null };
+    if (!command) { await Bun.sleep(1); continue; }
+    closed = command.command.method === "transfer.closeIfUnchanged";
+    const acknowledgment = await post("commands/result", { ...binding, requestId: command.requestId,
+      result: { result: closed ? { closed: true } : f.snapshot } });
+    expect(acknowledgment.status).toBe(200);
+  }
+  expect(closed).toBe(true);
+  const response = await started;
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ phase: "completed", destinationTabId: "destination-page" });
+});
+
+test("retry reconciles a matching native close receipt after its acknowledgement is lost", async () => {
+  const f = nativeFixture();
+  const started = f.native.handle({ ...f.input, action: "start" }, f.ctx);
+  for (let i = 0; i < 3; i++) await f.respond("transfer.sourceSnapshot", f.snapshot);
+  let interrupted = false;
+  for (let i = 0; i < 50 && !interrupted; i++) {
+    const queued = f.ctx.commands.next(f.ctx.binding);
+    if (!queued) { await Bun.sleep(1); continue; }
+    expect(queued.command.method).toBe("transfer.closeIfUnchanged");
+    f.ctx.commands.fail(queued.requestId, "OUTCOME_UNKNOWN", "lost native close acknowledgement");
+    interrupted = true;
+  }
+  expect(interrupted).toBe(true);
+  expect((await started).result.retryable).toBe(true);
+  const resumed = f.native.handle({ ...f.input, action: "retry" }, f.ctx);
+  await f.respond("transfer.sourceSnapshot", { ...f.snapshot, lifecycleState: "closed" });
+  expect((await resumed).phase).toBe("completed");
+  expect(f.tabs.allocations.size).toBe(1);
+  expect(f.ctx.commands.next(f.ctx.binding)).toBeUndefined();
 });

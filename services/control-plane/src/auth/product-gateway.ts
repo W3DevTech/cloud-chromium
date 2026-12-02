@@ -12,6 +12,7 @@ import {
   assertSubjectSessionActive, authenticateProductSession, type AuthenticatedSubject
 } from "./session";
 import type { NativeControlAckRegistry } from "../native-control-ack";
+import type { NativeTabTransfers } from "../native-tab-transfers";
 import { NativeCommandBridge } from "../native-command-bridge";
 
 export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
@@ -28,6 +29,7 @@ export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
   ["/product/worker-command", "POST"],
   ["/product/native-spaces/create", "POST"],
   ["/product/native-spaces/bind", "POST"],
+  ["/product/native-spaces/transfers", "POST"],
   ["/product/native-spaces/pending", "POST"],
   ["/product/native-spaces/ack", "POST"],
   ["/product/native-spaces/commands/next", "POST"],
@@ -79,6 +81,7 @@ export class ProductGateway {
       ) => Promise<unknown>;
       persist?: () => Promise<void>;
       nativeControl?: NativeControlAckRegistry;
+      nativeTransfers?: NativeTabTransfers;
       nativeBridgeToken?: string;
     }
   ) {}
@@ -114,6 +117,33 @@ export class ProductGateway {
         return json({ status: "revoked" });
       }
       this.assertActive(session);
+      if (path === "/product/native-spaces/transfers") {
+        this.assertNativeBridge(request);
+        const registry = this.management?.nativeControl;
+        const transfers = this.management?.nativeTransfers;
+        if (!registry || !transfers) throw new ContractErrorException("INVALID_ARGUMENT", "Native transfer unavailable");
+        const body = object(input);
+        const spaceId = string(body, "spaceId");
+        const actor = this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "manage" });
+        const binding = registry.binding(spaceId);
+        if (!binding?.channelToken || !binding.nativeInstanceId ||
+            binding.localSpaceId !== string(body, "localSpaceId") ||
+            binding.nativeInstanceId !== string(body, "nativeInstanceId") ||
+            binding.channelToken !== string(body, "channelToken")) {
+          throw new ContractErrorException("NOT_AUTHORIZED", "Native source binding is invalid");
+        }
+        const action = string(body, "action");
+        const transferId = string(body, "transferId");
+        const sourceHandle = string(body, "sourceHandle");
+        if ((action !== "start" && action !== "retry" && action !== "cancel" && action !== "status") ||
+            !/^[A-Za-z0-9_-]{1,128}$/.test(transferId) || sourceHandle.length > 256) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Invalid native transfer action or selection");
+        }
+        return json(await transfers.handle({
+          transferId, sourceHandle, action, destinationSpaceId: string(body, "destinationSpaceId")
+        }, { binding, registry, commands: this.nativeCommands, actor,
+          assertSessionActive: () => this.assertActive(session) }));
+      }
       if (path === "/product/native-spaces/bind") {
         this.assertNativeBridge(request);
         if (!this.management?.nativeControl) {

@@ -300,6 +300,13 @@ describe("native paired-profile control acknowledgement", () => {
       spaceId: space.id, expectedEpoch: initialLease.epoch,
       expectedRuntimeGeneration: binding.runtimeGeneration, deadlineMs: nowMs + 10_000
     };
+    for (const method of ["transfer.sourceSnapshot", "transfer.closeIfUnchanged"]) {
+      const forged = { ...nativeCommand, method };
+      const rejected = await gateway.handle("/product/commands", request(forged), forged);
+      expect(await rejected.json()).toMatchObject({ errorCode: "INVALID_ARGUMENT" });
+    }
+    const deniedTransfer = await gateway.handle("/product/native-spaces/transfers", rendererAttempt, {});
+    expect(deniedTransfer.status).toBe(403);
     const nativeCommandPromise = gateway.handle("/product/commands", request(nativeCommand), nativeCommand);
     await new Promise((resolve) => setTimeout(resolve, 0));
     const nativeCommandNextBody = {

@@ -29,6 +29,7 @@ import {
   LocalSourceRemoteDestinationCoordinator,
 } from "./remote-transfer-runtime";
 import { TransferService } from "./transfers";
+import { NativeTabTransfers } from "./native-tab-transfers";
 import type { LoginProvider } from "@cloud-chrome/identity";
 import type { SpaceLocation } from "@cloud-chrome/contracts";
 import { ProductGateway } from "./auth/product-gateway";
@@ -341,9 +342,10 @@ function createStandaloneControlPlaneWithRuntime(
     ? undefined
     : () => saveStandaloneState(services, stateFile);
   const transferRuntime = transferRuntimes ?? runtimeManager;
+  const transfers = new TransferService(services.store, services.spaces, services.authorization);
   const transferControl = transferRuntime === undefined ? undefined
     : createStandaloneTransferControl(new ChromiumTransferCoordinator(
-      new TransferService(services.store, services.spaces, services.authorization),
+      transfers,
       services.spaces,
       services.authorization,
       leases,
@@ -375,6 +377,10 @@ function createStandaloneControlPlaneWithRuntime(
           memberships: services.authorization, leaseTtlMs: services.leaseTtlMs, tasks: services.tasks,
           owner: principal, persist: persistState,
           nativeControl,
+          ...(transferRuntime && nativeControl ? {
+            nativeTransfers: new NativeTabTransfers(transfers, services.spaces, services.authorization,
+              leases, transferRuntime, nowMs, persistState)
+          } : {}),
           nativeBridgeToken: config.nativeBridgeToken,
           ...(spaceControl === undefined ? {} : {
             createSpace: (runtimeHost) => spaceControl.create(runtimeHost),
