@@ -216,13 +216,16 @@ async function trustedClick(cdp: CdpConnection, point: { x: number; y: number })
 }
 
 async function clickViewerElement(cdp: CdpConnection, selector: string): Promise<void> {
-  const point = await evaluate<{ x: number; y: number }>(cdp, `(() => {
+  const point = await waitFor(() => evaluate<{ x: number; y: number } | null>(cdp, `(() => {
     const element = document.querySelector(${JSON.stringify(selector)});
-    if (!element) throw new Error('Viewer control is missing');
+    if (!element || element.matches(':disabled') || document.visibilityState !== 'visible') return null;
     element.scrollIntoView({block: 'center', inline: 'center'});
     const rect = element.getBoundingClientRect();
-    return {x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2};
-  })()`);
+    const x = (rect.left + rect.right) / 2;
+    const y = (rect.top + rect.bottom) / 2;
+    return element.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
+  })()`), "clickable viewer control " + selector);
+  assert(point);
   await trustedClick(cdp, point);
 }
 
