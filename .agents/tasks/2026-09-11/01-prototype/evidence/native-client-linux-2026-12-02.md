@@ -19,3 +19,5 @@ The original executable SHA-256 was `8f91342e25cf8ba2596250a10082131397ffc4447c9
 | Visible frame | 845 / 2,361 | 899 / 2,544 |
 
 Mac-to-Linux connectivity previously passed on hosted runners. The matching [paired package build](https://github.com/W3DevTech/cloud-chromium/actions/runs/46787076729) precedes full acceptance.
+
+A subsequent run with the same staged executable kept the latency failure and continued through independent checks. Its seven inputs measured p50/p95 of 791/1,687 ms to visible pixels. The run passed trusted click, typing, scroll, resize, synchronized history, explicit device clipboard copy, clipboard isolation at the worker, exact-byte upload and download, and revocation of the prepared download on document change. Authenticated requests stayed on the pinned origin. Explicit disconnect hid the surface and cleared the selected remote scope. The harness then timed out expecting the network-loss tab title and exited 1. Revision `e1aed50` checks the native viewer's idle title after a user disconnect and retains the distinct disconnected title check for an interrupted connection.
