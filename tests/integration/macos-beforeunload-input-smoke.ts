@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectCdp, waitFor } from "../fixtures/native-cdp";
-import { macosBrowserInput } from "../fixtures/macos-input";
+import { spaceWindowInput } from "../fixtures/space-window-input";
 
 const directory = await mkdtemp(join(tmpdir(), "source-prompt-"));
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
@@ -28,7 +28,7 @@ try {
   await cdp.call("Page.enable");
   await cdp.call("Runtime.enable");
   await cdp.call("Page.bringToFront");
-  const input = macosBrowserInput(directory, browser.pid);
+  const input = spaceWindowInput(directory, browser.pid);
   const button = await waitFor(async () => input.buttonCenter("Activate source"), "source button");
   assert(button);
   input.click(button.x, button.y);
@@ -43,9 +43,7 @@ try {
   });
   input.closeTab();
   await waitFor(async () => prompts === 1, "first beforeunload prompt");
-  const stay = await waitFor(async () => input.buttonCenter("Cancel", "Stay", "Stay on page"), "visible native Stay or Cancel button");
-  assert(stay);
-  input.click(stay.x, stay.y);
+  await input.answerBeforeUnload("dismiss");
   await waitFor(async () => dismissed, "Cancel dismissed the native dialog");
   assert((await pages()).some(page => page.id === target.id && page.url === server.url.href));
   const draft = await cdp.call("Runtime.evaluate", { expression: "document.querySelector('#draft').value" });
@@ -54,9 +52,7 @@ try {
   input.closeTab();
   await waitFor(async () => prompts === 2, "second beforeunload prompt");
   assert((await pages()).some(page => page.id === target.id && page.url === server.url.href));
-  const leave = await waitFor(async () => input.buttonCenter("Leave", "Leave site", "Leave page"), "visible native Leave button");
-  assert(leave);
-  input.click(leave.x, leave.y);
+  await input.answerBeforeUnload("confirm");
   await waitFor(async () => !(await pages()).some(page => page.id === target.id), "Leave confirmed actual source destruction");
   assert((await pages()).some(page => page.id === spare.id));
   console.log("PASS physical Leave closed only the confirmed source");
