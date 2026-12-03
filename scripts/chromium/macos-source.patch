@@ -13482,7 +13482,7 @@ index 0000000000000000000000000000000000000000..223a3603d8b7decaa333774ad9deea7f
 +</html>
 diff --git a/chrome/browser/resources/cloud_chrome_remote/local_moves.ts b/chrome/browser/resources/cloud_chrome_remote/local_moves.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..86da109d51430d334006bd035adb3d938f78cd88
+index 0000000000000000000000000000000000000000..90b9d02f78d47d0ad12ad96eccd3d91ea14ce008
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/local_moves.ts
 @@ -0,0 +1,355 @@
@@ -13746,7 +13746,7 @@ index 0000000000000000000000000000000000000000..86da109d51430d334006bd035adb3d93
 +      return;
 +    }
 +    sources = sourceResponse.sources.map(source => ({
-+      handle: source.handle,
++      handle: source.opaqueHandle,
 +      title: source.title,
 +      url: source.url,
 +    }));
@@ -19487,7 +19487,7 @@ index 0000000000000000000000000000000000000000..681a79f16c1834847c0e70c133b17367
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_CLOUD_CHROME_LOGIN_HANDLER_H_
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
 new file mode 100644
-index 0000000000000000000000000000000000000000..66b59ba4e6f65c82ecabdb52c3e0bd739ff9874e
+index 0000000000000000000000000000000000000000..0ba1b3449bd18bd4c945243d71b423efdf7b7288
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
 @@ -0,0 +1,71 @@
@@ -19521,7 +19521,7 @@ index 0000000000000000000000000000000000000000..66b59ba4e6f65c82ecabdb52c3e0bd73
 +};
 +
 +struct NativeMoveSource {
-+  string handle;
++  string opaque_handle;
 +  string title;
 +  string url;
 +};
