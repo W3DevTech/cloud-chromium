@@ -2842,10 +2842,10 @@ index 0000000000000000000000000000000000000000..640406db968f889d8937c5c68caf8baa
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..11bd316940b763bb2d27d06e1ee2fe881984afe6
+index 0000000000000000000000000000000000000000..c0c320d8162a377be8f9062f306c61c50d851c89
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
-@@ -0,0 +1,1310 @@
+@@ -0,0 +1,1311 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2869,6 +2869,7 @@ index 0000000000000000000000000000000000000000..11bd316940b763bb2d27d06e1ee2fe88
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/tabs/tab_enums.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "content/public/browser/navigation_controller.h"
 +#include "content/public/browser/navigation_entry.h"
