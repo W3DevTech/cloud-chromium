@@ -483,3 +483,11 @@ Between 05:28 and 05:32 UTC, a private wrapper ran the input and capture section
 | Native capture | All five passed, covering concurrent resize, final repaint, unchanged surfaces, paced backpressure and idle capture. | `6149f25b196951e72776dade4c328985cae06d2dadb2dcc3d80075c5b5e13d1c` |
 
 The helper build, both test launchers and both named-case validators exited 0. The summary SHA-256 was `95b5a08c00ab5bdf333db2ad863502b2c5edc948f198cc1571dd17058e94ece9`.
+
+### Linked sidebar and close tests on the corrected source
+
+The verified `202647bf` runtime bundle contains 5,296 GN runtime files and passed its full SHA-256 check. The manifest digest is `00b30c8f6314590cf90f8f42f5489bb0e0c698e8a9c5a5122c1242a1b2ab8ecd`. Running the browser returned Chromium 155.0.8052.0. A first wrapper invocation from outside the Chromium root returned 127 before loading the test executables. With the working directory corrected, the focused sidebar test and both DevTools conditional-close cases passed with no skipped result parts.
+
+On Linux, `testing/xvfb.py out/WP07-R1-Coherent/browser_tests --no-sandbox --gtest_filter=SpaceSidebarBrowserTest.* --test-launcher-jobs=1 --test-launcher-timeout=90 --test-launcher-retry-limit=0` ran all five sidebar cases. The restart preparation and restoration cases, default vertical keyboard navigation and window activation, local Space creation/reopen, and cross-Space drop all passed. The launcher and `scripts/verify-sidebar-results.py` exited 0. The suite summary SHA-256 is `5d139ad754e513af07b5a9782719dd1312bd9be1cd695d8183f671a88a68cc01`. The two DevTools cases produced summary SHA-256 `3b85c865a543fb44aba9869179d8ff4cfcd09544ec7ab7c3b4e27fef504d80b4`.
+
+The native close gtest progressed past the earlier lifetime crash. It verified ordinary source destruction, accepted the native beforeunload prompt and observed destruction of the confirmed source. The next assertion expected the transfer panel to remain foreground after Chromium had activated the prompt's source tab. It failed at line 200 and teardown timed out. The launcher exited 1, summary SHA-256 `ea443528cff19355be9e5b088c012bcec72ccfbf92973abe8027c502c2aa15bb`. The next close decision in the product UI begins after the operator returns to the transfer panel.
