@@ -30,10 +30,15 @@ PATCH = "scripts/chromium/macos-source.patch"
 CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
 SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
 KNOWN_OLD_READER_DIGESTS = {
+    "f5229f251e058ed4297d5e343e014bf67a54f06fc6c61b27b20866ad2939b609",
     "0f8d0942741bb16a4b686ffbb6c5157938ec2ffc3a2b25c55a9052cbcebcfed4",
     "4715f1bccd5ed1788c87ef142d73a92f15d65da3371f22a1f05de69aae4dc7cf",
     "34a9980c722044eab06cbbca2e5d1a56ba040b50f4a9ae064d6dc87645bec2af",
 }
+# This exact post-link test-script change adds the ordinary-tab close case.
+# It changes neither compiler inputs nor the artifacts stored in a checkpoint.
+MAC_MOVE_TEST_RECIPE = ("62b43484f4cc0d05f593c0b17c5369980c4e2d368119a2366f0baa0a165a15f4",
+                        "3fcd734f2ca4b9b782c492c7e44a98e4ca194eb02acfae2f64197a44803c12bc")
 SIDEBAR_CASE_ADDITION = b'    "CrossSpaceDropRequestsUrlReopenWithoutAdoptingTab",\n'
 SIDEBAR_CASE_ANCHOR = b'    "SidebarCreatesAndReopensPersistentLocalSpace",\n'
 
@@ -297,7 +302,7 @@ def compatible_transition_identity(
     old_head: str,
     current_head: str,
 ) -> dict:
-    """Allow only the documented old reader and one exact sidebar test addition."""
+    """Allow known checkpoint readers and exact post-build test additions."""
     result = json.loads(json.dumps(expected))
     old_recipes = manifest_identity.get("build_recipe_sha256", {})
     current_recipes = result.get("build_recipe_sha256", {})
@@ -317,6 +322,9 @@ def compatible_transition_identity(
         if current_digest == old_digest:
             result["build_recipe_sha256"][relative] = old_digest
         elif relative == CHECKPOINT_READER and old_digest in KNOWN_OLD_READER_DIGESTS:
+            result["build_recipe_sha256"][relative] = old_digest
+        elif (relative == "infra/ci/verify-macos-fork.sh" and
+              (old_digest, current_digest) == MAC_MOVE_TEST_RECIPE):
             result["build_recipe_sha256"][relative] = old_digest
         elif relative == SIDEBAR_VERIFIER:
             expected_current = old_bytes.replace(SIDEBAR_CASE_ANCHOR, SIDEBAR_CASE_ANCHOR + SIDEBAR_CASE_ADDITION, 1)

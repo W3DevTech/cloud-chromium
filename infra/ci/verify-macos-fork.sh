@@ -16,8 +16,12 @@ stop_sccache_stats_monitor() {
 trap stop_sccache_stats_monitor EXIT
 cd "$source_root"
 autoninja -C out/CloudChrome browser_tests
-out/CloudChrome/browser_tests --gtest_filter='SpaceSidebarBrowserTest.*:SpaceProfileManagerBrowserTest.*:DevToolsActionExecutorBrowserTest.*:SnapshotRefsBrowserTest.*' --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
+out/CloudChrome/browser_tests --gtest_filter='SpaceSidebarBrowserTest.*:SpaceProfileManagerBrowserTest.*:DevToolsActionExecutorBrowserTest.*:SnapshotRefsBrowserTest.*:NativePageRuntimeBrowserTest.SourceCloseWaitsForWebContentsDestroyed' --test-launcher-jobs=1 --test-launcher-retry-limit=0 --test-launcher-summary-output="$RUNNER_TEMP/sidebar-results.json"
 python3 "$repo/scripts/verify-sidebar-results.py" "$RUNNER_TEMP/sidebar-results.json"
+jq -e --arg name NativePageRuntimeBrowserTest.SourceCloseWaitsForWebContentsDestroyed \
+  '.per_iteration_data | length > 0 and all(.[]; .[$name] |
+    length > 0 and all(.[]; .status == "SUCCESS" and all(.result_parts[]?; .type != "skip")))' \
+  "$RUNNER_TEMP/sidebar-results.json"
 sccache --show-stats | tee "$RUNNER_TEMP/macos-sccache-stats.txt"
 stop_sccache_stats_monitor
 trap - EXIT
