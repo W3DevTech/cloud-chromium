@@ -420,6 +420,9 @@ export class ProductGateway {
           const lease = this.leases.get(space.id);
           return {
             ...space,
+            // Space currently has no user-defined display label. Provide a
+            // stable picker label without changing the identity field.
+            name: space.id,
             lease: lease === undefined ? undefined : {
               holder: lease.holder, epoch: lease.epoch, runtimeGeneration: lease.runtimeGeneration,
               expiresAtMs: lease.expiresAtMs, heldByYou: lease.principalId === session.session.subjectId

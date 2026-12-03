@@ -190,15 +190,21 @@ describe("standalone control-plane server", () => {
       );
       const initial = await request("/product/spaces");
       expect(initial.status).toBe(200);
-      expect(await initial.json()).toMatchObject([{ id: instance.spaceId, location: "cloud" }]);
+      expect(await initial.json()).toMatchObject([{
+        id: instance.spaceId,
+        name: instance.spaceId,
+        location: "cloud"
+      }]);
 
       const created = await request("/product/spaces/create", "POST");
       expect(created.status).toBe(201);
       const { spaceId } = await created.json() as { spaceId: string; location: string };
       const spaces = await request("/product/spaces");
       expect(await spaces.json()).toEqual(expect.arrayContaining([
-        expect.objectContaining({ id: instance.spaceId, location: "cloud" }),
-        expect.objectContaining({ id: spaceId, location: "cloud" })
+        expect.objectContaining({
+          id: instance.spaceId, name: instance.spaceId, location: "cloud"
+        }),
+        expect.objectContaining({ id: spaceId, name: spaceId, location: "cloud" })
       ]));
     } finally {
       await instance?.stop();
