@@ -96,7 +96,26 @@ test.skipIf(executablePath === undefined)("real Linux Chromium URL transfer: rea
     await manager.apply(command("source", "page.evaluate", "page-1", {
       expression: "history.replaceState({}, '', '/delayed')"
     }));
-    await request("delayed-move", "page-1");
+    const delayedTransfer = await request("delayed-move", "page-1");
+    if (atomicCloseAvailable) {
+      const stream = await source.openTaggedJpegFrameStream("source", "page-1", 1);
+      if (!stream) throw new Error("Missing source viewer");
+      const reader = stream.getReader();
+      try {
+        expect((await reader.read()).done).toBe(false);
+        // Same document identity, stale captured URL. The source and its live
+        // viewer must survive rejection of the close.
+        await expect(source.closeTransferSource(
+          { ...delayedTransfer, url: new URL("/page", server.url).href }, () => {}
+        )).rejects.toMatchObject({ code: "REF_STALE" });
+        // The stream queues at most one frame. A second read proves the
+        // original subscriber still receives newly captured source frames.
+        expect((await reader.read()).done).toBe(false);
+        expect((await reader.read()).done).toBe(false);
+      } finally {
+        await reader.cancel();
+      }
+    }
     const moving = execute("delayed-move");
     await Promise.race([requested, new Promise<never>((_resolve, reject) =>
       setTimeout(() => reject(new Error("destination_request_timeout")), 15_000))]);

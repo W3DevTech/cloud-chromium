@@ -149,6 +149,7 @@ interface ChromiumPageTarget {
   /** Transfer fencing also counts same-document URL changes. */
   transferNavigationGeneration?: number;
   lifecycleState: "open" | "closed";
+  closeCleanup?: Promise<void>;
   screencastStarted: boolean;
 }
 
@@ -513,9 +514,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       const spareId = requireString(spare.result?.targetId, "source window placeholder");
       await this.attachPageTarget({ targetId: spareId, type: "page", url: "about:blank" });
     }
-    fence();
-    await this.closePageStreams(page);
-    // All async preparation precedes this final document/authority fence.
+    // markPageClosed ends streams and recordings once the browser actually
+    // removes the target. A refused close leaves the source viewer connected.
     fence();
     if (page.lifecycleState !== "open" ||
       page.documentGeneration + (page.transferNavigationGeneration ?? 0) !== transfer.sourceTabGeneration ||
@@ -533,7 +533,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       throw new TransferOutcomeUnknownError("transfer_source_close_unknown");
     }
     if (reply.result?.closed !== true) {
-      throw new ContractErrorException("REF_STALE", "Browser source document changed before atomic close");
+      throw new ContractErrorException("REF_STALE", "Browser refused to close the transfer source");
     }
     const closeDeadline = Date.now() + 10_000;
     while (Date.now() < closeDeadline) {
@@ -1250,14 +1250,15 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
 
   private async markPageClosed(page: ChromiumPageTarget): Promise<void> {
     if (page.lifecycleState === "closed") {
-      return;
+      return page.closeCleanup;
     }
     this.pageEvents.invalidate(page.pageId);
     // Fence in-flight commands immediately on target destruction. Stream and
     // recording cleanup can await DevTools or ffmpeg teardown and must not
     // delay the page's closed state.
     page.lifecycleState = "closed";
-    await this.closePageStreams(page);
+    page.closeCleanup = this.closePageStreams(page);
+    await page.closeCleanup;
     if (this.activePageId === page.pageId) {
       this.activePageId = [...this.pages.values()].find((candidate) =>
         candidate.pageId !== page.pageId && candidate.lifecycleState === "open"

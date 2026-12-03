@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+On the staged Linux fork a refused source close now keeps its active viewer connected. The original implementation ended the stream on a stale URL. The fixed test received two fresh frames on the same connection. [Linux transfer regression](evidence/R3-beforeunload-linux-2026-12-03.md#keeping-a-source-viewer-connected-after-a-refused-close).
+
 The unattended CLI transfer now checks for an explicit beforeunload handler on the source tab and its active child frames. Its native regression covers retained sources and ordinary document closure. The patched implementation and test passed Linux syntax checking. Linked execution is pending. [Source and validation](evidence/R3-beforeunload-linux-2026-12-03.md#unattended-cli-close-guard).
 
 The native source patch includes an ordinary-tab picker in the paired local Space and a guarded tab-close operation. A close prompt rechecks the selected document and human lease after confirmation. The hosted journey exercises confirmation and dismissal with separate drafts and verifies the destination's account. The linked candidate fork still needs to pass that journey on Linux and macOS. A clean Linux regression using the earlier staged fork passed 240 outer tests, 40 real-browser tests, two Dex suites and TypeScript checking. [Gateway and Linux regression results](evidence/R3-native-source-gateway-2026-12-03.md) · [Native implementation and input evidence](evidence/R3-beforeunload-linux-2026-12-03.md).
