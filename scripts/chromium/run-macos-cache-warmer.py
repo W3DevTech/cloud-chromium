@@ -29,7 +29,7 @@ def fail(message: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--shard", choices=("a", "b", "c", "d"), required=True)
+    parser.add_argument("--shard", choices=("a", "b", "c", "d", "e"), required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--production-run-id", default="")
     parser.add_argument("--patch-sha-file", type=Path, required=True)
@@ -64,7 +64,7 @@ def main() -> None:
     roots = ("chrome/browser/",)
     if args.shard == "c":
         roots = ("content/browser/", "third_party/blink/renderer/")
-    elif args.shard == "d":
+    elif args.shard in ("d", "e"):
         roots = (
             "chrome/", "components/", "content/", "device/", "extensions/", "google_apis/",
             "media/", "pdf/", "printing/", "services/", "third_party/", "ui/",

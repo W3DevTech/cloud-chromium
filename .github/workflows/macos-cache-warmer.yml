@@ -21,6 +21,7 @@ on:
           - b
           - c
           - d
+          - e
 
 permissions:
   contents: read
