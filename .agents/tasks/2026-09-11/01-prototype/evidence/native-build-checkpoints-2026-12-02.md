@@ -215,3 +215,9 @@ CLOUD_CHROME_TEST_CHROME_BINARY=/data/cc-hosted-worker-render.5azUbU/chrome \
 ```
 
 Both modes exited successfully and produced 12 distinct frames. Each mode had one browser with zero seccomp filters. All four sampled renderers per mode had an additional kernel filter, seccomp mode 2, and no-new-privileges enabled. As a negative control, running the same harness as root selected its existing sandbox-disabled launch path and failed the new check with exit 1. The hosted Ubuntu acceptance workflow runs this same rendering test after the Mac journeys. [Local measured output](linux-renderer-sandbox-2026-12-03.jsonl).
+
+### Apple Silicon checkpoint and continuation at 19:17 UTC on December 3
+
+The hosted build at `cd4df6985a043675da881f4a0e7a88cbf7c385b9` ran for 4h32m38s of Chrome build time. Its final Siso report recorded 10,261 completed actions, zero failed actions and 8,212 remaining. The wrapper stopped at the scheduled checkpoint deadline (`job_deadline_checkpoint_reserve`, return code 1). The job concluded with failure and skipped app packaging. Checkpoint creation and upload succeeded. GitHub recorded 2,173,065,766 bytes for artifact `15761404967`. [Build and checkpoint](https://github.com/W3DevTech/cloud-chromium/actions/runs/47123046817/artifacts/15761404967).
+
+At 19:17 UTC the monitor dispatched an Apple Silicon build at `8237ff241fe1dda774ca621e5ed2a8f7c91608c4` with `checkpoint_run_id=47123046817`. The app and native test builds and the six packaged journeys still require successful execution. [Continuation run](https://github.com/W3DevTech/cloud-chromium/actions/runs/47183407811).
