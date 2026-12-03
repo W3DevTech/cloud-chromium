@@ -78,6 +78,11 @@ jobs:
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/Chromium.app/Contents/MacOS/Chromium
         run: bun tests/integration/macos-native-input-smoke.ts
+      - name: Verify local Space sidebar selection reuses existing profile windows
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        env:
+          CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/Chromium.app/Contents/MacOS/Chromium
+        run: bun tests/integration/macos-two-local-spaces-smoke.ts
       - name: Verify native NSOpenPanel selection and cancellation
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         env:
