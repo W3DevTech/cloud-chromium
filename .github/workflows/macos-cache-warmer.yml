@@ -73,11 +73,8 @@ jobs:
           sw_vers
           uname -sm
           test "$(uname -m)" = arm64
-          xcodebuild -version | tee "$RUNNER_TEMP/xcode-version.txt"
-          grep -qx 'Xcode 26.5' <(head -1 "$RUNNER_TEMP/xcode-version.txt")
-          grep -qx 'Build version 17F42' <(tail -1 "$RUNNER_TEMP/xcode-version.txt")
+          xcodebuild -version
           xcrun --sdk macosx --show-sdk-version
-          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
           df -h "$RUNNER_TEMP"
 
       - name: Set up the pinned compiler cache
@@ -113,11 +110,15 @@ jobs:
           git -C chromium diff --check
           git -C chromium diff --stat
 
-      - name: Select the pinned Mac SDK when installed
+      - name: Select Xcode for hooks and native targets
         run: |
           set -euxo pipefail
           cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
           REQUIRED_SDK="$(sed -n 's/^[[:space:]]*mac_sdk_official_version = "\([^"]*\)".*/\1/p' build/config/mac/mac_sdk.gni | head -1)"
+          echo "Pinned official macOS SDK: $REQUIRED_SDK; runner SDK: $SDK_VERSION"
+          # Prefer the official SDK when one of the installed Xcodes has it.
+          # The pinned fork permits newer SDKs for development builds.
           for app in /Applications/Xcode*.app; do
             dev="$app/Contents/Developer"
             if [[ "$(DEVELOPER_DIR="$dev" xcrun --sdk macosx --show-sdk-version 2>/dev/null)" == "$REQUIRED_SDK" ]]; then
@@ -126,9 +127,7 @@ jobs:
               break
             fi
           done
-          ACTUAL_SDK="$(xcrun --sdk macosx --show-sdk-version)"
-          test "$ACTUAL_SDK" = 26.5
-          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
 
       - name: Sync the fork's pinned build dependencies
         run: |
