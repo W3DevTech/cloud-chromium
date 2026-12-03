@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-03",
+  "platform": "Linux signed-in native fork client and real Linux worker",
+  "sourceBase": "21fc967470116b9979023d3bebe753d084a853c2",
+  "sourceCommit": "6b1b3ff62fa933c58c7f31e84f3a450467e51068",
+  "dirtyDiffSha256": "0ea3b14dbc197ce0b457a712ed983a2c396af47ad3d6d4e0e722888f28c46c75",
+  "stagedChromiumVersion": "155.0.8052.0",
+  "stagedBrowserSha256": "c0a0df62ba6418c9a1be6681eb6fc885a862cb7c7ca18165015f857a29bda0c8",
+  "probe": {
+    "transport": "authenticated product media WebSocket",
+    "mechanism": "server standard ping control frame; Chromium automatic matching pong",
+    "clock": "one server-side monotonic clock",
+    "samples": 50,
+    "connectionCount": 2,
+    "p50Ms": 1.715,
+    "p95Ms": 2.958,
+    "minMs": 0.986,
+    "maxMs": 3.799,
+    "queuedUnderBackpressure": 0,
+    "interpretation": "application-level round trip including both network directions, server socket scheduling/queueing, and browser network-stack response scheduling; not one-way or network-only transit"
+  },
+  "acceptance": {
+    "journeyExitCode": 1,
+    "inputSamples": 7,
+    "visibleFrameP50Ms": 849,
+    "visibleFrameP95Ms": 1014,
+    "thresholdMs": 1000,
+    "result": "failed_latency_threshold",
+    "otherJourneyChecks": "passed"
+  },
+  "focusedVerification": {
+    "command": "bun run typecheck && bun test services/control-plane/test/http-command-endpoint.test.ts",
+    "typecheck": "passed",
+    "testsPassed": 14,
+    "testsFailed": 0,
+    "testAssertions": 79
+  },
+  "limits": [
+    "No synchronized client/server clocks are required for RTT.",
+    "No one-way delay is inferred.",
+    "RTT does not isolate network transit from socket queueing or endpoint scheduling.",
+    "Visible-frame threshold failure is retained."
+  ]
+}
