@@ -60,6 +60,56 @@ launch. Worker authentication, sandbox-enabled launches, exclusive volume
 use, SIGKILL replacement, and stale authority checks also passed. The smoke exchanged directories on one disposable Docker volume.
 Provider-level mount identity and cross-host volume fencing remain unverified.
 
+## Distinct named profile volumes across cold worker starts
+
+On December 3, 2026, the approved Linux machine ran the new
+`infra/worker-image/profile-volume-attachment-smoke.ts` against the same
+verified package image: `cloud-chromium-worker:volume-proof-47049699028-20261203`,
+ID `sha256:8050d9a60bda569f41b2aa4e98abcc190e7ee27ca5ef168e705ccf3b0210db2e`.
+The image contains Chromium 155.0.8052.0 with SHA-256
+`65538d1ec85307a8189252b354f0a9f7feee4141d835fe7315a991259cd5c6f2`.
+The final harness had Git blob `b4538b0855cd09ba58f154fdd671cc1a66541358`
+on checkout `6377bf79be311f23bc61a2f759a33c4e4781dabf`. It ran against the
+image built from artifact `15699631693` using this command.
+
+```sh
+DOCKER_HOST=unix:///var/run/docker.sock bun infra/worker-image/profile-volume-attachment-smoke.ts cloud-chromium-worker:volume-proof-47049699028-20261203 /tmp/cloud-chromium-oci-seccomp-v1.64.1.json
+```
+
+The successful run created three volumes under the unique prefix
+`cloud-chromium-profile-volume-452844da-2405-48cd-b3fd-efda630fdb9d`.
+The state volume held the same standalone control-plane registry and tab checkpoints across each cold
+worker replacement. The other two named volumes were mounted directly at
+their corresponding per-Space profile paths. The harness initialized those
+empty test volumes to UID 1000 and mode 0700 to match the worker user's
+directory requirements.
+
+The actual worker first opened both Spaces using matching mounts. Each visited
+the same fixture origin and retained separate cookie plus localStorage
+identity (`A:A` and `B:B`). After both runtimes were stopped, the worker
+container was removed and cold-started against the same state volume with the
+profile mounts exchanged. Both open requests returned HTTP 400 /
+`INVALID_ARGUMENT`; inspection found zero launched Chromium browser
+processes. The container was removed again and cold-started with the original
+mounts. Both saved Spaces reopened and still reported their own `A:A` and
+`B:B` account state. The command exited 0 and printed:
+
+```text
+PASS both distinct named profile volumes opened with their matching Space bindings
+PASS both exchanged named volumes were rejected before browser launch
+PASS restoring the original named volumes reopened both saved Spaces
+```
+
+The first execution of this harness, before it initialized the fresh profile
+volumes, failed at baseline open with HTTP 400 `INVALID_ARGUMENT` because the
+new named-volume mount presented a root-owned profile directory. The harness
+now prepares only its fresh disposable volumes with the worker UID before use;
+a later attempt exceeded the container hostname length limit. A short worker hostname
+allowed the final baseline, swap and recovery checks to pass. This checks distinct
+local Docker volume attachments and profile identity fencing through the
+product worker across cold starts. Provider mount semantics, cross-host
+exclusive attachment, and provider-level fencing remain untested.
+
 ## Worker location labels
 
 With the deployment changes at public revision 334d8f3, the approved host
