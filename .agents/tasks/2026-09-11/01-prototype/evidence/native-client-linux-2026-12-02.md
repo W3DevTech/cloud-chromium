@@ -455,3 +455,16 @@ With depot_tools on PATH, the Xvfb launcher ran the linked test executables on L
 | browser_tests, `SpaceSidebarBrowserTest.SpaceWindowsUseVerticalTabNavigationByDefault` | TIMEOUT, exit 1. Right/Left/Right produced a final width of 340 instead of 290. The test located the unselected tab, but focus stayed on another view and the tab activation wait timed out. | `5ea361f4e886aad6818b3530b428c5f9caf8aff546e13002b7bdfa35a221b60d` |
 
 The signed-in `--local-move-ui-smoke` product run on the same staged browser also failed. The smoke process recorded exit 1 and reported a closed CDP socket. Its separate cleanup command returned 0. The passing [three-case CLI journey](R3-beforeunload-linux-2026-12-03.md) exercises a different entry point.
+
+### Linux regression on the guarded source, December 3
+
+The approved Linux x86_64 host ran the staged Chromium 155.0.8052.0 bundle identified above against clean outer revision `68b163145e92c639a472db328313f2d9d8d850c9` using Bun 1.4.2, starting 04:58 UTC. The runtime manifest verified before launch. The harness started a fresh local Go Dex issuer, selected the staged fork with `CLOUD_CHROME_TEST_CHROME_BINARY`, required native transfer with `CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE=1`, and ran `bash scripts/verify-linux.sh "$evidence"`. The expected outcome was a zero exit for each enabled suite.
+
+| Check | Result | Private log SHA-256 |
+| --- | --- | --- |
+| TypeScript | Exit 0 | |
+| Outer suite | 240 passed, 24 skipped, exit 0 | `ddd0fea959ff77901b867a659bdf3f634b9f32cf02efff804484a312be4164d6` |
+| Real-browser suite | All 40 passed across 16 files, exit 0 | `1ea0e5efedf84a0724e21257f5921b0f5f25ba31fb6dd88f80a5dd910861ded7` |
+| Go Dex identity and cross-team authorization | Both passed, exit 0 | `4cb31e2ad6038de07a7ac67f600be807f63cc6676331b272e7cd127a46a84e54` |
+
+The verifier exited 0. Its summary SHA-256 is `db54c0e38757d5bd3d15731b01df20369ecc910e3bcedf7d1372713928a892db`. The harness stopped the Dex container and removed its temporary credential directory. The native Views browser tests ran separately with the outcomes above.
