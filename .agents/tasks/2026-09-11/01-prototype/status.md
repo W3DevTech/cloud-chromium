@@ -5,7 +5,7 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
-The hosted Apple Silicon build restored the final source and completed 4,896 Chrome build actions before its time limit. It saved the next checkpoint. The continuation is running on the same native source. [Mac build and continuation](evidence/native-build-checkpoints-2026-12-02.md#final-source-apple-silicon-checkpoint-at-1357-utc).
+The latest completed Apple Silicon build finished 10,261 actions before its checkpoint deadline. It saved all 9,679 new object files and all 31,998 from the previous checkpoint. A new hosted run is building the same native source. [Checkpoint verification and continuation](evidence/native-build-checkpoints-2026-12-02.md#apple-silicon-checkpoint-and-continuation-at-1917-utc-on-december-3).
 
 The final sidebar and native transfer sources compiled on Apple Silicon with macOS SDK 26.5. The hosted runner verified the patched tree and all five arm64 object files. The packaged app launch and native test execution remain pending. [Final Mac compile](evidence/native-client-linux-2026-12-02.md#final-sidebar-and-transfer-objects-on-apple-silicon).
 
@@ -18,6 +18,8 @@ On the approved Linux machine, taking over B fenced its queued agent navigation 
 On the staged Linux fork a refused source close now keeps its active viewer connected. The original implementation ended the stream on a stale URL. The fixed test received two fresh frames on the same connection. [Linux transfer regression](evidence/R3-beforeunload-linux-2026-12-03.md#keeping-a-source-viewer-connected-after-a-refused-close).
 
 The final hosted Ubuntu package passed TypeScript, outer tests, real-browser tests and Go Dex identity checks. An independent download on the approved Linux machine matched GitHub’s artifact digest and all 4,754 entries in the package manifest. The six packaged journeys still require the Apple Silicon client. [Hosted package verification](evidence/native-build-checkpoints-2026-12-02.md#final-hosted-linux-package-passed-verification-on-december-3).
+
+The approved Linux machine ran the hosted worker package in both rendering modes. In each mode all four sampled renderers had an additional seccomp filter and no-new-privileges enabled. A Docker worker using the same browser rejected both swapped Space profile directories before launch. The directories shared one Docker volume. [Renderer sandbox measurements](evidence/native-build-checkpoints-2026-12-02.md#renderer-sandbox-measurements-on-the-approved-linux-worker) · [Wrong-profile check](evidence/WP-06-product-worker-space-isolation-2026-12-01.md#wrong-profile-attachment-rejection-on-december-3).
 
 The guarded Linux build linked Chromium and both native test executables. The sidebar test found the background tab after the accessibility fix, then failed on width restoration and tab focus. A separate native UI close test crashed. Both DevTools conditional-close cases passed. The same staged fork passed the TypeScript check, 240 outer tests with 24 skipped, all 40 real-browser tests and both Go Dex tests. [Native UI and DevTools results](evidence/native-client-linux-2026-12-02.md#focused-test-results-on-the-linked-linux-fork-december-3) · [Guarded Linux regression](evidence/native-client-linux-2026-12-02.md#linux-regression-on-the-guarded-source-december-3).
 
