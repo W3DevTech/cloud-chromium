@@ -47,7 +47,7 @@ grep -q 'cloud-chromium-smoke' "$RUNNER_TEMP/chromium-smoke.html"
 "$APP" --headless --disable-gpu --no-first-run --no-default-browser-check \
   --window-size=800,600 --screenshot="$RUNNER_TEMP/chromium-smoke.png" \
   'data:text/html,<title>Cloud Chromium</title><body style="background:navy;color:white"><h1>Cloud Chromium macOS smoke</h1></body>'
-PYTHONPATH=third_party/catapult/telemetry/third_party/png python3 - "$RUNNER_TEMP/chromium-smoke.png" <<'PYTHON'
+PYTHONPATH=third_party/catapult/telemetry/third_party/png:third_party/catapult/third_party/six python3 - "$RUNNER_TEMP/chromium-smoke.png" <<'PYTHON'
 import sys
 import png
 

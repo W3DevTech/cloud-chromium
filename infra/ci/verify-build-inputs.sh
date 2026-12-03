@@ -23,7 +23,13 @@ if ! git diff --exit-code --quiet "$revision" HEAD -- "$checkpoint_reader"; then
   current_reader=$(git show "HEAD:$checkpoint_reader" | shasum -a 256 | cut -d' ' -f1)
   source_reader=$(git show "$revision:$checkpoint_reader" | shasum -a 256 | cut -d' ' -f1)
   # The Crashpad change only affects which compiler outputs a checkpoint saves.
-  if [[ "$source_reader" != d32088fcaa8462611712ea80a0223d391dfb4bb0f6d360057dd72ae2302520b3 ||
+  # The PNG validation change is confined to the Mac post-build smoke check.
+  if [[ "$platform" == linux && "$run_id" == 47049699028 &&
+        "$revision" == 25f712da719f712a6071ab8825cb9d4185435f2c &&
+        "$source_reader" == 8614222792fae794f82b4e303dac736384621a5c79504889e15d842230dc72cd &&
+        "$current_reader" == 1d7b42b95a2afb3c9030b089afa0d0108fb49a4a46c17a12b34fd5ce3f7e2201 ]]; then
+    :
+  elif [[ "$source_reader" != d32088fcaa8462611712ea80a0223d391dfb4bb0f6d360057dd72ae2302520b3 ||
         "$current_reader" != 8614222792fae794f82b4e303dac736384621a5c79504889e15d842230dc72cd ]]; then
     [[ "$revision" == 41bc432346f309a4a2e12201fe0343e4df4b8514 ]]
     [[ "$current_reader" == f5229f251e058ed4297d5e343e014bf67a54f06fc6c61b27b20866ad2939b609 ]]

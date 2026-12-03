@@ -524,6 +524,49 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                     expected, {"build_recipe_sha256": old_recipes}, outer=outer,
                     old_head=old_head, current_head=bad_recipe_head)
 
+    def test_only_exact_macos_smoke_pythonpath_addition_is_compatible(self) -> None:
+        current_bytes = (HERE / "build-macos-fork.sh").read_bytes()
+        new_line = (b"PYTHONPATH=third_party/catapult/telemetry/third_party/png:"
+                    b"third_party/catapult/third_party/six python3")
+        old_line = b"PYTHONPATH=third_party/catapult/telemetry/third_party/png python3"
+        self.assertEqual(current_bytes.count(new_line), 1)
+        old_bytes = current_bytes.replace(new_line, old_line, 1)
+        self.assertEqual(tuple(hashlib.sha256(value).hexdigest()
+                               for value in (old_bytes, current_bytes)),
+                         MODULE.MACOS_SMOKE_PYTHONPATH_RECIPE)
+
+        with tempfile.TemporaryDirectory(prefix="macos-smoke-recipe-test-") as temp:
+            outer = Path(temp)
+            init_repo(outer)
+            recipe = outer / "infra/ci/build-macos-fork.sh"
+            recipe.parent.mkdir(parents=True)
+            recipe.write_bytes(old_bytes)
+            other = outer / "recipe.sh"
+            other.write_text("same recipe\n")
+            old_head = commit(outer, "old macOS smoke recipe")
+            old_recipes = {
+                "infra/ci/build-macos-fork.sh": hashlib.sha256(old_bytes).hexdigest(),
+                "recipe.sh": hashlib.sha256(b"same recipe\n").hexdigest(),
+            }
+            recipe.write_bytes(current_bytes)
+            current_head = commit(outer, "add Catapult six to smoke test path")
+            expected = {"build_recipe_sha256": {
+                "infra/ci/build-macos-fork.sh": hashlib.sha256(current_bytes).hexdigest(),
+                "recipe.sh": old_recipes["recipe.sh"],
+            }}
+            adjusted = MODULE.compatible_transition_identity(
+                expected, {"build_recipe_sha256": old_recipes}, outer=outer,
+                old_head=old_head, current_head=current_head)
+            self.assertEqual(adjusted["build_recipe_sha256"], old_recipes)
+
+            recipe.write_bytes(current_bytes + b"# unrelated change\n")
+            bad_head = commit(outer, "add unrelated recipe change")
+            with self.assertRaisesRegex(RuntimeError,
+                                        "checkpoint recipe changed incompatibly: infra/ci/build-macos-fork.sh"):
+                MODULE.compatible_transition_identity(
+                    expected, {"build_recipe_sha256": old_recipes}, outer=outer,
+                    old_head=old_head, current_head=bad_head)
+
 
 if __name__ == "__main__":
     unittest.main()

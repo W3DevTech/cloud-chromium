@@ -5,7 +5,7 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
-The latest completed Apple Silicon build finished 10,261 actions before its checkpoint deadline. It saved all 9,679 new object files and all 31,998 from the previous checkpoint. A new hosted run is building the same native source. [Checkpoint verification and continuation](evidence/native-build-checkpoints-2026-12-02.md#apple-silicon-checkpoint-and-continuation-at-1917-utc-on-december-3).
+The hosted Apple Silicon runner built Chromium 155.0.8052.0 and launched it headlessly. It produced the expected DOM and screenshot. A missing Python dependency in the screenshot checker stopped the job before packaging and native tests. The corrected checker passed against the downloaded Mac screenshot. [Hosted build and launch evidence](evidence/native-build-checkpoints-2026-12-02.md#hosted-mac-browser-built-and-launched-on-december-3).
 
 The final sidebar and native transfer sources compiled on Apple Silicon with macOS SDK 26.5. The hosted runner verified the patched tree and all five arm64 object files. The packaged app launch and native test execution remain pending. [Final Mac compile](evidence/native-client-linux-2026-12-02.md#final-sidebar-and-transfer-objects-on-apple-silicon).
 

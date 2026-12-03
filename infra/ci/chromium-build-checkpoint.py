@@ -30,6 +30,7 @@ PATCH = "scripts/chromium/macos-source.patch"
 CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
 SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
 KNOWN_OLD_READER_DIGESTS = {
+    "8614222792fae794f82b4e303dac736384621a5c79504889e15d842230dc72cd",
     "d32088fcaa8462611712ea80a0223d391dfb4bb0f6d360057dd72ae2302520b3",
     "fc8188eda1abd35cb0c856c88943643be89c6b3c5baeaf179c67fddc8a1b3993",
     "f5229f251e058ed4297d5e343e014bf67a54f06fc6c61b27b20866ad2939b609",
@@ -41,6 +42,12 @@ KNOWN_OLD_READER_DIGESTS = {
 # It changes neither compiler inputs nor the artifacts stored in a checkpoint.
 MAC_MOVE_TEST_RECIPE = ("62b43484f4cc0d05f593c0b17c5369980c4e2d368119a2366f0baa0a165a15f4",
                         "3fcd734f2ca4b9b782c492c7e44a98e4ca194eb02acfae2f64197a44803c12bc")
+# This exact post-build smoke-test dependency addition fixes PNG decoding on
+# current Python. It runs after the compiler build and does not change outputs.
+MACOS_SMOKE_PYTHONPATH_RECIPE = (
+    "42725133711a4019b6422bf4fcd0530bd6ba0803eb3fb057c5ccb2d37abd3957",
+    "b238232b0e5946be8eec7035d150bda2931dbe5e7228d44e57fc6cedfcf1a79f",
+)
 # Both earlier verifier revisions used status alone and accepted skipped tests.
 SIDEBAR_SKIP_CHECK_TRANSITIONS = {
     ("d58175af81e68c173da803e94177fb010383c7432bad504b085c318af69ff33a",
@@ -334,6 +341,9 @@ def compatible_transition_identity(
             result["build_recipe_sha256"][relative] = old_digest
         elif (relative == "infra/ci/verify-macos-fork.sh" and
               (old_digest, current_digest) == MAC_MOVE_TEST_RECIPE):
+            result["build_recipe_sha256"][relative] = old_digest
+        elif (relative == "infra/ci/build-macos-fork.sh" and
+              (old_digest, current_digest) == MACOS_SMOKE_PYTHONPATH_RECIPE):
             result["build_recipe_sha256"][relative] = old_digest
         elif relative == SIDEBAR_VERIFIER and (old_digest, current_digest) in SIDEBAR_SKIP_CHECK_TRANSITIONS:
             result["build_recipe_sha256"][relative] = old_digest
