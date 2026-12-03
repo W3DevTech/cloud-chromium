@@ -711,7 +711,7 @@ async function measureViewerFrames(driver: NativeViewerDriver, phase: string): P
 
   let framePipeline: FramePipelineReport | undefined;
   let framePhaseCursor: number | undefined;
-  if (phase === "initial-visible-input" && driver.installFramePhaseProbe && driver.clearFramePhaseProbe &&
+  if (driver.installFramePhaseProbe && driver.clearFramePhaseProbe &&
       driver.framePhaseProbeSnapshot && driver.serverFramePhaseCursor &&
       driver.serverFramePhaseEventsSince) {
     await driver.installFramePhaseProbe();
