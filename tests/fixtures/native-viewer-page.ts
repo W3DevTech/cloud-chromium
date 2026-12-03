@@ -129,10 +129,12 @@ export const nativeViewerFramePhaseProbeScript = `(() => {
     if (type !== 'message' || typeof listener !== 'function') {
       return originalAdd.call(this, type, listener, options);
     }
-    if (typeof this.protocol !== 'string' || !this.protocol.startsWith('cloud-chrome.viewer.')) {
-      return originalAdd.call(this, type, listener, options);
-    }
     const observed = function(event) {
+      // The product registers listeners while CONNECTING. The negotiated
+      // protocol is available when the browser actually dispatches a message.
+      if (typeof this.protocol !== 'string' || !this.protocol.startsWith('cloud-chrome.viewer.')) {
+        return listener.call(this, event);
+      }
       const data = event.data;
       if (data instanceof ArrayBuffer && data.byteLength >= 12) {
         const header = new DataView(data, 0, 12);
