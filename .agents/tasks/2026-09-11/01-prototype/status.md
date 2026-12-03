@@ -1,7 +1,7 @@
 # Implementation status
 
 Updated December 3, 2026. The prototype is in progress. The most recent
-assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
+assessment is 22.52 out of 25 (90.08%), including the verified Apple Silicon build, launch and test-page capture.
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
@@ -105,7 +105,7 @@ On Linux, trusted typing in A now passed while an SDK navigation in B waited for
 
 | Module | Verified | Remaining acceptance |
 | --- | --- | --- |
-| Foundation | Pinned public Chromium source and Linux fork launch. A hosted Apple Silicon runner passed the capacity and Keychain checks. | Build the Mac fork, launch the packaged app, and pass native sidebar tests. |
+| Foundation | Pinned public Chromium source and Linux fork launch. A hosted Apple Silicon runner passed the capacity and Keychain checks. | F1–F3 passed. The hosted Mac built and launched the fork and rendered the test page. [F2 evidence](evidence/native-build-checkpoints-2026-12-02.md#f2-build-launch-and-test-page-evidence). |
 | Spaces | Linux tests verified isolated accounts, sidebar keyboard selection, concurrent OS and SDK input, takeover and regrant without stealing focus. | Repeat the verified Linux cross-Space drag flow and the authenticated native journey on the packaged Mac. |
 | SDK | Separate CLI processes resume Tasks. The same script passes against the local fork and a Linux worker. Nested iframe refs detect stale documents. A paired agent on Linux could read its own Space and lost snapshot access on takeover. Foreign Space reads and raw or evaluated commands were denied. [Native SDK evidence](evidence/native-client-linux-2026-12-02.md#paired-sdk-read-access-and-revocation). | Complete native authorization and end-to-end control coverage. |
 | Identity | Go Dex with public-client PKCE, product membership, scoped worker tokens and session revocation passed Linux integration. | Verify browser-initiated sign-in and logout on the packaged Mac client. |
@@ -162,18 +162,18 @@ The staged Linux fork passed TypeScript checking, 231 outer tests, 40 real-brows
 
 ### Partial-credit breakdown
 
-Each key result carries one point. Eleven results have full credit on their stated scope. Fourteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
+Each key result carries one point. Twelve results have full credit on their stated scope. Thirteen retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
 
 | Module | Key result scores | Points remaining |
 | --- | --- | ---: |
-| Foundation | F1 1, F2 0, F3 1 | 1.00 |
+| Foundation | F1 1, F2 1, F3 1 | 0.00 |
 | Spaces | S1 1, S2 .78, S3 .85, S4 .80, S5 .82 | .75 |
 | SDK | A1 1, A2 1, A3 .75, A4 1 | .25 |
 | Identity | I1 .82, I2 1, I3 1 | .18 |
 | Cloud | C1 1, C2 1, C3 1, C4 .55 | .45 |
 | Remote tabs | R1 .96, R2 .93, R3 .90 | .21 |
 | Validation | V1 .64, V2 .86, V3 .86 | .64 |
-| **Total** | **21.52 of 25 verified or partially verified** | **3.48** |
+| **Total** | **22.52 of 25 verified or partially verified** | **2.48** |
 
 A GitHub-hosted Apple Silicon Mac passed the product HTTPS and Keychain journey against a separate Ubuntu browser worker over WireGuard. The run covered same-origin account isolation, stale navigation after takeover, cookie persistence across runtime replacement and WSS reconnect. Ubuntu used installed Google Chrome. C4 still requires the packaged fork journey. [Hosted product evidence](evidence/native-worker-network/README.md#mac-product-client-and-linux-browser-over-wireguard).
 

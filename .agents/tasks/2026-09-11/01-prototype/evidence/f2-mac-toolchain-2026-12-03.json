@@ -1,0 +1,20 @@
+{
+  "fork_head": "f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1",
+  "patch_sha256": "bd77b0c323095540631f0ea81fe155e2adf243731ca51302750f7e04804afa78",
+  "gn_args": "is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper=\"sccache\"",
+  "toolchain": {
+    "gn_sha256": "267228f2872ce11e798c361ff17b9a9d66e7c82c50ec1571d6a6aa750609e102",
+    "gn_version": "2561 (0625da07ece7)",
+    "siso_sha256": "d7f13b8f90b5e50240d49c83098ca089169b0a973853a4a36407ce56e5e6c017",
+    "clang_sha256": "c44ede728f327d48d09d9646ed44f8a100852c8d8a4134063d22e02b3f30dc7c",
+    "lld_sha256": "d68c213010dc7b50ee0157b57a8e234ae13dd3df0ce35d85224b78996bcb5066",
+    "llvm_ar_sha256": "499c782e5965d8d26260be5cf55b225d955edcbb3bff34cf8f0736e3c9cd89f6",
+    "depot_tools": "55a39e603bee1ad299545508bc96e2a5d29d3cc4",
+    "rustc_sha256": "a1a01921aa8dd9c627c0a68f493856503e8e73e57cf7827d3ac1c8dc072dfcfa",
+    "rustc": "rustc 1.100.0-nightly (1edd55dcf 2026-09-09) (1edd55dcfcd573872c727fa3e086369a71661ee0-1-llvmorg-24-init-7747-g62397f8b chromium)",
+    "python": "Python 3.15.2",
+    "os": "Darwin arm64",
+    "xcode": "Xcode 26.5\nBuild version 17F42",
+    "sdk": "26.5"
+  }
+}
