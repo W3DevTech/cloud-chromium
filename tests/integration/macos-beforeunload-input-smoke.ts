@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectCdp, waitFor } from "../fixtures/native-cdp";
-import { spaceWindowInput } from "../fixtures/space-window-input";
+import { activateBeforeUnloadFixture, spaceWindowInput } from "../fixtures/space-window-input";
 
 const directory = await mkdtemp(join(tmpdir(), "source-prompt-"));
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
@@ -29,12 +29,8 @@ try {
   await cdp.call("Runtime.enable");
   await cdp.call("Page.bringToFront");
   const input = spaceWindowInput(directory, browser.pid);
-  const button = await waitFor(async () => input.buttonCenter("Activate source"), "source button");
-  assert(button);
-  input.click(button.x, button.y);
-  const activation = await cdp.call("Runtime.evaluate", { expression:
-    "(document.querySelector('#draft').value = 'local draft', navigator.userActivation.hasBeenActive)" });
-  assert.equal(activation.result.value, true);
+  await activateBeforeUnloadFixture(cdp, input, "Activate source");
+  await cdp.call("Runtime.evaluate", { expression: "document.querySelector('#draft').value = 'local draft'" });
   let prompts = 0;
   let dismissed = false;
   cdp.onEvent((method, params) => {
