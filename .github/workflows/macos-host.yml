@@ -16,11 +16,25 @@ on:
       - ".github/workflows/macos-host.yml"
 permissions:
   contents: read
+  actions: read
 jobs:
   host:
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 10
     steps:
+      - name: Download and identify the published fork package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api repos/W3DevTech/cloud-chromium/actions/artifacts/15780501236/zip > published.zip
+          echo '89bf5c84aeda95f5effdb214741cd91522903c2d71638f6560155922d09c24cc  published.zip' | shasum -a 256 -c -
+          unzip -q published.zip
+          shasum -a 256 -c Chromium-macOS-arm64.sha256
+          ditto -x -k Chromium-macOS-arm64.zip .
+          echo '8fc85b82564f813d107f077647c1eb4dda7fed1caf9d1ad9acfffb7283ecaddb  Chromium.app/Contents/MacOS/Chromium' | shasum -a 256 -c -
+          test "$(uname -m)" = arm64
       - name: Record Mac build capacity
         run: |
           set -eu
@@ -41,9 +55,9 @@ jobs:
       - name: Install workspaces
         id: deps
         run: bun install --ignore-scripts
-      - name: Verify the Mac profile lock with the installed browser
+      - name: Verify the Mac profile lock with the packaged fork
         env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/Chromium.app/Contents/MacOS/Chromium
         run: |
           set -euo pipefail
           test -x "$CLOUD_CHROME_TEST_CHROME_BINARY"
@@ -62,10 +76,10 @@ jobs:
       - name: Verify foreground OS input in the hosted Mac session
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/Chromium.app/Contents/MacOS/Chromium
         run: bun tests/integration/macos-native-input-smoke.ts
       - name: Verify native NSOpenPanel selection and cancellation
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/Chromium.app/Contents/MacOS/Chromium
         run: bun tests/integration/macos-native-file-picker-smoke.ts
