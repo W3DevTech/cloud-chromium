@@ -72,7 +72,7 @@ export function serveNativeViewerFixture(port: number) {
           }
         }
         return html("<!doctype html><meta charset=\"utf-8\"><title>Fixture account " +
-          (account ?? "none") + "</title><button type=\"button\">Activate local source page</button>");
+          (account ?? "none") + "</title><button type=\"button\">Activate local source page</button><label>Draft<input name=\"draft\"></label>");
       }
       if (pathname === "/received" && request.method === "POST") {
         uploaded = await request.arrayBuffer();

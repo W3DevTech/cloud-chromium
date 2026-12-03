@@ -925,8 +925,8 @@ https://127.0.0.1:${caddyPort} {
         "navigator.userActivation.hasBeenActive === true"),
       "Physical click did not establish sticky user activation for beforeunload");
       await evaluate(sourceCdp, `(() => {
-        const field = document.querySelector("input");
-        if (field) field.value = "Local-only state marker";
+        const field = document.querySelector("input[name=draft]");
+        field.value = "Local-only state marker";
         window.onbeforeunload = event => {
           event.preventDefault();
           event.returnValue = "";
@@ -963,17 +963,30 @@ https://127.0.0.1:${caddyPort} {
         destination.dispatchEvent(new Event("change", {bubbles:true}));
         return true;
       })()`);
+      assert(await evaluate<boolean>(sourceCdp,
+        `location.href === ${JSON.stringify(sourceUrl)} && document.title === "Fixture account a" &&
+         document.querySelector("input[name=draft]").value === "Local-only state marker" &&
+         navigator.userActivation.hasBeenActive`), "Local draft or source identity changed before move");
+      await evaluate(moveUiCdp, `(() => {
+        const message = document.querySelector("#local-move-message");
+        window.__sourceCloseMessageAt = null;
+        const observer = new MutationObserver(() => {
+          if (message.textContent.includes("local tab was closed")) {
+            window.__sourceCloseMessageAt = Date.now();
+            observer.disconnect();
+          }
+        });
+        observer.observe(message, {childList: true, subtree: true, characterData: true});
+        return true;
+      })()`);
       await clickViewerElement(moveUiCdp, "#local-move-start");
       await waitFor(async () => beforeUnloadDialogOpened,
         "native beforeunload confirmation from the local source page", 15_000);
-      assert((await pages()).some(page => page.id === sourceTarget.id),
-        "Source tab closed before the user confirmed its native beforeunload prompt");
-      assert(await evaluate<boolean>(sourceCdp,
-        `document.title === "Fixture account a" && navigator.userActivation.hasBeenActive === true`),
-      "Local A account/document changed before native beforeunload confirmation");
-      assert(!(await evaluate<string>(moveUiCdp,
-        "document.querySelector('#local-move-message').textContent")).includes("local tab was closed"),
-      "Transfer UI reported source closure before the native confirmation");
+      // A real beforeunload prompt pauses the source renderer. The browser
+      // target list still exposes the tab while the user decides.
+      assert((await pages()).some(page => page.id === sourceTarget.id && page.url === sourceUrl),
+        "Source document disappeared before the user confirmed its native beforeunload prompt");
+      const confirmedAt = Date.now();
       device.enter();
       await waitFor(async () => !(await pages()).some(page => page.id === sourceTarget.id),
         "source WebContents destruction after physical beforeunload confirmation", 25_000);
@@ -981,11 +994,19 @@ https://127.0.0.1:${caddyPort} {
         `document.querySelector("#local-move-message").textContent.includes("local tab was closed")`),
       "server-confirmed local-to-Cloud transfer record", 30_000);
 
-      const destinationReceipt = await waitFor(async () =>
-        (await destinationPages()).find(page => page.url === sourceUrl &&
-          page.title === "Fixture account b"),
-      "actual destination Cloud tab retaining its separate account", 30_000);
-      assert(destinationReceipt, "Cloud runtime did not open the selected URL in its own account context");
+      const closeMessageAt = await evaluate<number | null>(moveUiCdp, "window.__sourceCloseMessageAt");
+      assert(closeMessageAt !== null && closeMessageAt >= confirmedAt,
+        "Transfer UI reported source closure before physical confirmation");
+      const settledDestination = await waitFor(async () => {
+        const pages = await destinationPages();
+        return pages.some(page => page.url === sourceUrl && page.title === "Fixture account b") ? pages : null;
+      }, "actual destination Cloud tab retaining its separate account", 30_000);
+      assert(settledDestination);
+      assert.equal(settledDestination.filter(page => page.url === sourceUrl).length, 1,
+        "One transfer created multiple destination tabs");
+      assert(settledDestination.some(page => page.pageId === initialDestinationPage.pageId &&
+        page.url === accountBUrl && page.title === "Fixture account b"),
+      "Transfer replaced the preexisting destination tab");
       console.log("PASS registered native UI moved one ordinary local website tab to the active Cloud Space, waited for real beforeunload confirmation, verified source destruction and Cloud SDK page URL with preserved B-only account state");
       throw new RendererControlsOnlyComplete();
     }
