@@ -114,7 +114,7 @@ jobs:
           export GIT_INDEX_FILE="$RUNNER_TEMP/candidate.index"
           git read-tree HEAD
           git apply --cached "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch"
-          test "$(git write-tree)" = fd0e832034b591cefcf6f5aa29742f448cc8b11d
+          test "$(git write-tree)" = 0bff3ac0258d22a243b13b60ac84887597f84395
           git diff --cached --name-only -z HEAD | xargs -0 git diff --quiet --
           unset GIT_INDEX_FILE
           gn gen out/CloudChrome --args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"'

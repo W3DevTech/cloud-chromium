@@ -2842,10 +2842,10 @@ index 0000000000000000000000000000000000000000..640406db968f889d8937c5c68caf8baa
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..5821e132e61da6a432a3bed19973507328b5a689
+index 0000000000000000000000000000000000000000..90fa66d05e59777a68e8abcdec39710f95eb8595
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
-@@ -0,0 +1,1193 @@
+@@ -0,0 +1,1213 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2973,11 +2973,16 @@ index 0000000000000000000000000000000000000000..5821e132e61da6a432a3bed199735073
 +  void CancelNavigation() { FinishNavigation(/*committed=*/false); }
 +
 +  bool BeginTransferClose(
++      std::string expected_document_identity,
++      std::string expected_url,
 +      base::OnceCallback<void(std::optional<Error>)> callback,
 +      base::RepeatingClosure on_confirmed_closed) {
-+    if (navigation_callback_ || close_callback_) {
++    if (navigation_callback_ || close_callback_ || close_confirmed_callback_) {
 +      return false;
 +    }
++    close_expected_document_identity_ =
++        std::move(expected_document_identity);
++    close_expected_url_ = std::move(expected_url);
 +    close_callback_ = std::move(callback);
 +    close_confirmed_callback_ = std::move(on_confirmed_closed);
 +    close_timer_.Start(FROM_HERE, kTransferCloseWait,
@@ -2991,11 +2996,14 @@ index 0000000000000000000000000000000000000000..5821e132e61da6a432a3bed199735073
 +  }
 +
 +  bool CanBeginTransferClose() const {
-+    return !navigation_callback_ && !close_callback_;
++    return !navigation_callback_ && !close_callback_ &&
++           !close_confirmed_callback_;
 +  }
 +
 +  void CancelTransferClose() {
 +    close_confirmed_callback_.Reset();
++    close_expected_document_identity_.clear();
++    close_expected_url_.clear();
 +    close_proof_timer_.Stop();
 +    FinishTransferClose(
 +        ErrorFor("REF_STALE", "native transfer source changed before close"));
@@ -3007,6 +3015,15 @@ index 0000000000000000000000000000000000000000..5821e132e61da6a432a3bed199735073
 +    }
 +    if (handle->HasCommitted() && !handle->IsSameDocument() && runtime_) {
 +      runtime_->OnDocumentNavigation(page_id_, web_contents());
++    }
++    if (close_confirmed_callback_ &&
++        (CurrentUrl(web_contents()) != close_expected_url_ ||
++         content::DevToolsAgentHost::GetPrimaryDocumentIdentityFor(
++             web_contents()) != close_expected_document_identity_)) {
++      // A late close callback belongs only to the exact document and URL that
++      // the transfer reserved. Navigation after a canceled beforeunload must
++      // never become evidence that the old page was closed.
++      CancelTransferClose();
 +    }
 +    if (!navigation_callback_) {
 +      return;
@@ -3072,6 +3089,8 @@ index 0000000000000000000000000000000000000000..5821e132e61da6a432a3bed199735073
 +  base::OnceCallback<void(bool)> navigation_callback_;
 +  base::OnceCallback<void(std::optional<Error>)> close_callback_;
 +  base::RepeatingClosure close_confirmed_callback_;
++  std::string close_expected_document_identity_;
++  std::string close_expected_url_;
 +  std::optional<int64_t> navigation_id_;
 +  std::optional<std::pair<int64_t, bool>> completed_navigation_;
 +  base::WeakPtrFactory<PageObserver> weak_factory_{this};
@@ -3581,6 +3600,7 @@ index 0000000000000000000000000000000000000000..5821e132e61da6a432a3bed199735073
 +    return;
 +  }
 +  const bool observer_started = observer->second->BeginTransferClose(
++      std::string(expected_document_identity), std::string(expected_url),
 +      base::BindOnce(&NativePageRuntime::OnTransferSourceCloseFinished,
 +                     weak_factory_.GetWeakPtr(), profile,
 +                     std::string(principal_id), expected_epoch,
@@ -4268,10 +4288,10 @@ index 0000000000000000000000000000000000000000..112bea1401f33874128b9def5be1b15f
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_NATIVE_PAGE_RUNTIME_H_
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b9bec2b8946b16540bc8c033811715376a9669ac
+index 0000000000000000000000000000000000000000..be925eab5a5b19334d57944c3d35c60e69bd9016
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,199 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4370,6 +4390,19 @@ index 0000000000000000000000000000000000000000..b9bec2b8946b16540bc8c03381171537
 +  ASSERT_TRUE(content::NavigateToURL(beforeunload, beforeunload_url));
 +  content::PrepContentsForBeforeUnloadTest(beforeunload);
 +
++  auto canceled_contents = content::WebContents::Create(
++      content::WebContents::CreateParams(profile));
++  ASSERT_NE(canceled_contents, nullptr);
++  tabs->AppendWebContents(std::move(canceled_contents), false);
++  content::WebContents* canceled_beforeunload =
++      tabs->GetWebContentsAt(tabs->count() - 1);
++  ASSERT_NE(canceled_beforeunload, nullptr);
++  const GURL canceled_beforeunload_url =
++      embedded_test_server()->GetURL("/beforeunload.html?cancel=1");
++  ASSERT_TRUE(content::NavigateToURL(canceled_beforeunload,
++                                     canceled_beforeunload_url));
++  content::PrepContentsForBeforeUnloadTest(canceled_beforeunload);
++
 +  constexpr std::string_view kProductSpaceId = "product-native-close-test";
 +  constexpr std::string_view kChannelToken = "test-channel";
 +  constexpr std::string_view kPrincipalId = "test-owner";
@@ -4386,7 +4419,7 @@ index 0000000000000000000000000000000000000000..b9bec2b8946b16540bc8c03381171537
 +                            profile->GetPath().AsUTF8Unsafe(), 1);
 +  auto listed = runtime.ListTransferSources(profile, kPrincipalId, 1);
 +  ASSERT_TRUE(listed.has_value());
-+  ASSERT_EQ(listed->size(), 2u);
++  ASSERT_EQ(listed->size(), 3u);
 +  const auto ordinary_source =
 +      std::find_if(listed->begin(), listed->end(), [&](const auto& source) {
 +        return source.url == ordinary_url.spec();
@@ -4397,6 +4430,11 @@ index 0000000000000000000000000000000000000000..b9bec2b8946b16540bc8c03381171537
 +      });
 +  ASSERT_NE(ordinary_source, listed->end());
 +  ASSERT_NE(beforeunload_source, listed->end());
++  const auto canceled_source =
++      std::find_if(listed->begin(), listed->end(), [&](const auto& source) {
++        return source.url == canceled_beforeunload_url.spec();
++      });
++  ASSERT_NE(canceled_source, listed->end());
 +
 +  base::test::TestFuture<SourceCloseResult> ordinary_closed;
 +  runtime.CloseTransferSourceIfUnchanged(
@@ -4406,7 +4444,7 @@ index 0000000000000000000000000000000000000000..b9bec2b8946b16540bc8c03381171537
 +      ordinary_closed.GetCallback(), base::DoNothing());
 +  ASSERT_TRUE(ordinary_closed.Wait());
 +  EXPECT_TRUE(IsConfirmedClosed(ordinary_closed.Get()));
-+  EXPECT_EQ(tabs->count(), 1);
++  EXPECT_EQ(tabs->count(), 2);
 +
 +  tabs->ActivateTabAt(tabs->GetIndexOfWebContents(beforeunload));
 +  base::test::TestFuture<SourceCloseResult> confirmed_after_dialog;
@@ -4419,10 +4457,34 @@ index 0000000000000000000000000000000000000000..b9bec2b8946b16540bc8c03381171537
 +  auto* dialog = ui_test_utils::WaitForAppModalDialog();
 +  ASSERT_NE(dialog, nullptr);
 +  EXPECT_FALSE(confirmed_after_dialog.IsReady());
-+  EXPECT_EQ(tabs->count(), 1);
++  EXPECT_EQ(tabs->count(), 2);
 +  dialog->view()->AcceptAppModalDialog();
 +  ASSERT_TRUE(confirmed_after_dialog.Wait());
 +  EXPECT_TRUE(IsConfirmedClosed(confirmed_after_dialog.Get()));
++
++  tabs->ActivateTabAt(tabs->GetIndexOfWebContents(canceled_beforeunload));
++  int stale_close_confirmations = 0;
++  base::test::TestFuture<SourceCloseResult> canceled_close;
++  runtime.CloseTransferSourceIfUnchanged(
++      profile, kPrincipalId, 1, canceled_source->page_id,
++      canceled_source->tab_generation, canceled_source->document_identity,
++      canceled_source->url, base::Time::Now() + base::Seconds(30),
++      canceled_close.GetCallback(),
++      base::BindRepeating(
++          [](int* count) { ++*count; }, &stale_close_confirmations));
++  auto* canceled_dialog = ui_test_utils::WaitForAppModalDialog();
++  ASSERT_NE(canceled_dialog, nullptr);
++  canceled_dialog->view()->CancelAppModalDialog();
++  ASSERT_TRUE(content::ExecJs(canceled_beforeunload,
++                              "window.onbeforeunload = null"));
++  const GURL replacement_url = embedded_test_server()->GetURL("/title2.html");
++  ASSERT_TRUE(content::NavigateToURL(canceled_beforeunload, replacement_url));
++  ASSERT_TRUE(canceled_close.Wait());
++  const SourceCloseResult canceled_result = canceled_close.Get();
++  ASSERT_FALSE(canceled_result.has_value());
++  EXPECT_EQ(canceled_result.error().code, "REF_STALE");
++  EXPECT_EQ(stale_close_confirmations, 0);
++  EXPECT_EQ(tabs->count(), 1);
 +
 +  service->RemoveLocalSpace(local_space_id);
 +}
