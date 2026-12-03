@@ -20,6 +20,15 @@ jobs:
           path: ${{ runner.temp }}/download
           run-id: 47030817815
           github-token: ${{ github.token }}
+      - name: Check and provision the viewer test decoders
+        run: |
+          for program in ffmpeg ffprobe; do
+            command -v "$program" || echo "$program absent"
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -1
+          ffprobe -version | head -1
       - name: Replay the suites with the original executable
         run: |
           set -euo pipefail
