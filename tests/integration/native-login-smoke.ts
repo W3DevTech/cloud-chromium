@@ -590,7 +590,8 @@ https://127.0.0.1:${caddyPort} {
     browserBinary, ...(!clientOnly ? ["--no-sandbox"] : []),
     "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*",
     ...(process.platform === "linux" ? ["--ozone-platform=x11", "--disable-gpu"] : []),
-    ...(process.platform === "linux" && (nativeSpaceJourney || sidebarTabCheck) ? ["--force-renderer-accessibility"] : []),
+    ...((localMoveUiSmoke || (process.platform === "linux" && (nativeSpaceJourney || sidebarTabCheck)))
+      ? ["--force-renderer-accessibility"] : []),
     "--enable-features=CloudChromeRemoteViewer", "--allow-chrome-scheme-url",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0",
     ...(process.env.CLOUD_CHROME_TEST_HOST_RESOLVER_RULES
@@ -993,8 +994,8 @@ https://127.0.0.1:${caddyPort} {
         // target list still exposes the tab while the user decides.
         assert((await pages()).some(page => page.id === sourceTarget.id && page.url === sourceUrl),
           "Source document disappeared before the user confirmed its native beforeunload prompt");
+        const decisionAt = await device.answerBeforeUnload(decision);
         if (decision === "dismiss") {
-          device.escape();
           await waitFor(async () => evaluate<boolean>(moveUiCdp,
             `document.querySelector("#local-move-message").textContent.includes("local tab remains open")`),
           "server-confirmed partial transfer after the source refused closure", 30_000);
@@ -1007,8 +1008,6 @@ https://127.0.0.1:${caddyPort} {
           assert.equal(await evaluate(moveUiCdp, "window.__sourceCloseMessageAt"), null,
             "The transfer panel reported a close that the user dismissed");
         } else {
-          const confirmedAt = Date.now();
-          device.enter();
           await waitFor(async () => !(await pages()).some(page => page.id === sourceTarget.id),
             "source WebContents destruction after physical beforeunload confirmation", 25_000);
           await waitFor(async () => evaluate<boolean>(moveUiCdp,
@@ -1016,7 +1015,7 @@ https://127.0.0.1:${caddyPort} {
           "server-confirmed local-to-Cloud transfer record", 30_000);
 
           const closeMessageAt = await evaluate<number | null>(moveUiCdp, "window.__sourceCloseMessageAt");
-          assert(closeMessageAt !== null && closeMessageAt >= confirmedAt,
+          assert(closeMessageAt !== null && closeMessageAt >= decisionAt,
             "Transfer UI reported source closure before physical confirmation");
         }
         const settledDestination = await waitFor(async () => {
