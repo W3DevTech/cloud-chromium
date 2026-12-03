@@ -29,7 +29,7 @@ def fail(message: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--shard", choices=("a", "b", "c", "d", "e"), required=True)
+    parser.add_argument("--shard", choices=("a", "b", "c", "d", "e", "f"), required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--production-run-id", default="")
     parser.add_argument("--patch-sha-file", type=Path, required=True)
@@ -69,6 +69,11 @@ def main() -> None:
             "chrome/", "components/", "content/", "device/", "extensions/", "google_apis/",
             "media/", "pdf/", "printing/", "services/", "third_party/", "ui/",
         )
+    elif args.shard == "f":
+        roots = (
+            "base/", "cc/", "chrome/", "components/", "content/", "crypto/", "device/",
+            "google_apis/", "gpu/", "media/", "net/", "services/", "third_party/", "ui/",
+        )
     with target_file.open(newline="") as handle:
         for row in csv.reader(handle, delimiter="\t"):
             if not row or row[0].startswith("#"):
@@ -76,6 +81,9 @@ def main() -> None:
             if len(row) != 3:
                 fail(f"invalid target manifest row: {row!r}")
             target, size_text, source = row
+            source_parts = Path(source.removeprefix("../../")).parts
+            if ".." in source_parts or ".." in Path(target).parts:
+                fail(f"invalid parent traversal in target manifest: {target}")
             if not target.endswith(".o") or not any(
                 target.startswith("obj/" + root) and source.startswith("../../" + root) for root in roots
             ):
@@ -113,8 +121,9 @@ def main() -> None:
     ninja = source_root / "third_party/ninja/ninja"
     if not ninja.is_file():
         fail(f"pinned Ninja tool is missing: {ninja}")
+    graph_target = "browser_tests" if args.shard == "f" else "chrome"
     query = subprocess.Popen(
-        [str(ninja), "-C", "out/CloudChrome", "-t", "commands", "chrome"],
+        [str(ninja), "-C", "out/CloudChrome", "-t", "commands", graph_target],
         cwd=source_root,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -134,7 +143,7 @@ def main() -> None:
             continue
         source_match = source_pattern.search(line)
         if not source_match:
-            fail(f"chrome graph target has no source argument: {target}")
+            fail(f"selected graph target has no source argument: {target}")
         found[target] = source_match.group(1).strip('"')
     stderr = query.stderr.read() if query.stderr is not None else ""
     query_status = query.wait()
@@ -147,8 +156,8 @@ def main() -> None:
         if expected_sources[target] != found[target]
     }
     if missing or wrong_sources:
-        fail(f"shard is not the generated chrome graph: missing={len(missing)}, wrong_sources={wrong_sources}")
-    manifest["graph_membership"] = "all selected outputs and source mappings found in ninja -t commands chrome"
+        fail(f"shard is not the generated {graph_target} graph: missing={len(missing)}, wrong_sources={wrong_sources}")
+    manifest["graph_membership"] = f"all selected outputs and source mappings found in ninja -t commands {graph_target}"
     (args.artifact_dir / "target-manifest.json").write_text(
         json.dumps(manifest, indent=2) + "\n"
     )
