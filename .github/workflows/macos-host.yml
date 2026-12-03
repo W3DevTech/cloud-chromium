@@ -1,4 +1,4 @@
-name: Compile Space sidebar and transfer changes on Apple Silicon
+name: Check cross-run compiler cache reads on Apple Silicon
 on: workflow_dispatch
 permissions:
   contents: read
@@ -118,15 +118,12 @@ jobs:
           git diff --cached --name-only -z HEAD | xargs -0 git diff --quiet --
           unset GIT_INDEX_FILE
           gn gen out/CloudChrome --args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"'
+          # Generate prerequisites for these objects using the production graph.
           targets=(
-            obj/chrome/browser/cloud_chrome/automation/native_page_runtime.o
-            obj/chrome/browser/cloud_chrome/browser_tests/native_page_runtime_browsertest.o
-            obj/chrome/browser/cloud_chrome/browser_tests/space_sidebar_browsertest.o
-            obj/chrome/browser/ui/ui/vertical_tab_strip_region_view.o
-            obj/chrome/browser/ui/views/tabs/common/impl/tab_view.o
+            obj/chrome/browser/signin/impl/dice_web_signin_interceptor.o
+            obj/chrome/browser/media/router/discovery/discovery/cast_media_sink_service_impl.o
+            obj/chrome/browser/push_messaging/impl/push_messaging_service_impl.o
+            obj/chrome/browser/ui/extensions/impl/settings_overridden_params_providers.o
           )
           autoninja -C out/CloudChrome "${targets[@]}"
-          for object in "${targets[@]}"; do
-            shasum -a 256 "out/CloudChrome/$object"
-            file "out/CloudChrome/$object" | tee /dev/stderr | grep -q 'Mach-O 64-bit object arm64'
-          done
+          python3 "$GITHUB_WORKSPACE/scripts/chromium/check-mac-cache-reads.py" "${targets[@]}"
