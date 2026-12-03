@@ -138,7 +138,7 @@ The hosted Apple Silicon session delivered a trusted keystroke into its foregrou
 The Mac input tests set the native lease directly. A signed-in SDK takeover updating the same sidebar window's native lease still needs end-to-end proof. The packaged Linux fork passed the strict two-browser CLI handoff and conditional source closure. A headed Linux source and separate sandboxed worker also verified independent accounts, idempotent retry and cancellation during destination navigation. The Mac-to-worker journey remains open. [Linux transfer results](evidence/native-client-linux-2026-12-02.md#conditional-tab-closure-and-linux-worker-rendering).
 
 
-The approved Linux worker passed 75 assertions for two sandboxed cloud Spaces belonging to different Go Dex users and teams. The hosted Ubuntu job now runs the same check against the packaged worker after the Mac journeys. [Cloud Space isolation run](evidence/i2-v2-cross-team-linux-2026-12-01/README.md#two-cloud-spaces-on-the-sandboxed-linux-fork).
+On December 3, the approved Linux worker passed all 75 cloud Space isolation assertions on the final staged runtime. Two Go Dex users had independent profiles and accounts, and restarting one Space preserved the other team's lease. The hosted Ubuntu job also requires this check after the Mac journeys. [Final Linux isolation result](evidence/i2-v2-cross-team-linux-2026-12-01/README.md#final-linux-runtime-and-two-go-dex-teams).
 
 An exited worker now ends DevTools startup discovery on both fixed and ephemeral ports. The real Linux fork reproduced the startup failure and passed the writer recovery suite. [Worker exit evidence](evidence/i2-v2-cross-team-linux-2026-12-01/README.md#worker-exit-during-startup).
 

@@ -121,3 +121,15 @@ CLOUD_CHROME_TEST_CHROME_BINARY="$STAGED_FORK" CLOUD_CHROME_TEST_REQUIRE_ATOMIC_
 The regression expected the surviving tab to return its original document identity. On the baseline it got an absent identity, exit 1. At `ae121064f67c6cbef12e120009bfc10926809460` the real browser emitted the tab destruction event, the stale lookup returned no identity, and the surviving tab retained its identity, exit 0. Only CDP's method-not-found error now disables future queries for that runtime. The real transfer scenario in the same suite passed its 27 assertions for atomic close, correct accounts, retry, navigation and takeover, exit 0.
 
 A separate two-read probe on the older fork (SHA-256 `d82389eab03a3e113c1b83b96a9081c01a52794942d7ee1461017617ad5279a3`) observed one unsupported protocol call and two live source reads without an identity, exit 0. Typecheck passed.
+
+## Final Linux runtime and two Go Dex teams
+
+On December 3, 2026 at 06:31 UTC, the approved x86-64 Linux worker ran the cloud isolation test from outer revision `25f712da719f712a6071ab8825cb9d4185435f2c`. The unprivileged process used Bun 1.4.2, a disposable Go Dex TLS issuer with two accounts, and two sandboxed Chromium profiles. The staged executable SHA-256 was `97738d7df24c6e66ffc6e2aaa9ea33713f617a0d6713d64f989c146f7faf52f0` and its package manifest SHA-256 was `00b30c8f6314590cf90f8f42f5489bb0e0c698e8a9c5a5122c1242a1b2ab8ecd`. A read-only filesystem view gave the test account access to this runtime. The test file had SHA-256 `7b0f783b49f016741170d107c74c6bbd81b543d94a4f033aabde5fffb009f105`.
+
+With the staged binary, fixture issuer URL, private credentials file and issuer CA selected through the test environment, the command was:
+
+```sh
+CLOUD_CHROME_TEST_HOSTED_CLOUD_ISOLATION=1 bun test ./tests/integration/dex-hosted-cloud-space-isolation.test.ts
+```
+
+The expected exit was 0. The suite exited 0 in 41.90 seconds, with one passing case, 75 assertions, and zero failures or skips. Each team saw only its own Space. Both Spaces kept independent accounts at the same origin. Cross-team command, viewer, runtime and token requests were rejected, including use of one Space's worker token against the other. Restarting one runtime advanced its generation and epoch, preserved both accounts, and kept the other Space's lease stable. The disposable issuer and credentials were removed after the test. The hosted cross-platform workflow has a separate invocation of this test on its Ubuntu runner.
