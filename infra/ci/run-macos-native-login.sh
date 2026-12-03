@@ -81,6 +81,11 @@ export CLOUD_CHROME_TEST_SSH_CONFIG="$ssh_config"
 export CLOUD_CHROME_TEST_SSH_TARGET="$ssh_target"
 export CLOUD_CHROME_TEST_FIXTURE_DIR="$scratch"
 
+if [[ "${CLOUD_CHROME_TEST_PRODUCT_HTTPS_ONLY:-0}" == 1 ]]; then
+  CLOUD_CHROME_TEST_SYSTEM_STORE=1 bun "$repo/infra/worker-image/product-https-client.ts" verify
+  exit 0
+fi
+
 viewer_checks=(--client-only --restart-checks --sidebar-tab-check)
 if [[ "${CLOUD_CHROME_TEST_NETWORK_PROFILE:-false}" == true ]]; then
   [[ "${CLOUD_CHROME_TEST_WORKER_NETWORK:-}" == native-wireguard ]] || {

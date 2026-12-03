@@ -2,6 +2,10 @@ name: Native Mac and Linux private network
 on:
   workflow_dispatch:
     inputs:
+      product_probe:
+        description: Exercise the Mac product API and Keychain against the installed Ubuntu browser
+        type: boolean
+        default: false
       runner:
         description: Hosted Mac for the private network probe
         type: choice
@@ -26,7 +30,20 @@ jobs:
         with:
           bun-version: 1.4.2
       - name: Start the loopback Go Dex issuer
+        if: ${{ !inputs.product_probe }}
         run: bash services/auth-server/start-local.sh "$HOME/network-probe-dex" >/dev/null
+      - name: Start the product gateway and sandboxed installed browser
+        if: inputs.product_probe
+        run: |
+          set -euo pipefail
+          test -x /opt/google/chrome/chrome
+          /opt/google/chrome/chrome --version
+          sudo install -d /opt/cloud-chromium
+          sudo ln -s /opt/google/chrome/chrome /opt/cloud-chromium/chrome
+          ln -s "$GITHUB_WORKSPACE" "$HOME/project"
+          bun install --ignore-scripts
+          bash infra/ci/start-native-login-fixture.sh
+          ln -s "$HOME/ci-fixture/native-login/dex" "$HOME/network-probe-dex"
       - name: Start the Linux peer
         env:
           CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.LINUX_TUNNEL }}
@@ -57,8 +74,16 @@ jobs:
           bash infra/ci/start-worker-tunnel.sh mac
           bun install --ignore-scripts
           bash infra/ci/verify-macos-worker-network-paths.sh
-          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
-          ssh -F "$config" linux-worker 'uname -sm && touch "$HOME/mac-network-verified"'
+      - name: Exercise product HTTPS, Keychain and same-origin accounts on the private worker
+        if: inputs.product_probe
+        env:
+          CLOUD_CHROME_TEST_PRODUCT_HTTPS_ONLY: "1"
+        run: |
+          bash infra/ci/run-macos-native-login.sh \
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+            "$RUNNER_TEMP/cloud-chromium-guest/ssh-config" linux-worker
+      - name: Signal network probe completion
+        run: ssh -F "$RUNNER_TEMP/cloud-chromium-guest/ssh-config" linux-worker 'touch "$HOME/mac-network-verified"'
       - name: Stop private Mac WireGuard interfaces
         if: always()
         run: bash infra/ci/stop-worker-tunnel.sh mac
