@@ -9,6 +9,10 @@ on:
         options:
           - macos-26
           - macos-26-intel
+      space_selection_only:
+        description: Run only the packaged local Space sidebar selection check
+        type: boolean
+        default: false
   push:
     branches:
       - feat/mac-arm64-check-20261201
@@ -56,6 +60,7 @@ jobs:
         id: deps
         run: bun install --ignore-scripts
       - name: Verify the Mac profile lock with the packaged fork
+        if: ${{ !inputs.space_selection_only }}
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/Chromium.app/Contents/MacOS/Chromium
         run: |
@@ -64,7 +69,7 @@ jobs:
           bash infra/ci/macos-client-identity.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$(uname -m)"
           bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
       - name: Check that the Apple Silicon verifier rejects an Intel-only executable
-        if: runner.arch == 'ARM64'
+        if: ${{ !inputs.space_selection_only && runner.arch == 'ARM64' }}
         run: |
           set -euo pipefail
           printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("test browser"); return 0; }' |
@@ -74,7 +79,7 @@ jobs:
       - name: Enable macOS keyboard navigation for native controls
         run: defaults write NSGlobalDomain AppleKeyboardUIMode -int 3
       - name: Verify foreground OS input in the hosted Mac session
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.space_selection_only && steps.deps.outcome == 'success' }}
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/Chromium.app/Contents/MacOS/Chromium
         run: bun tests/integration/macos-native-input-smoke.ts
@@ -84,7 +89,7 @@ jobs:
           CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/Chromium.app/Contents/MacOS/Chromium
         run: bun tests/integration/macos-two-local-spaces-smoke.ts
       - name: Verify native NSOpenPanel selection and cancellation
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.space_selection_only && steps.deps.outcome == 'success' }}
         env:
           CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/Chromium.app/Contents/MacOS/Chromium
         run: bun tests/integration/macos-native-file-picker-smoke.ts

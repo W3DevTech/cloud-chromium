@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { connectCdp, type CdpConnection, waitFor } from "../fixtures/native-cdp";
 import { createLocalSpaceFromSidebar } from "../fixtures/native-two-space-journey";
 import { macosBrowserInput } from "../fixtures/macos-input";
@@ -149,17 +149,23 @@ try {
   const profileA = await profilePath(targetA);
   const profileB = await profilePath(targetB);
   assert.notEqual(profileA, profileB, "The two Space windows must use distinct profile paths");
-  assert(profileA.startsWith(profileRoot) && profileB.startsWith(profileRoot),
+  const [canonicalRoot, canonicalProfileA, canonicalProfileB] = await Promise.all([
+    realpath(profileRoot), realpath(profileA), realpath(profileB),
+  ]);
+  const profileARelative = relative(canonicalRoot, canonicalProfileA);
+  const profileBRelative = relative(canonicalRoot, canonicalProfileB);
+  assert(!isAbsolute(profileARelative) && profileARelative !== ".." &&
+    !profileARelative.startsWith(".." + sep) && !isAbsolute(profileBRelative) &&
+    profileBRelative !== ".." && !profileBRelative.startsWith(".." + sep),
     "Both Space profiles must belong to this disposable browser user-data directory");
   const expectedProfiles = [expectedProfileDirectory(createdA.id), expectedProfileDirectory(createdB.id)].sort();
   assert.deepEqual(await cloudProfileDirectories(), expectedProfiles,
     "The browser must have exactly the two profiles derived from the local Space catalog");
-  assert.equal(profileA, join(profileRoot, expectedProfileDirectory(createdA.id)));
-  assert.equal(profileB, join(profileRoot, expectedProfileDirectory(createdB.id)));
+  assert.equal(canonicalProfileA, await realpath(join(profileRoot, expectedProfileDirectory(createdA.id))));
+  assert.equal(canonicalProfileB, await realpath(join(profileRoot, expectedProfileDirectory(createdB.id))));
   console.log("Created two unpaired local Spaces through the native sidebar", {
-    spaceIds: [createdA.id, createdB.id],
-    names: [catalog.get(createdA.id), catalog.get(createdB.id)],
-    profilePaths: [profileA, profileB],
+    localSpaceIds: [createdA.id, createdB.id],
+    profileDirectories: [expectedProfileDirectory(createdA.id), expectedProfileDirectory(createdB.id)],
     chromiumWindowIds: [cdpWindowA, cdpWindowB],
   });
 
