@@ -1,0 +1,11 @@
+Using an isolated Xvfb display for device clipboard verification
+dbus-daemon[2113800]: [session uid=0 pid=2113800] Activating service name='org.a11y.Bus' requested by ':1.1' (uid=0 pid=2113852 comm="/data/cc-dec02-incremental.XB5RB1/cross-space-veri" label="unconfined")
+dbus-daemon[2113800]: [session uid=0 pid=2113800] Successfully activated service 'org.a11y.Bus'
+dbus-daemon[2114464]: Activating service name='org.a11y.atspi.Registry' requested by ':1.0' (uid=0 pid=2114362 comm="/data/cc-dec02-incremental.XB5RB1/cross-space-veri" label="unconfined")
+dbus-daemon[2114464]: Successfully activated service 'org.a11y.atspi.Registry'
+SpiRegistry daemon is running with well-known name - org.a11y.atspi.Registry
+PASS browser sign-in uses Dex, state-checked loopback callback, and no pasted bearer
+PASS native SDK scope: B snapshot applied; A was omitted and denied; raw protocol and evaluate were rejected
+PASS native read-only access was revoked for the former B agent after takeover
+PASS native browser-only restart: persisted A/B profiles and memberships, reauthenticated binding, old channel/agent denied, B reset to human lease, explicit regrant, fresh native AX observation, and next SDK navigation
+PASS native S2/A3: two fresh local product Spaces, isolated cookies, concurrent trusted input in A, SDK navigation in B, post-takeover trusted A input, fenced queued delivery, fresh observation/regrant, and browser restart
