@@ -7,6 +7,8 @@ the Linux fork worker is still required.
 
 The hosted Apple Silicon runner passed the corrected headless smoke check and packaged Chromium 155.0.8052.0. Independent verification on Linux matched the uploaded archive and inner ZIP checksums, checked every ZIP entry and confirmed an executable arm64 Mach-O browser. Native Mac tests and the six packaged Mac-to-Linux journeys await results. [Verified Mac package](evidence/native-build-checkpoints-2026-12-02.md#verified-hosted-apple-silicon-package).
 
+On the packaged Mac, selecting B from A’s sidebar activated B’s existing profile window, and selecting A from B activated A’s. The two profiles remained distinct and both transitions preserved the window set and Space catalog. [Native Mac window selection](evidence/native-build-checkpoints-2026-12-02.md#selecting-each-local-space-activates-its-own-mac-window).
+
 A separate hosted Mac launched the extracted arm64 app. Trusted foreground input, tab reordering and keyboard activation passed. The native Open and Save panels passed selection, cancellation and exact-byte checks with local fixtures. [Packaged Mac UI evidence](evidence/native-build-checkpoints-2026-12-02.md#foreground-input-and-native-file-dialogs-in-the-packaged-mac-app).
 
 The final sidebar and native transfer sources compiled on Apple Silicon with macOS SDK 26.5. The hosted runner verified the patched tree and all five arm64 object files. The packaged app launch and native test execution remain pending. [Final Mac compile](evidence/native-client-linux-2026-12-02.md#final-sidebar-and-transfer-objects-on-apple-silicon).
