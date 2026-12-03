@@ -32,6 +32,26 @@ build time. Bun installs production dependencies from the generated local
 `bun.lock` with frozen resolution. Record that lockfile and the resulting
 OCI image digest for exact replay.
 
+### Use the verified hosted Linux package
+
+Run this block from the repository root on x86-64 Linux. The December 3 producer published its artifact for seven days. The downloaded ZIP is checked against the independently recorded digest before extraction. The bundle includes its original checksum manifest. [Producer run](https://github.com/W3DevTech/cloud-chromium/actions/runs/47049699028) · [Verification evidence](../../.agents/tasks/2026-09-11/01-prototype/evidence/native-build-checkpoints-2026-12-02.md#final-hosted-linux-package-passed-verification-on-december-3).
+
+```sh
+(
+  set -eu
+  work=$(mktemp -d)
+  mkdir "$work/bundle"
+  gh api repos/W3DevTech/cloud-chromium/actions/artifacts/15699631693/zip > "$work/package.zip"
+  printf '%s  %s\n' 70a5cb44298de2033e5aa445494caa8b16099039ba54fedeeeffbb7e0b444c97 "$work/package.zip" | sha256sum --check
+  unzip -q "$work/package.zip" linux-worker.tar.gz -d "$work"
+  tar -xzf "$work/linux-worker.tar.gz" -C "$work/bundle"
+  (cd "$work/bundle" && sha256sum --quiet --check SHA256SUMS && ./chrome --version)
+  bun install
+  docker buildx build --load --build-context "browser=$work/bundle" \
+    -f infra/worker-image/Dockerfile -t cloud-chromium-worker:local .
+)
+```
+
 ### Use a coherent fork build
 
 Use the GN runtime dependency list to stage the fork executable, its
