@@ -23,6 +23,7 @@ on:
           - d
           - e
           - f
+          - g
 
 permissions:
   contents: read
