@@ -5,7 +5,7 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
-The hosted Apple Silicon runner built Chromium 155.0.8052.0 and launched it headlessly. It produced the expected DOM and screenshot. A missing Python dependency in the screenshot checker stopped the job before packaging and native tests. The corrected checker passed against the downloaded Mac screenshot. [Hosted build and launch evidence](evidence/native-build-checkpoints-2026-12-02.md#hosted-mac-browser-built-and-launched-on-december-3).
+The hosted Apple Silicon runner passed the corrected headless smoke check and packaged Chromium 155.0.8052.0. Independent verification on Linux matched the uploaded archive and inner ZIP checksums, checked every ZIP entry and confirmed an executable arm64 Mach-O browser. Native Mac tests and the six packaged Mac-to-Linux journeys await results. [Verified Mac package](evidence/native-build-checkpoints-2026-12-02.md#verified-hosted-apple-silicon-package).
 
 The final sidebar and native transfer sources compiled on Apple Silicon with macOS SDK 26.5. The hosted runner verified the patched tree and all five arm64 object files. The packaged app launch and native test execution remain pending. [Final Mac compile](evidence/native-client-linux-2026-12-02.md#final-sidebar-and-transfer-objects-on-apple-silicon).
 
