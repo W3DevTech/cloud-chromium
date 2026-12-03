@@ -4391,10 +4391,10 @@ index 0000000000000000000000000000000000000000..112bea1401f33874128b9def5be1b15f
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_NATIVE_PAGE_RUNTIME_H_
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..27c0e0821f330999f3cfeec382398fac8ba37e0f
+index 0000000000000000000000000000000000000000..73a8d4e66e836371ee52abe14a7f670aa66599e4
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,277 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4528,6 +4528,14 @@ index 0000000000000000000000000000000000000000..27c0e0821f330999f3cfeec382398fac
 +  ASSERT_NE(transfer_panel, nullptr);
 +  const int initial_tab_count = tabs->count();
 +  ASSERT_EQ(initial_tab_count, 5);
++  const auto activate_transfer_panel = [&]() {
++    const int panel_index = tabs->GetIndexOfWebContents(transfer_panel);
++    if (panel_index == TabStripModel::kNoTab) {
++      return false;
++    }
++    tabs->ActivateTabAt(panel_index);
++    return tabs->GetActiveWebContents() == transfer_panel;
++  };
 +
 +  constexpr std::string_view kProductSpaceId = "product-native-close-test";
 +  constexpr std::string_view kChannelToken = "test-channel";
@@ -4594,7 +4602,10 @@ index 0000000000000000000000000000000000000000..27c0e0821f330999f3cfeec382398fac
 +  EXPECT_TRUE(IsConfirmedClosed(confirmed_after_dialog.Get()));
 +  EXPECT_EQ(tabs->count(), initial_tab_count - 2);
 +
-+  ASSERT_EQ(tabs->GetActiveWebContents(), transfer_panel);
++  // Chromium may activate the source tab while its native beforeunload
++  // prompt is open. The product flow returns to the transfer panel before a
++  // separate decision, so restore that foreground precondition here.
++  ASSERT_TRUE(activate_transfer_panel());
 +  int stale_close_confirmations = 0;
 +  base::test::TestFuture<SourceCloseResult> canceled_close;
 +  runtime.CloseTransferSourceIfUnchanged(
@@ -4626,7 +4637,9 @@ index 0000000000000000000000000000000000000000..27c0e0821f330999f3cfeec382398fac
 +
 +  // The dialog can remain open while the authoritative lease changes. The
 +  // guard installed for this close must revalidate after acceptance and veto
-+  // destruction under the replacement lease.
++  // destruction under the replacement lease. Start from the transfer panel
++  // again after the prior dialog and source navigation.
++  ASSERT_TRUE(activate_transfer_panel());
 +  base::test::TestFuture<SourceCloseResult> revoked_close;
 +  runtime.CloseTransferSourceIfUnchanged(
 +      profile, kPrincipalId, 1, revoked_source->page_id,
@@ -4650,6 +4663,10 @@ index 0000000000000000000000000000000000000000..27c0e0821f330999f3cfeec382398fac
 +  EXPECT_EQ(revoked_beforeunload->GetLastCommittedURL(), revoked_url);
 +  EXPECT_EQ(tabs->count(), initial_tab_count - 2);
 +
++  // The rejected transfer deliberately leaves this fixture's handler alive.
++  // Disarm it after verifying retention so browser shutdown can close the tab.
++  ASSERT_TRUE(content::ExecJs(revoked_beforeunload,
++                              "window.onbeforeunload = null"));
 +  service->RemoveLocalSpace(local_space_id);
 +}
 +
