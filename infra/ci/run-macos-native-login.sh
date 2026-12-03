@@ -140,4 +140,6 @@ run_journey "native cross-Space drag cancel and reopen" env CLOUD_CHROME_TEST_BR
   bun "$repo/tests/integration/native-login-smoke.ts" --client-only --cross-space-drag-smoke
 run_journey "two native Spaces and browser restart" env CLOUD_CHROME_TEST_BRIDGE_FILE="$scratch/native-bridge.token" \
   bun "$repo/tests/integration/native-login-smoke.ts" --client-only --two-space-smoke
+run_journey "registered native local-to-Cloud transfer" env CLOUD_CHROME_TEST_BRIDGE_FILE="$scratch/native-bridge.token" \
+  bun "$repo/tests/integration/native-login-smoke.ts" --client-only --local-move-ui-smoke
 exit "$journey_status"

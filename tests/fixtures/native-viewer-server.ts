@@ -60,7 +60,7 @@ export function serveNativeViewerFixture(port: number) {
           return new Response(null, { status: 204 });
         }
         if (action !== "page" || request.method !== "GET") return new Response(null, { status: 405 });
-        const account = /(?:^|; )fixture_account=([cd])(?:;|$)/.exec(request.headers.get("cookie") ?? "")?.[1];
+        const account = /(?:^|; )fixture_account=([abcd])(?:;|$)/.exec(request.headers.get("cookie") ?? "")?.[1];
         if (account === "d") {
           if (heldTransfers.has(id)) return new Response(null, { status: 409 });
           const release = Promise.withResolvers<void>();
@@ -71,7 +71,8 @@ export function serveNativeViewerFixture(port: number) {
             heldTransfers.delete(id);
           }
         }
-        return html("<!doctype html><title>Fixture account " + (account ?? "none") + "</title>");
+        return html("<!doctype html><meta charset=\"utf-8\"><title>Fixture account " +
+          (account ?? "none") + "</title><button type=\"button\">Activate local source page</button>");
       }
       if (pathname === "/received" && request.method === "POST") {
         uploaded = await request.arrayBuffer();

@@ -40,6 +40,14 @@ const sidebarTabCheck = process.argv.includes("--sidebar-tab-check");
 const twoSpaceSmoke = process.argv.includes("--two-space-smoke");
 const crossSpaceDragSmoke = process.argv.includes("--cross-space-drag-smoke");
 const registeredTabSmoke = process.argv.includes("--registered-tab-smoke");
+const localMoveUiSmoke = process.argv.includes("--local-move-ui-smoke");
+if (localMoveUiSmoke) {
+  assert((!clientOnly && process.platform === "linux") ||
+    (clientOnly && process.platform === "darwin" && process.env.GITHUB_ACTIONS === "true"),
+  "Local-to-Cloud UI acceptance requires isolated Linux or hosted packaged-fork Mac");
+  if (clientOnly) assert(process.env.CLOUD_CHROME_TEST_BRIDGE_FILE,
+    "Hosted native pairing requires its private SSH-provisioned bridge-token file");
+}
 const legacyViewerTestAdapter = process.env.CLOUD_CHROME_TEST_LEGACY_VIEWER_ADAPTER === "1";
 assert(!legacyViewerTestAdapter || (process.platform === "linux" && !clientOnly),
   "Legacy bearer test adapter is restricted to the disposable Linux renderer harness");
@@ -107,7 +115,7 @@ if (registeredTabSmoke) {
     "Registered-Space reorder/close acceptance requires the isolated Linux product fixture");
   assert(credentials[1], "Registered-Space acceptance requires a distinct Dex fixture account");
 }
-const nativeSpaceJourney = twoSpaceSmoke || crossSpaceDragSmoke || registeredTabSmoke;
+const nativeSpaceJourney = twoSpaceSmoke || crossSpaceDragSmoke || registeredTabSmoke || localMoveUiSmoke;
 
 function openssl(args: string[], stdin?: Uint8Array): Buffer {
   const result = Bun.spawnSync(["openssl", ...args], { stdin });
@@ -873,8 +881,8 @@ https://127.0.0.1:${caddyPort} {
         dexCallback(flow, await authorizeDex(flow, user, issuer)), 201);
     }
     const owner = await authenticate(credentials[0]!);
-    const agent = await authenticate(credentials[1]!);
-    assert.notEqual(owner.subjectId, agent.subjectId,
+    const agent = localMoveUiSmoke ? undefined : await authenticate(credentials[1]!);
+    if (agent) assert.notEqual(owner.subjectId, agent.subjectId,
       "Distinct owner and agent Dex accounts are required for the two-Space journey");
     async function createLocalProductSpace() {
       const space = await productRequest<{
@@ -886,8 +894,8 @@ https://127.0.0.1:${caddyPort} {
       return space;
     }
     const productA = await createLocalProductSpace();
-    const productB = await createLocalProductSpace();
-    assert.notEqual(productA.spaceId, productB.spaceId,
+    const productB = localMoveUiSmoke ? undefined : await createLocalProductSpace();
+    if (productB) assert.notEqual(productA.spaceId, productB.spaceId,
       "A and B must be two freshly created product Spaces");
 
     const windowIdForTarget = async (targetId: string): Promise<number> => {
@@ -904,6 +912,162 @@ https://127.0.0.1:${caddyPort} {
     await waitFor(async () => (await pages()).some(target => target.id === localA.page.id &&
       target.url === "chrome://cloud-chrome-remote/"), "A local Space native UI");
     await cdpA.call("Runtime.enable");
+
+    if (localMoveUiSmoke) {
+      const commandGate = clientOnly
+        ? sshNativeCommandGate(process.env.CLOUD_CHROME_TEST_SSH_CONFIG!,
+          process.env.CLOUD_CHROME_TEST_SSH_TARGET!)
+        : nativeCommandGate;
+      assert(commandGate, "Native queued-command test gate is unavailable");
+      nativeCommandGateControl = commandGate;
+      const pairASessionIndex = await commandGate.sessionCount();
+      const pairA = await signInAndPairNativeProfile({
+        cdp: cdpA, connect: connectCdp, pages, issuer, credential: credentials[0]!,
+        productSpaceId: productA.spaceId, label: "Local source Space",
+      });
+      const ownerSessionId = await waitFor(async () => commandGate.sessionAt(pairASessionIndex),
+        "owner session created in native source profile");
+      assert(ownerSessionId);
+
+      const destinationSpaceId = clientOnly
+        ? process.env.CLOUD_CHROME_TEST_SPACE_ID!
+        : server!.spaceId;
+      assert(destinationSpaceId, "Cloud destination Space is not configured");
+      const destinationLease = await openWorkerSpace(
+        gatewayOrigin!, destinationSpaceId, ownerSessionId);
+      const spaces = await getProductSpaces(gatewayOrigin!, ownerSessionId);
+      const destination = spaces.find(space => space.id === destinationSpaceId);
+      assert(destination?.location === "cloud" && destination.lifecycleState === "active",
+        "Configured destination must be an active Cloud Space");
+      const destinationControl = destination.lease;
+      assert(destinationControl?.holder === "human" && destinationControl.heldByYou === true &&
+        destinationControl.runtimeGeneration === destinationLease.runtimeGeneration &&
+        destinationControl.expiresAtMs !== undefined &&
+        destinationControl.expiresAtMs > Date.now(),
+      "Cloud destination must have current owner human control");
+
+      const accountAUrl = new URL("/account/a", site).href;
+      const accountBUrl = new URL("/account/b", site).href;
+      const transferPathId = crypto.randomUUID();
+      const sourceUrl = new URL(`/move-cancel/${transferPathId}/page`, site).href;
+      const destinationTransport = new HttpCommandTransport({
+        endpoint: new URL("/product/commands", gatewayOrigin!).href,
+        fetch: Object.assign((url: RequestInfo | URL, init?: RequestInit | BunFetchRequestInit) => {
+          const headers = new Headers(init?.headers);
+          headers.set("authorization", `Bearer ${ownerSessionId}`);
+          return gatewayFetch(url, { ...init, headers, credentials: "omit", redirect: "error" });
+        }, { preconnect: fetch.preconnect }),
+      });
+      const destinationSpace = new SpaceHandle(new CloudChromeClient(destinationTransport),
+        destinationSpaceId, destinationLease.epoch, destinationLease.runtimeGeneration);
+      const destinationPages = async () => {
+        const receipt = await destinationSpace.listPages();
+        assert(receipt.status === "applied", "Owner SDK could not list the Cloud destination");
+        return (receipt.result as { pages?: Array<{
+          pageId: string; documentGeneration: number; title: string; url: string;
+        }> }).pages ?? [];
+      };
+      const initialDestinationPages = await destinationPages();
+      const initialDestinationPage = initialDestinationPages[0];
+      assert(initialDestinationPage, "Cloud destination has no ordinary tab for account setup");
+      const seededDestination = await destinationSpace.page(
+        initialDestinationPage.pageId, initialDestinationPage.documentGeneration).goto(accountBUrl);
+      assert(seededDestination.status === "applied", "Could not seed the Cloud account fixture");
+      await waitFor(async () => (await destinationPages()).some(page =>
+        page.url === accountBUrl && page.title === "Fixture account b"),
+      "distinct Cloud website account before move");
+
+      device.newTab();
+      device.address();
+      device.type(accountAUrl);
+      device.enter();
+      const sourceTarget = await waitFor(async () =>
+        (await pages()).find(page => page.type === "page" && page.url === accountAUrl),
+      "ordinary website tab in the paired local Space");
+      assert(sourceTarget, "Local move source page did not open");
+      const sourceCdp = await connectCdp(sourceTarget.webSocketDebuggerUrl);
+      sockets.push(sourceCdp.socket);
+      await sourceCdp.call("Page.enable");
+      await sourceCdp.call("Runtime.enable");
+      await waitFor(async () => evaluate<boolean>(sourceCdp,
+        `document.title === "Fixture account a" && location.href === ${JSON.stringify(accountAUrl)}`),
+      "distinct local website account before move");
+      await sourceCdp.call("Page.navigate", { url: sourceUrl });
+      await waitFor(async () => evaluate<boolean>(sourceCdp,
+        `document.title === "Fixture account a" && location.href === ${JSON.stringify(sourceUrl)}`),
+      "move source page retaining the local account");
+      const activateButton = await waitFor(async () => device.buttonCenter("Activate local source page"),
+        "accessible local source activation button");
+      assert(activateButton, "The local source fixture has no accessible activation button");
+      device.click(activateButton.x, activateButton.y);
+      assert(await evaluate<boolean>(sourceCdp,
+        "navigator.userActivation.hasBeenActive === true"),
+      "Physical click did not establish sticky user activation for beforeunload");
+      await evaluate(sourceCdp, `(() => {
+        const field = document.querySelector("input");
+        if (field) field.value = "Local-only state marker";
+        window.onbeforeunload = event => {
+          event.preventDefault();
+          event.returnValue = "";
+        };
+        return true;
+      })()`);
+      let beforeUnloadDialogOpened = false;
+      sourceCdp.onEvent((method, params) => {
+        if (method === "Page.javascriptDialogOpening" && params.type === "beforeunload") {
+          beforeUnloadDialogOpened = true;
+        }
+      });
+
+      const moveUiCdp = pairA.cdp as unknown as CdpConnection;
+      await moveUiCdp.call("Page.bringToFront");
+      await clickViewerElement(moveUiCdp, "#local-move-panel summary");
+      await clickViewerElement(moveUiCdp, "#local-move-refresh");
+      await waitFor(async () => evaluate<boolean>(moveUiCdp, `(() => {
+        const source = document.querySelector("#local-move-source");
+        const destination = document.querySelector("#local-move-destination");
+        return source?.options.length > 1 &&
+          [...(destination?.options ?? [])].some(option => option.value === ${JSON.stringify(destinationSpaceId)});
+      })()`), "local source and active Cloud destination in the native transfer UI");
+      await evaluate(moveUiCdp, `(() => {
+        const source = document.querySelector("#local-move-source");
+        const sourceOption = [...source.options].find(option => option.textContent === "Fixture account a");
+        const destination = document.querySelector("#local-move-destination");
+        if (!sourceOption || ![...destination.options].some(option => option.value === ${JSON.stringify(destinationSpaceId)})) {
+          throw new Error("local move UI options unavailable");
+        }
+        source.value = sourceOption.value;
+        source.dispatchEvent(new Event("change", {bubbles:true}));
+        destination.value = ${JSON.stringify(destinationSpaceId)};
+        destination.dispatchEvent(new Event("change", {bubbles:true}));
+        return true;
+      })()`);
+      await clickViewerElement(moveUiCdp, "#local-move-start");
+      await waitFor(async () => beforeUnloadDialogOpened,
+        "native beforeunload confirmation from the local source page", 15_000);
+      assert((await pages()).some(page => page.id === sourceTarget.id),
+        "Source tab closed before the user confirmed its native beforeunload prompt");
+      assert(await evaluate<boolean>(sourceCdp,
+        `document.title === "Fixture account a" && navigator.userActivation.hasBeenActive === true`),
+      "Local A account/document changed before native beforeunload confirmation");
+      assert(!(await evaluate<string>(moveUiCdp,
+        "document.querySelector('#local-move-message').textContent")).includes("local tab was closed"),
+      "Transfer UI reported source closure before the native confirmation");
+      device.enter();
+      await waitFor(async () => !(await pages()).some(page => page.id === sourceTarget.id),
+        "source WebContents destruction after physical beforeunload confirmation", 25_000);
+      await waitFor(async () => evaluate<boolean>(moveUiCdp,
+        `document.querySelector("#local-move-message").textContent.includes("local tab was closed")`),
+      "server-confirmed local-to-Cloud transfer record", 30_000);
+
+      const destinationReceipt = await waitFor(async () =>
+        (await destinationPages()).find(page => page.url === sourceUrl &&
+          page.title === "Fixture account b"),
+      "actual destination Cloud tab retaining its separate account", 30_000);
+      assert(destinationReceipt, "Cloud runtime did not open the selected URL in its own account context");
+      console.log("PASS registered native UI moved one ordinary local website tab to the active Cloud Space, waited for real beforeunload confirmation, verified source destruction and Cloud SDK page URL with preserved B-only account state");
+      throw new RendererControlsOnlyComplete();
+    }
 
     const localB = await createLocalSpaceFromSidebar({
       browserUserDataDir: profile, cdp: cdpA, pages, windowIdForTarget, device,
@@ -922,6 +1086,8 @@ https://127.0.0.1:${caddyPort} {
       : nativeCommandGate;
     assert(commandGate, "Native queued-command test gate is unavailable");
     nativeCommandGateControl = commandGate;
+    assert(productB, "Two-Space acceptance requires a second local Space");
+    assert(agent, "Two-Space acceptance requires a distinct agent account");
     const pairASessionIndex = await commandGate.sessionCount();
     const pairA = await signInAndPairNativeProfile({
       cdp: cdpA, connect: connectCdp, pages, issuer, credential: credentials[0]!,
@@ -1904,7 +2070,10 @@ async function readFixtureUpload(baseUrl: string): Promise<{ count: number; byte
 async function getProductSpaces(
   origin: string,
   sessionId: string,
-): Promise<Array<{ id: string; lease?: { epoch: number; runtimeGeneration: number } }>> {
+): Promise<Array<{
+  id: string; name?: string; location?: string; lifecycleState?: string;
+  lease?: { holder?: string; epoch: number; runtimeGeneration: number; expiresAtMs?: number; heldByYou?: boolean };
+}>> {
   const response = await gatewayFetch(new URL("/product/spaces", origin), {
     headers: { authorization: `Bearer ${sessionId}` },
     credentials: "omit",
@@ -1913,7 +2082,8 @@ async function getProductSpaces(
   });
   assert.equal(response.status, 200, "Product API did not return the signed-in user's Spaces");
   return response.json() as Promise<Array<{
-    id: string; lease?: { epoch: number; runtimeGeneration: number };
+    id: string; name?: string; location?: string; lifecycleState?: string;
+    lease?: { holder?: string; epoch: number; runtimeGeneration: number; expiresAtMs?: number; heldByYou?: boolean };
   }>>;
 }
 
