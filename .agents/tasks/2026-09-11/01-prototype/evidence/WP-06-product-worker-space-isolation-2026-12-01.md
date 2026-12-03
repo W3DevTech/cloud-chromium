@@ -27,6 +27,39 @@ next attempt expected 403 for a replaced generation and observed 409.
 The final test checks the documented error code and a bounded runtime
 startup deadline. Both client and worker ran on Linux for this result.
 
+## Wrong-profile attachment rejection on December 3
+
+On December 3, 2026, the approved Linux machine verified that swapping two
+stopped Spaces’ profile directories caused the worker to reject both open
+requests before launch. The first run used the existing December 1 image.
+The second used artifact `15699631693` from [Linux build 47049699028](https://github.com/W3DevTech/cloud-chromium/actions/runs/47049699028).
+Its `SHA256SUMS` manifest verified successfully. Its provenance records fork
+gitlink `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`, outer revision
+`25f712da719f712a6071ab8825cb9d4185435f2c`, and GN `2561 (0625da07ece7)`.
+Running `sha256sum /opt/browser/chrome` inside the resulting image returned
+`65538d1ec85307a8189252b354f0a9f7feee4141d835fe7315a991259cd5c6f2`,
+matching the hosted browser executable.
+
+The disposable image used the unique tag
+`cloud-chromium-worker:volume-proof-47049699028-20261203` and image ID
+`sha256:8050d9a60bda569f41b2aa4e98abcc190e7ee27ca5ef168e705ccf3b0210db2e`.
+It was built from public checkout `787a048787e8c20f40e7f6e6073515422d5d533a`
+with changes to the rendering test and its sandbox helper, both outside the Docker build inputs.
+
+```sh
+docker --host=unix:///var/run/docker.sock buildx build --load --build-context browser=/data/cc-hosted-worker-render.5azUbU -f infra/worker-image/Dockerfile -t cloud-chromium-worker:volume-proof-47049699028-20261203 .
+```
+
+```sh
+DOCKER_HOST=unix:///var/run/docker.sock bun infra/worker-image/smoke.ts cloud-chromium-worker:volume-proof-47049699028-20261203 /tmp/cloud-chromium-oci-seccomp-v1.64.1.json
+```
+
+The smoke exited 0. Both swapped profile directories were rejected through the
+real worker launch endpoint with HTTP 400 / `INVALID_ARGUMENT` before Chrome
+launch. Worker authentication, sandbox-enabled launches, exclusive volume
+use, SIGKILL replacement, and stale authority checks also passed. The smoke exchanged directories on one disposable Docker volume.
+Provider-level mount identity and cross-host volume fencing remain unverified.
+
 ## Worker location labels
 
 With the deployment changes at public revision 334d8f3, the approved host
