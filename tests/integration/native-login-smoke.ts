@@ -869,8 +869,6 @@ https://127.0.0.1:${caddyPort} {
 
       const accountAUrl = new URL("/account/a", site).href;
       const accountBUrl = new URL("/account/b", site).href;
-      const transferPathId = crypto.randomUUID();
-      const sourceUrl = new URL(`/move-cancel/${transferPathId}/page`, site).href;
       const destinationTransport = new HttpCommandTransport({
         endpoint: new URL("/product/commands", gatewayOrigin!).href,
         fetch: Object.assign((url: RequestInfo | URL, init?: RequestInit | BunFetchRequestInit) => {
@@ -898,116 +896,141 @@ https://127.0.0.1:${caddyPort} {
         page.url === accountBUrl && page.title === "Fixture account b"),
       "distinct Cloud website account before move");
 
-      device.newTab();
-      device.address();
-      device.type(accountAUrl);
-      device.enter();
-      const sourceTarget = await waitFor(async () =>
-        (await pages()).find(page => page.type === "page" && page.url === accountAUrl),
-      "ordinary website tab in the paired local Space");
-      assert(sourceTarget, "Local move source page did not open");
-      const sourceCdp = await connectCdp(sourceTarget.webSocketDebuggerUrl);
-      sockets.push(sourceCdp.socket);
-      await sourceCdp.call("Page.enable");
-      await sourceCdp.call("Runtime.enable");
-      await waitFor(async () => evaluate<boolean>(sourceCdp,
-        `document.title === "Fixture account a" && location.href === ${JSON.stringify(accountAUrl)}`),
-      "distinct local website account before move");
-      await sourceCdp.call("Page.navigate", { url: sourceUrl });
-      await waitFor(async () => evaluate<boolean>(sourceCdp,
-        `document.title === "Fixture account a" && location.href === ${JSON.stringify(sourceUrl)}`),
-      "move source page retaining the local account");
-      const activateButton = await waitFor(async () => device.buttonCenter("Activate local source page"),
-        "accessible local source activation button");
-      assert(activateButton, "The local source fixture has no accessible activation button");
-      device.click(activateButton.x, activateButton.y);
-      assert(await evaluate<boolean>(sourceCdp,
-        "navigator.userActivation.hasBeenActive === true"),
-      "Physical click did not establish sticky user activation for beforeunload");
-      await evaluate(sourceCdp, `(() => {
-        const field = document.querySelector("input[name=draft]");
-        field.value = "Local-only state marker";
-        window.onbeforeunload = event => {
-          event.preventDefault();
-          event.returnValue = "";
-        };
-        return true;
-      })()`);
-      let beforeUnloadDialogOpened = false;
-      sourceCdp.onEvent((method, params) => {
-        if (method === "Page.javascriptDialogOpening" && params.type === "beforeunload") {
-          beforeUnloadDialogOpened = true;
-        }
-      });
-
       const moveUiCdp = pairA.cdp as unknown as CdpConnection;
-      await moveUiCdp.call("Page.bringToFront");
-      await clickViewerElement(moveUiCdp, "#local-move-panel summary");
-      await clickViewerElement(moveUiCdp, "#local-move-refresh");
-      await waitFor(async () => evaluate<boolean>(moveUiCdp, `(() => {
-        const source = document.querySelector("#local-move-source");
-        const destination = document.querySelector("#local-move-destination");
-        return source?.options.length > 1 &&
-          [...(destination?.options ?? [])].some(option => option.value === ${JSON.stringify(destinationSpaceId)});
-      })()`), "local source and active Cloud destination in the native transfer UI");
-      await evaluate(moveUiCdp, `(() => {
-        const source = document.querySelector("#local-move-source");
-        const sourceOption = [...source.options].find(option => option.textContent === "Fixture account a");
-        const destination = document.querySelector("#local-move-destination");
-        if (!sourceOption || ![...destination.options].some(option => option.value === ${JSON.stringify(destinationSpaceId)})) {
-          throw new Error("local move UI options unavailable");
-        }
-        source.value = sourceOption.value;
-        source.dispatchEvent(new Event("change", {bubbles:true}));
-        destination.value = ${JSON.stringify(destinationSpaceId)};
-        destination.dispatchEvent(new Event("change", {bubbles:true}));
-        return true;
-      })()`);
-      assert(await evaluate<boolean>(sourceCdp,
-        `location.href === ${JSON.stringify(sourceUrl)} && document.title === "Fixture account a" &&
-         document.querySelector("input[name=draft]").value === "Local-only state marker" &&
-         navigator.userActivation.hasBeenActive`), "Local draft or source identity changed before move");
-      await evaluate(moveUiCdp, `(() => {
-        const message = document.querySelector("#local-move-message");
-        window.__sourceCloseMessageAt = null;
-        const observer = new MutationObserver(() => {
-          if (message.textContent.includes("local tab was closed")) {
-            window.__sourceCloseMessageAt = Date.now();
-            observer.disconnect();
+      for (const decision of ["confirm", "dismiss"] as const) {
+        const draftTitle = `Fixture account a · ${decision} draft`;
+        const sourceUrl: string = new URL(`/move-cancel/${crypto.randomUUID()}/page`, site).href;
+        await moveUiCdp.call("Page.bringToFront");
+        device.newTab();
+        device.address();
+        device.type(accountAUrl);
+        device.enter();
+        const sourceTarget = await waitFor(async () =>
+          (await pages()).find(page => page.type === "page" && page.url === accountAUrl),
+        "ordinary website tab in the paired local Space");
+        assert(sourceTarget, "Local move source page did not open");
+        const sourceCdp = await connectCdp(sourceTarget.webSocketDebuggerUrl);
+        sockets.push(sourceCdp.socket);
+        await sourceCdp.call("Page.enable");
+        await sourceCdp.call("Runtime.enable");
+        await waitFor(async () => evaluate<boolean>(sourceCdp,
+          `document.title === "Fixture account a" && location.href === ${JSON.stringify(accountAUrl)}`),
+        "distinct local website account before move");
+        await sourceCdp.call("Page.navigate", { url: sourceUrl });
+        await waitFor(async () => evaluate<boolean>(sourceCdp,
+          `document.title === "Fixture account a" && location.href === ${JSON.stringify(sourceUrl)}`),
+        "move source page retaining the local account");
+        const activateButton = await waitFor(async () => device.buttonCenter("Activate local source page"),
+          "accessible local source activation button");
+        assert(activateButton, "The local source fixture has no accessible activation button");
+        device.click(activateButton.x, activateButton.y);
+        assert(await evaluate<boolean>(sourceCdp,
+          "navigator.userActivation.hasBeenActive === true"),
+        "Physical click did not establish sticky user activation for beforeunload");
+        await evaluate(sourceCdp, `(() => {
+          const field = document.querySelector("input[name=draft]");
+          field.value = "Local-only state marker";
+          document.title = ${JSON.stringify(draftTitle)};
+          window.onbeforeunload = event => {
+            event.preventDefault();
+            event.returnValue = "";
+          };
+          return true;
+        })()`);
+        let beforeUnloadDialogOpened = false;
+        sourceCdp.onEvent((method, params) => {
+          if (method === "Page.javascriptDialogOpening" && params.type === "beforeunload") {
+            beforeUnloadDialogOpened = true;
           }
         });
-        observer.observe(message, {childList: true, subtree: true, characterData: true});
-        return true;
-      })()`);
-      await clickViewerElement(moveUiCdp, "#local-move-start");
-      await waitFor(async () => beforeUnloadDialogOpened,
-        "native beforeunload confirmation from the local source page", 15_000);
-      // A real beforeunload prompt pauses the source renderer. The browser
-      // target list still exposes the tab while the user decides.
-      assert((await pages()).some(page => page.id === sourceTarget.id && page.url === sourceUrl),
-        "Source document disappeared before the user confirmed its native beforeunload prompt");
-      const confirmedAt = Date.now();
-      device.enter();
-      await waitFor(async () => !(await pages()).some(page => page.id === sourceTarget.id),
-        "source WebContents destruction after physical beforeunload confirmation", 25_000);
-      await waitFor(async () => evaluate<boolean>(moveUiCdp,
-        `document.querySelector("#local-move-message").textContent.includes("local tab was closed")`),
-      "server-confirmed local-to-Cloud transfer record", 30_000);
 
-      const closeMessageAt = await evaluate<number | null>(moveUiCdp, "window.__sourceCloseMessageAt");
-      assert(closeMessageAt !== null && closeMessageAt >= confirmedAt,
-        "Transfer UI reported source closure before physical confirmation");
-      const settledDestination = await waitFor(async () => {
-        const pages = await destinationPages();
-        return pages.some(page => page.url === sourceUrl && page.title === "Fixture account b") ? pages : null;
-      }, "actual destination Cloud tab retaining its separate account", 30_000);
-      assert(settledDestination);
-      assert.equal(settledDestination.filter(page => page.url === sourceUrl).length, 1,
-        "One transfer created multiple destination tabs");
-      assert(settledDestination.some(page => page.pageId === initialDestinationPage.pageId &&
-        page.url === accountBUrl && page.title === "Fixture account b"),
-      "Transfer replaced the preexisting destination tab");
-      console.log("PASS registered native UI moved one ordinary local website tab to the active Cloud Space, waited for real beforeunload confirmation, verified source destruction and Cloud SDK page URL with preserved B-only account state");
+        await moveUiCdp.call("Page.bringToFront");
+        if (decision === "confirm") {
+          await clickViewerElement(moveUiCdp, "#local-move-panel summary");
+          await clickViewerElement(moveUiCdp, "#local-move-refresh");
+        } else {
+          await clickViewerElement(moveUiCdp, "#local-move-new");
+        }
+        await waitFor(async () => evaluate<boolean>(moveUiCdp, `(() => {
+          const source = document.querySelector("#local-move-source");
+          const destination = document.querySelector("#local-move-destination");
+          return [...(source?.options ?? [])].some(option => option.textContent === ${JSON.stringify(draftTitle)}) &&
+            [...(destination?.options ?? [])].some(option => option.value === ${JSON.stringify(destinationSpaceId)});
+        })()`), "local source and active Cloud destination in the native transfer UI");
+        await evaluate(moveUiCdp, `(() => {
+          const source = document.querySelector("#local-move-source");
+          const sourceOption = [...source.options].find(option => option.textContent === ${JSON.stringify(draftTitle)});
+          const destination = document.querySelector("#local-move-destination");
+          if (!sourceOption || ![...destination.options].some(option => option.value === ${JSON.stringify(destinationSpaceId)})) {
+            throw new Error("local move UI options unavailable");
+          }
+          source.value = sourceOption.value;
+          source.dispatchEvent(new Event("change", {bubbles:true}));
+          destination.value = ${JSON.stringify(destinationSpaceId)};
+          destination.dispatchEvent(new Event("change", {bubbles:true}));
+          return true;
+        })()`);
+        assert(await evaluate<boolean>(sourceCdp,
+          `location.href === ${JSON.stringify(sourceUrl)} && document.title === ${JSON.stringify(draftTitle)} &&
+           document.querySelector("input[name=draft]").value === "Local-only state marker" &&
+           navigator.userActivation.hasBeenActive`), "Local draft or source identity changed before move");
+        await evaluate(moveUiCdp, `(() => {
+          const message = document.querySelector("#local-move-message");
+          window.__sourceCloseMessageAt = null;
+          const observer = new MutationObserver(() => {
+            if (message.textContent.includes("local tab was closed")) {
+              window.__sourceCloseMessageAt = Date.now();
+              observer.disconnect();
+            }
+          });
+          observer.observe(message, {childList: true, subtree: true, characterData: true});
+          return true;
+        })()`);
+        await clickViewerElement(moveUiCdp, "#local-move-start");
+        await waitFor(async () => beforeUnloadDialogOpened,
+          "native beforeunload confirmation from the local source page", 15_000);
+        // A real beforeunload prompt pauses the source renderer. The browser
+        // target list still exposes the tab while the user decides.
+        assert((await pages()).some(page => page.id === sourceTarget.id && page.url === sourceUrl),
+          "Source document disappeared before the user confirmed its native beforeunload prompt");
+        if (decision === "dismiss") {
+          device.escape();
+          await waitFor(async () => evaluate<boolean>(moveUiCdp,
+            `document.querySelector("#local-move-message").textContent.includes("local tab remains open")`),
+          "server-confirmed partial transfer after the source refused closure", 30_000);
+          assert((await pages()).some(page => page.id === sourceTarget.id && page.url === sourceUrl),
+            "Dismissing beforeunload lost the original tab");
+          assert(await evaluate<boolean>(sourceCdp,
+            `location.href === ${JSON.stringify(sourceUrl)} && document.title === ${JSON.stringify(draftTitle)} &&
+             document.querySelector("input[name=draft]").value === "Local-only state marker"`),
+          "Dismissing beforeunload lost the local account or unsaved draft");
+          assert.equal(await evaluate(moveUiCdp, "window.__sourceCloseMessageAt"), null,
+            "The transfer panel reported a close that the user dismissed");
+        } else {
+          const confirmedAt = Date.now();
+          device.enter();
+          await waitFor(async () => !(await pages()).some(page => page.id === sourceTarget.id),
+            "source WebContents destruction after physical beforeunload confirmation", 25_000);
+          await waitFor(async () => evaluate<boolean>(moveUiCdp,
+            `document.querySelector("#local-move-message").textContent.includes("local tab was closed")`),
+          "server-confirmed local-to-Cloud transfer record", 30_000);
+
+          const closeMessageAt = await evaluate<number | null>(moveUiCdp, "window.__sourceCloseMessageAt");
+          assert(closeMessageAt !== null && closeMessageAt >= confirmedAt,
+            "Transfer UI reported source closure before physical confirmation");
+        }
+        const settledDestination = await waitFor(async () => {
+          const pages = await destinationPages();
+          return pages.some(page => page.url === sourceUrl && page.title === "Fixture account b") ? pages : null;
+        }, "actual destination Cloud tab retaining its separate account", 30_000);
+        assert(settledDestination);
+        assert.equal(settledDestination.filter(page => page.url === sourceUrl).length, 1,
+          "One transfer created multiple destination tabs");
+        assert(settledDestination.some(page => page.pageId === initialDestinationPage.pageId &&
+          page.url === accountBUrl && page.title === "Fixture account b"),
+        "Transfer replaced the preexisting destination tab");
+      }
+      console.log("PASS native UI closed the selected source on confirmation and preserved its original tab, account and unsaved draft on dismissal. Each transfer opened one Cloud tab under account B.");
       throw new RendererControlsOnlyComplete();
     }
 

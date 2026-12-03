@@ -44,6 +44,7 @@ export function spaceWindowInput(scratch: string, browserPid: number) {
     focusedWindow: () => x11FocusedWindow(executable),
     click: (x: number, y: number) => x11Click(executable, x, y),
     address: () => x11Hotkey(executable, "ctrl+l"),
+    escape: () => x11Press(executable, "escape"),
     enter: () => x11Press(executable, "enter"),
     newTab: () => x11Hotkey(executable, "ctrl+t"),
     closeTab: () => x11Hotkey(executable, "ctrl+w"),

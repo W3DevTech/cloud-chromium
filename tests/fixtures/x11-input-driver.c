@@ -62,6 +62,7 @@ static int TypeText(Display* display, const char* text) {
 }
 
 static KeySym ParseKey(const char* name) {
+  if (strcmp(name, "escape") == 0) return XK_Escape;
   if (strcmp(name, "enter") == 0) return XK_Return;
   if (strcmp(name, "tab") == 0) return XK_Tab;
   if (strcmp(name, "t") == 0) return XK_t;

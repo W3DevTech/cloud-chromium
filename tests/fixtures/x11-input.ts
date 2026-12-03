@@ -41,7 +41,7 @@ export function x11Type(driver: string, text: string): void {
   assert.equal(result.status, 0, "XTest could not type into the native browser UI");
 }
 
-export function x11Press(driver: string, key: "enter"): void {
+export function x11Press(driver: string, key: "enter" | "escape"): void {
   const result = spawnSync(driver, ["press", key], { encoding: "utf8", env: process.env });
   assert.equal(result.status, 0, "XTest could not deliver a native key press");
 }
