@@ -395,3 +395,15 @@ test("retry reconciles a matching native close receipt after its acknowledgement
   expect(f.tabs.allocations.size).toBe(1);
   expect(f.ctx.commands.next(f.ctx.binding)).toBeUndefined();
 });
+
+test("a native Cancel delivered ahead of Start reserves the selection without worker effects", async () => {
+  const f = nativeFixture();
+  const cancel = f.native.handle({ ...f.input, action: "cancel" }, f.ctx);
+  const started = f.native.handle({ ...f.input, action: "start" }, f.ctx);
+  await f.respond("transfer.sourceSnapshot", f.snapshot);
+  expect((await cancel).phase).toBe("cancelled");
+  expect((await started).phase).toBe("cancelled");
+  expect((await f.native.handle({ ...f.input, action: "start" }, f.ctx)).phase).toBe("cancelled");
+  expect(f.tabs.allocations.size).toBe(0);
+  expect(f.ctx.commands.next(f.ctx.binding)).toBeUndefined();
+});

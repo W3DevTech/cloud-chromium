@@ -99,7 +99,7 @@ export class NativeTabTransfers {
     if ((previous && previous.idempotencyKey !== grant) || (active && active.grant !== grant)) {
       throw new ContractErrorException("NOT_AUTHORIZED", "Transfer does not match the current native selection");
     }
-    if (action === "status" || action === "cancel") {
+    if (action === "status" || (action === "cancel" && (previous || active))) {
       if (!previous && active) await active.ready;
       const current = this.transfers.get(transferId);
       assertAuthority();
@@ -141,10 +141,18 @@ export class NativeTabTransfers {
       return record;
     };
     const ready = prepare();
-    const execution = ready.then(() => coordinator.execute(transferId, {
-      actor, sourceEpoch: sourceLease.epoch, destinationEpoch: destinationLease.epoch,
-      destinationRuntimeGeneration: destination.runtimeGeneration, deadlineMs, assertSessionActive: assertAuthority
-    })).then(async record => {
+    const execution = ready.then(() => {
+      // Separate HTTP streams can deliver Cancel before Start. Reserve the same
+      // selection and persist cancellation without performing a destination effect.
+      assertAuthority();
+      if (action === "cancel") {
+        return this.transfers.cancel(transferId, "user_cancelled", actor, this.now());
+      }
+      return coordinator.execute(transferId, {
+        actor, sourceEpoch: sourceLease.epoch, destinationEpoch: destinationLease.epoch,
+        destinationRuntimeGeneration: destination.runtimeGeneration, deadlineMs, assertSessionActive: assertAuthority
+      });
+    }).then(async record => {
       await this.persist?.();
       return record;
     }).finally(() => this.active.delete(transferId));
