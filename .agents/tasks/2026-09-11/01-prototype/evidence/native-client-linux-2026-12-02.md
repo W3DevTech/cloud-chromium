@@ -507,3 +507,24 @@ The final source disarms the fixture after asserting the stale lease error, reta
 GN generation with `--check` exited 0. Siso built the same three targets in two actions, recompiling the changed browser-test translation unit and relinking the test executable. The dry run had zero remaining actions. The Chromium runtime, content browser test executable and staged runtime manifest retained their verified hashes. The entire staged runtime passed `sha256sum -c SHA256SUMS`.
 
 From the Chromium source root, `testing/xvfb.py out/WP07-R1-Coherent/browser_tests --no-sandbox --gtest_filter=NativePageRuntimeBrowserTest.SourceCloseWaitsForWebContentsDestroyed --test-launcher-jobs=1 --test-launcher-timeout=110 --test-launcher-retry-limit=0` ran the named case in 34.091 seconds. The expected outcome was verified ordinary and confirmed closure, retention on dismissal, and a veto when the lease changes while the prompt is open. The launcher exited 0, with one SUCCESS and no skipped result parts. Launcher summary SHA-256 is `61c1f52223cebee2bee2e745d4980673bb0211d03c1bdc61a119e6b4f0ac7210`.
+
+### Space profiles and native SDK on the final Linux test binary
+
+On December 3, 2026, from 06:01 to 06:06 UTC, the approved Linux x86_64 host ran the profile-manager, DevTools action-executor and snapshot-reference suites on native tree `1f4d588215b68777f5b201d40241e198093b45d3` from published revision `d9e4579`. The linked browser test executable had SHA-256 `02a3692851b6cec2ae733b1f67041f929b583be08a7a4d7fa46e26f2a89c8eb5`.
+
+```sh
+testing/xvfb.py out/WP07-R1-Coherent/browser_tests --no-sandbox \
+  '--gtest_filter=SpaceProfileManagerBrowserTest.*:DevToolsActionExecutorBrowserTest.*:SnapshotRefsBrowserTest.*' \
+  --test-launcher-jobs=1 --test-launcher-timeout=110 --test-launcher-retry-limit=0 \
+  --test-launcher-summary-output="$evidence/summary.json"
+```
+
+All ten executions passed in 286 seconds, exit 0. The log shows the restart preparation passing. The launcher folds it into the restart case in its JSON summary. All nine reported cases had SUCCESS and no skipped result parts.
+
+| Suite | Observed behavior |
+| --- | --- |
+| Space profiles | Separate Spaces kept their profiles and canonical windows. The manager rejected invalid IDs, rebound a destroyed profile with a new lease epoch, and preserved isolated origin storage across browser restart and profile unload/reopen. |
+| Native action executor | Navigation, screenshot capture, evaluation and accessibility-based click and fill passed. |
+| Snapshot references | References became invalid after document and same-document navigation. |
+
+Launcher summary SHA-256 was `39303893f821dafe49e21525e38372fb93f23cd43a7dc33a0ac02ee9e4969cb1`. Log SHA-256 was `2987048084d661720f5c9d905d1b4f3d0a4cdc177215ab931ea84ea91b6b34da`. The hosted Mac verification runs these suites independently against its own executable.
