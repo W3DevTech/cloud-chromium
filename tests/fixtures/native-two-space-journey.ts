@@ -533,6 +533,37 @@ export async function exerciseNativeTwoSpaceJourney(input: {
   assert.deepEqual(fixtureObservations.stalePathRequests ?? {}, {},
     "A stale SDK navigation reached the ordinary website fixture");
 
+  const bStateBeforePostTakeoverInput = await evaluate<{ title: string; url: string }>(b.localTabCdp!,
+    "({title: document.title, url: location.href})");
+  const aValueBeforePostTakeoverInput = await evaluate<string>(a.localTabCdp!,
+    "document.querySelector('#human-input').value");
+  assert.equal(aValueBeforePostTakeoverInput, "s2-concurrent-human-a",
+    "A's active input did not retain the pre-takeover physical typing");
+  assert.equal(await evaluate<string>(a.localTabCdp!, "document.activeElement?.id"), "human-input",
+    "A's real input field lost focus before the takeover-continuation check");
+  const aInputCountBeforeSuffix = await evaluate<number>(a.localTabCdp!,
+    "window.s2InputEvents.length");
+  assert.equal(input.device.focusedWindow(), focusBefore,
+    "A was not the foreground native window after B takeover");
+  const aContinuedInputSuffix = "-s3-after-takeover";
+  const aContinuedInput = aValueBeforePostTakeoverInput + aContinuedInputSuffix;
+  input.device.type(aContinuedInputSuffix);
+  await waitFor(async () => (await evaluate<string>(a.localTabCdp!, "document.title")) ===
+    `Typed ${aContinuedInput} [trusted true]`,
+  "trusted operating-system input in A after B takeover");
+  assert.equal(await evaluate<string>(a.localTabCdp!, "document.querySelector('#human-input').value"),
+    aContinuedInput, "A's focused field did not receive the post-takeover keyboard input");
+  const aInputAfterTakeover = await evaluate<Array<{ wall: number; trusted: boolean }>>(
+    a.localTabCdp!, "window.s2InputEvents.slice(" + aInputCountBeforeSuffix + ")",
+  );
+  assert(aInputAfterTakeover.length > 0 && aInputAfterTakeover.every(event => event.trusted),
+    "A did not receive trusted physical input after B takeover");
+  assert.deepEqual(await evaluate<{ title: string; url: string }>(b.localTabCdp!,
+    "({title: document.title, url: location.href})"), bStateBeforePostTakeoverInput,
+  "Post-takeover human input in A changed B's native page");
+  assert.equal(input.device.focusedWindow(), focusBefore,
+    "Post-takeover human input did not remain scoped to A's native window");
+
   const redelegate = await postProductReceipt(input.gatewayFetch, input.productOrigin, "/product/control", input.ownerSessionId, {
     spaceId: b.productSpaceId,
     operation: "delegate",

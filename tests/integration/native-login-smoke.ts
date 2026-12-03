@@ -1151,7 +1151,7 @@ https://127.0.0.1:${caddyPort} {
     });
     if (pairA.localTabCdp) sockets.push(pairA.localTabCdp.socket);
     if (pairB.localTabCdp) sockets.push(pairB.localTabCdp.socket);
-    console.log("PASS native S2/A3: two fresh local product Spaces, two browser-created profiles, isolated cookies, OS input in A, SDK navigation in B, controlled queued-delivery/takeover fence, regrant with AX observation, and focus continuity");
+    console.log("PASS native S2/A3: two fresh local product Spaces, isolated cookies, concurrent trusted input in A, SDK navigation in B, post-takeover trusted A input, fenced queued delivery, fresh observation/regrant, and browser restart");
     throw new RendererControlsOnlyComplete();
   }
 
