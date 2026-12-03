@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+On the approved Linux machine, taking over B fenced its queued agent navigation while A continued accepting trusted keyboard input in its already-focused field. B’s page title and URL stayed unchanged. The packaged Mac journey now checks the same behavior. [Signed-in two-Space result](evidence/S3-post-takeover-human-input-linux-2026-12-03.md).
+
 On the staged Linux fork a refused source close now keeps its active viewer connected. The original implementation ended the stream on a stale URL. The fixed test received two fresh frames on the same connection. [Linux transfer regression](evidence/R3-beforeunload-linux-2026-12-03.md#keeping-a-source-viewer-connected-after-a-refused-close).
 
 The hosted Ubuntu package built and passed TypeScript, the outer suite and Dex checks. Its real-browser suite failed and the uploaded summary did not identify the assertion. On the approved Linux machine, the same source and test command passed all 40 browser cases using the component build. The next run will retain the package and report failing test locations. [Hosted package result](evidence/native-build-checkpoints-2026-12-02.md#hosted-ubuntu-package-built-browser-verification-failed).
