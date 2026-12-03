@@ -1,12 +1,26 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { waitFor } from "./native-cdp";
 import { macosBrowserInput } from "./macos-input";
 import {
   compileX11InputDriver, x11Click, x11Drag, x11FocusedWindow, x11Hotkey, x11Press, x11Type,
 } from "./x11-input";
 
 export function spaceWindowInput(scratch: string, browserPid: number) {
-  if (process.platform === "darwin") return macosBrowserInput(scratch, browserPid);
+  if (process.platform === "darwin") {
+    const input = macosBrowserInput(scratch, browserPid);
+    return {
+      ...input,
+      async answerBeforeUnload(decision: "confirm" | "dismiss") {
+        const labels = decision === "confirm" ? ["Leave", "Leave site", "Leave page"] : ["Cancel", "Stay", "Stay on page"];
+        const button = await waitFor(async () => input.buttonCenter(...labels), "visible native beforeunload choice");
+        assert(button);
+        const startedAt = Date.now();
+        input.click(button.x, button.y);
+        return startedAt;
+      },
+    };
+  }
   assert.equal(process.platform, "linux");
   const executable = join(scratch, "x11-input-driver");
   compileX11InputDriver(join(import.meta.dir, "x11-input-driver.c"), executable);
@@ -44,7 +58,11 @@ export function spaceWindowInput(scratch: string, browserPid: number) {
     focusedWindow: () => x11FocusedWindow(executable),
     click: (x: number, y: number) => x11Click(executable, x, y),
     address: () => x11Hotkey(executable, "ctrl+l"),
-    escape: () => x11Press(executable, "escape"),
+    answerBeforeUnload(decision: "confirm" | "dismiss") {
+      const startedAt = Date.now();
+      x11Press(executable, decision === "confirm" ? "enter" : "escape");
+      return startedAt;
+    },
     enter: () => x11Press(executable, "enter"),
     newTab: () => x11Hotkey(executable, "ctrl+t"),
     closeTab: () => x11Hotkey(executable, "ctrl+w"),

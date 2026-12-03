@@ -282,8 +282,6 @@ case "button-center", "tab-center", "focus-button":
     }
 case "focus" where args.count == 2:
     print(windowId.uint32Value)
-case "escape" where args.count == 2:
-    sendKey(53)
 case "enter", "space":
     guard args.count == 2 else { exit(2) }
     let key: CGKeyCode = action == "enter" ? 36 : 49
