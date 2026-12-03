@@ -110,6 +110,15 @@ local Docker volume attachments and profile identity fencing through the
 product worker across cold starts. Provider mount semantics, cross-host
 exclusive attachment, and provider-level fencing remain untested.
 
+The hosted Ubuntu acceptance job now repeats this check after its rendering
+comparison and uploads `worker-profile-volumes` with the tested revision,
+browser digest and results. On December 3 the approved Linux machine ran
+the shell step extracted from workflow blob `173c8ba7626a243cda1a2c89659d1e617c561171`
+in a clean export of `a6544e6f2afc27606c9d2d912adcd549946b777d`.
+The step built a new container image, matched the browser digest to the
+verified Linux package, and passed all three mount checks (exit 0).
+Execution on the hosted Ubuntu runner still awaits the paired Mac run.
+
 ## Worker location labels
 
 With the deployment changes at public revision 334d8f3, the approved host

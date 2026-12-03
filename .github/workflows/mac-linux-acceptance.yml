@@ -345,6 +345,32 @@ jobs:
           path: ${{ runner.temp }}/worker-render-modes.jsonl
           if-no-files-found: ignore
           retention-days: 7
+      - name: Verify distinct Space profile volumes on the hosted worker
+        env:
+          BROWSER_DIR: /opt/cloud-chromium
+          VERIFIED_BROWSER_SHA256: ${{ needs.linux.outputs.browser_sha256 }}
+        run: |
+          set -euo pipefail
+          policy="$RUNNER_TEMP/worker-volume-seccomp.json"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json -o "$policy"
+          printf '%s  %s\n' cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849 "$policy" | sha256sum --check
+          image="cloud-chromium-worker:volumes-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx build --load --build-context "browser=$BROWSER_DIR" \
+            -f infra/worker-image/Dockerfile -t "$image" .
+          digest=$(docker run --rm --network none --entrypoint sha256sum "$image" /opt/browser/chrome)
+          test "${digest%% *}" = "$VERIFIED_BROWSER_SHA256"
+          report="$RUNNER_TEMP/worker-profile-volumes.txt"
+          printf 'outer_revision=%s\nbrowser_sha256=%s\n' "$GITHUB_SHA" "$VERIFIED_BROWSER_SHA256" > "$report"
+          bun infra/worker-image/profile-volume-attachment-smoke.ts "$image" "$policy" | tee -a "$report"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: worker-profile-volumes
+          path: ${{ runner.temp }}/worker-profile-volumes.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
   acceptance:
     needs: [mac, linux]
     if: >-
