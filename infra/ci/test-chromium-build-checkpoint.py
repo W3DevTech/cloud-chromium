@@ -57,6 +57,24 @@ def command(args: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.Co
 
 
 class CheckpointPatchTransitionTest(unittest.TestCase):
+    def test_checkpoint_retains_crashpad_build_products_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            produced = ["obj/third_party/crashpad/crashpad/util/mig_output/notifyUser.o",
+                        "obj/third_party/crashpad/crashpad/util.ninja",
+                        "obj/third_party/crashpad/crashpad/libutil.a",
+                        "gen/third_party/crashpad/crashpad/util/notifyUser.c",
+                        "gen/third_party/crashpad/crashpad/util/notify.h"]
+            excluded = ["crashpad/pending/report.dmp", "Crash Reports/completed/report.dmp",
+                        "obj/third_party/crashpad/test.dmp", "Profile/crashpad/test.o"]
+            for name in produced + excluded:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"test")
+            (root / "obj/third_party/crashpad/symlink.o").symlink_to(root / excluded[0])
+            actual = {p.relative_to(root).as_posix() for p in MODULE.checkpoint_files(root) if p.is_file()}
+            self.assertEqual(actual, set(produced))
+
     def test_public_restore_rebuilds_real_siso_target_and_fails_closed(self) -> None:
         chromium_root = os.environ.get("CLOUD_CHROME_TEST_CHROMIUM_SOURCE")
         if not chromium_root:

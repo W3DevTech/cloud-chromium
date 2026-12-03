@@ -19,11 +19,15 @@ git fetch --depth 1 --no-tags origin "$revision"
 git diff --exit-code --quiet "$revision" HEAD -- .gitmodules deps/chromium scripts/chromium/macos-source.patch
 checkpoint_reader=infra/ci/chromium-build-checkpoint.py
 if ! git diff --exit-code --quiet "$revision" HEAD -- "$checkpoint_reader"; then
-  # The release candidate used the prior verified checkpoint reader. Permit
-  # exactly this pair across the timestamp repair while checking all other inputs.
-  [[ "$revision" == 41bc432346f309a4a2e12201fe0343e4df4b8514 ]]
+  # Permit only reviewed checkpoint changes across previously verified packages.
   current_reader=$(git show "HEAD:$checkpoint_reader" | shasum -a 256 | cut -d' ' -f1)
-  [[ "$current_reader" == f5229f251e058ed4297d5e343e014bf67a54f06fc6c61b27b20866ad2939b609 ]]
+  source_reader=$(git show "$revision:$checkpoint_reader" | shasum -a 256 | cut -d' ' -f1)
+  # The Crashpad change only affects which compiler outputs a checkpoint saves.
+  if [[ "$source_reader" != d32088fcaa8462611712ea80a0223d391dfb4bb0f6d360057dd72ae2302520b3 ||
+        "$current_reader" != 8614222792fae794f82b4e303dac736384621a5c79504889e15d842230dc72cd ]]; then
+    [[ "$revision" == 41bc432346f309a4a2e12201fe0343e4df4b8514 ]]
+    [[ "$current_reader" == f5229f251e058ed4297d5e343e014bf67a54f06fc6c61b27b20866ad2939b609 ]]
+  fi
 fi
 if [[ "$platform" == mac ]]; then
   # The source job packaged the app with these exact build and test

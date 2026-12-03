@@ -30,6 +30,7 @@ PATCH = "scripts/chromium/macos-source.patch"
 CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
 SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
 KNOWN_OLD_READER_DIGESTS = {
+    "d32088fcaa8462611712ea80a0223d391dfb4bb0f6d360057dd72ae2302520b3",
     "fc8188eda1abd35cb0c856c88943643be89c6b3c5baeaf179c67fddc8a1b3993",
     "f5229f251e058ed4297d5e343e014bf67a54f06fc6c61b27b20866ad2939b609",
     "0f8d0942741bb16a4b686ffbb6c5157938ec2ffc3a2b25c55a9052cbcebcfed4",
@@ -350,7 +351,16 @@ def compatible_transition_identity(
 def checkpoint_files(root: Path):
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root)
-        if any(part in {".git", "crashpad", "Crash Reports"} for part in rel.parts):
+        if ".git" in rel.parts or "Crash Reports" in rel.parts:
+            continue
+        if "crashpad" in rel.parts:
+            # Crashpad's compiler products are inputs to the next build. Runtime
+            # crash databases and reports elsewhere still stay out of the archive.
+            prefix = rel.parts[:3]
+            compiled = prefix == ("obj", "third_party", "crashpad") and path.suffix in {".a", ".o", ".ninja"}
+            generated = prefix == ("gen", "third_party", "crashpad") and path.suffix in {".c", ".h"}
+            if (compiled or generated) and path.is_file() and not path.is_symlink():
+                yield path
             continue
         if path.name == ".siso_lock" or (path.name.startswith("siso.") and ".INFO" in path.name) or path.name.startswith(("siso.WARNING", "siso.ERROR", "siso_output")):
             continue
