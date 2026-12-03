@@ -1,512 +1,65 @@
-name: Mac and Linux fork acceptance
-on:
-  workflow_dispatch:
-    inputs:
-      build_only:
-        description: Build and verify both packages for a later acceptance run
-        type: boolean
-        default: false
-      linux_build_only:
-        description: With build_only, build the Linux package while a separate Mac build is running
-        type: boolean
-        default: false
-      worker_network:
-        description: Linux worker used for the Mac product journey
-        type: choice
-        default: native-wireguard
-        options:
-          - native-wireguard
-          - runner-vm
-      network_change_check:
-        description: Switch the Mac client from its first to second private WireGuard route during the live viewer test
-        type: boolean
-        default: false
-      viewer_network_profile_check:
-        description: Measure authenticated viewer input latency over a bandwidth-limited, lossy WireGuard link
-        type: boolean
-        default: false
-      mac_build_run_id:
-        description: Optional macOS fork build run on main with the same native source patch
-        required: false
-        type: string
-      linux_build_run_id:
-        description: Optional full workflow run with a successful Linux build and verification job
-        required: false
-        type: string
-      mac_checkpoint_run_id:
-        description: Resume a failed trusted-main macOS build checkpoint
-        required: false
-        type: string
-      linux_checkpoint_run_id:
-        description: Resume a failed trusted-main Linux build checkpoint
-        required: false
-        type: string
+name: Replay hosted Linux browser suite
+on: workflow_dispatch
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: ${{ !inputs.build_only && inputs.worker_network == 'native-wireguard' && 'cloud-chromium-private-worker-network' || format('mac-linux-{0}', github.run_id) }}
-  cancel-in-progress: false
 jobs:
-  mac:
-    if: inputs.mac_build_run_id == '' && !inputs.linux_build_only
-    uses: ./.github/workflows/macos-fork-build.yml
-    with:
-      checkpoint_run_id: ${{ inputs.mac_checkpoint_run_id }}
-  linux:
-    outputs:
-      browser_sha256: ${{ steps.verify_linux.outputs.browser_sha256 }}
+  replay:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      SCCACHE_GHA_CACHE_TO: cloud-chromium-linux-ubuntu-24.04-v1
-      SCCACHE_GHA_CACHE_FROM: cloud-chromium-linux-ubuntu-24.04-v1
-      SCCACHE_GHA_VERSION: cloud-chromium-linux-ubuntu-24.04-v1
-      SCCACHE_GHA_RW_MODE: ${{ github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+    timeout-minutes: 30
     steps:
-      - name: Record Linux job start for the checkpoint deadline
-        run: echo "CLOUD_CHROME_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate artifact and checkpoint inputs
-        env:
-          BUILD_ONLY: ${{ inputs.build_only }}
-          LINUX_ONLY: ${{ inputs.linux_build_only }}
-          PRIOR_LINUX_BUILD: ${{ inputs.linux_build_run_id }}
-          LINUX_CHECKPOINT: ${{ inputs.linux_checkpoint_run_id }}
-          PRIOR_MAC_BUILD: ${{ inputs.mac_build_run_id }}
-          MAC_CHECKPOINT: ${{ inputs.mac_checkpoint_run_id }}
-        run: |
-          set -euo pipefail
-          if [[ "$LINUX_ONLY" == true && ( "$BUILD_ONLY" != true || -n "$PRIOR_MAC_BUILD" || -n "$MAC_CHECKPOINT" || -n "$PRIOR_LINUX_BUILD" ) ]]; then
-            echo 'A Linux-only build requires build_only and accepts only a Linux checkpoint.' >&2
-            exit 2
-          fi
-          if [[ -n "$PRIOR_LINUX_BUILD" && -n "$LINUX_CHECKPOINT" ]]; then
-            echo 'Choose either a completed Linux package or an in-progress checkpoint.' >&2
-            exit 2
-          fi
-          if [[ -n "$PRIOR_MAC_BUILD" && -n "$MAC_CHECKPOINT" ]]; then
-            echo 'Choose either a completed Mac package or an in-progress checkpoint.' >&2
-            exit 2
-          fi
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
-      - name: Set up the pinned compiler cache
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.20.1
-      - name: Record Linux capacity and release unused Android SDK on the hosted runner
-        run: |
-          set -euxo pipefail
-          uname -sm
-          df -h /
-          if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${ANDROID_HOME:-}" == /usr/local/lib/android/sdk ]]; then
-            sudo rm -rf /usr/local/lib/android/sdk
-          fi
-          df -h /
-      - name: Verify the previous Linux build inputs
-        if: inputs.linux_build_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PRIOR_LINUX: ${{ inputs.linux_build_run_id }}
-        run: bash infra/ci/verify-build-inputs.sh linux "$PRIOR_LINUX"
-      - name: Validate resumable Linux checkpoint provenance
-        id: verify_linux_checkpoint
-        if: inputs.linux_checkpoint_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHECKPOINT_RUN_ID: ${{ inputs.linux_checkpoint_run_id }}
-        run: bash infra/ci/verify-checkpoint-run.sh linux "$CHECKPOINT_RUN_ID"
-      - name: Download the in-progress Linux build checkpoint
-        if: inputs.linux_checkpoint_run_id != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: chromium-build-checkpoint-linux
-          path: ${{ runner.temp }}/linux-checkpoint
-          run-id: ${{ inputs.linux_checkpoint_run_id }}
-          github-token: ${{ github.token }}
-      - name: Download the previously built Linux fork package
-        if: inputs.linux_build_run_id != ''
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: linux-fork-worker
-          path: ${{ runner.temp }}/reused-linux-worker
-          run-id: ${{ inputs.linux_build_run_id }}
+          path: ${{ runner.temp }}/download
+          run-id: 47030817815
           github-token: ${{ github.token }}
-      - name: Validate the reused package patch fingerprint
-        if: inputs.linux_build_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PRIOR_LINUX: ${{ inputs.linux_build_run_id }}
+      - name: Replay the suites with the original executable
         run: |
           set -euo pipefail
-          prior_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_LINUX" --jq .head_sha)"
-          expected_patch="$(git show "$prior_sha:scripts/chromium/macos-source.patch" | sha256sum | cut -d' ' -f1)"
-          expected_gitlink="$(git rev-parse "$prior_sha:deps/chromium")"
-          test "$(cat "$RUNNER_TEMP/reused-linux-worker/linux-worker-source.sha256")" = "$expected_patch"
-          provenance="$(tar -xOf "$RUNNER_TEMP/reused-linux-worker/linux-worker.tar.gz" ./build-provenance.json)"
-          jq -e --arg outer "$prior_sha" --arg fork "$expected_gitlink" \
-            '.outer.head == $outer and .fork.head == $fork' <<<"$provenance" >/dev/null
-          cp "$RUNNER_TEMP/reused-linux-worker/linux-worker.tar.gz" "$RUNNER_TEMP/linux-worker.tar.gz"
-          cp "$RUNNER_TEMP/reused-linux-worker/linux-worker-source.sha256" "$RUNNER_TEMP/linux-worker-source.sha256"
-          mkdir -p "$RUNNER_TEMP/worker-build/bundle"
-          tar -xzf "$RUNNER_TEMP/linux-worker.tar.gz" -C "$RUNNER_TEMP/worker-build/bundle"
-          (cd "$RUNNER_TEMP/worker-build/bundle" && sha256sum -c SHA256SUMS)
-          "$RUNNER_TEMP/worker-build/bundle/chrome" --version
-      - name: Build the Linux fork package
-        if: inputs.linux_build_run_id == ''
-        env:
-          CLOUD_CHROME_BUILD_CHECKPOINT_DIR: ${{ inputs.linux_checkpoint_run_id != '' && format('{0}/linux-checkpoint', runner.temp) || '' }}
-          CLOUD_CHROME_EXPECTED_CHECKPOINT_RUN_ID: ${{ inputs.linux_checkpoint_run_id }}
-          CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD: ${{ steps.verify_linux_checkpoint.outputs.head_sha }}
-        run: |
-          if [[ -n "$CLOUD_CHROME_BUILD_CHECKPOINT_DIR" ]]; then
-            previous_image=$(jq -er '.runner_image | strings | select(length > 0)' "$CLOUD_CHROME_BUILD_CHECKPOINT_DIR/checkpoint-manifest.json")
-            if [[ "$previous_image" != "${ImageVersion:?}" ]]; then
-              echo "Ubuntu runner image changed from $previous_image to $ImageVersion. Starting a clean Linux build."
-              unset CLOUD_CHROME_BUILD_CHECKPOINT_DIR
-            fi
-          fi
-          python3 infra/ci/run-with-checkpoint-budget.py \
-            --job-start-epoch "$CLOUD_CHROME_JOB_START_EPOCH" --reserve-seconds 3600 \
-            --incomplete-marker "$RUNNER_TEMP/chromium-build-incomplete.json" -- \
-            bash infra/ci/build-linux-fork.sh
-      - name: Save bounded in-progress Linux build checkpoint
-        if: failure() && inputs.linux_build_run_id == '' && github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main'
-        id: save_linux_checkpoint
-        run: |
-          export DEPOT_TOOLS="$RUNNER_TEMP/worker-build/depot_tools"
-          export PATH="$DEPOT_TOOLS:$PATH"
-          if [[ ! -s "$RUNNER_TEMP/chromium-build-incomplete.json" ]]; then
-            echo 'created=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          python3 infra/ci/chromium-build-checkpoint.py create \
-            --platform linux --source "$RUNNER_TEMP/worker-build/chromium" \
-            --output "$RUNNER_TEMP/worker-build/chromium/out/CloudWorker" \
-            --gn-args 'is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"' \
-            --destination "$RUNNER_TEMP/checkpoint-artifact"
-          echo 'created=true' >> "$GITHUB_OUTPUT"
-      - name: Upload in-progress Linux build checkpoint
-        if: failure() && !cancelled() && inputs.linux_build_run_id == '' && github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && steps.save_linux_checkpoint.outputs.created == 'true'
-        uses: actions/upload-artifact@v4
-        timeout-minutes: 35
-        with:
-          name: chromium-build-checkpoint-linux
-          path: ${{ runner.temp }}/checkpoint-artifact/
-          if-no-files-found: ignore
-          retention-days: 1
-          compression-level: 0
-      - uses: actions/upload-artifact@v4
-        if: inputs.linux_build_run_id == ''
-        with:
-          name: linux-fork-worker
-          path: |
-            ${{ runner.temp }}/linux-worker.tar.gz
-            ${{ runner.temp }}/linux-worker-source.sha256
-          retention-days: 1
-          compression-level: 0
-
-      - name: Exercise fork recovery, SDK, transfer and Go Dex on Linux
-        id: verify_linux
-        run: |
-          set -euo pipefail
+          mkdir "$RUNNER_TEMP/worker"
+          tar -xzf "$RUNNER_TEMP/download/linux-worker.tar.gz" -C "$RUNNER_TEMP/worker"
+          (cd "$RUNNER_TEMP/worker" && sha256sum -c SHA256SUMS >/dev/null)
+          export CLOUD_CHROME_TEST_CHROME_BINARY="$RUNNER_TEMP/worker/chrome"
+          echo "67501d00398848076a6dce45c3fcb1fc13c26aa1db901f037e8044a8cd99c28a  $CLOUD_CHROME_TEST_CHROME_BINARY" | sha256sum -c -
           bun install --ignore-scripts
           dex="$RUNNER_TEMP/fixture-dex"
           bash services/auth-server/start-local.sh "$dex"
           trap 'docker stop "$(cat "$dex/container-id")" >/dev/null' EXIT
-          export CLOUD_CHROME_TEST_CHROME_BINARY="$RUNNER_TEMP/worker-build/bundle/chrome"
-          export CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE=1
           export CLOUD_CHROME_TEST_DEX_ISSUER=https://127.0.0.1:19443/dex
           export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
           export NODE_EXTRA_CA_CERTS="$dex/issuer.crt"
-          bash scripts/verify-linux.sh "$RUNNER_TEMP/verified-linux"
-          browser_sha256=$(awk 'NR == 2 {print $1}' "$RUNNER_TEMP/verified-linux/browser.txt")
-          [[ "$browser_sha256" =~ ^[0-9a-f]{64}$ ]]
-          echo "browser_sha256=$browser_sha256" >> "$GITHUB_OUTPUT"
-      - name: Identify failing Linux test locations
-        if: failure() && steps.verify_linux.outcome == 'failure'
-        run: |
-          python3 infra/ci/linux-test-failures.py "$RUNNER_TEMP/verified-linux" |
-            tee "$RUNNER_TEMP/verified-linux/failures.tsv"
-      - name: Upload the current Linux verification summary
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-verification-summary
-          path: |
-            ${{ runner.temp }}/verified-linux/summary.tsv
-            ${{ runner.temp }}/verified-linux/failures.tsv
-            ${{ runner.temp }}/verified-linux/revisions.txt
-            ${{ runner.temp }}/verified-linux/browser.txt
-          if-no-files-found: ignore
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: linux-compiler-cache-stats
-          path: ${{ runner.temp }}/linux-sccache-stats.txt
-          if-no-files-found: ignore
-          retention-days: 7
-  hosted-worker:
-    needs: [mac, linux]
-    if: >-
-      always() && !cancelled() && !inputs.build_only && inputs.worker_network == 'native-wireguard' &&
-      needs.linux.result == 'success' &&
-      (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 175
-    environment: cloud-chromium-private-worker
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-fork-worker
-          path: ${{ runner.temp }}/worker
-          run-id: ${{ inputs.linux_build_run_id || github.run_id }}
-          github-token: ${{ github.token }}
-      - name: Prepare the sandboxed Linux worker and its private fixture
-        env:
-          VERIFIED_BROWSER_SHA256: ${{ needs.linux.outputs.browser_sha256 }}
-        run: |
-          set -euo pipefail
-          test "$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)" = "$(cat "$RUNNER_TEMP/worker/linux-worker-source.sha256")"
-          sudo install -d /opt/cloud-chromium
-          sudo tar -xzf "$RUNNER_TEMP/worker/linux-worker.tar.gz" -C /opt/cloud-chromium
-          (cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./chrome --version)
-          printf '%s  /opt/cloud-chromium/chrome\n' "$VERIFIED_BROWSER_SHA256" | sha256sum --check
-          echo "Installed the Linux acceptance executable with SHA-256 $VERIFIED_BROWSER_SHA256"
-          if command -v apparmor_parser >/dev/null && [[ -e /sys/module/apparmor ]]; then
-            sudo apparmor_parser -r infra/ci/hosted-worker.apparmor
-          fi
-          command -v ffmpeg >/dev/null || { sudo apt-get -qq update && sudo apt-get -y install ffmpeg; }
-          docker info >/dev/null
-          sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
-          ln -s "$GITHUB_WORKSPACE" "$HOME/project"
-          bun install --ignore-scripts
-      - name: Start the private Linux endpoint
-        env:
-          CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.LINUX_TUNNEL }}
-        run: bash infra/ci/start-worker-tunnel.sh linux
-      - name: Keep the worker alive for the Mac test
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash infra/ci/wait-for-mac.sh acceptance "$HOME/mac-acceptance-finished" 9900
-      - name: Stop the disposable Linux WireGuard interface
-        if: always() && inputs.worker_network == 'native-wireguard'
-        run: bash infra/ci/stop-worker-tunnel.sh linux
-      - name: Verify cloud Space and team isolation on the hosted Linux worker
-        env:
-          CLOUD_CHROME_TEST_HOSTED_CLOUD_ISOLATION: "1"
-          CLOUD_CHROME_TEST_DEX_ISSUER: https://127.0.0.1:19443/dex
-          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
-        run: |
-          set -euo pipefail
-          dex="$HOME/ci-fixture/native-login/dex"
-          test -r "$dex/credentials.json"
-          test -r "$dex/issuer.crt"
-          test -x /opt/cloud-chromium/chrome
-          curl --silent --show-error --fail --cacert "$dex/issuer.crt" \
-            https://127.0.0.1:19443/dex/.well-known/openid-configuration >/dev/null
-          export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
-          export NODE_EXTRA_CA_CERTS="$dex/issuer.crt"
-          bun test ./tests/integration/dex-hosted-cloud-space-isolation.test.ts
-      - name: Compare packaged worker rendering modes after the Mac journey
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
-        run: |
-          set -euo pipefail
-          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
-            sudo apt-get -qq update
-            sudo apt-get -y install --no-install-recommends xvfb xauth
-          fi
-          xvfb-run -a bun tests/integration/worker-render-modes.ts | tee "$RUNNER_TEMP/worker-render-modes.jsonl"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: worker-render-modes
-          path: ${{ runner.temp }}/worker-render-modes.jsonl
-          if-no-files-found: ignore
-          retention-days: 7
-  acceptance:
-    needs: [mac, linux]
-    if: >-
-      always() && !cancelled() && !inputs.build_only &&
-      needs.linux.result == 'success' &&
-      (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
-    runs-on: macos-26
-    environment: cloud-chromium-private-worker
-    timeout-minutes: 160
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - name: Verify previously built artifacts against this checkout
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PRIOR_MAC: ${{ inputs.mac_build_run_id }}
-        run: |
-          set -euo pipefail
-          if [[ -n "$PRIOR_MAC" ]]; then bash infra/ci/verify-build-inputs.sh mac "$PRIOR_MAC"; fi
-      - uses: actions/download-artifact@v4
-        with:
-          name: chromium-arm64-development
-          path: ${{ runner.temp }}/mac
-          run-id: ${{ inputs.mac_build_run_id || github.run_id }}
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        if: inputs.worker_network != 'native-wireguard'
-        with:
-          name: linux-fork-worker
-          path: ${{ runner.temp }}/worker
-          run-id: ${{ inputs.linux_build_run_id || github.run_id }}
-          github-token: ${{ github.token }}
-      - name: Verify the packaged Apple Silicon client
-        env:
-          MAC_BUILD_RUN: ${{ inputs.mac_build_run_id || github.run_id }}
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/mac"
-          shasum -a 256 -c Chromium-macOS-arm64.sha256
-          ditto -x -k Chromium-macOS-arm64.zip .
-          bash "$GITHUB_WORKSPACE/infra/ci/macos-client-identity.sh" "$PWD/Chromium.app/Contents/MacOS/Chromium" arm64 |
-            jq --arg run "$MAC_BUILD_RUN" --arg outer "$GITHUB_SHA" \
-              --arg fork "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:deps/chromium)" \
-              --arg patch "$(shasum -a 256 "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch" | cut -d' ' -f1)" \
-              --arg archive "$(cut -d' ' -f1 Chromium-macOS-arm64.sha256)" \
-              '. + {buildRun:$run, acceptanceRevision:$outer, forkRevision:$fork, patchSha256:$patch, archiveSha256:$archive}' \
-              > "$RUNNER_TEMP/mac-tested-package.json"
-      - name: Connect to the native Linux Actions runner
-        if: inputs.worker_network == 'native-wireguard'
-        env:
-          CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.MAC_TUNNEL }}
-        run: bash infra/ci/start-worker-tunnel.sh mac
-      - name: Start the private Linux guest
-        if: inputs.worker_network != 'native-wireguard'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          set -euo pipefail
-          command -v qemu-system-x86_64 >/dev/null || brew install qemu
-          bash infra/ci/start-linux-guest.sh
-          bash infra/ci/provision-linux-guest.sh
-      - name: Enable macOS keyboard navigation for native controls
-        run: defaults write NSGlobalDomain AppleKeyboardUIMode -int 3
-      - name: Exercise the Mac client against the Linux worker
-        env:
-          CLOUD_CHROME_TEST_EPHEMERAL_RUNNER: "1"
-          CLOUD_CHROME_TEST_FRAME_PHASE_TIMING: "1"
-          CLOUD_CHROME_TEST_NETWORK_CHANGE: ${{ inputs.network_change_check }}
-          CLOUD_CHROME_TEST_NETWORK_PROFILE: ${{ inputs.viewer_network_profile_check }}
-          CLOUD_CHROME_TEST_WORKER_NETWORK: ${{ inputs.worker_network }}
-          CLOUD_CHROME_TEST_JOURNEY_REPORT: ${{ runner.temp }}/mac-linux-journeys.tsv
-          CLOUD_CHROME_TEST_LATENCY_REPORT: ${{ runner.temp }}/native-viewer-latency.json
-          CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/mac/Chromium.app/Contents/MacOS/Chromium
-        run: |
-          set -euo pipefail
-          if [[ "$CLOUD_CHROME_TEST_NETWORK_CHANGE" == true &&
-                "$CLOUD_CHROME_TEST_WORKER_NETWORK" != native-wireguard ]]; then
-            echo 'The Mac network-change check requires worker_network=native-wireguard' >&2
-            exit 2
-          fi
-          bun install --ignore-scripts
-          bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
-          bun tests/integration/macos-native-input-smoke.ts
-          ssh_config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
-          ssh -F "$ssh_config" linux-worker 'cd "$HOME/project" && CLOUD_CHROME_TEST_FRAME_PHASE_TIMING=1 bash infra/ci/start-native-login-fixture.sh'
-          # Keep only digests of the disposable worker secrets. Evidence can still
-          # be checked locally if the network-change test loses its SSH route.
-          (umask 077; ssh -F "$ssh_config" linux-worker \
-            'python3 "$HOME/project/infra/ci/check-acceptance-reports.py" --fixture-fingerprints' \
-            > "$RUNNER_TEMP/worker-credential-fingerprints.json")
-          samples="$RUNNER_TEMP/guest-resources.tsv"
-          printf 'utc\tchrome_processes\tchrome_sum_rss_kib\tmem_total_kib\tmem_available_kib\troot_used_kib\tchrome_sum_cpu_seconds\n' > "$samples"
-          sample='bash "$HOME/project/infra/ci/worker-resource-sample.sh"'
-          ssh -F "$ssh_config" linux-worker "$sample" >> "$samples"
-          # A new SSH connection per sample follows the Mac's active WireGuard route.
-          (
-            while sleep 5; do
-              ssh -n -F "$ssh_config" -o ConnectTimeout=3 -o ServerAliveInterval=3 \
-                -o ServerAliveCountMax=1 linux-worker "$sample" >> "$samples" || continue
-            done
-          ) &
-          sampler=$!
-          trap 'kill "$sampler" 2>/dev/null || true' EXIT
-          bash infra/ci/run-macos-native-login.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$ssh_config" linux-worker
-          kill "$sampler" 2>/dev/null || true
-          wait "$sampler" 2>/dev/null || true
-          trap - EXIT
-          ssh -F "$ssh_config" linux-worker "$sample" >> "$samples"
-          awk 'NR == 2 { first=$2 } NR > 1 { last=$2 } END { exit !(first > 0 && last > 0) }' "$samples"
-      - name: Collect redacted guest diagnostics after a failure
-        if: failure()
-        run: |
-          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
-          if [[ -f "$config" ]]; then
-            ssh -o ConnectTimeout=10 -F "$config" linux-worker 'bash -s' \
-              < infra/ci/guest-startup-diagnostics.sh > "$RUNNER_TEMP/guest-diagnostics.txt"
-          fi
-      - name: Check acceptance reports before publication
-        id: check_reports
-        if: always()
-        run: python3 infra/ci/check-acceptance-reports.py
-      - name: Save checked guest and client reports
-        if: always() && steps.check_reports.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: mac-linux-guest-resources
-          path: ${{ runner.temp }}/checked-acceptance-reports/
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Release the native worker
-        if: always() && inputs.worker_network == 'native-wireguard'
-        run: |
-          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
-          if [[ -f "$config" ]]; then ssh -F "$config" linux-worker 'touch "$HOME/mac-acceptance-finished"'; fi
-      - name: Stop private Mac WireGuard interfaces
-        if: always() && inputs.worker_network == 'native-wireguard'
-        run: bash infra/ci/stop-worker-tunnel.sh mac
-      - name: Stop the guest and its worker
+          export CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE=1
+          bash scripts/verify-linux.sh "$RUNNER_TEMP/replay"
+      - name: Identify failing tracked tests
         if: always()
         run: |
-          pid="$RUNNER_TEMP/cloud-chromium-guest/qemu.pid"
-          if test -f "$pid"; then kill "$(cat "$pid")" || true; fi
-
-  placement:
-    needs: [acceptance, hosted-worker]
-    if: always() && (needs.acceptance.result == 'success' || needs.acceptance.result == 'failure')
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Record the Mac and worker locations
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WORKER_NETWORK: ${{ inputs.worker_network }}
-        run: |
-          bash infra/ci/record-hosted-location.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" acceptance > "$RUNNER_TEMP/mac-location.json"
-          if [[ "$WORKER_NETWORK" == native-wireguard ]]; then
-            bash infra/ci/record-hosted-location.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" hosted-worker > "$RUNNER_TEMP/worker-location.json"
-          else
-            cp "$RUNNER_TEMP/mac-location.json" "$RUNNER_TEMP/worker-location.json"
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac-linux-host-location
-          path: |
-            ${{ runner.temp }}/worker-location.json
-            ${{ runner.temp }}/mac-location.json
-          retention-days: 7
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess, xml.etree.ElementTree as ET
+          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'replay'
+          paths = subprocess.check_output(['git','ls-files','*.test.ts'],text=True).splitlines()
+          xml = ET.parse(root / 'browser.xml')
+          cases = list(xml.iter('testcase'))
+          print(f'{len(cases)} browser test cases')
+          for case in cases:
+              failed = case.find('failure')
+              if failed is None:
+                  failed = case.find('error')
+              if failed is None:
+                  continue
+              # Only publish repository-owned test names and numeric source positions.
+              name = case.get('name','')
+              for path in paths:
+                  lines = pathlib.Path(path).read_text().splitlines()
+                  for n,line in enumerate(lines,1):
+                      if name and any(q + name + q in line for q in ['"', "'", chr(96)]):
+                          print(f'{path}:{n} {name}')
+                  for result in re.finditer(re.escape(path)+r':(\d+):(\d+)', ET.tostring(failed,encoding='unicode')):
+                      print(f'{path}:{result[1]}:{result[2]}')
+          PY

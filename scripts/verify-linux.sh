@@ -76,7 +76,7 @@ if [[ -n ${CLOUD_CHROME_TEST_CHROME_BINARY:-} ]]; then
   "$chrome" --version > "$evidence/browser.txt"
   sha256sum "$chrome" >> "$evidence/browser.txt"
   run_check browser "Local real-browser runtime, Task, file, clipboard, frame, transfer and recovery tests pass" \
-    bun test ./tests/integration/task-tabs-keep.test.ts \
+    bun test --reporter=junit --reporter-outfile="$evidence/browser.xml" ./tests/integration/task-tabs-keep.test.ts \
     ./tests/integration/standalone-task-cli.test.ts ./tests/integration/cli-task-process.test.ts \
     ./tests/integration/chromium-file-upload.test.ts ./tests/integration/chromium-file-download.test.ts \
     ./tests/integration/chromium-popup-dialogs.test.ts ./tests/integration/chromium-frame-refs.test.ts ./tests/integration/chromium-accessibility-snapshot.test.ts \
