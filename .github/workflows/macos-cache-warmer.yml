@@ -1,0 +1,211 @@
+name: Trusted-main macOS Chromium sccache warmer
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_outer_sha:
+        description: Full outer commit SHA on main for the exact Chromium source/patch to warm (defaults to this workflow revision)
+        required: false
+        type: string
+        default: ""
+      production_run_id:
+        description: Optional existing build run; when supplied its head must match source_outer_sha
+        required: false
+        type: string
+      shard:
+        description: Disjoint verified object set from the saved chrome graph
+        required: true
+        type: choice
+        options:
+          - a
+          - b
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  warm:
+    if: github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 330
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_CACHE_TO: cloud-chromium-macos-26-arm64-v1
+      SCCACHE_GHA_CACHE_FROM: cloud-chromium-macos-26-arm64-v1
+      SCCACHE_GHA_VERSION: cloud-chromium-macos-26-arm64-v1
+      SCCACHE_GHA_RW_MODE: ${{ github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+      CLOUD_CHROME_WARMER_SOURCE_SHA: ${{ inputs.source_outer_sha || github.sha }}
+      CLOUD_CHROME_WARMER_SHARD: ${{ inputs.shard }}
+      CLOUD_CHROME_WARMER_PRODUCTION_RUN_ID: ${{ inputs.production_run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Initialize runner artifact paths
+        run: |
+          echo "CLOUD_CHROME_WARMER_SOURCE_ROOT=$RUNNER_TEMP/chromium-workspace/chromium" >> "$GITHUB_ENV"
+          echo "CLOUD_CHROME_WARMER_ARTIFACT_DIR=$RUNNER_TEMP/macos-cache-warmer" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/macos-cache-warmer"
+
+      - name: Validate trusted source revision and record runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          test "$GITHUB_REPOSITORY" = W3DevTech/cloud-chromium
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$CLOUD_CHROME_WARMER_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [[ -n "$CLOUD_CHROME_WARMER_PRODUCTION_RUN_ID" ]]; then
+            [[ "$CLOUD_CHROME_WARMER_PRODUCTION_RUN_ID" =~ ^[0-9]+$ ]]
+          fi
+          git cat-file -e "$CLOUD_CHROME_WARMER_SOURCE_SHA^{commit}"
+          git merge-base --is-ancestor "$CLOUD_CHROME_WARMER_SOURCE_SHA" "$GITHUB_SHA"
+          if [[ -n "$CLOUD_CHROME_WARMER_PRODUCTION_RUN_ID" ]]; then
+            PRODUCTION_HEAD_SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CLOUD_CHROME_WARMER_PRODUCTION_RUN_ID" --jq .head_sha)"
+            PRODUCTION_HEAD_BRANCH="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CLOUD_CHROME_WARMER_PRODUCTION_RUN_ID" --jq .head_branch)"
+            test "$PRODUCTION_HEAD_SHA" = "$CLOUD_CHROME_WARMER_SOURCE_SHA"
+            test "$PRODUCTION_HEAD_BRANCH" = main
+          fi
+          test "$(git rev-parse "$CLOUD_CHROME_WARMER_SOURCE_SHA:deps/chromium")" = f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1
+          sw_vers
+          uname -sm
+          test "$(uname -m)" = arm64
+          xcodebuild -version | tee "$RUNNER_TEMP/xcode-version.txt"
+          grep -qx 'Xcode 26.5' <(head -1 "$RUNNER_TEMP/xcode-version.txt")
+          grep -qx 'Build version 17F42' <(tail -1 "$RUNNER_TEMP/xcode-version.txt")
+          xcrun --sdk macosx --show-sdk-version
+          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.5
+          df -h "$RUNNER_TEMP"
+
+      - name: Set up the pinned compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.20.1
+
+      - name: Install pinned depot_tools
+        run: |
+          set -euxo pipefail
+          git init -q "$RUNNER_TEMP/depot_tools"
+          git -C "$RUNNER_TEMP/depot_tools" fetch --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git 55a39e603bee1ad299545508bc96e2a5d29d3cc4
+          git -C "$RUNNER_TEMP/depot_tools" checkout --detach FETCH_HEAD
+          DEPOT_TOOLS_UPDATE=0 "$RUNNER_TEMP/depot_tools/ensure_bootstrap"
+          echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
+          echo "DEPOT_TOOLS=$RUNNER_TEMP/depot_tools" >> "$GITHUB_ENV"
+          echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
+
+      - name: Fetch exact pinned fork and apply that revision's source patch
+        run: |
+          set -euxo pipefail
+          FORK_REVISION="$(git -C "$GITHUB_WORKSPACE" rev-parse "$CLOUD_CHROME_WARMER_SOURCE_SHA:deps/chromium")"
+          mkdir -p "$RUNNER_TEMP/chromium-workspace"
+          cd "$RUNNER_TEMP/chromium-workspace"
+          git init -q chromium
+          git -C chromium remote add origin https://github.com/W3Dev/chromium.git
+          git -C chromium fetch --depth 1 origin "$FORK_REVISION"
+          git -C chromium checkout --detach FETCH_HEAD
+          test "$(git -C chromium rev-parse HEAD)" = "$FORK_REVISION"
+          git -C "$GITHUB_WORKSPACE" show "$CLOUD_CHROME_WARMER_SOURCE_SHA:scripts/chromium/macos-source.patch" > "$RUNNER_TEMP/macos-source.patch"
+          shasum -a 256 "$RUNNER_TEMP/macos-source.patch" | tee "$RUNNER_TEMP/source-patch.sha256"
+          git -C chromium apply "$RUNNER_TEMP/macos-source.patch"
+          git -C chromium diff --check
+          git -C chromium diff --stat
+
+      - name: Select the pinned Mac SDK when installed
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          REQUIRED_SDK="$(sed -n 's/^[[:space:]]*mac_sdk_official_version = "\([^"]*\)".*/\1/p' build/config/mac/mac_sdk.gni | head -1)"
+          for app in /Applications/Xcode*.app; do
+            dev="$app/Contents/Developer"
+            if [[ "$(DEVELOPER_DIR="$dev" xcrun --sdk macosx --show-sdk-version 2>/dev/null)" == "$REQUIRED_SDK" ]]; then
+              export DEVELOPER_DIR="$dev"
+              echo "DEVELOPER_DIR=$dev" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+          ACTUAL_SDK="$(xcrun --sdk macosx --show-sdk-version)"
+          test "$ACTUAL_SDK" = 26.5
+          xcodebuild -version
+
+      - name: Sync the fork's pinned build dependencies
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace"
+          ln -s chromium src
+          test -f src/.vpython3
+          gclient config --spec 'solutions = [{"name": "chromium", "url": "https://github.com/W3Dev/chromium.git", "managed": False}]'
+          gclient sync --no-history --nohooks
+          gclient runhooks
+          df -h "$RUNNER_TEMP"
+
+      - name: Generate the exact production GN graph
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          mkdir -p out/CloudChrome
+          printf '%s\n' 'is_debug=false' 'is_component_build=false' 'symbol_level=0' 'blink_symbol_level=0' 'v8_symbol_level=0' 'use_clang_modules=false' 'cc_wrapper="sccache"' > out/CloudChrome/args.gn
+          gn gen out/CloudChrome
+
+      - name: Compile this run's disjoint cache shard
+        id: compile
+        timeout-minutes: 300
+        run: |
+          set -euxo pipefail
+          mkdir -p "$CLOUD_CHROME_WARMER_ARTIFACT_DIR"
+          sccache --show-stats --stats-format=json > "$CLOUD_CHROME_WARMER_ARTIFACT_DIR/before.json"
+          python3 scripts/chromium/run-macos-cache-warmer.py \
+            --shard "$CLOUD_CHROME_WARMER_SHARD" \
+            --source-sha "$CLOUD_CHROME_WARMER_SOURCE_SHA" \
+            --production-run-id "$CLOUD_CHROME_WARMER_PRODUCTION_RUN_ID" \
+            --patch-sha-file "$RUNNER_TEMP/source-patch.sha256" \
+            --artifact-dir "$CLOUD_CHROME_WARMER_ARTIFACT_DIR"
+
+      - name: Collect cache and completed-target evidence
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p "$CLOUD_CHROME_WARMER_ARTIFACT_DIR"
+          sccache --show-stats --stats-format=json > "$CLOUD_CHROME_WARMER_ARTIFACT_DIR/after.json" || true
+          sccache --show-stats > "$CLOUD_CHROME_WARMER_ARTIFACT_DIR/after.txt" || true
+          if [[ -f "$CLOUD_CHROME_WARMER_SOURCE_ROOT/out/CloudChrome/.ninja_log" && -f "$CLOUD_CHROME_WARMER_ARTIFACT_DIR/target-manifest.json" ]]; then
+            python3 - "$CLOUD_CHROME_WARMER_SOURCE_ROOT/out/CloudChrome/.ninja_log" "$CLOUD_CHROME_WARMER_ARTIFACT_DIR/target-manifest.json" "$CLOUD_CHROME_WARMER_ARTIFACT_DIR/completed-targets.json" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          wanted = {row["target"] for row in json.loads(Path(sys.argv[2]).read_text())["targets"]}
+          completed = []
+          for line in Path(sys.argv[1]).read_text(errors="replace").splitlines():
+              parts = line.split("\t")
+              if len(parts) < 4 or parts[3] not in wanted:
+                  continue
+              try:
+                  elapsed_ms = int(parts[1]) - int(parts[0])
+              except ValueError:
+                  continue
+              completed.append({"target": parts[3], "elapsed_ms": elapsed_ms})
+          Path(sys.argv[3]).write_text(json.dumps({"completed": completed}, indent=2) + "\n")
+          PYTHON
+          fi
+      - name: Validate cache writer stats after a successful compile
+        if: success()
+        run: |
+          python3 - "$CLOUD_CHROME_WARMER_ARTIFACT_DIR/after.json" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          stats = json.loads(Path(sys.argv[1]).read_text())
+          assert stats.get("version") == "0.20.1", stats.get("version")
+          assert stats.get("effective_cache_mode") == "ReadWrite", stats.get("effective_cache_mode")
+          assert str(stats.get("cache_location", "")).startswith("ghac,"), stats.get("cache_location")
+          cache = stats["stats"]
+          assert cache["cache_writes"] + sum(cache["cache_hits"]["counts"].values()) > 0, cache
+          PYTHON
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-cache-warmer-${{ inputs.shard }}-${{ inputs.production_run_id }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/macos-cache-warmer
+          if-no-files-found: ignore
+          retention-days: 7
