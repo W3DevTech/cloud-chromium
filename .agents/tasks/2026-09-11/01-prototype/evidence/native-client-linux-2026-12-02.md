@@ -428,3 +428,18 @@ On December 3 the source correction removed the equality shortcut in `TabView::S
 On December 3, 2026 on Linux x86-64, revision `3204a50` tightened the shared sidebar summary verifier and the Linux capture summary verifier. The real pre-focus launcher record for `OSDispatchedInputIsGatedPerSpace` reported `status: SUCCESS` alongside a `skip` result part. To test the verifiers, we placed that recorded outcome under a required case in a control summary, then replaced it with the recorded successful cross-Space drop outcome. Both verifiers exited 1 for the skipped outcome and 0 for the successful outcome. These are parser checks. The original OS input and cross-Space runtime results are reported separately above.
 
 `CLOUD_CHROME_TEST_CHROMIUM_SOURCE=/data/code/cloud-chromium/deps/chromium python3 infra/ci/test-chromium-build-checkpoint.py` passed all four tests, including the real GN/Siso miniature, with exit 0. Comparing the complete committed Mac checkpoint recipe from both `4ac35b1` and `41bc432` with `3204a50` passed the compatibility check. Hosted package verification will require each named sidebar case to execute without a skip.
+
+## Linked Linux candidate with initial tab selection and guarded tab closure
+
+On December 3, 2026 the approved Linux x86-64 host built native tree `a4085d6ab4f28f4f7498d0cfe536c03c010ee542`, corresponding to outer source `acb8ecf5be066d9c629eb2a8243dfc9dd5769896`, Chromium fork `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1` and patch SHA-256 `c66afa477edf39326f4fe65513a5cff340b596a85c1912f9ae247d7f348de317`. A separate mount prevented the initial patch application from updating `Target.pdl`. A private read-only mount of the target Git blob supplied that file. All 22 changed paths then matched the postimages, the other 72 untracked inputs were unchanged, and the reconstructed Git tree matched the expected tree. A first GN launch outside the source root exited 1. Running from the source root fixed the launch.
+
+`gn gen out/WP07-R1-Coherent --check` exited 0 and generated 36,936 targets. Starting at 03:37 UTC, `siso ninja -local_jobs 16 -remote_jobs 0 -C out/WP07-R1-Coherent chrome browser_tests content_browsertests` completed 3,288 steps in 1h10m47s, exit 0. A follow-up dry run completed with zero pending steps. The build-log SHA-256 was `42b331ff2621a5b20da19f6306734eeb5fe392461d0ab65a4447491e471e572e`.
+
+| Linked artifact | SHA-256 |
+| --- | --- |
+| chrome | `0a62cf9368d7aa08cc61fe887a6139dbeefdd5a655a295ed44605fa8ff1c0c74` |
+| browser_tests | `6eb872b731c981d0c5bd993422a8a890ab2e58dade040ee2333a114ecf87e329` |
+| content_browsertests | `830bebdf69f886118f04c21d668b4b2ceb80fe6965adccc12db8c57aef55ce95` |
+| libcontent.so | `905bb20891c0a6ad8781f7428757efaf23d6dcc4fadceeaae90abea0a4b76012` |
+
+`stage-fork-browser.py` copied 5,296 GN runtime dependencies. The 5,299-entry SHA-256 manifest, including provenance and supporting files, passed verification; its digest was `cc25c5504cf7afba9c1e0df502127dc31b4fdb14e911eb4df5d27f41d9ceccdb`. The two test executables stayed in the complete build output. The first attempts to execute their tests exited 127 before Chromium started because the Xvfb wrapper could not find `vpython3`. These results establish Linux build and staging identity.
