@@ -29,7 +29,7 @@ def fail(message: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--shard", choices=("a", "b", "c"), required=True)
+    parser.add_argument("--shard", choices=("a", "b", "c", "d"), required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--production-run-id", default="")
     parser.add_argument("--patch-sha-file", type=Path, required=True)
@@ -61,7 +61,14 @@ def main() -> None:
     source_bytes = 0
     rows = []
     expected_sources: dict[str, str] = {}
-    roots = ("content/browser/", "third_party/blink/renderer/") if args.shard == "c" else ("chrome/browser/",)
+    roots = ("chrome/browser/",)
+    if args.shard == "c":
+        roots = ("content/browser/", "third_party/blink/renderer/")
+    elif args.shard == "d":
+        roots = (
+            "chrome/", "components/", "content/", "device/", "extensions/", "google_apis/",
+            "media/", "pdf/", "printing/", "services/", "third_party/", "ui/",
+        )
     with target_file.open(newline="") as handle:
         for row in csv.reader(handle, delimiter="\t"):
             if not row or row[0].startswith("#"):
@@ -72,7 +79,7 @@ def main() -> None:
             if not target.endswith(".o") or not any(
                 target.startswith("obj/" + root) and source.startswith("../../" + root) for root in roots
             ):
-                fail(f"target outside verified browser-object shard: {target}")
+                fail(f"target outside verified graph-object shard: {target}")
             if target in targets:
                 fail(f"duplicate target or invalid source mapping: {row!r}")
             size = int(size_text)

@@ -20,6 +20,7 @@ on:
           - a
           - b
           - c
+          - d
 
 permissions:
   contents: read
