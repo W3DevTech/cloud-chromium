@@ -170,7 +170,7 @@ case "dialog-state" where args.count == 3:
     }
     print("{\"promptVisible\":\(promptVisible),\"cancelVisible\":\(cancelVisible)," +
           "\"yesVisible\":\(yesVisible),\"visited\":\(visited)}")
-case "button-center", "tab-center", "focus-button":
+case "button-center", "tab-center", "field-center", "focus-button":
     guard args.count >= 3 else { exit(2) }
     guard AXIsProcessTrusted() else {
         fputs("The hosted GUI session denied accessibility inspection.\n", stderr)
@@ -199,7 +199,7 @@ case "button-center", "tab-center", "focus-button":
         let isCandidate = action == "tab-center"
             ? role == (kAXRadioButtonRole as String) &&
                 attribute(element, kAXSubroleAttribute as CFString) as? String == "AXTabButton"
-            : role == (kAXButtonRole as String)
+            : role == (action == "field-center" ? kAXTextFieldRole : kAXButtonRole) as String
         if isCandidate {
             candidates += 1
             let labels = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap {
