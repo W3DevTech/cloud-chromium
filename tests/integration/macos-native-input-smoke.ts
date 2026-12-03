@@ -39,7 +39,7 @@ const server = Bun.serve({
       </script>`, { headers: { "content-type": "text/html" } });
     }
     if (path === route && request.method === "GET") {
-      return new Response(`<!DOCTYPE html><title>Hosted input fixture</title><style>input { position: fixed; inset: 0; width: 100%; height: 100%; }</style><input autofocus>
+      return new Response(`<!DOCTYPE html><title>Hosted input fixture</title><style>input { position: fixed; inset: 0; width: 100%; height: 100%; }</style><input autofocus aria-label="Hosted input target">
         <script>
         document.addEventListener("visibilitychange", () => {
           if (document.hidden) fetch(location.pathname + "/hidden", {method:"POST"});
@@ -99,7 +99,7 @@ const server = Bun.serve({
 let browser: ReturnType<typeof Bun.spawn> | undefined;
 try {
   browser = Bun.spawn([binary, "--user-data-dir=" + scratch + "/profile", "--no-first-run",
-    "--no-default-browser-check", new URL(route, server.url).href],
+    "--no-default-browser-check", "--force-renderer-accessibility", new URL(route, server.url).href],
     { stdout: "ignore", stderr: "ignore" });
   console.log("Launched the disposable Mac browser and requested the input fixture");
   await Promise.race([ready.promise, browser.exited.then(() => { throw Error("Browser exited before focus"); }),
@@ -108,12 +108,15 @@ try {
   const input = macosBrowserInput(scratch, browser.pid);
   console.log("Quartz input helper compiled");
   const window = input.focusedWindow();
-  input.click(200, 180);
+  const field = input.fieldCenter("Hosted input target");
+  assert(field, "Mac accessibility could not locate the fixture text field");
+  console.log("Fixture text field center in window", field);
+  input.click(field.x, field.y);
   input.type("s2-human-a");
   input.enter();
   assert.equal(input.focusedWindow(), window, "Browser focus changed during input");
   await Promise.race([observed.promise, Bun.sleep(10_000).then(() => { throw Error("Page did not receive trusted click and Return"); })]);
-  input.drag(200, 180, 400, 180);
+  input.drag(field.x, field.y, field.x + 80, field.y);
   await Promise.race([dropped.promise, Bun.sleep(10_000).then(() => { throw Error("No trusted native drop received"); })]);
   assert.equal(input.focusedWindow(), window, "Browser focus changed during drag");
   console.log("PASS a Quartz drag delivered a trusted drop with its source payload");
