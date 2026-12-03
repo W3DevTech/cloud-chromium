@@ -17255,10 +17255,10 @@ index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..229fe572e33f8059c7553bceeff6c895b888a8ef
+index 0000000000000000000000000000000000000000..08434121fbebc802b67a8a988dc9e61dd3619589
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
-@@ -0,0 +1,2270 @@
+@@ -0,0 +1,2271 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -19118,10 +19118,11 @@ index 0000000000000000000000000000000000000000..229fe572e33f8059c7553bceeff6c895
 +                                : local_moves_.end();
 +  const auto source = source_handle ? native_move_sources_.find(*source_handle)
 +                                    : native_move_sources_.end();
-+  const auto profile = web_ui_ && web_ui_->GetWebContents()
-+                           ? Profile::FromBrowserContext(
-+                                 web_ui_->GetWebContents()->GetBrowserContext())
-+                           : nullptr;
++  Profile* const profile = web_ui_ && web_ui_->GetWebContents()
++                               ? Profile::FromBrowserContext(
++                                     web_ui_->GetWebContents()
++                                         ->GetBrowserContext())
++                               : nullptr;
 +  if (!space_id || !params || !source_handle || !transfer_id ||
 +      !destination_id || move == local_moves_.end() ||
 +      source == native_move_sources_.end() ||
