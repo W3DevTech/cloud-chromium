@@ -29,7 +29,7 @@ def fail(message: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--shard", choices=("a", "b", "c", "d", "e", "f", "g"), required=True)
+    parser.add_argument("--shard", choices=("a", "b", "c", "d", "e", "f", "g", "h"), required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--production-run-id", default="")
     parser.add_argument("--patch-sha-file", type=Path, required=True)
@@ -71,11 +71,13 @@ def main() -> None:
         )
         if args.shard == "g":
             roots += ("crypto/",)
-    elif args.shard == "f":
+    elif args.shard in ("f", "h"):
         roots = (
             "base/", "cc/", "chrome/", "components/", "content/", "crypto/", "device/",
             "google_apis/", "gpu/", "media/", "net/", "services/", "third_party/", "ui/",
         )
+        if args.shard == "h":
+            roots += ("extensions/", "sql/", "storage/")
     with target_file.open(newline="") as handle:
         for row in csv.reader(handle, delimiter="\t"):
             if not row or row[0].startswith("#"):
@@ -123,7 +125,7 @@ def main() -> None:
     ninja = source_root / "third_party/ninja/ninja"
     if not ninja.is_file():
         fail(f"pinned Ninja tool is missing: {ninja}")
-    graph_target = "browser_tests" if args.shard == "f" else "chrome"
+    graph_target = "browser_tests" if args.shard in ("f", "h") else "chrome"
     query = subprocess.Popen(
         [str(ninja), "-C", "out/CloudChrome", "-t", "commands", graph_target],
         cwd=source_root,

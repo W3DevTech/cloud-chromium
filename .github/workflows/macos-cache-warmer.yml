@@ -24,6 +24,7 @@ on:
           - e
           - f
           - g
+          - h
 
 permissions:
   contents: read
