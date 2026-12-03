@@ -468,3 +468,18 @@ The approved Linux x86_64 host ran the staged Chromium 155.0.8052.0 bundle ident
 | Go Dex identity and cross-team authorization | Both passed, exit 0 | `4cb31e2ad6038de07a7ac67f600be807f63cc6676331b272e7cd127a46a84e54` |
 
 The verifier exited 0. Its summary SHA-256 is `db54c0e38757d5bd3d15731b01df20369ecc910e3bcedf7d1372713928a892db`. The harness stopped the Dex container and removed its temporary credential directory. The native Views browser tests ran separately with the outcomes above.
+
+### Corrected Linux build and ten native input and capture tests, December 3
+
+On the approved Linux x86_64 host, outer revision `cf3294b5e23a9879514b6ea720b8bf09afe20d89` and patch SHA-256 `741b9146f538e5fab188796e7bfd458a38fae5470ff74da405ac389fa2cfce53` produced native tree `202647bfef8095940248e366719d1677ac0d1ed6`. The initial source check failed before modifying files because its private Git index lacked the base tree. With that index initialized from the pin, all 130 preceding and 131 candidate postimages matched their respective trees. GN generation with `--check` exited 0.
+
+`siso ninja -local_jobs 16 -remote_jobs 0 -C out/WP07-R1-Coherent chrome browser_tests content_browsertests` completed all 30 actions in 2m56.73s and exited 0. The dry run reported zero remaining actions. Four object hashes changed, covering the page runtime, sidebar browser test, resize region and tab view. Linked Chromium SHA-256 was `97738d7df24c6e66ffc6e2aaa9ea33713f617a0d6713d64f989c146f7faf52f0` and browser_tests was `da04096af89394ae55da0020c4f4a54c97085341a8914b1d62e4a36315d86ff7`. The unchanged content_browsertests SHA-256 was `830bebdf69f886118f04c21d668b4b2ceb80fe6965adccc12db8c57aef55ce95`. Build log SHA-256 was `5d66983f96bd3116ef51dc9d65a84f11982e757ea3fed411d8f4bd10f4b1edf0`.
+
+Between 05:28 and 05:32 UTC, a private wrapper ran the input and capture sections of the committed `scripts/verify-linux.sh` using the linked binaries from this output. It compiled the XTest helper and ran `testing/xvfb.py --use-xvfb` with `SpaceInputEventHandlerBrowserTest.*` for physical input. The content browser tests used the five committed CaptureScreenshotTest filters. Both suites used one launcher job and zero retries. The expected result was SUCCESS for every required named case with no skipped result parts.
+
+| Gate | Actual result | Launcher summary SHA-256 |
+| --- | --- | --- |
+| Native Space input and selection | All five passed, including OS-dispatched input, human/agent isolation, concurrent capture and popups, and existing-window sidebar selection. | `16be1d9a363da90f12f36fdf7dc5a4f997e613bbc5619f324a51f90f7d7517af` |
+| Native capture | All five passed, covering concurrent resize, final repaint, unchanged surfaces, paced backpressure and idle capture. | `6149f25b196951e72776dade4c328985cae06d2dadb2dcc3d80075c5b5e13d1c` |
+
+The helper build, both test launchers and both named-case validators exited 0. The summary SHA-256 was `95b5a08c00ab5bdf333db2ad863502b2c5edc948f198cc1571dd17058e94ece9`.
