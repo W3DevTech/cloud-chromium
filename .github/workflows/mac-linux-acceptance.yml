@@ -212,6 +212,13 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+      - name: Install JPEG decoders for the real-browser viewer checks
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get -qq update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          command -v ffmpeg ffprobe
       - name: Exercise fork recovery, SDK, transfer and Go Dex on Linux
         id: verify_linux
         run: |
