@@ -105,14 +105,19 @@ try {
 
   // Seed the destination profile with account D and verify it through its
   // owner session before moving the source URL into that separate profile.
-  const remotePagesResponse = await request("/product/commands", productSession, {
-    protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: destination.id,
-    method: "pages.list", params: {}, expectedEpoch: destination.lease.epoch,
-    expectedRuntimeGeneration: destination.lease.runtimeGeneration, deadlineMs: Date.now() + 20_000
-  });
-  const remotePagesReceipt = await remotePagesResponse.json() as { status: string; errorCode?: string; result: { pages: Array<{ pageId: string; active: boolean }> } };
-  assert.equal(remotePagesReceipt.status, "applied", "Destination page observation failed: " + remotePagesReceipt.errorCode);
-  const remoteTab = remotePagesReceipt.result.pages.find((page) => page.active);
+  const destinationPages = async () => {
+    const response = await request("/product/commands", productSession, {
+      protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: destination.id,
+      method: "pages.list", params: {}, expectedEpoch: destination.lease.epoch,
+      expectedRuntimeGeneration: destination.lease.runtimeGeneration, deadlineMs: Date.now() + 20_000
+    });
+    const receipt = await response.json() as { status: string; errorCode?: string; result: {
+      pages: Array<{ pageId: string; url: string; title: string; active: boolean }>;
+    } };
+    assert.equal(receipt.status, "applied", "Destination page observation failed: " + receipt.errorCode);
+    return receipt.result.pages;
+  };
+  const remoteTab = (await destinationPages()).find((page) => page.active);
   assert(remoteTab, "Remote destination has no selected tab");
   for (const suffix of ["/account/d", "/account"]) {
     const response = await request("/product/commands", productSession, {
@@ -124,15 +129,7 @@ try {
     assert.equal((await response.json() as { status: string }).status, "applied");
   }
   const verifyRemoteAccount = async () => {
-    const response = await request("/product/commands", productSession, {
-      protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: destination.id,
-      method: "pages.list", params: {},
-      expectedEpoch: destination.lease.epoch, expectedRuntimeGeneration: destination.lease.runtimeGeneration,
-      deadlineMs: Date.now() + 20_000
-    });
-    const receipt = await response.json() as { status: string; result: { pages: Array<{ pageId: string; title: string }> } };
-    assert.equal(receipt.status, "applied");
-    const retained = receipt.result.pages.find((page) => page.pageId === remoteTab.pageId);
+    const retained = (await destinationPages()).find((page) => page.pageId === remoteTab.pageId);
     assert(retained);
     assert.match(retained.title, /account d/i, "Destination profile lost its independent D account");
   };
@@ -176,12 +173,7 @@ try {
   assert(sourcePages.some((page) => page.pageId === spareTab.pageId),
     "Completed move closed the unrelated source tab");
   await verifyRemoteAccount();
-  const movedPage = ((await request("/product/commands", productSession, {
-    protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: destination.id,
-    method: "pages.list", params: {}, expectedEpoch: destination.lease.epoch,
-    expectedRuntimeGeneration: destination.lease.runtimeGeneration, deadlineMs: Date.now() + 20_000
-  })).json() as Promise<{ result: { pages: Array<{ pageId: string; url: string; title: string }> } }>);
-  const movedPages = (await movedPage).result.pages;
+  const movedPages = await destinationPages();
   assert(movedPages.some((page) => page.pageId === output.result.destinationTabId &&
     page.url === new URL("/account", fixtureUrl).href && /account d/i.test(page.title)),
   "Destination did not open the URL in its independent D account");
@@ -197,6 +189,89 @@ try {
   sourcePages = (await localCommand("pages.list")).pages;
   assert(sourcePages.some((page) => page.pageId === spareTab.pageId && page.active),
     "Idempotent retry acted on the different active source tab");
+  assert.deepEqual((await destinationPages()).map(page => page.pageId).sort(),
+    movedPages.map(page => page.pageId).sort(), "Successful retry changed the destination tabs");
+
+  // Give the protected source a separate tab and transfer receipt.
+  const guardedCreate = await localCommand("pages.create", { url: new URL("/account/c", fixtureUrl).href });
+  const guardedTabId = guardedCreate.page.pageId as string;
+  const guardedTransferId = crypto.randomUUID();
+  const guardedUrl = new URL("/account?move=" + encodeURIComponent(guardedTransferId), fixtureUrl).href;
+  await localCommand("page.goto", { url: guardedUrl }, guardedTabId);
+  await localCommand("page.evaluate", {
+    expression: `const draft = document.createElement("textarea");
+      draft.id = "move-draft";
+      document.body.appendChild(draft);
+      window.onbeforeunload = event => { event.preventDefault(); event.returnValue = "unsaved synthetic draft"; return event.returnValue; };`
+  }, guardedTabId);
+  const draftValue = "draft-retained-2026";
+  await localCommand("page.fill", {
+    selector: { kind: "css", value: "#move-draft" }, value: draftValue
+  }, guardedTabId);
+  await localCommand("page.activate", {}, guardedTabId);
+  sourcePages = (await localCommand("pages.list")).pages;
+  const guardedSource = sourcePages.find((page) => page.pageId === guardedTabId);
+  assert(guardedSource?.active, "Could not activate the separate beforeunload source tab");
+  assert.equal(guardedSource.url, guardedUrl);
+  const verifyLiveDraft = () => localCommand("page.evaluate", {
+    expression: `(async () => {
+      if (document.querySelector("#move-draft")?.value !== ${JSON.stringify(draftValue)})
+        throw new Error("Source draft changed");
+      const response = await fetch("/account", {cache: "no-store"});
+      const account = new DOMParser().parseFromString(await response.text(), "text/html").title;
+      if (!response.ok || account !== "Fixture account c")
+        throw new Error("Source account changed");
+    })()`
+  }, guardedTabId);
+  await verifyLiveDraft();
+
+  const guarded = await runMove(destination.lease.epoch, guardedTransferId);
+  assert.equal(guarded.exitCode, 1, "Beforeunload-protected move did not return partial status");
+  const guardedOutput = JSON.parse(guarded.stdout) as {
+    status: string;
+    result: { transferId: string; phase: string; destinationTabId?: string; result?: {
+      outcome?: string; destinationReady?: boolean; sourceClosed?: boolean; sourceRetained?: boolean;
+      sourceState?: string; partial?: boolean;
+    } };
+  };
+  assert.equal(guardedOutput.status, "failed");
+  assert.equal(guardedOutput.result.transferId, guardedTransferId);
+  assert.equal(guardedOutput.result.phase, "failed");
+  assert.equal(guardedOutput.result.result?.outcome, "partial");
+  assert.equal(guardedOutput.result.result?.destinationReady, true);
+  assert.equal(guardedOutput.result.result?.sourceClosed, false);
+  assert.equal(guardedOutput.result.result?.sourceRetained, true);
+  assert.equal(guardedOutput.result.result?.sourceState, "open");
+  assert.equal(guardedOutput.result.result?.partial, true);
+  assert(guardedOutput.result.destinationTabId, "Partial transfer omitted its remote tab identity");
+  sourcePages = (await localCommand("pages.list")).pages;
+  const retainedGuarded = sourcePages.find((page) => page.pageId === guardedTabId);
+  assert(retainedGuarded, "Beforeunload refusal closed the guarded source tab");
+  assert.equal(retainedGuarded.url, guardedUrl);
+  await verifyLiveDraft();
+  await verifyRemoteAccount();
+  const guardedCopies = (await destinationPages()).filter(page => page.url === guardedUrl);
+  assert.equal(guardedCopies.length, 1, "Guarded move did not create exactly one destination copy");
+  assert.equal(guardedCopies[0]?.pageId, guardedOutput.result.destinationTabId);
+  assert.match(guardedCopies[0]?.title ?? "", /account d/i,
+    "Guarded move did not use the destination profile's D account");
+
+  const guardedRetry = await runMove(destination.lease.epoch, guardedTransferId);
+  assert.equal(guardedRetry.exitCode, 1, "Guarded retry changed the partial terminal status");
+  const guardedRetryOutput = JSON.parse(guardedRetry.stdout) as typeof guardedOutput;
+  assert.equal(guardedRetryOutput.result.transferId, guardedTransferId);
+  assert.equal(guardedRetryOutput.result.phase, "failed");
+  assert.equal(guardedRetryOutput.result.result?.outcome, "partial");
+  assert.equal(guardedRetryOutput.result.destinationTabId, guardedOutput.result.destinationTabId,
+    "Guarded retry changed the destination tab identity");
+  sourcePages = (await localCommand("pages.list")).pages;
+  assert(sourcePages.some((page) => page.pageId === guardedTabId),
+    "Guarded retry changed or closed the source tab");
+  await verifyLiveDraft();
+  const copiesAfterRetry = (await destinationPages()).filter(page => page.url === guardedUrl);
+  assert.deepEqual(copiesAfterRetry.map(page => page.pageId), [guardedOutput.result.destinationTabId],
+    "Guarded retry changed the destination copy");
+  await localCommand("page.activate", {}, spareTab.pageId);
   const cancelId = crypto.randomUUID();
   const gate = new URL("/move-cancel/" + cancelId + "/", fixtureUrl);
   const cancelUrl = new URL("page", gate).href;
@@ -237,7 +312,8 @@ try {
   assert(sourcePages.some((page) => page.pageId === spareTab.pageId && page.url === cancelUrl &&
     /account c/i.test(page.title)), "Cancelling the in-flight transfer lost the source tab or account");
   console.log(`PASS cancellation during Linux destination navigation retained the ${sourcePlatform} source and replayed the same receipt`);
-  console.log(`PASS owner-authenticated ${sourcePlatform} source tab moved to the HTTPS worker with independent destination account and native atomic close`);
+  console.log(`PASS ordinary ${sourcePlatform} source move completed and replayed idempotently`);
+  console.log(`PASS separate beforeunload-protected source returned partial, preserved actual draft/account, created one D destination copy, and replayed idempotently`);
 } finally {
   try {
     if (destinationSession !== undefined) {
