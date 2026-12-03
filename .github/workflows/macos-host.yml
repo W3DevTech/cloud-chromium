@@ -1,71 +1,128 @@
-name: macOS build host
-on:
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: Hosted Mac for the process and installed-browser profile lock test
-        type: choice
-        default: macos-26
-        options:
-          - macos-26
-          - macos-26-intel
-  push:
-    branches:
-      - feat/mac-arm64-check-20261201
-    paths:
-      - ".github/workflows/macos-host.yml"
+name: Compile unattended tab close on Apple Silicon
+on: workflow_dispatch
 permissions:
   contents: read
+  actions: read
 jobs:
-  host:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 10
+  build:
+    # macOS 26 provides the SDK pinned by the selected Chromium revision.
+    # Runner disk capacity is recorded before checkout/sync; Chromium may exceed it.
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_CACHE_TO: cloud-chromium-macos-26-arm64-v1
+      SCCACHE_GHA_CACHE_FROM: cloud-chromium-macos-26-arm64-v1
+      SCCACHE_GHA_VERSION: cloud-chromium-macos-26-arm64-v1
+      SCCACHE_GHA_RW_MODE: ${{ github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     steps:
-      - name: Record Mac build capacity
-        run: |
-          set -eu
-          echo "Repository: $GITHUB_REPOSITORY at $GITHUB_SHA"
-          uname -sm
-          sw_vers
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-version
-          sysctl hw.ncpu hw.memsize
-          df -k "$RUNNER_TEMP"
-          ls -d /Applications/Xcode*.app
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Record runner and disk capacity
+        run: |
+          set -euxo pipefail
+          echo "Repository: $GITHUB_REPOSITORY at $GITHUB_SHA"
+          sw_vers
+          uname -a
+          test "$(uname -m)" = arm64
+          df -h /
+          df -k / | tail -1
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          xcrun --sdk macosx --show-sdk-path
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
-      - name: Install workspaces
-        id: deps
-        run: bun install --ignore-scripts
-      - name: Verify the Mac profile lock with the installed browser
+
+      - name: Set up the pinned compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.20.1
+
+      - name: Verify the CLI credential store across processes
         env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          CLOUD_CHROME_TEST_SYSTEM_STORE: "1"
+        run: bun test ./apps/cli/test/system-session.test.ts
+
+      - name: Install depot_tools
+        run: |
+          set -euxo pipefail
+          git init -q "$RUNNER_TEMP/depot_tools"
+          git -C "$RUNNER_TEMP/depot_tools" fetch --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git 55a39e603bee1ad299545508bc96e2a5d29d3cc4
+          git -C "$RUNNER_TEMP/depot_tools" checkout --detach FETCH_HEAD
+          DEPOT_TOOLS_UPDATE=0 "$RUNNER_TEMP/depot_tools/ensure_bootstrap"
+          "$RUNNER_TEMP/depot_tools/python-bin/python3" --version
+          echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
+          echo "DEPOT_TOOLS=$RUNNER_TEMP/depot_tools" >> "$GITHUB_ENV"
+          echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
+
+      - name: Checkout pinned W3Dev fork and apply CI source patch
+        run: |
+          set -euxo pipefail
+          FORK_REVISION="$(git rev-parse HEAD:deps/chromium)"
+          mkdir -p "$RUNNER_TEMP/chromium-workspace"
+          cd "$RUNNER_TEMP/chromium-workspace"
+          git init -q chromium
+          git -C chromium remote add origin https://github.com/W3Dev/chromium.git
+          git -C chromium fetch --depth 1 origin "$FORK_REVISION"
+          git -C chromium checkout --detach FETCH_HEAD
+          test "$(git -C chromium rev-parse HEAD)" = "$FORK_REVISION"
+          git -C chromium apply "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch"
+          git -C chromium diff --check
+          git -C chromium rev-parse HEAD
+          git -C chromium diff --stat
+
+      - name: Select Xcode for hooks and native targets
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+          REQUIRED_SDK="$(sed -n 's/^[[:space:]]*mac_sdk_official_version = "\([^"]*\)".*/\1/p' build/config/mac/mac_sdk.gni | head -1)"
+          echo "Pinned official macOS SDK: $REQUIRED_SDK; runner SDK: $SDK_VERSION"
+          # Prefer the official SDK when one of the installed Xcodes has it.
+          # The pinned fork permits newer SDKs for development builds.
+          for app in /Applications/Xcode*.app; do
+            dev="$app/Contents/Developer"
+            if [[ "$(DEVELOPER_DIR="$dev" xcrun --sdk macosx --show-sdk-version 2>/dev/null)" == "$REQUIRED_SDK" ]]; then
+              export DEVELOPER_DIR="$dev"
+              echo "DEVELOPER_DIR=$dev" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Sync pinned Chromium dependencies
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/chromium-workspace"
+          # The pinned DEPS hooks resolve src/.vpython3 from the workspace.
+          ln -s chromium src
+          test -f src/.vpython3
+          gclient config --spec 'solutions = [{"name": "chromium", "url": "https://github.com/W3Dev/chromium.git", "managed": False}]'
+          gclient sync --no-history --nohooks
+          gclient runhooks
+          df -h /
+
+      - name: Verify the full patched tree and compile changed translation units
         run: |
           set -euo pipefail
-          test -x "$CLOUD_CHROME_TEST_CHROME_BINARY"
-          bash infra/ci/macos-client-identity.sh "$CLOUD_CHROME_TEST_CHROME_BINARY" "$(uname -m)"
-          bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
-      - name: Check that the Apple Silicon verifier rejects an Intel-only executable
-        if: runner.arch == 'ARM64'
-        run: |
-          set -euo pipefail
-          printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("test browser"); return 0; }' |
-            xcrun clang -arch x86_64 -x c - -o "$RUNNER_TEMP/intel-only"
-          test "$(lipo -archs "$RUNNER_TEMP/intel-only")" = x86_64
-          if bash infra/ci/macos-client-identity.sh "$RUNNER_TEMP/intel-only" arm64; then exit 1; fi
-      - name: Enable macOS keyboard navigation for native controls
-        run: defaults write NSGlobalDomain AppleKeyboardUIMode -int 3
-      - name: Verify foreground OS input in the hosted Mac session
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: bun tests/integration/macos-native-input-smoke.ts
-      - name: Verify native NSOpenPanel selection and cancellation
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-        run: bun tests/integration/macos-native-file-picker-smoke.ts
+          cd "$RUNNER_TEMP/chromium-workspace/chromium"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/candidate.index"
+          git read-tree HEAD
+          git apply --cached "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch"
+          test "$(git write-tree)" = e9a1812eb26241c6a5a4386b9a52dc17d819d5bf
+          git diff --cached --name-only -z HEAD | xargs -0 git diff --quiet --
+          unset GIT_INDEX_FILE
+          gn gen out/CloudChrome --args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"'
+          targets=(
+            obj/content/browser/browser/web_contents_devtools_agent_host.o
+            obj/content/test/content_browsertests/devtools_protocol_browsertest.o
+          )
+          autoninja -C out/CloudChrome "${targets[@]}"
+          for object in "${targets[@]}"; do
+            file "out/CloudChrome/$object" | tee /dev/stderr | grep -q 'Mach-O 64-bit object arm64'
+          done
