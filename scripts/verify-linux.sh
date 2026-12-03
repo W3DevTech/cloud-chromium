@@ -167,7 +167,8 @@ if [[ -n ${CLOUD_CHROME_NATIVE_OUTPUT:-} ]]; then
   run_check capture-result "Each selected native capture test executed and passed" \
     jq -e --arg cases "$capture_filter" \
     '($cases | split(":")) as $names | .per_iteration_data | length > 0 and all(.[];
-      . as $iteration | all($names[]; $iteration[.][-1].status == "SUCCESS"))' \
+      . as $iteration | all($names[]; $iteration[.] |
+        length > 0 and all(.[]; .status == "SUCCESS" and all(.result_parts[]?; .type != "skip"))))' \
     "$evidence/capture-results.json"
 fi
 

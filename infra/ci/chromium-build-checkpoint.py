@@ -30,6 +30,7 @@ PATCH = "scripts/chromium/macos-source.patch"
 CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
 SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
 KNOWN_OLD_READER_DIGESTS = {
+    "fc8188eda1abd35cb0c856c88943643be89c6b3c5baeaf179c67fddc8a1b3993",
     "f5229f251e058ed4297d5e343e014bf67a54f06fc6c61b27b20866ad2939b609",
     "0f8d0942741bb16a4b686ffbb6c5157938ec2ffc3a2b25c55a9052cbcebcfed4",
     "4715f1bccd5ed1788c87ef142d73a92f15d65da3371f22a1f05de69aae4dc7cf",
@@ -39,6 +40,13 @@ KNOWN_OLD_READER_DIGESTS = {
 # It changes neither compiler inputs nor the artifacts stored in a checkpoint.
 MAC_MOVE_TEST_RECIPE = ("62b43484f4cc0d05f593c0b17c5369980c4e2d368119a2366f0baa0a165a15f4",
                         "3fcd734f2ca4b9b782c492c7e44a98e4ca194eb02acfae2f64197a44803c12bc")
+# Both earlier verifier revisions used status alone and accepted skipped tests.
+SIDEBAR_SKIP_CHECK_TRANSITIONS = {
+    ("d58175af81e68c173da803e94177fb010383c7432bad504b085c318af69ff33a",
+     "f608018d4bd1ec0a69ddb975035b89fe3fc3a66ccb60c04bacecacbb59edab12"),
+    ("355f33940b51e1f22a93134eff48f0d87ac532678733f8732374dd904c8f2fe1",
+     "f608018d4bd1ec0a69ddb975035b89fe3fc3a66ccb60c04bacecacbb59edab12"),
+}
 SIDEBAR_CASE_ADDITION = b'    "CrossSpaceDropRequestsUrlReopenWithoutAdoptingTab",\n'
 SIDEBAR_CASE_ANCHOR = b'    "SidebarCreatesAndReopensPersistentLocalSpace",\n'
 
@@ -325,6 +333,8 @@ def compatible_transition_identity(
             result["build_recipe_sha256"][relative] = old_digest
         elif (relative == "infra/ci/verify-macos-fork.sh" and
               (old_digest, current_digest) == MAC_MOVE_TEST_RECIPE):
+            result["build_recipe_sha256"][relative] = old_digest
+        elif relative == SIDEBAR_VERIFIER and (old_digest, current_digest) in SIDEBAR_SKIP_CHECK_TRANSITIONS:
             result["build_recipe_sha256"][relative] = old_digest
         elif relative == SIDEBAR_VERIFIER:
             expected_current = old_bytes.replace(SIDEBAR_CASE_ANCHOR, SIDEBAR_CASE_ANCHOR + SIDEBAR_CASE_ADDITION, 1)

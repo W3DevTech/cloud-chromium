@@ -54,5 +54,9 @@ if not runs:
 for name in cases:
     for run in runs:
         outcomes = run.get(name)
-        if not outcomes or any(outcome.get("status") != "SUCCESS" for outcome in outcomes):
+        if not outcomes or any(
+            outcome.get("status") != "SUCCESS"
+            or any(part.get("type") == "skip" for part in outcome.get("result_parts", []))
+            for outcome in outcomes
+        ):
             sys.exit("Missing or unsuccessful native acceptance test: " + name)
