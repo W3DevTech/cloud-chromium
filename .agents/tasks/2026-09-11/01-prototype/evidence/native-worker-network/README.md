@@ -65,3 +65,17 @@ Both jobs exited 0 at 14:50 UTC. The relay operator exited, and removal of the c
 ### Credential inspection of test evidence
 
 On December 2, a read-only Python byte scan inspected all 93 files under the public evidence directory at `a47de77`, the eight files from the clean `be751e0` Linux regression report, and the complete two-route Actions log. It compared each file with the exact disposable Dex passwords and private-key body lines from that regression. It also checked for signed JWTs, GitHub token formats, PEM private-key headers and WireGuard private-key assignments. Zero files matched any check. The evidence tree contained no screenshots. The hosted run's temporary secrets had already been removed, so their individual values were unavailable for exact comparison. Packaged Mac acceptance artifacts require a separate inspection.
+
+## Mac product client and Linux browser over WireGuard
+
+On December 3, 2026, public revision `93a3e62d80a221649a1cdba85225505b634b0fab` ran the native network workflow with `runner=macos-26` and `product_probe=true`. The client ran on a GitHub-hosted Apple Silicon Mac. A separate Ubuntu 24.04 job ran the sandboxed, installed Google Chrome 158.0.8127.88, the product gateway and Go Dex. The approved Linux machine supplied the temporary relay. Both Actions jobs exited 0 at 02:10 UTC. [Workflow and job logs](https://github.com/W3DevTech/cloud-chromium/actions/runs/47016910285).
+
+The Mac ran `bash infra/ci/verify-macos-worker-network-paths.sh`. Pinned SSH, TLS issuer discovery and independent PKCE sign-in matched the Ubuntu subject on the primary and alternate WireGuard routes. It then ran `CLOUD_CHROME_TEST_SYSTEM_STORE=1 bun infra/worker-image/product-https-client.ts verify` over the alternate route. The following expected results passed.
+
+- An owner could list and operate its Space. A second account could neither see that Space nor use its commands. The worker credential enforced its operation and Space scope.
+- A separate Task CLI process read its product credential from macOS Keychain, completed its Task and preserved the human tabs. Logout revoked the session.
+- Two Linux browser Spaces kept separate accounts on the same origin. Replacing a runtime preserved its cookies and rejected the old worker token. Taking over a Space closed its agent viewer and rejected stale navigation while the other Space retained its account.
+- Removing membership closed the active stream. Readmission left the earlier worker token revoked. An expired token failed, and the same authorized session obtained a working replacement.
+- Reconnect opened a fresh live stream for the same Space, page and runtime generation. The WSS viewer received a 5,683-byte JPEG. Logout revoked the live viewer, worker credential and unused viewer ticket.
+
+Ubuntu observed the Mac completion marker. Both runners tore down their interfaces. The operator verified that the relay container and both temporary GitHub environment secrets had been removed. The packaged Cloud Chromium UI, physical sidebar interactions and local-to-worker moves remain in the full acceptance workflow.

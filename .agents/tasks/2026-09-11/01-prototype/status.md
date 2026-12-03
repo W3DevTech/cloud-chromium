@@ -153,6 +153,8 @@ Each key result carries one point. Eleven results have full credit on their stat
 | Validation | V1 .64, V2 .86, V3 .86 | .64 |
 | **Total** | **21.52 of 25 verified or partially verified** | **3.48** |
 
+A GitHub-hosted Apple Silicon Mac passed the product HTTPS and Keychain journey against a separate Ubuntu browser worker over WireGuard. The run covered same-origin account isolation, stale navigation after takeover, cookie persistence across runtime replacement and WSS reconnect. Ubuntu used installed Google Chrome. C4 still requires the packaged fork journey. [Hosted product evidence](evidence/native-worker-network/README.md#mac-product-client-and-linux-browser-over-wireguard).
+
 The external Ubuntu client completed eight product checks through SSH forwards into a separate Debian 13.8 VM. The packaged Apple Silicon client still needs to complete that journey for C4. [Private worker preflight](evidence/WP-06-private-worker-preflight-2026-12-01.md).
 
 The Linux content browser test passed the fork’s conditional-close primitive for a matching document and verified both rejection cases. The staged Linux source and destination browsers also passed the strict CLI transfer. Software-emulated Linux failed the fresh-worker preflight. The full workflow now also supports two native GitHub Actions runners connected by WireGuard. [Linux native close](evidence/WP-08-native-atomic-close-linux-2026-12-01.md) · [Worker networking evidence](evidence/WP-06-private-worker-preflight-2026-12-01.md).
