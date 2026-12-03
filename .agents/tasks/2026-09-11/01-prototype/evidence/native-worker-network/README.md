@@ -79,3 +79,5 @@ The Mac ran `bash infra/ci/verify-macos-worker-network-paths.sh`. Pinned SSH, TL
 - Reconnect opened a fresh live stream for the same Space, page and runtime generation. The WSS viewer received a 5,683-byte JPEG. Logout revoked the live viewer, worker credential and unused viewer ticket.
 
 Ubuntu observed the Mac completion marker. Both runners tore down their interfaces. The operator verified that the relay container and both temporary GitHub environment secrets had been removed. The packaged Cloud Chromium UI, physical sidebar interactions and local-to-worker moves remain in the full acceptance workflow.
+
+The completed job setup logs place the Mac in MacCloud `westus` and the Ubuntu worker in AWS `us-west-2`. The placement collector read each job independently using `infra/ci/record-hosted-location.sh 47016910285 1` with the job names `mac` and `worker`. Both commands exited 0. [Mac placement](product-macos-placement.json) · [Worker placement](product-ubuntu-placement.json).
