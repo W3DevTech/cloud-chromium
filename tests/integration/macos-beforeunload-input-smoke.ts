@@ -38,24 +38,28 @@ try {
   let prompts = 0;
   let dismissed = false;
   cdp.onEvent((method, params) => {
-    if (method === "Page.javascriptDialogOpening" && params.type === "beforeunload") prompts++;
-    if (method === "Page.javascriptDialogClosed" && params.result === false) dismissed = true;
+    if (method === "Page.javascriptDialogOpening" && params.type === "beforeunload") { prompts++; console.log("beforeunload opened", { hasBrowserHandler: params.hasBrowserHandler }); }
+    if (method === "Page.javascriptDialogClosed") { console.log("dialog response", params.result); dismissed = params.result === false; }
   });
   input.closeTab();
   await waitFor(async () => prompts === 1, "first beforeunload prompt");
-  input.escape();
-  await waitFor(async () => dismissed, "Escape dismissed the native dialog");
+  const stay = await waitFor(async () => input.buttonCenter("Cancel", "Stay", "Stay on page"), "visible native Stay or Cancel button");
+  assert(stay);
+  input.click(stay.x, stay.y);
+  await waitFor(async () => dismissed, "Cancel dismissed the native dialog");
   assert((await pages()).some(page => page.id === target.id && page.url === server.url.href));
   const draft = await cdp.call("Runtime.evaluate", { expression: "document.querySelector('#draft').value" });
   assert.equal(draft.result.value, "local draft");
-  console.log("PASS physical Escape preserved the original tab and its unsaved draft");
+  console.log("PASS physical Cancel preserved the original tab and its unsaved draft");
   input.closeTab();
   await waitFor(async () => prompts === 2, "second beforeunload prompt");
   assert((await pages()).some(page => page.id === target.id && page.url === server.url.href));
-  input.enter();
-  await waitFor(async () => !(await pages()).some(page => page.id === target.id), "Return confirmed actual source destruction");
+  const leave = await waitFor(async () => input.buttonCenter("Leave", "Leave site", "Leave page"), "visible native Leave button");
+  assert(leave);
+  input.click(leave.x, leave.y);
+  await waitFor(async () => !(await pages()).some(page => page.id === target.id), "Leave confirmed actual source destruction");
   assert((await pages()).some(page => page.id === spare.id));
-  console.log("PASS physical Return closed only the confirmed source");
+  console.log("PASS physical Leave closed only the confirmed source");
 } finally {
   browser.kill();
   await browser.exited;
