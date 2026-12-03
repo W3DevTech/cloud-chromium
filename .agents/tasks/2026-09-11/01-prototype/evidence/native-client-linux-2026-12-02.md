@@ -443,3 +443,15 @@ On December 3, 2026 the approved Linux x86-64 host built native tree `a4085d6ab4
 | libcontent.so | `905bb20891c0a6ad8781f7428757efaf23d6dcc4fadceeaae90abea0a4b76012` |
 
 `stage-fork-browser.py` copied 5,296 GN runtime dependencies. The 5,299-entry SHA-256 manifest, including provenance and supporting files, passed verification; its digest was `cc25c5504cf7afba9c1e0df502127dc31b4fdb14e911eb4df5d27f41d9ceccdb`. The two test executables stayed in the complete build output. The first attempts to execute their tests exited 127 before Chromium started because the Xvfb wrapper could not find `vpython3`. These results establish Linux build and staging identity.
+
+### Focused test results on the linked Linux fork, December 3
+
+With depot_tools on PATH, the Xvfb launcher ran the linked test executables on Linux x86_64. The commands used `testing/xvfb.py out/WP07-R1-Coherent/{browser_tests,content_browsertests}` with the indicated gtest filters, a single launcher job, no retry and the root test host's `--no-sandbox` flag. Each filter required all of its named cases to succeed.
+
+| Executable and filter | Actual result | Launcher summary SHA-256 |
+| --- | --- | --- |
+| content_browsertests, `DevToolsProtocolTest.CloseTargetIfUnchanged*` | Exit 0. Both browser-document identity and beforeunload retention passed. Both launcher records show SUCCESS with no skipped result parts. | `72a2cdad4ef3c78a08c9918d77097452ecdba64deab743bbc1d77ed639d410de` |
+| browser_tests, `NativePageRuntimeBrowserTest.SourceCloseWaitsForWebContentsDestroyed` | CRASH. Synchronous source tab removal destroyed the objects referenced by the caller's resolved page. | `6e14befcc6969d2399f9813ebbf0b7966bfa7a7fff8eda12829c7c5aa85062e5` |
+| browser_tests, `SpaceSidebarBrowserTest.SpaceWindowsUseVerticalTabNavigationByDefault` | TIMEOUT, exit 1. Right/Left/Right produced a final width of 340 instead of 290. The test located the unselected tab, but focus stayed on another view and the tab activation wait timed out. | `5ea361f4e886aad6818b3530b428c5f9caf8aff546e13002b7bdfa35a221b60d` |
+
+The signed-in `--local-move-ui-smoke` product run on the same staged browser also failed. The smoke process recorded exit 1 and reported a closed CDP socket. Its separate cleanup command returned 0. The passing [three-case CLI journey](R3-beforeunload-linux-2026-12-03.md) exercises a different entry point.
