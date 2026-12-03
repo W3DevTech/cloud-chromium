@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+Revision `cf3294b` addresses the three failures from the guarded Linux native tests. Source closure now releases its local tab references before synchronous destruction. The resize handle uses the last requested width for keyboard input, and vertical tabs accept ordinary keyboard focus in windows with the Space sidebar installed. The full source patch replayed to tree `202647bfef8095940248e366719d1677ac0d1ed6`. The corrected fork needs linked native tests and packaged Mac-to-Linux acceptance. [Source changes](https://github.com/W3DevTech/cloud-chromium/commit/cf3294b5e23a9879514b6ea720b8bf09afe20d89) · [Hosted Linux build](https://github.com/W3DevTech/cloud-chromium/actions/runs/47041163564).
+
 On the approved Linux machine, taking over B fenced its queued agent navigation while A continued accepting trusted keyboard input in its already-focused field. B’s page title and URL stayed unchanged. The packaged Mac journey now checks the same behavior. [Signed-in two-Space result](evidence/S3-post-takeover-human-input-linux-2026-12-03.md).
 
 On the staged Linux fork a refused source close now keeps its active viewer connected. The original implementation ended the stream on a stale URL. The fixed test received two fresh frames on the same connection. [Linux transfer regression](evidence/R3-beforeunload-linux-2026-12-03.md#keeping-a-source-viewer-connected-after-a-refused-close).
