@@ -24,7 +24,7 @@ import {
   sshNativeCommandGate, serveNativeCommandGate,
   type NativeCommandGateControl, type NativeCommandGateServer,
 } from "../fixtures/native-command-gate";
-import { spaceWindowInput } from "../fixtures/space-window-input";
+import { activateBeforeUnloadFixture, spaceWindowInput } from "../fixtures/space-window-input";
 import { cancelMacSavePanel, macosBrowserInput, promptForMacDownloads } from "../fixtures/macos-input";
 import {
   createLocalSpaceFromSidebar, exerciseNativeTwoSpaceJourney, signInAndPairNativeProfile,
@@ -921,13 +921,7 @@ https://127.0.0.1:${caddyPort} {
         await waitFor(async () => evaluate<boolean>(sourceCdp,
           `document.title === "Fixture account a" && location.href === ${JSON.stringify(sourceUrl)}`),
         "move source page retaining the local account");
-        const activateButton = await waitFor(async () => device.buttonCenter("Activate local source page"),
-          "accessible local source activation button");
-        assert(activateButton, "The local source fixture has no accessible activation button");
-        device.click(activateButton.x, activateButton.y);
-        assert(await evaluate<boolean>(sourceCdp,
-          "navigator.userActivation.hasBeenActive === true"),
-        "Physical click did not establish sticky user activation for beforeunload");
+        await activateBeforeUnloadFixture(sourceCdp, device, "Activate local source page");
         await evaluate(sourceCdp, `(() => {
           const field = document.querySelector("input[name=draft]");
           field.value = "Local-only state marker";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { waitFor } from "./native-cdp";
+import { type CdpConnection, waitFor } from "./native-cdp";
 import { macosBrowserInput } from "./macos-input";
 import {
   compileX11InputDriver, x11Click, x11Drag, x11FocusedWindow, x11Hotkey, x11Press, x11Type,
@@ -70,3 +70,25 @@ export function spaceWindowInput(scratch: string, browserPid: number) {
   };
 }
 export type SpaceWindowInput = ReturnType<typeof spaceWindowInput>;
+
+export async function activateBeforeUnloadFixture(
+  cdp: CdpConnection, input: SpaceWindowInput, label: string,
+): Promise<void> {
+  const armed = await cdp.call("Runtime.evaluate", { expression: `(() => {
+    const button = [...document.querySelectorAll("button")].find(node => node.textContent === ${JSON.stringify(label)});
+    if (!button) return false;
+    window.__sourceActivationReceived = false;
+    button.addEventListener("click", event => {
+      if (event.isTrusted && navigator.userActivation.hasBeenActive) window.__sourceActivationReceived = true;
+    }, {once: true});
+    return true;
+  })()` });
+  assert.equal(armed.result.value, true, "Missing source activation fixture button");
+  await waitFor(async () => {
+    const received = await cdp.call("Runtime.evaluate", { expression: "window.__sourceActivationReceived === true" });
+    if (received.result.value === true) return true;
+    const center = input.buttonCenter(label);
+    if (center) input.click(center.x, center.y);
+    return false;
+  }, "trusted physical click delivered to the named source button");
+}
