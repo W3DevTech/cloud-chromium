@@ -137,14 +137,20 @@ if [[ -n ${CLOUD_CHROME_NATIVE_OUTPUT:-} ]]; then
         $iteration["SpaceInputEventHandlerBrowserTest." + .] |
         length > 0 and all(.[]; .status == "SUCCESS" and all(.result_parts[]?; .type != "skip"))))' \
     "$evidence/input-results.json"
-  close_case=DevToolsProtocolTest.CloseTargetIfUnchangedUsesBrowserDocumentIdentity
-  run_check atomic-close "The native browser rejects mismatched documents and closes the matching target" \
+  close_cases=(
+    DevToolsProtocolTest.CloseTargetIfUnchangedUsesBrowserDocumentIdentity
+    DevToolsProtocolTest.CloseTargetIfUnchangedRetainsBeforeUnloadPages
+  )
+  close_filter=$(IFS=:; echo "${close_cases[*]}")
+  run_check atomic-close "The unattended move closes a matching ordinary document and retains sources with beforeunload handlers" \
     timeout 240s testing/xvfb.py "$native_output/content_browsertests" --no-sandbox \
-    "--gtest_filter=$close_case" --test-launcher-jobs=1 --test-launcher-retry-limit=0 \
+    "--gtest_filter=$close_filter" --test-launcher-jobs=1 --test-launcher-retry-limit=0 \
     --test-launcher-summary-output="$evidence/atomic-close-results.json"
-  run_check atomic-close-result "The conditional-close test executed and passed every iteration" \
-    jq -e --arg name "$close_case" \
-    '.per_iteration_data | length > 0 and all(.[]; .[$name][-1].status == "SUCCESS")' \
+  run_check atomic-close-result "Both conditional-close tests executed and passed every iteration" \
+    jq -e --arg cases "$close_filter" \
+    '($cases | split(":")) as $names | .per_iteration_data | length > 0 and all(.[];
+      . as $iteration | all($names[]; $iteration[.] |
+        length > 0 and all(.[]; .status == "SUCCESS" and all(.result_parts[]?; .type != "skip"))))' \
     "$evidence/atomic-close-results.json"
   capture_cases=(
     CaptureScreenshotTest.ConcurrentResizeSurvivesViewportScreenshot

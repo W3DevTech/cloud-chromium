@@ -20144,7 +20144,7 @@ index 549877b42f7f6dcc3a6e2f62ea575faec94578b2..bcc6c5be39e9e4d347d2616c606ff0f5
    // capturing, they call the corresponding |capturer_| functions.
    void SetFrameSinkId(const viz::FrameSinkId& frame_sink_id);
 diff --git a/content/browser/devtools/protocol/devtools_protocol_browsertest.cc b/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
-index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..303c013ea099284dddc2e38771e71b9475b5c8ee 100644
+index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..7829a50c1d39e33df371e81345c473d6268ab650 100644
 --- a/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
 +++ b/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
 @@ -22,15 +22,18 @@
@@ -20166,7 +20166,16 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..303c013ea099284dddc2e38771e71b94
  #include "base/values.h"
  #include "build/build_config.h"
  #include "components/download/public/common/download_file_factory.h"
-@@ -1329,6 +1332,25 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, TransparentScreenshotsFull) {
+@@ -47,6 +50,8 @@
+ #include "content/browser/host_zoom_map_impl.h"
+ #include "content/browser/preloading/prerender/prerender_final_status.h"
+ #include "content/browser/renderer_host/navigator.h"
++#include "content/browser/renderer_host/frame_tree_node.h"
++#include "content/browser/renderer_host/render_frame_host_impl.h"
+ #include "content/browser/renderer_host/render_process_host_impl.h"
+ #include "content/browser/renderer_host/render_widget_host_view_base.h"
+ #include "content/browser/screen_orientation/screen_orientation_provider.h"
+@@ -1329,6 +1334,25 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, TransparentScreenshotsFull) {
  #endif  // !BUILDFLAG(IS_ANDROID)
  
  #if !BUILDFLAG(IS_ANDROID)
@@ -20192,7 +20201,7 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..303c013ea099284dddc2e38771e71b94
  // Verifies that CaptureScreenshotsBeyondViewport supports emulation with the
  // use of setDeviceMetricsOverride and setDefaultBackgroundColorOverride
  IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest,
-@@ -1453,6 +1475,114 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, ScreencastSendsLastRepaint) {
+@@ -1453,6 +1477,114 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, ScreencastSendsLastRepaint) {
    SendCommandSync("Page.stopScreencast");
  }
  
@@ -20307,7 +20316,7 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..303c013ea099284dddc2e38771e71b94
  #if BUILDFLAG(ENABLE_LIBAOM)
  IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, StartStopScreenRecording) {
    shell()->LoadURL(
-@@ -2468,6 +2598,53 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, BrowserCreateAndCloseTarget) {
+@@ -2468,6 +2600,145 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, BrowserCreateAndCloseTarget) {
    EXPECT_THAT(result()->FindBool("success"), testing::Optional(true));
  }
  
@@ -20350,6 +20359,98 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..303c013ea099284dddc2e38771e71b94
 +  SendCommandSync("Target.closeTargetIfUnchanged", std::move(params));
 +  EXPECT_THAT(result()->FindBool("closed"), testing::Optional(false));
 +
++  params = base::DictValue();
++  params.Set("targetId", target_id_copy);
++  params.Set("expectedDocumentIdentity", identity_copy);
++  params.Set("expectedUrl", "about:blank");
++  SendCommandSync("Target.closeTargetIfUnchanged", std::move(params));
++  EXPECT_THAT(result()->FindBool("closed"), testing::Optional(true));
++}
++
++IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
++                       CloseTargetIfUnchangedRetainsBeforeUnloadPages) {
++  NavigateToURLBlockUntilNavigationsComplete(shell(), GURL("about:blank"), 1);
++  Attach();
++  base::DictValue params;
++  params.Set("url", "about:blank");
++  SendCommandSync("Target.createTarget", std::move(params));
++  const std::string* target_id = result()->FindString("targetId");
++  ASSERT_TRUE(target_id);
++  const std::string target_id_copy = *target_id;
++
++  scoped_refptr<DevToolsAgentHost> target_host =
++      DevToolsAgentHost::GetForId(target_id_copy);
++  ASSERT_TRUE(target_host);
++  WebContents* target_contents = target_host->GetWebContents();
++  ASSERT_TRUE(target_contents);
++  ASSERT_TRUE(WaitForLoadStop(target_contents));
++  auto* contents_impl = static_cast<WebContentsImpl*>(target_contents);
++  FrameTreeNode* root_node = contents_impl->GetPrimaryFrameTree().root();
++  auto* main_frame = static_cast<RenderFrameHostImpl*>(
++      target_contents->GetPrimaryMainFrame());
++
++  params = base::DictValue();
++  params.Set("targetId", target_id_copy);
++  SendCommandSync("Target.getDocumentIdentity", std::move(params));
++  const std::string* identity = result()->FindString("documentIdentity");
++  ASSERT_TRUE(identity);
++  const std::string identity_copy = *identity;
++
++  ASSERT_TRUE(content::ExecJs(target_contents, R"(
++    window.onbeforeunload = event => {
++      event.preventDefault();
++      event.returnValue = 'unsaved main-frame state';
++      return event.returnValue;
++    };
++  )"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return main_frame->GetSuddenTerminationDisablerState(
++        blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler);
++  }));
++  params = base::DictValue();
++  params.Set("targetId", target_id_copy);
++  params.Set("expectedDocumentIdentity", identity_copy);
++  params.Set("expectedUrl", "about:blank");
++  SendCommandSync("Target.closeTargetIfUnchanged", std::move(params));
++  EXPECT_THAT(result()->FindBool("closed"), testing::Optional(false));
++  EXPECT_EQ(target_host->GetWebContents(), target_contents);
++
++  ASSERT_TRUE(content::ExecJs(target_contents, "window.onbeforeunload = null;"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !main_frame->GetSuddenTerminationDisablerState(
++        blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler);
++  }));
++  ASSERT_TRUE(content::ExecJs(target_contents, R"(
++    const frame = document.createElement('iframe');
++    frame.id = 'close-guard-child';
++    document.body.appendChild(frame);
++    frame.contentWindow.onbeforeunload = event => {
++      event.preventDefault();
++      event.returnValue = 'unsaved child-frame state';
++      return event.returnValue;
++    };
++  )"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return root_node->child_count() == 1 &&
++           root_node->child_at(0)->current_frame_host()->
++               GetSuddenTerminationDisablerState(
++                   blink::mojom::SuddenTerminationDisablerType::
++                       kBeforeUnloadHandler);
++  }));
++  params = base::DictValue();
++  params.Set("targetId", target_id_copy);
++  params.Set("expectedDocumentIdentity", identity_copy);
++  params.Set("expectedUrl", "about:blank");
++  SendCommandSync("Target.closeTargetIfUnchanged", std::move(params));
++  EXPECT_THAT(result()->FindBool("closed"), testing::Optional(false));
++  EXPECT_EQ(target_host->GetWebContents(), target_contents);
++
++  ASSERT_TRUE(content::ExecJs(target_contents, R"(
++    document.getElementById('close-guard-child').remove();
++  )"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return root_node->child_count() == 0;
++  }));
 +  params = base::DictValue();
 +  params.Set("targetId", target_id_copy);
 +  params.Set("expectedDocumentIdentity", identity_copy);
@@ -20679,7 +20780,7 @@ index 5c8d36f273f800266a06accf8930e3d80b10e139..72cae457c3c3cc707eb9662744022638
  bool RenderFrameDevToolsAgentHost::IsDebuggerAttached(
      WebContents* web_contents) {
 diff --git a/content/browser/devtools/web_contents_devtools_agent_host.cc b/content/browser/devtools/web_contents_devtools_agent_host.cc
-index e4d821f85fc7fee0fa653184d214953cf8e89c9a..5cdff6ccfb6056d533b7b586d0dc5e0fbabfc070 100644
+index e4d821f85fc7fee0fa653184d214953cf8e89c9a..0c322e795d957fdf93f37ff7f3abb4c9bd1f01a2 100644
 --- a/content/browser/devtools/web_contents_devtools_agent_host.cc
 +++ b/content/browser/devtools/web_contents_devtools_agent_host.cc
 @@ -16,6 +16,7 @@
@@ -20690,7 +20791,7 @@ index e4d821f85fc7fee0fa653184d214953cf8e89c9a..5cdff6ccfb6056d533b7b586d0dc5e0f
  #include "content/browser/web_contents/web_contents_impl.h"
  #include "content/public/common/content_features.h"
  
-@@ -157,6 +158,36 @@ bool WebContentsDevToolsAgentHost::IsDebuggerAttached(
+@@ -157,6 +158,53 @@ bool WebContentsDevToolsAgentHost::IsDebuggerAttached(
    return host && host->IsAttached();
  }
  
@@ -20719,6 +20820,23 @@ index e4d821f85fc7fee0fa653184d214953cf8e89c9a..5cdff6ccfb6056d533b7b586d0dc5e0f
 +      frame->GetLastCommittedURL().spec() != expected_url) {
 +    return false;
 +  }
++  // This conditional protocol close is used by unattended transfers and
++  // cannot present or wait for a browser-owned confirmation dialog. Inspect
++  // only the current primary frame tree and only explicit beforeunload
++  // handlers; ShouldDispatchBeforeUnload() also considers legacy navigation
++  // behavior and can report a handler for an ordinary page.
++  WebContentsImpl* contents_impl = static_cast<WebContentsImpl*>(contents);
++  for (FrameTreeNode* node : contents_impl->GetPrimaryFrameTree().Nodes()) {
++    RenderFrameHostImpl* active_frame = node->current_frame_host();
++    if (!active_frame->IsRenderFrameLive() ||
++        active_frame->IsNestedWithinFencedFrame()) {
++      continue;
++    }
++    if (active_frame->GetSuddenTerminationDisablerState(
++            blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler)) {
++      return false;
++    }
++  }
 +  // ClosePage starts closing on this UI task, immediately after comparison.
 +  contents->ClosePage();
 +  return true;
@@ -20728,7 +20846,7 @@ index e4d821f85fc7fee0fa653184d214953cf8e89c9a..5cdff6ccfb6056d533b7b586d0dc5e0f
  void WebContentsDevToolsAgentHost::AddAllAgentHosts(
      DevToolsAgentHost::List* result) {
 diff --git a/content/browser/devtools/web_contents_devtools_agent_host.h b/content/browser/devtools/web_contents_devtools_agent_host.h
-index a90e817cc4c0feac04446fae1eac357d34ae5ec1..70a630e6c48dbd8fe0adc12b06ba0ea5779079dc 100644
+index a90e817cc4c0feac04446fae1eac357d34ae5ec1..554a8f2b5892bd2578f95d58ac2d749f4a663016 100644
 --- a/content/browser/devtools/web_contents_devtools_agent_host.h
 +++ b/content/browser/devtools/web_contents_devtools_agent_host.h
 @@ -6,6 +6,7 @@
@@ -20739,13 +20857,15 @@ index a90e817cc4c0feac04446fae1eac357d34ae5ec1..70a630e6c48dbd8fe0adc12b06ba0ea5
  
  #include "content/browser/devtools/devtools_agent_host_impl.h"
  #include "content/common/content_export.h"
-@@ -28,6 +29,13 @@ class CONTENT_EXPORT WebContentsDevToolsAgentHost
+@@ -28,6 +29,15 @@ class CONTENT_EXPORT WebContentsDevToolsAgentHost
  
    static bool IsDebuggerAttached(WebContents* web_contents);
  
 +  // Browser-side source-transfer fence. These methods run on the UI sequence;
 +  // CloseIfDocumentUnchanged compares the live primary document and URL and
-+  // initiates close without yielding between those operations.
++  // initiates close without yielding between those operations. It refuses to
++  // close documents with active beforeunload handlers because this path cannot
++  // present a user confirmation dialog.
 +  std::optional<std::string> GetPrimaryDocumentIdentity();
 +  bool CloseIfDocumentUnchanged(const std::string& expected_document_identity,
 +                                const std::string& expected_url);
@@ -20799,10 +20919,10 @@ index a2d197c5bc6c698a20182d9175223dad2e4bd866..2206bec1016c9950d856c41d3436ec22
    # Starts screencast video recording.
    experimental command startScreenRecording
 diff --git a/third_party/blink/public/devtools_protocol/domains/Target.pdl b/third_party/blink/public/devtools_protocol/domains/Target.pdl
-index 222ac7602584eaab647ad3841b99ad9dfa735d2e..b42d0014de950c88c42281ef7a39f81fd272ce97 100644
+index 222ac7602584eaab647ad3841b99ad9dfa735d2e..bf8e674221bacfb651135a72ace16becc3d4446c 100644
 --- a/third_party/blink/public/devtools_protocol/domains/Target.pdl
 +++ b/third_party/blink/public/devtools_protocol/domains/Target.pdl
-@@ -100,6 +100,26 @@ domain Target
+@@ -100,6 +100,28 @@ domain Target
        # Always set to true. If an error occurs, the response indicates protocol error.
        deprecated boolean success
  
@@ -20817,7 +20937,9 @@ index 222ac7602584eaab647ad3841b99ad9dfa735d2e..b42d0014de950c88c42281ef7a39f81f
 +
 +  # Closes a page only if its primary document and committed URL still match
 +  # the values captured before a URL transfer. Comparison and close initiation
-+  # run together on the browser UI sequence.
++  # run together on the browser UI sequence. Returns false when the page has
++  # a beforeunload handler, because this unattended command cannot present a
++  # user confirmation dialog.
 +  experimental command closeTargetIfUnchanged
 +    parameters
 +      TargetID targetId
