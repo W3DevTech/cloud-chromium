@@ -528,3 +528,9 @@ All ten executions passed in 286 seconds, exit 0. The log shows the restart prep
 | Snapshot references | References became invalid after document and same-document navigation. |
 
 Launcher summary SHA-256 was `39303893f821dafe49e21525e38372fb93f23cd43a7dc33a0ac02ee9e4969cb1`. Log SHA-256 was `2987048084d661720f5c9d905d1b4f3d0a4cdc177215ab931ea84ea91b6b34da`. The hosted Mac verification runs these suites independently against its own executable.
+
+### Final sidebar and transfer objects on Apple Silicon
+
+On December 3, 2026, the GitHub-hosted arm64 runner selected Xcode 26.5.0 and macOS SDK 26.5. The verifier at `1988dfb8099dff7355176898e8bb7bda48e4b72f` applied the release patch to the pinned fork index, checked its tree against `1f4d588215b68777f5b201d40241e198093b45d3`, and compared each patched path against the source checkout. It generated the production GN configuration and ran `autoninja -C out/CloudChrome` for the five objects listed in the attached result. The expected and observed exit was 0. Each object had its own SHA-256 digest and `file` identified all five as 64-bit arm64 Mach-O objects. The source verification and compile step ran from 06:11:00 to 06:46:46 UTC. The read-only sccache statistics recorded five misses, zero hits, zero successful writes, five write errors and zero compilation failures.
+
+The outputs cover the native page runtime, its close test, the sidebar test, the vertical tab strip region view, and the tab view. F2 still requires linking and launching the packaged Mac app and loading the smoke page. [Five object digests](final-mac-compile-2026-12-03.json) · [Hosted build log](https://github.com/W3DevTech/cloud-chromium/actions/runs/47046711301/job/144048201833).

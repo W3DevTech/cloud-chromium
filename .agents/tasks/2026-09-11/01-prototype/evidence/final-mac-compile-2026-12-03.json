@@ -1,0 +1,16 @@
+{
+  "platform": "macOS arm64",
+  "sdk": "26.5",
+  "dateUtc": "2026-12-03",
+  "workflowRun": 47046711301,
+  "job": 144048201833,
+  "verifier": "1988dfb8099dff7355176898e8bb7bda48e4b72f",
+  "nativeTree": "1f4d588215b68777f5b201d40241e198093b45d3",
+  "objects": {
+    "obj/chrome/browser/cloud_chrome/automation/native_page_runtime.o": "4959db4937a4bf0b2eb287e8d17e38dc8691a77fca601dc97986f0540f0c614a",
+    "obj/chrome/browser/cloud_chrome/browser_tests/native_page_runtime_browsertest.o": "7d68f31ec2ba4c14224082f2a8aeb1087d4c9a219bad89be0a6abb1977719b4d",
+    "obj/chrome/browser/cloud_chrome/browser_tests/space_sidebar_browsertest.o": "ab5b2a562b63436e17cbaa65e28dba82af4367945b9c3b1e1ffdc51a15a8dff9",
+    "obj/chrome/browser/ui/ui/vertical_tab_strip_region_view.o": "5663cf77b8075b57392f67ae24ab30c226046f48452e094022ce6dc9a985d832",
+    "obj/chrome/browser/ui/views/tabs/common/impl/tab_view.o": "b159076fafce097f7100d5cb1f2b8ff8aa88107023b88e5bf4100d10ce94b237"
+  }
+}
