@@ -17030,6 +17030,21 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..2aeb60e03572730295081b85bf677512
    raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
    raw_ptr<views::View> gemini_button_ = nullptr;
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index cc16ff231e9376213c81a219a2e9e790b8c26f23..f441f4a0a0ff64431bf207a14dbf18a2f0349144 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -1112,10 +1112,6 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
+ }
+ 
+ void TabView::SetSelection(bool selected) {
+-  if (selected_ == selected) {
+-    return;
+-  }
+-
+   selected_ = selected;
+   GetViewAccessibility().SetIsSelected(selected_);
+ }
 diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
 index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..b9a9cf82495b663b1aaef9e8e4b3a06609242a75 100644
 --- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
