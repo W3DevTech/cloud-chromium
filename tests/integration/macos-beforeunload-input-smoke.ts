@@ -13,7 +13,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
 }});
 const profile = join(directory, "profile");
 const browser = Bun.spawn([process.env.CLOUD_CHROME_TEST_CHROME_BINARY!, "--user-data-dir=" + profile,
-  "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*", "--remote-debugging-port=0",
+  "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "--remote-allow-origins=*", "--remote-debugging-port=0",
   server.url.href], { stdout: "ignore", stderr: "ignore" });
 try {
   const port = await waitFor(async () =>
