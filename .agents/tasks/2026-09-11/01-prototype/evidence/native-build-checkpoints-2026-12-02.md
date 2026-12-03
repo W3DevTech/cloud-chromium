@@ -204,3 +204,14 @@ The sixth hosted Apple Silicon cache job targeted 600 native browser-test object
 ### Apple Silicon continuation through 17:43 UTC on December 3
 
 The build at outer revision `cd4df6985a043675da881f4a0e7a88cbf7c385b9` verified checkpoint producer `47069653687`. Siso matched 251,988 files and restored 251,356 timestamps. On the approved Linux host, `gh api repos/W3DevTech/cloud-chromium/actions/jobs/144311879689/logs` returned a partial log through 17:43:48 UTC (exit 0, SHA-256 `8a0c897ce01a8df6163de94ff4d2ef4c631a82d55f1398d6d54159b9e452c347`). Comparing distinct finished C, C++ and assembly object paths against the previous checkpoint found 6,666 objects, all absent from the previous archive. A new checkpoint is required to verify retention. Packaging, native tests and product acceptance were still pending at observation time. [Hosted build log](https://github.com/W3DevTech/cloud-chromium/actions/runs/47123046817/job/144311879689).
+
+### Renderer sandbox measurements on the approved Linux worker
+
+On December 3, 2026, the approved x86_64 Linux host ran the browser from [package run 47049699028](https://github.com/W3DevTech/cloud-chromium/actions/runs/47049699028). The renderer check used outer revision `f5e18f8` with helper blob `07ad34cb02443999b8f6744d44d5e2fb79170b6a` and rendering test blob `5ab4147da84dec82e6744745f8cd24018055f3d1`. An early version failed to find Chromium children because the fork flattens their command-line arguments into a process title. After correcting that lookup, an unprivileged user ran the following command twice.
+
+```sh
+CLOUD_CHROME_TEST_CHROME_BINARY=/data/cc-hosted-worker-render.5azUbU/chrome \
+  xvfb-run -a bun tests/integration/worker-render-modes.ts
+```
+
+Both modes exited successfully and produced 12 distinct frames. Each mode had one browser with zero seccomp filters. All four sampled renderers per mode had an additional kernel filter, seccomp mode 2, and no-new-privileges enabled. As a negative control, running the same harness as root selected its existing sandbox-disabled launch path and failed the new check with exit 1. The hosted Ubuntu acceptance workflow runs this same rendering test after the Mac journeys. [Local measured output](linux-renderer-sandbox-2026-12-03.jsonl).

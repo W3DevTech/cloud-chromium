@@ -130,10 +130,15 @@ try {
       const workerResources = { processes: Number(processes), sumRssKiB: Number(rss), sumCpuSeconds: Number(cpu) };
       assert(Object.values(workerResources).every(value => Number.isFinite(value) && value > 0),
         "No active Chromium worker resource sample was recorded");
+      const sandbox = Bun.spawnSync(["python3", join(import.meta.dir, "../../infra/ci/chromium-renderer-sandbox.py"),
+        join(root, headless ? "headless" : "headful")],
+        { stdout: "pipe", stderr: "inherit", timeout: 10_000 });
+      assert.equal(sandbox.exitCode, 0, "Could not verify Chromium renderer kernel sandbox state");
+      const rendererSandbox = JSON.parse(sandbox.stdout.toString());
       const textGlyphs = compareGlyphs(lastJpeg, sourceGlyphs);
       const steadyMs = times.at(-1)! - times[0]!;
       const steadyBytes = sizes.slice(1).reduce((a, b) => a + b, 0);
-      console.log(JSON.stringify({ mode: headless ? "headless" : "headful-xvfb", startupMs,
+      console.log(JSON.stringify({ mode: headless ? "headless" : "headful-xvfb", startupMs, rendererSandbox,
         width: 800, height: 600, textGlyphs, workerResources, firstFrameMs: Math.round(times[0]! - start), packets: times.length,
         distinctImages: distinct.size, steadyIntervalMs: Math.round(steadyMs),
         steadyFramesPerSecond: Number(((times.length - 1) * 1000 / steadyMs).toFixed(2)),
