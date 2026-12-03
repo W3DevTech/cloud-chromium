@@ -410,13 +410,19 @@ class RendererControlsOnlyComplete extends Error {}
 
 let latencyFailure: Error | undefined;
 let clientGraphics: { gpuCompositing: string; rasterization: string } | undefined;
+type FailedNativeViewerNetworkProfileReport = {
+  phase: "bandwidth-loss-visible-input";
+  window: "registered-viewer";
+  status: "failed";
+  failureStep: string;
+} & Partial<NativeViewerNetworkProfileReport>;
 type NativeLatencyPhase = NativeViewerLatencyReport | {
   phase: string;
   window: "registered-viewer";
   recoveryMs: number;
   thresholdMs: null;
   passed: null;
-} | NativeViewerNetworkProfileReport;
+} | NativeViewerNetworkProfileReport | FailedNativeViewerNetworkProfileReport;
 const nativeLatencyPhases: NativeLatencyPhase[] = [];
 async function writeNativeLatencyReport(report: NativeLatencyPhase): Promise<void> {
   const reportPath = process.env.CLOUD_CHROME_TEST_LATENCY_REPORT;
@@ -1211,22 +1217,64 @@ https://127.0.0.1:${caddyPort} {
   if (process.argv.includes("--bandwidth-loss-check")) {
     assert(!legacyViewerTestAdapter, "Network-profile latency requires the authenticated product viewer");
     const profile = { egressRateKbit: 1024, addedDelayMs: 50, lossPercent: 0.5 };
-    const controlBefore = await measureNativeViewerInputLatency(
-      nativeViewerDriver(viewer, workerObserver), "network-profile-control-before");
-    await resetViewerFixtureForLatency(viewer);
-    runViewerNetworkProfile("apply");
-    let shaped: NativeViewerLatencyReport;
-    let traffic: { bytes: number; packets: number; drops: number };
+    let failureStep = "control-before";
+    let profileApplied = false;
+    let traffic: { bytes: number; packets: number; drops: number } | undefined;
+    let controlBefore: NativeViewerLatencyReport | undefined;
+    let shaped: NativeViewerLatencyReport | undefined;
+    let controlAfter: NativeViewerLatencyReport | undefined;
     try {
+      controlBefore = await measureNativeViewerInputLatency(
+        nativeViewerDriver(viewer, workerObserver), "network-profile-control-before");
+      failureStep = "fixture-reset-before-profile";
+      await resetViewerFixtureForLatency(viewer);
+      failureStep = "profile-apply";
+      runViewerNetworkProfile("apply");
+      profileApplied = true;
+      failureStep = "shaped-measurement";
       shaped = await measureNativeViewerInputLatency(
         nativeViewerDriver(viewer, workerObserver), "bandwidth-loss-visible-input");
-      traffic = JSON.parse(runViewerNetworkProfile("stats"));
-    } finally {
+      failureStep = "profile-stats";
+      traffic = parseViewerTraffic(runViewerNetworkProfile("stats"));
+      failureStep = "profile-clear";
       runViewerNetworkProfile("clear");
+      profileApplied = false;
+      failureStep = "fixture-reset-after-profile";
+      await resetViewerFixtureForLatency(viewer);
+      failureStep = "control-after";
+      controlAfter = await measureNativeViewerInputLatency(
+        nativeViewerDriver(viewer, workerObserver), "network-profile-control-after");
+    } catch (error) {
+      // Capture available counters before clearing; never serialize command output or
+      // exception text because the SSH command path can contain private fixture data.
+      if (!traffic && profileApplied) {
+        try { traffic = parseViewerTraffic(runViewerNetworkProfile("stats")); } catch { /* best effort */ }
+      }
+      try {
+        if (profileApplied) runViewerNetworkProfile("clear");
+      } catch { /* Preserve the original test failure. */ }
+      const partial: Extract<NativeLatencyPhase, { status: "failed" }> = {
+        phase: "bandwidth-loss-visible-input",
+        window: "registered-viewer",
+        status: "failed",
+        failureStep,
+        ...profile,
+        ...(traffic ? { traffic } : {}),
+        ...(controlBefore ? {
+          controlBeforeP50Ms: controlBefore.p50Ms,
+          controlBeforeP95Ms: controlBefore.p95Ms,
+        } : {}),
+        ...(shaped ? {
+          p50Ms: shaped.p50Ms,
+          p95Ms: shaped.p95Ms,
+          samplesMs: shaped.samples.map(sample => sample.visibleFrameMs),
+        } : {}),
+      };
+      try { await writeNativeLatencyReport(partial); } catch { /* Keep the original assertion/error. */ }
+      throw error;
     }
-    await resetViewerFixtureForLatency(viewer);
-    const controlAfter = await measureNativeViewerInputLatency(
-      nativeViewerDriver(viewer, workerObserver), "network-profile-control-after");
+    assert(controlBefore && shaped && traffic && controlAfter,
+      "Network-profile latency phase completed without all measurements");
     await writeNativeLatencyReport({
       phase: "bandwidth-loss-visible-input",
       window: "registered-viewer",
@@ -1990,6 +2038,17 @@ https://127.0.0.1:${caddyPort} {
   bridgeSecret?.dispose();
   await fixture?.stop(true);
   await rm(scratch, { recursive: true, force: true });
+}
+
+function parseViewerTraffic(output: string): { bytes: number; packets: number; drops: number } {
+  const parsed: unknown = JSON.parse(output);
+  assert(parsed && typeof parsed === "object", "Network profile returned invalid traffic counters");
+  const counters = parsed as Record<string, unknown>;
+  for (const key of ["bytes", "packets", "drops"] as const) {
+    assert(Number.isSafeInteger(counters[key]) && Number(counters[key]) >= 0,
+      "Network profile returned invalid traffic counters");
+  }
+  return { bytes: counters.bytes as number, packets: counters.packets as number, drops: counters.drops as number };
 }
 
 async function freePort(): Promise<number> {

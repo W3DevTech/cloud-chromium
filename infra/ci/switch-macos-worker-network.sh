@@ -8,6 +8,20 @@ ssh_target=${CLOUD_CHROME_TEST_SSH_TARGET:?private Linux target is required}
 forward_pid_file=${CLOUD_CHROME_TEST_SSH_FORWARD_PID_FILE:?forward PID file is required}
 fixture_dir=${CLOUD_CHROME_TEST_FIXTURE_DIR:?private fixture directory is required}
 peer=10.219.198.2
+report="$RUNNER_TEMP/network-route-proof.tsv"
+
+# Keep only fixed checkpoint names, the expected private peer addresses, and
+# the kernel-selected utun name. Never persist WireGuard keys or SSH output.
+if [[ ! -e "$report" ]]; then
+  printf 'checkpoint\tpeer\troute_interface\tubuntu_ssh_source\ttls_health\n' > "$report"
+fi
+record() {
+  local checkpoint=$1 interface=$2 source=$3 tls=$4
+  [[ "$interface" =~ ^utun[0-9]+$ || "$interface" == unavailable ]] || interface=invalid
+  [[ "$source" == 10.219.198.3 || "$source" == 10.219.198.4 || "$source" == unavailable ]] || source=invalid
+  [[ "$tls" == pass || "$tls" == pending || "$tls" == fail ]] || tls=invalid
+  printf '%s\t%s\t%s\t%s\t%s\n' "$checkpoint" "$peer" "$interface" "$source" "$tls" >> "$report"
+}
 
 [[ -f "$state/ccworker.conf" && -f "$state/ccworker-alt.conf" ]] || {
   echo 'Both disposable WireGuard route configurations are required' >&2
@@ -15,6 +29,33 @@ peer=10.219.198.2
 }
 [[ -f "$forward_pid_file" ]] || { echo 'Current SSH forward is not recorded' >&2; exit 2; }
 [[ ! -e "$state/network-path-switched" ]] || { echo 'Network path was already switched' >&2; exit 2; }
+
+primary_interface=$(route -n get "$peer" 2>/dev/null | awk '$1 == "interface:" { print $2; exit }')
+[[ "$primary_interface" =~ ^utun[0-9]+$ ]] || {
+  record preflight unavailable unavailable pending
+  echo 'Primary route to the Linux peer was not on a WireGuard interface' >&2
+  exit 1
+}
+before_connection=$(ssh -F "$ssh_config" "$ssh_target" 'printf "%s\n" "$SSH_CONNECTION"' 2>/dev/null) || {
+  record preflight "$primary_interface" unavailable pending
+  echo 'Ubuntu peer was not reachable before switching routes' >&2
+  exit 1
+}
+before_source=${before_connection%% *}
+[[ "$before_source" == 10.219.198.3 ]] || {
+  record preflight "$primary_interface" "$before_source" pending
+  echo 'Ubuntu did not observe the primary WireGuard source address' >&2
+  exit 1
+}
+record preflight "$primary_interface" "$before_source" pending
+if curl --silent --show-error --fail --cacert "$fixture_dir/client-cas.pem" \
+    https://127.0.0.1:18443/healthz >/dev/null; then
+  record primary-tls "$primary_interface" "$before_source" pass
+else
+  record primary-tls "$primary_interface" "$before_source" fail
+  echo 'TLS fixture was not healthy over the primary route' >&2
+  exit 1
+fi
 
 old_pid=$(cat "$forward_pid_file")
 [[ "$old_pid" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid SSH forward process record' >&2; exit 2; }
@@ -47,9 +88,11 @@ unset private_key
 alternate_interface=$(sudo wg show all public-key | awk -v key="$alternate_public_key" '$2 == key { print $1; exit }')
 route_interface=$(route -n get "$peer" 2>/dev/null | awk '$1 == "interface:" { print $2; exit }')
 [[ -n "$alternate_interface" && "$route_interface" == "$alternate_interface" ]] || {
+  record route-after-switch "${route_interface:-unavailable}" unavailable pending
   echo 'Route to the Linux peer did not move onto the alternate WireGuard interface' >&2
   exit 1
 }
+record route-after-switch "$route_interface" unavailable pending
 
 reachable=0
 for _ in {1..60}; do
@@ -64,9 +107,11 @@ done
 peer_connection=$(ssh -F "$ssh_config" "$ssh_target" 'printf "%s\n" "$SSH_CONNECTION"' 2>/dev/null)
 peer_source=${peer_connection%% *}
 [[ "$peer_source" == 10.219.198.4 ]] || {
+  record remote-source-after "$route_interface" "$peer_source" pending
   echo 'Ubuntu did not observe the alternate WireGuard source address' >&2
   exit 1
 }
+record remote-source-after "$route_interface" "$peer_source" pending
 
 nohup ssh -F "$ssh_config" -N -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:19443:127.0.0.1:19443 \
@@ -88,6 +133,11 @@ for _ in {1..60}; do
   fi
   sleep 1
 done
-[[ "$forward_ready" == 1 ]] || { echo 'TLS fixture did not recover over the alternate route' >&2; exit 1; }
+if [[ "$forward_ready" != 1 ]]; then
+  record alternate-tls "$route_interface" "$peer_source" fail
+  echo 'TLS fixture did not recover over the alternate route' >&2
+  exit 1
+fi
+record alternate-tls "$route_interface" "$peer_source" pass
 printf 'alternate-wireguard-route\n' > "$state/network-path-switched"
 echo 'PASS Mac peer route changed to the alternate private WireGuard interface and TLS fixture recovered'

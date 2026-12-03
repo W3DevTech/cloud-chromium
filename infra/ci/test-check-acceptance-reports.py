@@ -37,6 +37,30 @@ class AcceptanceReportsTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(SystemExit):
                 checker["check"](value, [])
 
+    def test_route_proof_is_staged_and_rejected_when_it_contains_a_fixture_secret(self):
+        value = b"9c01f7ea-efc2-42de-8221-9965080ff511"
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+            temp = Path(directory)
+            os.environ["RUNNER_TEMP"] = directory
+            report = temp / "network-route-proof.tsv"
+            report.write_text(
+                "checkpoint\tpeer\troute_interface\tubuntu_ssh_source\ttls_health\n"
+                "preflight\t10.219.198.2\tutun4\t10.219.198.3\tpending\n"
+                "route-after-switch\t10.219.198.2\tutun5\tunavailable\tpending\n"
+                "remote-source-after\t10.219.198.2\tutun5\t10.219.198.4\tpending\n"
+                "alternate-tls\t10.219.198.2\tutun5\t10.219.198.4\tpass\n"
+            )
+            checker["stage_reports"]()
+            staged = temp / "checked-acceptance-reports" / report.name
+            self.assertEqual(staged.read_bytes(), report.read_bytes())
+            staged.unlink()
+            report.write_bytes(report.read_bytes() + value + b"\n")
+            (temp / "worker-credential-fingerprints.json").write_text(json.dumps([
+                [len(value), sha256(value).hexdigest()]
+            ]))
+            with self.assertRaisesRegex(SystemExit, "Worker credential"):
+                checker["stage_reports"]()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ CREDENTIAL_FORMAT = re.compile(
 )
 REPORTS = (
     "guest-resources.tsv", "mac-linux-journeys.tsv", "native-viewer-latency.json",
-    "mac-tested-package.json", "guest-diagnostics.txt",
+    "mac-tested-package.json", "guest-diagnostics.txt", "network-route-proof.tsv",
 )
 
 
