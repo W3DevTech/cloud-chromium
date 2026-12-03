@@ -169,6 +169,8 @@ try {
     chromiumWindowIds: [cdpWindowA, cdpWindowB],
   });
 
+  await track(await connectCdp(targetB.webSocketDebuggerUrl)).call("Page.bringToFront");
+  await waitFor(async () => input.focusedWindow(), "B's pre-existing OS window");
   const osWindowB = input.focusedWindow();
   assert(osWindowB, "Could not identify B's pre-existing OS window");
   await track(await connectCdp(targetA.webSocketDebuggerUrl)).call("Page.bringToFront");
