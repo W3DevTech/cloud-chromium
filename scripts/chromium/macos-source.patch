@@ -94,10 +94,10 @@ index fb8a1adba55187e35b717c0a23142d067e6116b1..79cb8392182d8f170ecdfcfd99653fa6
  
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d2b4f3dbc62bc938fbe1686998b43eff762dfd9
+index 0000000000000000000000000000000000000000..d1c759645b784ac2ea4e7d3f69133282ef74fc29
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,187 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -259,6 +259,7 @@ index 0000000000000000000000000000000000000000..4d2b4f3dbc62bc938fbe1686998b43ef
 +    }
 +    sources += [
 +      "automation/devtools_action_executor_browsertest.cc",
++      "automation/native_page_runtime_browsertest.cc",
 +      "automation/snapshot_refs_browsertest.cc",
 +    ]
 +    deps = [
@@ -274,6 +275,7 @@ index 0000000000000000000000000000000000000000..4d2b4f3dbc62bc938fbe1686998b43ef
 +      "//chrome/browser/ui/views/tabs:base",
 +      "//chrome/browser/ui/views/tabs/dragging:dragging",
 +      "//chrome/test:test_support",
++      "//components/javascript_dialogs",
 +      "//content/test:test_support",
 +      "//testing/gtest",
 +      "//url",
@@ -2840,10 +2842,10 @@ index 0000000000000000000000000000000000000000..640406db968f889d8937c5c68caf8baa
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6b1fdb65e
+index 0000000000000000000000000000000000000000..5821e132e61da6a432a3bed19973507328b5a689
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
-@@ -0,0 +1,911 @@
+@@ -0,0 +1,1193 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2874,6 +2876,7 @@ index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6
 +#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/browser/web_contents_observer.h"
++#include "content/public/browser/devtools_agent_host.h"
 +#include "ui/accessibility/ax_enum_util.h"
 +#include "ui/base/page_transition_types.h"
 +#include "url/gurl.h"
@@ -2887,6 +2890,8 @@ index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6
 +constexpr size_t kMaxSnapshotNodes = 2048;
 +constexpr base::TimeDelta kMaxCommandDuration = base::Seconds(120);
 +constexpr base::TimeDelta kMaxSnapshotDuration = base::Seconds(20);
++constexpr base::TimeDelta kTransferCloseWait = base::Seconds(10);
++constexpr base::TimeDelta kLateTransferCloseProofWindow = base::Minutes(2);
 +
 +NativePageRuntime::Error ErrorFor(std::string code, std::string message) {
 +  return {.code = std::move(code), .message = std::move(message)};
@@ -2967,6 +2972,35 @@ index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6
 +
 +  void CancelNavigation() { FinishNavigation(/*committed=*/false); }
 +
++  bool BeginTransferClose(
++      base::OnceCallback<void(std::optional<Error>)> callback,
++      base::RepeatingClosure on_confirmed_closed) {
++    if (navigation_callback_ || close_callback_) {
++      return false;
++    }
++    close_callback_ = std::move(callback);
++    close_confirmed_callback_ = std::move(on_confirmed_closed);
++    close_timer_.Start(FROM_HERE, kTransferCloseWait,
++                       base::BindOnce(&PageObserver::OnCloseTimeout,
++                                      weak_factory_.GetWeakPtr()));
++    close_proof_timer_.Start(
++        FROM_HERE, kLateTransferCloseProofWindow,
++        base::BindOnce(&PageObserver::ExpireCloseProof,
++                       weak_factory_.GetWeakPtr()));
++    return true;
++  }
++
++  bool CanBeginTransferClose() const {
++    return !navigation_callback_ && !close_callback_;
++  }
++
++  void CancelTransferClose() {
++    close_confirmed_callback_.Reset();
++    close_proof_timer_.Stop();
++    FinishTransferClose(
++        ErrorFor("REF_STALE", "native transfer source changed before close"));
++  }
++
 +  void DidFinishNavigation(content::NavigationHandle* handle) override {
 +    if (!handle || !handle->IsInPrimaryMainFrame()) {
 +      return;
@@ -2990,6 +3024,12 @@ index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6
 +
 +  void WebContentsDestroyed() override {
 +    FinishNavigation(/*committed=*/false);
++    if (close_confirmed_callback_) {
++      close_confirmed_callback_.Run();
++      close_confirmed_callback_.Reset();
++    }
++    close_proof_timer_.Stop();
++    FinishTransferClose(std::nullopt);
 +    if (runtime_) {
 +      runtime_->OnPageDestroyed(page_id_);
 +    }
@@ -2997,6 +3037,23 @@ index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6
 +
 + private:
 +  void OnNavigationTimeout() { FinishNavigation(/*committed=*/false); }
++
++  void OnCloseTimeout() {
++    // ClosePage only requests closure; a renderer may still be running an
++    // unload handler. Keep the separately bounded observer callback so a
++    // later actual WebContents destruction can reconcile the transfer.
++    FinishTransferClose(ErrorFor(
++        "OUTCOME_UNKNOWN", "native tab closure was not confirmed in time"));
++  }
++
++  void ExpireCloseProof() { close_confirmed_callback_.Reset(); }
++
++  void FinishTransferClose(std::optional<Error> error) {
++    close_timer_.Stop();
++    if (close_callback_) {
++      std::move(close_callback_).Run(std::move(error));
++    }
++  }
 +
 +  void FinishNavigation(bool committed) {
 +    navigation_timer_.Stop();
@@ -3010,7 +3067,11 @@ index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6
 +  base::WeakPtr<NativePageRuntime> runtime_;
 +  const std::string page_id_;
 +  base::OneShotTimer navigation_timer_;
++  base::OneShotTimer close_timer_;
++  base::OneShotTimer close_proof_timer_;
 +  base::OnceCallback<void(bool)> navigation_callback_;
++  base::OnceCallback<void(std::optional<Error>)> close_callback_;
++  base::RepeatingClosure close_confirmed_callback_;
 +  std::optional<int64_t> navigation_id_;
 +  std::optional<std::pair<int64_t, bool>> completed_navigation_;
 +  base::WeakPtrFactory<PageObserver> weak_factory_{this};
@@ -3334,6 +3395,229 @@ index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6
 +                  std::move(callback));
 +      return;
 +  }
++}
++
++std::optional<NativePageRuntime::Error>
++NativePageRuntime::ValidateHumanTransferAuthority(
++    Profile* profile,
++    std::string_view principal_id,
++    uint64_t expected_epoch) const {
++  if (!service_ || !profile || principal_id.empty()) {
++    return ErrorFor("NOT_AUTHORIZED", "native transfer authority is unavailable");
++  }
++  const auto binding = service_->GetNativeSpaceBinding(local_space_id_);
++  const auto profile_space = service_->GetLocalSpaceForProfile(profile);
++  if (!binding || binding->local_space_id != local_space_id_ ||
++      binding->product_space_id != product_space_id_ ||
++      binding->channel_token != channel_token_ ||
++      binding->profile_ref != profile_ref_ ||
++      binding->native_instance_id != service_->native_instance_id() ||
++      binding->runtime_generation != runtime_generation_ ||
++      profile->GetPath().AsUTF8Unsafe() != profile_ref_ || !profile_space ||
++      *profile_space != local_space_id_) {
++    return ErrorFor("RUNTIME_REPLACED", "native transfer binding changed");
++  }
++  const auto* leases = service_->control_leases();
++  if (!leases || leases->CheckCommand(local_space_id_, expected_epoch,
++                                      runtime_generation_, base::Time::Now()) !=
++                     spaces::SpaceControlLeaseRegistry::FenceResult::kAllowed) {
++    return ErrorFor("LEASE_STALE", "native transfer lease is stale");
++  }
++  const auto lease = leases->GetLease(local_space_id_);
++  if (!lease || lease->holder !=
++                    spaces::SpaceControlLeaseRegistry::Holder::kHuman ||
++      lease->principal_id != principal_id) {
++    return ErrorFor("NOT_AUTHORIZED",
++                    "native transfer requires the current human lease");
++  }
++  return std::nullopt;
++}
++
++base::expected<std::vector<NativePageRuntime::TransferSource>,
++               NativePageRuntime::Error>
++NativePageRuntime::ListTransferSources(Profile* profile,
++                                       std::string_view principal_id,
++                                       uint64_t expected_epoch) {
++  if (std::optional<Error> error = ValidateHumanTransferAuthority(
++          profile, principal_id, expected_epoch)) {
++    return base::unexpected(std::move(*error));
++  }
++  if (!service_ || !service_->registry() ||
++      !GlobalBrowserCollection::GetInstance()) {
++    return base::unexpected(ErrorFor(
++        "RUNTIME_REPLACED", "native browser window registry is unavailable"));
++  }
++  std::vector<TransferSource> sources;
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [&](BrowserWindowInterface* browser) {
++        if (!browser || !browser->GetTabStripModel()) {
++          return true;
++        }
++        const auto bound_space =
++            service_->registry()->GetSpaceForBrowserWindow(browser);
++        if (!bound_space || *bound_space != local_space_id_) {
++          return true;
++        }
++        TabStripModel* tabs = browser->GetTabStripModel();
++        for (int index = 0; index < tabs->count(); ++index) {
++          content::WebContents* contents = tabs->GetWebContentsAt(index);
++          const GURL url = contents ? contents->GetLastCommittedURL() : GURL();
++          if (!contents || contents->GetBrowserContext() != profile ||
++              contents->GetController().GetPendingEntry() ||
++              (!url.SchemeIsHTTPOrHTTPS()) || url.has_username() ||
++              url.has_password()) {
++            continue;
++          }
++          const std::string page_id = PageId(contents);
++          PageState& state = SyncPageState(page_id, contents);
++          EnsurePageObserver(page_id, contents);
++          const std::optional<std::string> document_identity =
++              content::DevToolsAgentHost::GetPrimaryDocumentIdentityFor(
++                  contents);
++          if (!document_identity || document_identity->empty()) {
++            continue;
++          }
++          sources.push_back(TransferSource{
++              .page_id = page_id,
++              .title = base::UTF16ToUTF8(contents->GetTitle()),
++              .url = url.spec(),
++              .tab_generation = state.document_generation,
++              .document_identity = *document_identity,
++          });
++        }
++        return true;
++      });
++  return sources;
++}
++
++base::expected<base::DictValue, NativePageRuntime::Error>
++NativePageRuntime::SnapshotTransferSource(
++    Profile* profile,
++    std::string_view principal_id,
++    uint64_t expected_epoch,
++    std::string_view page_id,
++    uint64_t expected_tab_generation,
++    std::string_view expected_document_identity,
++    std::string_view expected_url) {
++  if (std::optional<Error> error = ValidateHumanTransferAuthority(
++          profile, principal_id, expected_epoch)) {
++    return base::unexpected(std::move(*error));
++  }
++  ResolvedPage page = FindPage(page_id);
++  if (!page.web_contents || !page.state ||
++      page.web_contents->GetBrowserContext() != profile ||
++      page.web_contents->GetController().GetPendingEntry() ||
++      page.state->document_generation != expected_tab_generation ||
++      CurrentUrl(page.web_contents) != expected_url) {
++    return base::unexpected(
++        ErrorFor("REF_STALE", "native transfer source changed"));
++  }
++  const std::optional<std::string> current_identity =
++      content::DevToolsAgentHost::GetPrimaryDocumentIdentityFor(
++          page.web_contents);
++  if (!current_identity || *current_identity != expected_document_identity) {
++    return base::unexpected(
++        ErrorFor("REF_STALE", "native transfer document changed"));
++  }
++  base::DictValue snapshot;
++  snapshot.Set("lifecycleState", "open");
++  snapshot.Set("pageId", std::string(page_id));
++  snapshot.Set("tabGeneration",
++               static_cast<double>(page.state->document_generation));
++  snapshot.Set("documentIdentity", *current_identity);
++  snapshot.Set("url", CurrentUrl(page.web_contents));
++  return base::DictValue().Set("result", std::move(snapshot));
++}
++
++void NativePageRuntime::CloseTransferSourceIfUnchanged(
++    Profile* profile,
++    std::string_view principal_id,
++    uint64_t expected_epoch,
++    std::string_view page_id,
++    uint64_t expected_tab_generation,
++    std::string_view expected_document_identity,
++    std::string_view expected_url,
++    base::Time command_deadline,
++    Callback callback,
++    base::RepeatingClosure on_confirmed_closed) {
++  if (command_deadline <= base::Time::Now()) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("DEADLINE_EXCEEDED", "native transfer deadline expired")));
++    return;
++  }
++  if (std::optional<Error> error = ValidateHumanTransferAuthority(
++          profile, principal_id, expected_epoch)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  ResolvedPage page = FindPage(page_id);
++  if (!page.web_contents || !page.state ||
++      page.web_contents->GetBrowserContext() != profile ||
++      page.web_contents->GetController().GetPendingEntry() ||
++      page.state->document_generation != expected_tab_generation ||
++      CurrentUrl(page.web_contents) != expected_url) {
++    std::move(callback).Run(base::unexpected(
++        ErrorFor("REF_STALE", "native transfer source changed before close")));
++    return;
++  }
++  const std::optional<std::string> current_identity =
++      content::DevToolsAgentHost::GetPrimaryDocumentIdentityFor(
++          page.web_contents);
++  if (!current_identity || *current_identity != expected_document_identity) {
++    std::move(callback).Run(base::unexpected(ErrorFor(
++        "REF_STALE", "native transfer document changed before close")));
++    return;
++  }
++  if (std::optional<Error> error = ValidateHumanTransferAuthority(
++          profile, principal_id, expected_epoch)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  const auto observer = page_observers_.find(std::string(page_id));
++  if (observer == page_observers_.end() ||
++      !observer->second->CanBeginTransferClose()) {
++    std::move(callback).Run(base::unexpected(ErrorFor(
++        "OUTCOME_UNKNOWN", "native tab closure could not be observed")));
++    return;
++  }
++  const bool observer_started = observer->second->BeginTransferClose(
++      base::BindOnce(&NativePageRuntime::OnTransferSourceCloseFinished,
++                     weak_factory_.GetWeakPtr(), profile,
++                     std::string(principal_id), expected_epoch,
++                     std::move(callback)),
++      std::move(on_confirmed_closed));
++  DCHECK(observer_started);
++  if (command_deadline <= base::Time::Now() ||
++      ValidateHumanTransferAuthority(profile, principal_id, expected_epoch)) {
++    observer->second->CancelTransferClose();
++    return;
++  }
++  if (!content::DevToolsAgentHost::CloseIfDocumentUnchangedFor(
++          page.web_contents, std::string(expected_document_identity),
++          std::string(expected_url))) {
++    observer->second->CancelTransferClose();
++  }
++}
++
++void NativePageRuntime::OnTransferSourceCloseFinished(
++    Profile* profile,
++    std::string principal_id,
++    uint64_t expected_epoch,
++    Callback callback,
++    std::optional<Error> close_error) {
++  if (close_error) {
++    std::move(callback).Run(base::unexpected(std::move(*close_error)));
++    return;
++  }
++  if (std::optional<Error> error = ValidateHumanTransferAuthority(
++          profile, principal_id, expected_epoch)) {
++    std::move(callback).Run(base::unexpected(std::move(*error)));
++    return;
++  }
++  base::DictValue closed;
++  closed.Set("closed", true);
++  std::move(callback).Run(base::ok(
++      base::DictValue().Set("result", std::move(closed))));
 +}
 +
 +void NativePageRuntime::ExecuteList(Profile* profile,
@@ -3757,10 +4041,10 @@ index 0000000000000000000000000000000000000000..3d79d8c8630d8a422ea3cc33588dc2b6
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime.h b/chrome/browser/cloud_chrome/automation/native_page_runtime.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c8630d638
+index 0000000000000000000000000000000000000000..112bea1401f33874128b9def5be1b15fa00439ca
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime.h
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,221 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3774,6 +4058,7 @@ index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c
 +#include <optional>
 +#include <string>
 +#include <string_view>
++#include <vector>
 +
 +#include "base/functional/callback.h"
 +#include "base/memory/raw_ptr.h"
@@ -3810,6 +4095,14 @@ index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c
 +  using Result = base::expected<base::DictValue, Error>;
 +  using Callback = base::OnceCallback<void(Result)>;
 +
++  struct TransferSource {
++    std::string page_id;
++    std::string title;
++    std::string url;
++    uint64_t tab_generation = 0;
++    std::string document_identity;
++  };
++
 +  NativePageRuntime(base::WeakPtr<spaces::SpaceBrowserService> service,
 +                    std::string local_space_id,
 +                    std::string product_space_id,
@@ -3824,6 +4117,32 @@ index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c
 +               std::string principal_id,
 +               base::DictValue command,
 +               Callback callback);
++
++  // Browser-owned transfer operations are deliberately separate from Execute,
++  // so public agent commands cannot read or close tabs through this surface.
++  base::expected<std::vector<TransferSource>, Error> ListTransferSources(
++      Profile* profile,
++      std::string_view principal_id,
++      uint64_t expected_epoch);
++  base::expected<base::DictValue, Error> SnapshotTransferSource(
++      Profile* profile,
++      std::string_view principal_id,
++      uint64_t expected_epoch,
++      std::string_view page_id,
++      uint64_t expected_tab_generation,
++      std::string_view expected_document_identity,
++      std::string_view expected_url);
++  void CloseTransferSourceIfUnchanged(
++      Profile* profile,
++      std::string_view principal_id,
++      uint64_t expected_epoch,
++      std::string_view page_id,
++      uint64_t expected_tab_generation,
++      std::string_view expected_document_identity,
++      std::string_view expected_url,
++      base::Time command_deadline,
++      Callback callback,
++      base::RepeatingClosure on_confirmed_closed);
 +
 + private:
 +  class PageObserver;
@@ -3860,6 +4179,10 @@ index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c
 +  std::optional<Error> ValidateAuthority(Profile* profile,
 +                                         std::string_view principal_id,
 +                                         const ParsedCommand& command) const;
++  std::optional<Error> ValidateHumanTransferAuthority(
++      Profile* profile,
++      std::string_view principal_id,
++      uint64_t expected_epoch) const;
 +  std::string PageId(content::WebContents* web_contents) const;
 +  ResolvedPage FindPage(std::string_view page_id);
 +  PageState& SyncPageState(std::string_view page_id,
@@ -3870,6 +4193,12 @@ index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c
 +                            content::WebContents* web_contents);
 +  void OnPageDestroyed(std::string page_id);
 +  void RemovePageObserver(std::string page_id);
++  void OnTransferSourceCloseFinished(
++      Profile* profile,
++      std::string principal_id,
++      uint64_t expected_epoch,
++      Callback callback,
++      std::optional<Error> close_error);
 +  base::DictValue PageSummary(std::string_view page_id,
 +                              content::WebContents* web_contents,
 +                              bool active,
@@ -3937,6 +4266,169 @@ index 0000000000000000000000000000000000000000..fc0cdc10a6ca4a86deac3ec2a5305c8c
 +}  // namespace cloud_chrome::automation
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_NATIVE_PAGE_RUNTIME_H_
+diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..b9bec2b8946b16540bc8c033811715376a9669ac
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc
+@@ -0,0 +1,157 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <algorithm>
++#include <memory>
++#include <string>
++#include <string_view>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/test/run_until.h"
++#include "base/test/test_future.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/automation/native_page_runtime.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "chrome/test/base/ui_test_utils.h"
++#include "components/javascript_dialogs/app_modal_dialog_controller.h"
++#include "components/javascript_dialogs/app_modal_dialog_view.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/test/browser_test.h"
++#include "content/public/test/browser_test_utils.h"
++#include "net/test/embedded_test_server/embedded_test_server.h"
++
++namespace cloud_chrome::automation {
++namespace {
++
++using SourceCloseResult = NativePageRuntime::Result;
++
++bool IsConfirmedClosed(const SourceCloseResult& result) {
++  if (!result.has_value()) {
++    return false;
++  }
++  const base::DictValue* payload = result->FindDict("result");
++  return payload && payload->FindBool("closed").value_or(false);
++}
++
++class NativePageRuntimeBrowserTest : public InProcessBrowserTest {
++ protected:
++  std::string CreateLocalSpace() {
++    auto* service = g_browser_process->GetFeatures()->space_browser_service();
++    const std::vector<std::string> before = service->registry()->GetSpaceIds();
++    service->CreateLocalSpace();
++    std::string created_id;
++    const bool ready = base::test::RunUntil([&] {
++      for (const std::string& id : service->registry()->GetSpaceIds()) {
++        if (id.starts_with("local-") &&
++            std::find(before.begin(), before.end(), id) == before.end() &&
++            service->registry()->GetBrowserWindow(id) &&
++            service->registry()->GetProfile(id)) {
++          created_id = id;
++          return true;
++        }
++      }
++      return false;
++    });
++    return ready ? created_id : std::string();
++  }
++};
++
++IN_PROC_BROWSER_TEST_F(NativePageRuntimeBrowserTest,
++                       SourceCloseWaitsForWebContentsDestroyed) {
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  ASSERT_NE(service, nullptr);
++  embedded_test_server()->AddDefaultHandlers(GetChromeTestDataDir());
++  ASSERT_TRUE(embedded_test_server()->Start());
++
++  const std::string local_space_id = CreateLocalSpace();
++  ASSERT_FALSE(local_space_id.empty());
++  Profile* profile = service->registry()->GetProfile(local_space_id);
++  ASSERT_NE(profile, nullptr);
++  BrowserWindowInterface* window =
++      service->registry()->GetBrowserWindow(local_space_id);
++  ASSERT_NE(window, nullptr);
++  ASSERT_NE(window->GetTabStripModel(), nullptr);
++  auto* tabs = window->GetTabStripModel();
++  content::WebContents* ordinary = tabs->GetActiveWebContents();
++  ASSERT_NE(ordinary, nullptr);
++  const GURL ordinary_url = embedded_test_server()->GetURL("/title1.html");
++  ASSERT_TRUE(content::NavigateToURL(ordinary, ordinary_url));
++
++  auto extra = content::WebContents::Create(
++      content::WebContents::CreateParams(profile));
++  ASSERT_NE(extra, nullptr);
++  tabs->AppendWebContents(std::move(extra), false);
++  content::WebContents* beforeunload = tabs->GetWebContentsAt(tabs->count() - 1);
++  ASSERT_NE(beforeunload, nullptr);
++  const GURL beforeunload_url =
++      embedded_test_server()->GetURL("/beforeunload.html");
++  ASSERT_TRUE(content::NavigateToURL(beforeunload, beforeunload_url));
++  content::PrepContentsForBeforeUnloadTest(beforeunload);
++
++  constexpr std::string_view kProductSpaceId = "product-native-close-test";
++  constexpr std::string_view kChannelToken = "test-channel";
++  constexpr std::string_view kPrincipalId = "test-owner";
++  ASSERT_TRUE(service->BindProductSpaceForProfile(
++      profile, std::string(kProductSpaceId), std::string(kChannelToken), 1));
++  ASSERT_EQ(service->ApplyProductControlLease(
++                profile, kProductSpaceId, "human", std::string(kPrincipalId),
++                1, base::Time::Now() + base::Minutes(2), 1),
++            cloud_chrome::spaces::SpaceControlLeaseRegistry::ApplyResult::
++                kApplied);
++  NativePageRuntime runtime(service->GetWeakPtr(), local_space_id,
++                            std::string(kProductSpaceId),
++                            std::string(kChannelToken),
++                            profile->GetPath().AsUTF8Unsafe(), 1);
++  auto listed = runtime.ListTransferSources(profile, kPrincipalId, 1);
++  ASSERT_TRUE(listed.has_value());
++  ASSERT_EQ(listed->size(), 2u);
++  const auto ordinary_source =
++      std::find_if(listed->begin(), listed->end(), [&](const auto& source) {
++        return source.url == ordinary_url.spec();
++      });
++  const auto beforeunload_source =
++      std::find_if(listed->begin(), listed->end(), [&](const auto& source) {
++        return source.url == beforeunload_url.spec();
++      });
++  ASSERT_NE(ordinary_source, listed->end());
++  ASSERT_NE(beforeunload_source, listed->end());
++
++  base::test::TestFuture<SourceCloseResult> ordinary_closed;
++  runtime.CloseTransferSourceIfUnchanged(
++      profile, kPrincipalId, 1, ordinary_source->page_id,
++      ordinary_source->tab_generation, ordinary_source->document_identity,
++      ordinary_source->url, base::Time::Now() + base::Seconds(30),
++      ordinary_closed.GetCallback(), base::DoNothing());
++  ASSERT_TRUE(ordinary_closed.Wait());
++  EXPECT_TRUE(IsConfirmedClosed(ordinary_closed.Get()));
++  EXPECT_EQ(tabs->count(), 1);
++
++  tabs->ActivateTabAt(tabs->GetIndexOfWebContents(beforeunload));
++  base::test::TestFuture<SourceCloseResult> confirmed_after_dialog;
++  runtime.CloseTransferSourceIfUnchanged(
++      profile, kPrincipalId, 1, beforeunload_source->page_id,
++      beforeunload_source->tab_generation,
++      beforeunload_source->document_identity, beforeunload_source->url,
++      base::Time::Now() + base::Seconds(30),
++      confirmed_after_dialog.GetCallback(), base::DoNothing());
++  auto* dialog = ui_test_utils::WaitForAppModalDialog();
++  ASSERT_NE(dialog, nullptr);
++  EXPECT_FALSE(confirmed_after_dialog.IsReady());
++  EXPECT_EQ(tabs->count(), 1);
++  dialog->view()->AcceptAppModalDialog();
++  ASSERT_TRUE(confirmed_after_dialog.Wait());
++  EXPECT_TRUE(IsConfirmedClosed(confirmed_after_dialog.Get()));
++
++  service->RemoveLocalSpace(local_space_id);
++}
++
++}  // namespace
++}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.cc b/chrome/browser/cloud_chrome/automation/ref_lifecycle_observer.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..c86ecf91740194da280a5c536f6682f7b9df6ecc
@@ -12131,10 +12623,10 @@ index c76bba135901cf2ff205e59ffe58a74a4031eae3..a5bd3811d5893da0cdb170c79f3325df
        "data_sharing:resources",
 diff --git a/chrome/browser/resources/cloud_chrome_remote/BUILD.gn b/chrome/browser/resources/cloud_chrome_remote/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..d2abffe7f9da973fe8e823ae889ccea69066cbbf
+index 0000000000000000000000000000000000000000..107ba07e7cf99f668d455742f64742ad319c1de1
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/BUILD.gn
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +# Copyright 2026 The Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -12152,6 +12644,7 @@ index 0000000000000000000000000000000000000000..d2abffe7f9da973fe8e823ae889ccea6
 +  ts_files = [
 +    "controls.ts",
 +    "endpoint.ts",
++    "local_moves.ts",
 +    "moves.ts",
 +    "protocol.ts",
 +    "viewer.ts",
@@ -12758,10 +13251,10 @@ index 0000000000000000000000000000000000000000..2e1efb8bd85c671224bea0a853003dbb
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/index.html b/chrome/browser/resources/cloud_chrome_remote/index.html
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca0e8382451e8401ae27dd145f66f8a745a9809c
+index 0000000000000000000000000000000000000000..223a3603d8b7decaa333774ad9deea7f7b3859fe
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/index.html
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,163 @@
 +<!doctype html>
 +<!-- Copyright 2026 The Chromium Authors
 +     Use of this source code is governed by a BSD-style license that can be
@@ -12801,6 +13294,29 @@ index 0000000000000000000000000000000000000000..ca0e8382451e8401ae27dd145f66f8a7
 +      <button id="native-create-space" type="button" disabled>Create and pair a local Space</button>
 +      <p id="native-pair-status" role="status">Not paired</p>
 +    </section>
++    <details id="local-move-panel" hidden>
++      <summary>Move a local tab to a Cloud Space</summary>
++      <p>The destination opens the website URL. The local tab closes only after the destination confirms the transfer.</p>
++      <label>Local tab
++        <select id="local-move-source" disabled>
++          <option value="">Pair this profile to list its tabs</option>
++        </select>
++      </label>
++      <label>Cloud destination
++        <select id="local-move-destination" disabled>
++          <option value="">Choose a local tab first</option>
++        </select>
++      </label>
++      <div class="navigation">
++        <button id="local-move-refresh" type="button">Refresh tabs and Spaces</button>
++        <button id="local-move-start" type="button" disabled>Move tab</button>
++        <button id="local-move-cancel" type="button" hidden>Cancel move</button>
++        <button id="local-move-status" type="button" hidden>Check outcome</button>
++        <button id="local-move-retry" type="button" hidden>Retry same move</button>
++        <button id="local-move-new" type="button" hidden>Choose another tab</button>
++      </div>
++      <p id="local-move-message" role="status">Sign in and pair this local profile.</p>
++    </details>
 +    <form id="connection" autocomplete="off">
 +      <fieldset id="settings">
 +        <legend>Connection</legend>
@@ -12902,6 +13418,367 @@ index 0000000000000000000000000000000000000000..ca0e8382451e8401ae27dd145f66f8a7
 +  </main>
 +</body>
 +</html>
+diff --git a/chrome/browser/resources/cloud_chrome_remote/local_moves.ts b/chrome/browser/resources/cloud_chrome_remote/local_moves.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..86da109d51430d334006bd035adb3d938f78cd88
+--- /dev/null
++++ b/chrome/browser/resources/cloud_chrome_remote/local_moves.ts
+@@ -0,0 +1,355 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++import type {PageHandlerRemote} from './cloud_chrome_remote.mojom-webui.js';
++
++interface MoveSource {
++  handle: string;
++  title: string;
++  url: string;
++}
++
++interface MoveDestination {
++  id: string;
++  name: string;
++  expiresAtMs: number;
++}
++
++interface MoveRecord {
++  transferId: string;
++  phase: string;
++  result: {
++    outcome: string;
++    retryable: boolean;
++    destinationReady: boolean;
++    sourceClosed: boolean;
++    sourceRetained: boolean;
++    sourceState: string;
++  };
++}
++
++const panel = document.querySelector<HTMLDetailsElement>('#local-move-panel')!;
++const sourceSelect = document.querySelector<HTMLSelectElement>('#local-move-source')!;
++const destinationSelect =
++    document.querySelector<HTMLSelectElement>('#local-move-destination')!;
++const startButton =
++    document.querySelector<HTMLButtonElement>('#local-move-start')!;
++const refreshButton =
++    document.querySelector<HTMLButtonElement>('#local-move-refresh')!;
++const cancelButton =
++    document.querySelector<HTMLButtonElement>('#local-move-cancel')!;
++const statusButton =
++    document.querySelector<HTMLButtonElement>('#local-move-status')!;
++const retryButton =
++    document.querySelector<HTMLButtonElement>('#local-move-retry')!;
++const newButton =
++    document.querySelector<HTMLButtonElement>('#local-move-new')!;
++const message = document.querySelector<HTMLElement>('#local-move-message')!;
++
++let handler: PageHandlerRemote|null = null;
++let listSpaces: (() => Promise<unknown>)|null = null;
++let sources: MoveSource[] = [];
++let destinations: MoveDestination[] = [];
++let transferId = '';
++let currentRecord: MoveRecord|null = null;
++let startPending = false;
++let actionPending = false;
++let ambiguousStart = false;
++let sessionGeneration = 0;
++
++function record(value: unknown): Record<string, unknown>|null {
++  return typeof value === 'object' && value !== null && !Array.isArray(value) ?
++      value as Record<string, unknown> : null;
++}
++
++function readMoveRecord(value: unknown): MoveRecord|null {
++  const row = record(value);
++  const result = record(row?.['result']);
++  if (typeof row?.['transferId'] !== 'string' || typeof row['phase'] !== 'string' ||
++      typeof result?.['outcome'] !== 'string') {
++    return null;
++  }
++  return {
++    transferId: row['transferId'],
++    phase: row['phase'],
++    result: {
++      outcome: result['outcome'],
++      retryable: result['retryable'] === true,
++      destinationReady: result['destinationReady'] === true,
++      sourceClosed: result['sourceClosed'] === true,
++      sourceRetained: result['sourceRetained'] === true,
++      sourceState: typeof result['sourceState'] === 'string' ?
++          result['sourceState'] : 'unknown',
++    },
++  };
++}
++
++function render() {
++  panel.hidden = handler === null;
++  const selectedSource = sources.some(item => item.handle === sourceSelect.value);
++  const selectedDestination =
++      destinations.some(item => item.id === destinationSelect.value &&
++          item.expiresAtMs > Date.now());
++  const terminal = currentRecord !== null &&
++      ['completed', 'failed', 'cancelled'].includes(currentRecord.phase);
++  sourceSelect.disabled = sources.length === 0 || startPending || actionPending ||
++      (transferId !== '' && !terminal);
++  refreshButton.disabled = startPending || actionPending ||
++      (transferId !== '' && !terminal);
++  destinationSelect.disabled = destinations.length === 0 || startPending ||
++      actionPending || (transferId !== '' && !terminal);
++  startButton.disabled = !selectedSource || !selectedDestination || startPending ||
++      actionPending || transferId !== '';
++  cancelButton.hidden = transferId === '' ||
++      (!startPending && !currentRecord?.result?.retryable && terminal);
++  cancelButton.disabled = actionPending;
++  statusButton.hidden = transferId === '' || startPending;
++  statusButton.disabled = actionPending;
++  retryButton.hidden = transferId === '' ||
++      (!ambiguousStart && !currentRecord?.result?.retryable);
++  retryButton.disabled = actionPending || startPending;
++  newButton.hidden = transferId === '' || !terminal;
++  newButton.disabled = actionPending || startPending;
++}
++
++function showRecord(value: unknown) {
++  const next = readMoveRecord(value);
++  if (!next || next.transferId !== transferId) {
++    message.textContent = 'The move outcome is not confirmed. Check the same move again.';
++    statusButton.hidden = false;
++    retryButton.hidden = false;
++    return;
++  }
++  currentRecord = next;
++  if (next.result.outcome === 'completed') {
++    message.textContent = 'The destination confirmed the page. The local tab was closed.';
++  } else if (next.result.outcome === 'cancelled') {
++    message.textContent = 'The move was cancelled. The local tab remains open.';
++  } else if (next.result.outcome === 'partial') {
++    message.textContent = next.result.destinationReady ?
++        next.result.sourceState === 'open' ?
++            'The destination opened the page. The local tab remains open.' :
++            next.result.sourceState === 'closed' ?
++                'The destination opened the page and the source is closed.' :
++                'The destination opened the page, but the source state is unconfirmed.' :
++        next.result.sourceState === 'open' ?
++            'The transfer ended partially. The local tab remains open.' :
++            'The transfer ended partially; check the local tab before trying again.';
++  } else if (next.result.outcome === 'failed') {
++    message.textContent = next.result.sourceState === 'open' ?
++        'The transfer failed. The local tab remains open.' :
++        'The transfer failed; check the local tab before trying again.';
++  } else if (next.result.outcome === 'uncertain') {
++    message.textContent = 'The outcome is uncertain. Check or retry this same move.';
++  } else {
++    message.textContent = 'The destination is opening the page…';
++  }
++  ambiguousStart = false;
++  render();
++}
++
++async function run(action: 'start'|'status'|'cancel'|'retry') {
++  if (!handler || !transferId || actionPending) {
++    return;
++  }
++  const currentHandler = handler;
++  const currentGeneration = sessionGeneration;
++  const currentTransferId = transferId;
++  actionPending = action !== 'start';
++  if (action === 'start') {
++    startPending = true;
++    message.textContent = 'Opening the page in the Cloud Space…';
++  } else if (action === 'cancel') {
++    message.textContent = 'Cancelling this move…';
++  } else if (action === 'status') {
++    message.textContent = 'Checking the move outcome…';
++  } else {
++    message.textContent = 'Retrying the same move…';
++  }
++  render();
++  try {
++    const response = await currentHandler.runLocalMove(currentTransferId, action);
++    if (handler !== currentHandler || sessionGeneration !== currentGeneration ||
++        transferId !== currentTransferId) {
++      return;
++    }
++    if (!response.result.success) {
++      const definitiveStartRejection = action === 'start' &&
++          response.result.status >= 400 && response.result.status < 500 &&
++          currentRecord === null;
++      if (definitiveStartRejection) {
++        transferId = '';
++        ambiguousStart = false;
++        message.textContent = 'The move was rejected before it started. Refresh tabs and Spaces, then choose again.';
++      } else {
++        ambiguousStart = action === 'start' || ambiguousStart;
++        message.textContent = 'No confirmed response. Check or retry the same move ID.';
++      }
++      return;
++    }
++    let value: unknown;
++    try {
++      value = JSON.parse(response.result.responseBody);
++    } catch {
++      ambiguousStart = action === 'start' || ambiguousStart;
++      message.textContent = 'The move response could not be verified. Check the same move.';
++      return;
++    }
++    showRecord(value);
++  } catch {
++    if (handler === currentHandler && sessionGeneration === currentGeneration &&
++        transferId === currentTransferId) {
++      ambiguousStart = action === 'start' || ambiguousStart;
++      message.textContent = 'No confirmed response. Check or retry the same move ID.';
++    }
++  } finally {
++    if (handler === currentHandler && sessionGeneration === currentGeneration) {
++      if (action === 'start') {
++        startPending = false;
++      } else {
++        actionPending = false;
++      }
++      render();
++    }
++  }
++}
++
++export function initLocalMoves(
++    pageHandler: PageHandlerRemote,
++    getSpaces: () => Promise<unknown>) {
++  handler = pageHandler;
++  listSpaces = getSpaces;
++  ++sessionGeneration;
++  render();
++  void refreshLocalMoves();
++}
++
++export function resetLocalMoves() {
++  ++sessionGeneration;
++  handler = null;
++  listSpaces = null;
++  sources = [];
++  destinations = [];
++  transferId = '';
++  currentRecord = null;
++  startPending = false;
++  actionPending = false;
++  ambiguousStart = false;
++  sourceSelect.replaceChildren(new Option('Sign in and pair a local profile', ''));
++  destinationSelect.replaceChildren(new Option('Choose a local tab first', ''));
++  message.textContent = 'Sign in and pair this local profile.';
++  render();
++}
++
++export async function refreshLocalMoves() {
++  if (!handler || !listSpaces) {
++    resetLocalMoves();
++    return;
++  }
++  const currentHandler = handler;
++  const currentGeneration = sessionGeneration;
++  message.textContent = 'Loading local tabs and Cloud destinations…';
++  try {
++    const [sourceResponse, spacesValue] = await Promise.all([
++      currentHandler.listLocalMoveSources(), listSpaces(),
++    ]);
++    if (handler !== currentHandler || sessionGeneration !== currentGeneration) {
++      return;
++    }
++    sources = sourceResponse.sources.map(source => ({
++      handle: source.handle,
++      title: source.title,
++      url: source.url,
++    }));
++    const rows = Array.isArray(spacesValue) ? spacesValue : [];
++    destinations = rows.flatMap(value => {
++      const space = record(value);
++      const lease = record(space?.['lease']);
++      const expiresAtMs = lease?.['expiresAtMs'];
++      const generation = space?.['runtimeGeneration'];
++      if (typeof space?.['id'] !== 'string' || typeof space['name'] !== 'string' ||
++          space['location'] !== 'cloud' || space['lifecycleState'] !== 'active' ||
++          typeof generation !== 'number' || !Number.isSafeInteger(generation) ||
++          lease?.['runtimeGeneration'] !== generation ||
++          typeof expiresAtMs !== 'number' || expiresAtMs <= Date.now() ||
++          lease?.['holder'] !== 'human' || lease['heldByYou'] !== true) {
++        return [];
++      }
++      return [{id: space['id'], name: space['name'], expiresAtMs}];
++    });
++    sourceSelect.replaceChildren(
++        new Option(sources.length ? 'Choose a local website tab' :
++                      'Open a website tab in this Space first', ''),
++        ...sources.map(source => new Option(
++            source.title || source.url, source.handle)));
++    destinationSelect.replaceChildren(
++        new Option(destinations.length ? 'Choose a Cloud destination' :
++                      'Open and take control of a Cloud Space first', ''),
++        ...destinations.map(space => new Option(space.name, space.id)));
++    sourceSelect.disabled = sources.length === 0;
++    destinationSelect.disabled = destinations.length === 0;
++    message.textContent = sourceResponse.truncated ?
++        'Showing the first 128 eligible local tabs. Close tabs or choose one to continue.' :
++        !sources.length ?
++        'No eligible website tabs are open in the paired local Space.' :
++        !destinations.length ?
++            'No active Cloud destination with your human control is available.' :
++            'Choose a local website tab and a Cloud destination.';
++  } catch {
++    if (handler !== currentHandler || sessionGeneration !== currentGeneration) {
++      return;
++    }
++    sources = [];
++    destinations = [];
++    sourceSelect.replaceChildren(new Option('Local tab list unavailable', ''));
++    destinationSelect.replaceChildren(new Option('Cloud Space list unavailable', ''));
++    message.textContent = 'Could not load eligible tabs or Cloud destinations.';
++  }
++  render();
++}
++
++sourceSelect.addEventListener('change', render);
++destinationSelect.addEventListener('change', render);
++refreshButton.addEventListener('click', () => { void refreshLocalMoves(); });
++startButton.addEventListener('click', async () => {
++  if (!handler || transferId || !sourceSelect.value || !destinationSelect.value) {
++    return;
++  }
++  const currentHandler = handler;
++  const currentGeneration = sessionGeneration;
++  startButton.disabled = true;
++  message.textContent = 'Preparing the move…';
++  try {
++    const response = await currentHandler.beginLocalMove(
++        sourceSelect.value, destinationSelect.value);
++    if (handler !== currentHandler || sessionGeneration !== currentGeneration) {
++      return;
++    }
++    if (!response.success || !response.transferId) {
++      message.textContent = 'The selected tab or lease changed. Refresh and try again.';
++      return;
++    }
++    transferId = response.transferId;
++    currentRecord = null;
++    render();
++    void run('start');
++  } catch {
++    if (handler === currentHandler && sessionGeneration === currentGeneration) {
++      message.textContent = 'Could not prepare this move. Refresh the tab list and retry.';
++    }
++  } finally {
++    if (handler === currentHandler && sessionGeneration === currentGeneration) {
++      render();
++    }
++  }
++});
++
++cancelButton.addEventListener('click', () => { void run('cancel'); });
++statusButton.addEventListener('click', () => { void run('status'); });
++retryButton.addEventListener('click', () => { void run('retry'); });
++newButton.addEventListener('click', () => {
++  transferId = '';
++  currentRecord = null;
++  void refreshLocalMoves();
++});
 diff --git a/chrome/browser/resources/cloud_chrome_remote/moves.ts b/chrome/browser/resources/cloud_chrome_remote/moves.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..e6ed4af1abb1d98d9f8aa9bb2c76504a25802d69
@@ -13345,10 +14222,10 @@ index 0000000000000000000000000000000000000000..17462c657968a437b121a4a8a68b911b
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/viewer.css b/chrome/browser/resources/cloud_chrome_remote/viewer.css
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5b7b54f72c1f29543cd35d376e03662b71269bb
+index 0000000000000000000000000000000000000000..db704abff28ce10be27077fb83a9bb18ee960056
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/viewer.css
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,348 @@
 +/* Copyright 2026 The Chromium Authors
 + * Use of this source code is governed by a BSD-style license that can be
 + * found in the LICENSE file. */
@@ -13663,6 +14540,17 @@ index 0000000000000000000000000000000000000000..b5b7b54f72c1f29543cd35d376e03662
 +  padding: .65rem 1rem;
 +}
 +
++#local-move-panel {
++  background: var(--frame);
++  border-top: 1px solid var(--edge);
++  padding: .65rem 1rem;
++}
++
++#local-move-panel label,
++#local-move-panel .navigation {
++  margin-top: .5rem;
++}
++
 +#move-panel form,
 +#move-panel .navigation {
 +  margin-top: .5rem;
@@ -13688,10 +14576,10 @@ index 0000000000000000000000000000000000000000..b5b7b54f72c1f29543cd35d376e03662
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/viewer.ts b/chrome/browser/resources/cloud_chrome_remote/viewer.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a75c5a01a
+index 0000000000000000000000000000000000000000..3e24a368a9e5672f2818928b2422e0f7e4100029
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/viewer.ts
-@@ -0,0 +1,545 @@
+@@ -0,0 +1,560 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -13701,6 +14589,7 @@ index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a
 +import type {WorkerEndpoint} from './endpoint.js';
 +import {loopbackWorkerEndpoint, pinnedWorkerEndpoint, workerUrl} from './endpoint.js';
 +import {resetMove, startMove} from './moves.js';
++import {initLocalMoves, refreshLocalMoves, resetLocalMoves} from './local_moves.js';
 +import type {FrameRevision, TabTarget, ViewerCommand, ViewerFrame, ViewerSession} from './protocol.js';
 +import {DOCUMENT_JPEG_PROTOCOL, readSession, readSurfaceEvent, readViewerFrame} from './protocol.js';
 +
@@ -13797,6 +14686,15 @@ index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a
 +  } finally {
 +    signal.removeEventListener('abort', cancel);
 +  }
++}
++
++async function requestProductSpaces(): Promise<unknown> {
++  const response = await requestViewer(
++      ViewerOperation.kListSpaces, AbortSignal.timeout(6000));
++  if (!response.ok) {
++    throw new Error('space_list_unavailable');
++  }
++  return response.json();
 +}
 +
 +function stop(message: string, canReconnect: boolean) {
@@ -14099,7 +14997,9 @@ index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a
 +    signOut.hidden = false;
 +    nativeCreateSpace.disabled = false;
 +    connectButton.disabled = false;
++    initLocalMoves(loginHandler, requestProductSpaces);
 +    await refreshPairableSpaces();
++    await refreshLocalMoves();
 +  } catch {
 +    accountStatus.textContent = 'Sign-in failed. Try again.';
 +    signIn.disabled = false;
@@ -14124,6 +15024,7 @@ index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a
 +      throw new Error('pairing_mismatch');
 +    }
 +    await refreshPairableSpaces();
++    await refreshLocalMoves();
 +    const currentSpace = pairableSpaces.find(entry => entry.id === space.id);
 +    if (!currentSpace ||
 +        Number(result.runtimeGeneration) !== currentSpace.runtimeGeneration) {
@@ -14158,6 +15059,7 @@ index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a
 +      throw new Error('local_space_pair_failed');
 +    }
 +    await refreshPairableSpaces();
++    await refreshLocalMoves();
 +    const space = pairableSpaces.find(item => item.id === result.productSpaceId);
 +    if (!space || Number(result.runtimeGeneration) !== space.runtimeGeneration) {
 +      throw new Error('created_space_not_visible_or_stale');
@@ -14193,6 +15095,7 @@ index 0000000000000000000000000000000000000000..1952ef83b54573849efc0e4ab4cd876a
 +    return;
 +  }
 +  productSession = null;
++  resetLocalMoves();
 +  pairableSpaces = [];
 +  nativePairSpace.replaceChildren(new Option('Sign in to load Spaces', ''));
 +  nativePairSpace.disabled = true;
@@ -16020,10 +16923,10 @@ index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961d8b890cb
+index 0000000000000000000000000000000000000000..229fe572e33f8059c7553bceeff6c895b888a8ef
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
-@@ -0,0 +1,1765 @@
+@@ -0,0 +1,2270 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16041,6 +16944,7 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +#include <atomic>
 +#include <cmath>
 +#include <cstdint>
++#include <limits>
 +#include <optional>
 +#include <string>
 +#include <string_view>
@@ -16053,6 +16957,7 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +#include "base/functional/bind.h"
 +#include "base/json/json_reader.h"
 +#include "base/json/json_writer.h"
++#include "base/strings/escape.h"
 +#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_split.h"
 +#include "base/strings/string_util.h"
@@ -16153,6 +17058,24 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +#else
 +  return std::nullopt;
 +#endif
++}
++
++std::optional<uint64_t> ReadSafeUnsigned(const base::Value* value) {
++  if (!value) {
++    return std::nullopt;
++  }
++  if (const std::optional<int> integer = value->GetIfInt()) {
++    if (*integer < 0) {
++      return std::nullopt;
++    }
++    return static_cast<uint64_t>(*integer);
++  }
++  const std::optional<double> number = value->GetIfDouble();
++  if (!number || !std::isfinite(*number) || *number < 0 ||
++      std::trunc(*number) != *number || *number > 9007199254740991.0) {
++    return std::nullopt;
++  }
++  return static_cast<uint64_t>(*number);
 +}
 +
 +constexpr net::NetworkTrafficAnnotationTag kLoginTrafficAnnotation =
@@ -16450,6 +17373,316 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +  }
 +}
 +
++void CloudChromeLoginHandler::ListLocalMoveSources(
++    ListLocalMoveSourcesCallback callback) {
++  std::vector<mojom::NativeMoveSourcePtr> result;
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  if (!profile || !service || session_id_.empty() || sign_out_callback_ ||
++      paired_channel_token_.empty() || !native_page_runtime_) {
++    std::move(callback).Run(std::move(result), false);
++    return;
++  }
++  const auto lease = service->control_leases()->GetLease(paired_local_space_id_);
++  if (!lease || !ValidateCurrentHumanLease(paired_product_space_id_,
++                                           lease->epoch)) {
++    std::move(callback).Run(std::move(result), false);
++    return;
++  }
++  auto sources = native_page_runtime_->ListTransferSources(
++      profile, lease->principal_id, lease->epoch);
++  if (!sources.has_value()) {
++    std::move(callback).Run(std::move(result), false);
++    return;
++  }
++  // Old offers are disposable, but a pending move retains its original source
++  // identity until the transfer reaches a terminal phase.
++  for (auto it = native_move_sources_.begin();
++       it != native_move_sources_.end();) {
++    const bool active = std::any_of(
++        local_moves_.begin(), local_moves_.end(), [&](const auto& move) {
++          return !move.second.terminal &&
++                 move.second.source_handle == it->first;
++        });
++    if (!active) {
++      it = native_move_sources_.erase(it);
++    } else {
++      ++it;
++    }
++  }
++  native_move_source_order_.erase(
++      std::remove_if(native_move_source_order_.begin(),
++                     native_move_source_order_.end(), [&](const auto& handle) {
++                       return !native_move_sources_.contains(handle);
++                     }),
++      native_move_source_order_.end());
++  constexpr size_t kMaxMoveSources = 128;
++  bool truncated = sources->size() > kMaxMoveSources;
++  if (sources->size() > kMaxMoveSources) {
++    sources->resize(kMaxMoveSources);
++  }
++  for (auto& source : *sources) {
++    if (native_move_sources_.size() >= kMaxMoveSources) {
++      truncated = true;
++      break;
++    }
++    const std::string handle = base::Uuid::GenerateRandomV4().AsLowercaseString();
++    NativeMoveSourceState state;
++    state.handle = handle;
++    state.page_id = std::move(source.page_id);
++    state.title = std::move(source.title);
++    state.url = std::move(source.url);
++    state.document_identity = std::move(source.document_identity);
++    state.tab_generation = source.tab_generation;
++    state.epoch = lease->epoch;
++    state.runtime_generation = paired_runtime_generation_;
++    state.product_space_id = paired_product_space_id_;
++    state.local_space_id = paired_local_space_id_;
++    state.profile_ref = paired_profile_ref_;
++    state.channel_token = paired_channel_token_;
++    state.native_instance_id = service->native_instance_id();
++    native_move_sources_.emplace(handle, state);
++    native_move_source_order_.push_back(handle);
++    result.push_back(mojom::NativeMoveSource::New(
++        handle, state.title.empty() ? state.url : state.title, state.url));
++  }
++  std::move(callback).Run(std::move(result), truncated);
++}
++
++void CloudChromeLoginHandler::BeginLocalMove(
++    const std::string& source_handle,
++    const std::string& destination_space_id,
++    BeginLocalMoveCallback callback) {
++  const auto source = native_move_sources_.find(source_handle);
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  if (source == native_move_sources_.end() || destination_space_id.empty() ||
++      destination_space_id.size() > 128 ||
++      destination_space_id == paired_product_space_id_ || !service ||
++      session_id_.empty() || sign_out_callback_ ||
++      !ValidateCurrentHumanLease(source->second.product_space_id,
++                                 source->second.epoch)) {
++    std::move(callback).Run(false, "");
++    return;
++  }
++  while (local_moves_.size() >= 32) {
++    auto terminal = std::find_if(
++        local_move_order_.begin(), local_move_order_.end(),
++        [&](const std::string& id) {
++          const auto it = local_moves_.find(id);
++          return it != local_moves_.end() && it->second.terminal;
++        });
++    if (terminal == local_move_order_.end()) {
++      std::move(callback).Run(false, "");
++      return;
++    }
++    completed_local_move_closes_.erase(*terminal);
++    local_moves_.erase(*terminal);
++    local_move_order_.erase(terminal);
++  }
++  const auto binding = service->GetNativeSpaceBinding(paired_local_space_id_);
++  if (!binding || binding->product_space_id != source->second.product_space_id ||
++      binding->local_space_id != source->second.local_space_id ||
++      binding->profile_ref != source->second.profile_ref ||
++      binding->channel_token != source->second.channel_token ||
++      binding->native_instance_id != source->second.native_instance_id ||
++      binding->runtime_generation != source->second.runtime_generation) {
++    std::move(callback).Run(false, "");
++    return;
++  }
++  const std::string transfer_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
++  local_moves_.emplace(
++      transfer_id, LocalMoveState{source_handle, destination_space_id, false});
++  local_move_order_.push_back(transfer_id);
++  std::move(callback).Run(true, transfer_id);
++}
++
++void CloudChromeLoginHandler::RunLocalMove(
++    const std::string& transfer_id,
++    const std::string& action,
++    RunLocalMoveCallback callback) {
++  const auto move = local_moves_.find(transfer_id);
++  const auto source = move == local_moves_.end()
++                          ? native_move_sources_.end()
++                          : native_move_sources_.find(move->second.source_handle);
++  if (move == local_moves_.end() || source == native_move_sources_.end() ||
++      (action != "start" && action != "status" && action != "cancel" &&
++       action != "retry") || session_id_.empty() || sign_out_callback_ ||
++      !ValidateCurrentHumanLease(source->second.product_space_id,
++                                 source->second.epoch)) {
++    std::move(callback).Run(
++        mojom::NativeMoveResult::New(false, 0, transfer_id, ""));
++    return;
++  }
++  RequestNativeTransfer(
++      transfer_id, action,
++      base::BindOnce(
++          [](base::WeakPtr<CloudChromeLoginHandler> handler,
++             std::string transfer_id, RunLocalMoveCallback callback, int status,
++             std::string response_body) {
++            if (handler && status == 200) {
++              const auto parsed =
++                  base::JSONReader::ReadDict(response_body, base::JSON_PARSE_RFC);
++              const std::string* phase =
++                  parsed ? parsed->FindString("phase") : nullptr;
++              if (phase && (*phase == "completed" || *phase == "failed" ||
++                            *phase == "cancelled")) {
++                const auto move = handler->local_moves_.find(transfer_id);
++                if (move != handler->local_moves_.end()) {
++                  move->second.terminal = true;
++                }
++                handler->completed_local_move_closes_.erase(transfer_id);
++                auto& order = handler->completed_local_move_close_order_;
++                order.erase(std::remove(order.begin(), order.end(), transfer_id),
++                            order.end());
++              }
++            }
++            std::move(callback).Run(mojom::NativeMoveResult::New(
++                status == 200, status, std::move(transfer_id),
++                std::move(response_body)));
++          },
++          weak_factory_.GetWeakPtr(), transfer_id, std::move(callback)));
++}
++
++bool CloudChromeLoginHandler::ValidateCurrentHumanLease(
++    std::string_view expected_space_id,
++    uint64_t expected_epoch) const {
++  if (session_id_.empty() || subject_id_.empty() || sign_out_callback_ ||
++      expected_space_id.empty() || expected_space_id != paired_product_space_id_ ||
++      paired_channel_token_.empty() || paired_profile_ref_.empty()) {
++    return false;
++  }
++  auto* profile = web_ui_ && web_ui_->GetWebContents()
++                      ? Profile::FromBrowserContext(
++                            web_ui_->GetWebContents()->GetBrowserContext())
++                      : nullptr;
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  const auto binding = service ? service->GetNativeSpaceBinding(
++                                     paired_local_space_id_)
++                               : std::nullopt;
++  const auto local_space =
++      service ? service->GetLocalSpaceForProfile(profile) : std::nullopt;
++  const auto lease = service && service->control_leases()
++                         ? service->control_leases()->GetLease(
++                               paired_local_space_id_)
++                         : std::nullopt;
++  return profile && service && binding && local_space &&
++         *local_space == paired_local_space_id_ &&
++         profile->GetPath().AsUTF8Unsafe() == paired_profile_ref_ &&
++         binding->product_space_id == paired_product_space_id_ &&
++         binding->local_space_id == paired_local_space_id_ &&
++         binding->profile_ref == paired_profile_ref_ &&
++         binding->channel_token == paired_channel_token_ &&
++         binding->native_instance_id == service->native_instance_id() &&
++         binding->runtime_generation == paired_runtime_generation_ && lease &&
++         lease->holder == SpaceControlLeaseRegistry::Holder::kHuman &&
++         lease->principal_id == subject_id_ && lease->epoch == expected_epoch &&
++         lease->runtime_generation == paired_runtime_generation_ &&
++         lease->expires_at > base::Time::Now();
++}
++
++void CloudChromeLoginHandler::RequestNativeTransfer(
++    const std::string& transfer_id,
++    const std::string& action,
++    base::OnceCallback<void(int, std::string)> callback) {
++  const auto move = local_moves_.find(transfer_id);
++  const auto source = move == local_moves_.end()
++                          ? native_move_sources_.end()
++                          : native_move_sources_.find(move->second.source_handle);
++  auto* service =
++      g_browser_process && g_browser_process->GetFeatures()
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  const auto origin = ProductOrigin();
++  if (!service || !origin || source == native_move_sources_.end() ||
++      native_bridge_token_.empty() || session_id_.empty()) {
++    std::move(callback).Run(0, "");
++    return;
++  }
++  base::DictValue body;
++  body.Set("spaceId", source->second.product_space_id);
++  body.Set("localSpaceId", source->second.local_space_id);
++  body.Set("nativeInstanceId", source->second.native_instance_id);
++  body.Set("channelToken", source->second.channel_token);
++  body.Set("sourceHandle", source->second.handle);
++  body.Set("destinationSpaceId", move->second.destination_space_id);
++  body.Set("transferId", transfer_id);
++  body.Set("action", action);
++  std::string serialized;
++  if (!base::JSONWriter::Write(body, &serialized)) {
++    std::move(callback).Run(0, "");
++    return;
++  }
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = origin->Resolve("/product/native-spaces/transfers");
++  request->method = "POST";
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  request->redirect_mode = network::mojom::RedirectMode::kError;
++  request->load_flags = net::LOAD_DISABLE_CACHE;
++  request->headers.SetHeader("Authorization", "Bearer " + session_id_);
++  request->headers.SetHeader("x-cloud-chrome-native-bridge",
++                             native_bridge_token_);
++  request->headers.SetHeader("Content-Type", "application/json");
++  auto loader = network::SimpleURLLoader::Create(std::move(request),
++                                                  kLoginTrafficAnnotation);
++  loader->SetAllowHttpErrorResults(true);
++  loader->SetTimeoutDuration(base::Seconds(65));
++  loader->AttachStringForUpload(std::move(serialized), "application/json");
++  uint32_t request_id = ++next_native_transfer_request_id_;
++  while (native_transfer_requests_.contains(request_id)) {
++    request_id = ++next_native_transfer_request_id_;
++  }
++  auto* loader_ptr = loader.get();
++  native_transfer_requests_.emplace(
++      request_id, PendingNativeTransferRequest{std::move(loader),
++                                                std::move(callback)});
++  auto factory = web_ui_->GetWebContents()
++                     ->GetBrowserContext()
++                     ->GetDefaultStoragePartition()
++                     ->GetURLLoaderFactoryForBrowserProcess();
++  loader_ptr->DownloadToString(
++      factory.get(),
++      base::BindOnce(&CloudChromeLoginHandler::OnNativeTransferResponse,
++                     weak_factory_.GetWeakPtr(), request_id),
++      64 * 1024);
++}
++
++void CloudChromeLoginHandler::OnNativeTransferResponse(
++    uint32_t request_id,
++    std::optional<std::string> response_body) {
++  const auto it = native_transfer_requests_.find(request_id);
++  if (it == native_transfer_requests_.end()) {
++    return;
++  }
++  PendingNativeTransferRequest pending = std::move(it->second);
++  native_transfer_requests_.erase(it);
++  const auto* response = pending.loader->ResponseInfo();
++  const int status = response && response->headers
++                         ? response->headers->response_code()
++                         : 0;
++  std::move(pending.callback).Run(status,
++                                  response_body.value_or(std::string()));
++}
++
++void CloudChromeLoginHandler::CancelNativeTransferRequests() {
++  auto pending = std::move(native_transfer_requests_);
++  native_transfer_requests_.clear();
++  for (auto& [request_id, request] : pending) {
++    std::move(request.callback).Run(0, "");
++  }
++}
++
 +void CloudChromeLoginHandler::ViewerRequest(uint32_t request_id,
 +                                            mojom::ViewerOperation operation,
 +                                            const std::string& transfer_id,
@@ -16700,6 +17933,7 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +  }
 +  native_control_poll_timer_.Stop();
 +  native_control_poll_in_flight_ = false;
++  CancelNativeTransferRequests();
 +  CancelJsonRequests();
 +  base::DictValue body;
 +  PostJson("/product/logout", std::move(body),
@@ -16998,6 +18232,12 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +    return;
 +  }
 +  native_page_runtime_.reset();
++  native_move_sources_.clear();
++  native_move_source_order_.clear();
++  local_moves_.clear();
++  local_move_order_.clear();
++  completed_local_move_closes_.clear();
++  completed_local_move_close_order_.clear();
 +  paired_local_space_id_ = local_space_id;
 +  paired_product_space_id_ = product_space_id;
 +  paired_channel_token_ = *channel_token;
@@ -17498,10 +18738,172 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +    return;
 +  }
 +  native_command_execution_in_flight_ = true;
++  if (ExecuteNativeTransferCommand(*request_id, *principal_id, *command)) {
++    return;
++  }
 +  native_page_runtime_->Execute(
 +      profile, *principal_id, command->Clone(),
 +      base::BindOnce(&CloudChromeLoginHandler::OnNativeCommandExecuted,
 +                     weak_factory_.GetWeakPtr(), *request_id));
++}
++
++bool CloudChromeLoginHandler::ExecuteNativeTransferCommand(
++    std::string request_id,
++    std::string principal_id,
++    const base::DictValue& command) {
++  const std::string* method = command.FindString("method");
++  if (!method || (*method != "transfer.sourceSnapshot" &&
++                  *method != "transfer.closeIfUnchanged")) {
++    return false;
++  }
++  using Runtime = cloud_chrome::automation::NativePageRuntime;
++  Runtime::Result result = base::unexpected(Runtime::Error{
++      .code = "NOT_AUTHORIZED", .message = "native transfer is unavailable"});
++  const std::string* space_id = command.FindString("spaceId");
++  const std::string* source_handle = nullptr;
++  const std::string* transfer_id = nullptr;
++  const std::string* destination_id = nullptr;
++  const base::DictValue* params = command.FindDict("params");
++  if (params) {
++    source_handle = params->FindString("sourceHandle");
++    transfer_id = params->FindString("transferId");
++    destination_id = params->FindString("destinationSpaceId");
++  }
++  const std::optional<uint64_t> epoch =
++      ReadSafeUnsigned(command.Find("expectedEpoch"));
++  const std::optional<uint64_t> generation =
++      ReadSafeUnsigned(command.Find("expectedRuntimeGeneration"));
++  const std::optional<uint64_t> deadline_ms =
++      ReadSafeUnsigned(command.Find("deadlineMs"));
++  const uint64_t now_ms = static_cast<uint64_t>(
++      base::Time::Now().InMillisecondsSinceUnixEpoch());
++  const bool valid_deadline =
++      deadline_ms && *deadline_ms > now_ms &&
++      *deadline_ms <= now_ms + 120'000 &&
++      *deadline_ms <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
++  const bool deadline_expired = deadline_ms && *deadline_ms <= now_ms;
++  const auto move = transfer_id ? local_moves_.find(*transfer_id)
++                                : local_moves_.end();
++  const auto source = source_handle ? native_move_sources_.find(*source_handle)
++                                    : native_move_sources_.end();
++  const auto profile = web_ui_ && web_ui_->GetWebContents()
++                           ? Profile::FromBrowserContext(
++                                 web_ui_->GetWebContents()->GetBrowserContext())
++                           : nullptr;
++  if (!space_id || !params || !source_handle || !transfer_id ||
++      !destination_id || move == local_moves_.end() ||
++      source == native_move_sources_.end() ||
++      move->second.source_handle != *source_handle ||
++      move->second.destination_space_id != *destination_id ||
++      *space_id != source->second.product_space_id || !epoch || !generation ||
++      *epoch != source->second.epoch ||
++      *generation != source->second.runtime_generation ||
++      !valid_deadline ||
++      !ValidateCurrentHumanLease(source->second.product_space_id, *epoch) ||
++      !native_page_runtime_ || !profile) {
++    const bool malformed_deadline =
++        !deadline_ms || *deadline_ms > now_ms + 120'000 ||
++        *deadline_ms >
++            static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
++    result = base::unexpected(Runtime::Error{
++        .code = malformed_deadline
++                    ? "INVALID_ARGUMENT"
++                    : deadline_expired ? "DEADLINE_EXCEEDED" : "NOT_AUTHORIZED",
++        .message = deadline_expired
++                       ? "native transfer deadline expired"
++                       : malformed_deadline
++                             ? "native transfer deadline is invalid"
++                             : "native transfer binding or human lease changed"});
++  } else if (*method == "transfer.sourceSnapshot") {
++    const auto proof = completed_local_move_closes_.find(*transfer_id);
++    if (proof != completed_local_move_closes_.end()) {
++      result = base::ok(base::DictValue().Set(
++          "result", proof->second.Clone()));
++    } else {
++      if (*deadline_ms <= static_cast<uint64_t>(
++                              base::Time::Now().InMillisecondsSinceUnixEpoch())) {
++        result = base::unexpected(Runtime::Error{
++            .code = "DEADLINE_EXCEEDED",
++            .message = "native transfer deadline expired"});
++        OnNativeCommandExecuted(std::move(request_id), std::move(result));
++        return true;
++      }
++      result = native_page_runtime_->SnapshotTransferSource(
++          profile, principal_id, *epoch, source->second.page_id,
++          source->second.tab_generation, source->second.document_identity,
++          source->second.url);
++    }
++  } else {
++    const std::string* page_id = params->FindString("pageId");
++    const std::string* document_identity =
++        params->FindString("documentIdentity");
++    const std::string* url = params->FindString("url");
++    const std::optional<uint64_t> tab_generation =
++        ReadSafeUnsigned(params->Find("tabGeneration"));
++    if (!page_id || !document_identity || !url || !tab_generation ||
++        *page_id != source->second.page_id ||
++        *document_identity != source->second.document_identity ||
++        *url != source->second.url ||
++        *tab_generation != source->second.tab_generation) {
++      result = base::unexpected(Runtime::Error{
++          .code = "REF_STALE",
++          .message = "native transfer source identity changed"});
++    } else if (const auto proof =
++                   completed_local_move_closes_.find(*transfer_id);
++               proof != completed_local_move_closes_.end()) {
++      result = base::ok(base::DictValue().Set(
++          "result", base::DictValue().Set("closed", true)));
++    } else {
++      if (*deadline_ms <= static_cast<uint64_t>(
++                              base::Time::Now().InMillisecondsSinceUnixEpoch())) {
++        result = base::unexpected(Runtime::Error{
++            .code = "DEADLINE_EXCEEDED",
++            .message = "native transfer deadline expired"});
++      } else {
++        const base::Time deadline = base::Time::FromMillisecondsSinceUnixEpoch(
++            static_cast<int64_t>(*deadline_ms));
++        const base::WeakPtr<CloudChromeLoginHandler> weak =
++            weak_factory_.GetWeakPtr();
++        native_page_runtime_->CloseTransferSourceIfUnchanged(
++            profile, principal_id, *epoch, source->second.page_id,
++            source->second.tab_generation, source->second.document_identity,
++            source->second.url, deadline,
++            base::BindOnce(&CloudChromeLoginHandler::OnNativeCommandExecuted,
++                           weak, std::move(request_id)),
++            base::BindRepeating(
++                &CloudChromeLoginHandler::RememberConfirmedLocalMoveClose,
++                weak, *transfer_id, *source_handle));
++        return true;
++      }
++    }
++  }
++  OnNativeCommandExecuted(std::move(request_id), std::move(result));
++  return true;
++}
++
++void CloudChromeLoginHandler::RememberConfirmedLocalMoveClose(
++    std::string transfer_id,
++    std::string source_handle) {
++  const auto move = local_moves_.find(transfer_id);
++  const auto source = native_move_sources_.find(source_handle);
++  if (move == local_moves_.end() || move->second.terminal ||
++      move->second.source_handle != source_handle ||
++      source == native_move_sources_.end() ||
++      !ValidateCurrentHumanLease(source->second.product_space_id,
++                                 source->second.epoch)) {
++    return;
++  }
++  base::DictValue proof;
++  proof.Set("lifecycleState", "closed");
++  proof.Set("pageId", source->second.page_id);
++  proof.Set("tabGeneration",
++            static_cast<double>(source->second.tab_generation));
++  proof.Set("documentIdentity", source->second.document_identity);
++  proof.Set("url", source->second.url);
++  if (!completed_local_move_closes_.contains(transfer_id)) {
++    completed_local_move_close_order_.push_back(transfer_id);
++  }
++  completed_local_move_closes_.insert_or_assign(transfer_id, std::move(proof));
 +}
 +
 +void CloudChromeLoginHandler::OnNativeCommandExecuted(
@@ -17647,6 +19049,12 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +  paired_profile_ref_.clear();
 +  paired_runtime_generation_ = 0;
 +  native_page_runtime_.reset();
++  native_move_sources_.clear();
++  native_move_source_order_.clear();
++  local_moves_.clear();
++  local_move_order_.clear();
++  completed_local_move_closes_.clear();
++  completed_local_move_close_order_.clear();
 +  completed_native_commands_.clear();
 +  completed_native_command_order_.clear();
 +  active_native_request_id_.clear();
@@ -17791,10 +19199,10 @@ index 0000000000000000000000000000000000000000..a307b83bbb28fe4d09182e1de63ac961
 +}  // namespace cloud_chrome::remote
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ff0e6a1b078a4f2aef4a95e63598ce3feb3165a
+index 0000000000000000000000000000000000000000..681a79f16c1834847c0e70c133b173672c7e3553
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,220 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17851,6 +19259,14 @@ index 0000000000000000000000000000000000000000..5ff0e6a1b078a4f2aef4a95e63598ce3
 +  void ListNativeSpaces(ListNativeSpacesCallback callback) override;
 +  void PairNativeSpace(const std::string& product_space_id,
 +                       PairNativeSpaceCallback callback) override;
++  void ListLocalMoveSources(
++      ListLocalMoveSourcesCallback callback) override;
++  void BeginLocalMove(const std::string& source_handle,
++                      const std::string& destination_space_id,
++                      BeginLocalMoveCallback callback) override;
++  void RunLocalMove(const std::string& transfer_id,
++                    const std::string& action,
++                    RunLocalMoveCallback callback) override;
 +
 + private:
 +  void OnLoginStart(std::optional<std::string> response_body);
@@ -17903,6 +19319,21 @@ index 0000000000000000000000000000000000000000..5ff0e6a1b078a4f2aef4a95e63598ce3
 +                               base::DictValue result_body);
 +  void OnNativeCommandResult(std::string request_id,
 +                             std::optional<std::string> response_body);
++  bool ExecuteNativeTransferCommand(std::string request_id,
++                                    std::string principal_id,
++                                    const base::DictValue& command);
++  void RememberConfirmedLocalMoveClose(std::string transfer_id,
++                                       std::string source_handle);
++  void RequestNativeTransfer(
++      const std::string& transfer_id,
++      const std::string& action,
++      base::OnceCallback<void(int, std::string)> callback);
++  void OnNativeTransferResponse(
++      uint32_t request_id,
++      std::optional<std::string> response_body);
++  void CancelNativeTransferRequests();
++  bool ValidateCurrentHumanLease(std::string_view expected_space_id,
++                                 uint64_t expected_epoch) const;
 +  void EnsureNativePageRuntime();
 +  void ResolvePairing(std::string status,
 +                      bool success,
@@ -17913,8 +19344,43 @@ index 0000000000000000000000000000000000000000..5ff0e6a1b078a4f2aef4a95e63598ce3
 +    std::unique_ptr<network::SimpleURLLoader> loader;
 +    ViewerRequestCallback callback;
 +  };
++  struct NativeMoveSourceState {
++    std::string handle;
++    std::string page_id;
++    std::string title;
++    std::string url;
++    std::string document_identity;
++    uint64_t tab_generation = 0;
++    uint64_t epoch = 0;
++    uint64_t runtime_generation = 0;
++    std::string product_space_id;
++    std::string local_space_id;
++    std::string profile_ref;
++    std::string channel_token;
++    std::string native_instance_id;
++  };
++  struct LocalMoveState {
++    std::string source_handle;
++    std::string destination_space_id;
++    bool terminal = false;
++  };
++  struct PendingNativeTransferRequest {
++    std::unique_ptr<network::SimpleURLLoader> loader;
++    base::OnceCallback<void(int, std::string)> callback;
++  };
 +  void OnViewerResponse(uint32_t request_id, std::optional<std::string> body);
 +  std::map<uint32_t, PendingViewerRequest> viewer_requests_;
++  std::map<uint32_t, PendingNativeTransferRequest>
++      native_transfer_requests_;
++  std::map<std::string, NativeMoveSourceState, std::less<>>
++      native_move_sources_;
++  std::vector<std::string> native_move_source_order_;
++  std::map<std::string, LocalMoveState, std::less<>> local_moves_;
++  std::vector<std::string> local_move_order_;
++  std::map<std::string, base::DictValue, std::less<>>
++      completed_local_move_closes_;
++  std::vector<std::string> completed_local_move_close_order_;
++  uint32_t next_native_transfer_request_id_ = 0;
 +  raw_ptr<content::WebUI> web_ui_;
 +  mojo::Receiver<mojom::PageHandler> receiver_;
 +  SignInCallback sign_in_callback_;
@@ -17959,10 +19425,10 @@ index 0000000000000000000000000000000000000000..5ff0e6a1b078a4f2aef4a95e63598ce3
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_CLOUD_CHROME_LOGIN_HANDLER_H_
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a3d88b6aded43b77417e38b51312605f06460c3
+index 0000000000000000000000000000000000000000..66b59ba4e6f65c82ecabdb52c3e0bd739ff9874e
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,71 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17992,6 +19458,19 @@ index 0000000000000000000000000000000000000000..9a3d88b6aded43b77417e38b51312605
 +  bool control_ready;
 +};
 +
++struct NativeMoveSource {
++  string handle;
++  string title;
++  string url;
++};
++
++struct NativeMoveResult {
++  bool success;
++  int32 status;
++  string transfer_id;
++  string response_body;
++};
++
 +enum ViewerOperation {
 +  kOpenViewer,
 +  kViewerCommand,
@@ -18011,6 +19490,11 @@ index 0000000000000000000000000000000000000000..9a3d88b6aded43b77417e38b51312605
 +  CreateAndPairNativeSpace() => (NativePairingResult result);
 +  ListNativeSpaces() => (array<ProductSpaceOption> spaces);
 +  PairNativeSpace(string product_space_id) => (NativePairingResult result);
++  ListLocalMoveSources() => (array<NativeMoveSource> sources, bool truncated);
++  BeginLocalMove(string source_handle, string destination_space_id) =>
++      (bool success, string transfer_id);
++  RunLocalMove(string transfer_id, string action) =>
++      (NativeMoveResult result);
 +};
 +
 +interface PageHandlerFactory {
@@ -18830,6 +20314,37 @@ index b0ab17ba1035fe997c2206fa65bccc4823064b3d..eb90cbcaba86039a1b79a14e1b43b54c
    void ExposeDevToolsProtocol(
        const std::string& target_id,
        std::optional<std::string> binding_name,
+diff --git a/content/browser/devtools/render_frame_devtools_agent_host.cc b/content/browser/devtools/render_frame_devtools_agent_host.cc
+index 5c8d36f273f800266a06accf8930e3d80b10e139..72cae457c3c3cc707eb9662744022638a0e77a29 100644
+--- a/content/browser/devtools/render_frame_devtools_agent_host.cc
++++ b/content/browser/devtools/render_frame_devtools_agent_host.cc
+@@ -269,6 +269,26 @@ bool DevToolsAgentHost::IsDebuggerAttached(WebContents* web_contents) {
+          WebContentsDevToolsAgentHost::IsDebuggerAttached(web_contents);
+ }
+ 
++std::optional<std::string> DevToolsAgentHost::GetPrimaryDocumentIdentityFor(
++    WebContents* web_contents) {
++  if (!web_contents) {
++    return std::nullopt;
++  }
++  return WebContentsDevToolsAgentHost::GetOrCreateFor(web_contents)
++      ->GetPrimaryDocumentIdentity();
++}
++
++bool DevToolsAgentHost::CloseIfDocumentUnchangedFor(
++    WebContents* web_contents,
++    const std::string& expected_document_identity,
++    const std::string& expected_url) {
++  if (!web_contents) {
++    return false;
++  }
++  return WebContentsDevToolsAgentHost::GetOrCreateFor(web_contents)
++      ->CloseIfDocumentUnchanged(expected_document_identity, expected_url);
++}
++
+ // static
+ bool RenderFrameDevToolsAgentHost::IsDebuggerAttached(
+     WebContents* web_contents) {
 diff --git a/content/browser/devtools/web_contents_devtools_agent_host.cc b/content/browser/devtools/web_contents_devtools_agent_host.cc
 index e4d821f85fc7fee0fa653184d214953cf8e89c9a..5cdff6ccfb6056d533b7b586d0dc5e0fbabfc070 100644
 --- a/content/browser/devtools/web_contents_devtools_agent_host.cc
@@ -18905,6 +20420,35 @@ index a90e817cc4c0feac04446fae1eac357d34ae5ec1..70a630e6c48dbd8fe0adc12b06ba0ea5
    WebContentsDevToolsAgentHost(const WebContentsDevToolsAgentHost&) = delete;
    WebContentsDevToolsAgentHost& operator=(const WebContentsDevToolsAgentHost&) =
        delete;
+diff --git a/content/public/browser/devtools_agent_host.h b/content/public/browser/devtools_agent_host.h
+index f4aa39408926dc23b7fa76abb42e1bf595924a61..0848b587b26c347c09b36bdfd3dcdd169c4a614e 100644
+--- a/content/public/browser/devtools_agent_host.h
++++ b/content/public/browser/devtools_agent_host.h
+@@ -6,6 +6,7 @@
+ #define CONTENT_PUBLIC_BROWSER_DEVTOOLS_AGENT_HOST_H_
+ 
+ #include <memory>
++#include <optional>
+ #include <string>
+ #include <vector>
+ 
+@@ -127,6 +128,16 @@ class CONTENT_EXPORT DevToolsAgentHost
+ 
+   static bool IsDebuggerAttached(WebContents* web_contents);
+ 
++  // Returns the opaque token for the current primary document and closes the
++  // WebContents only if that token and URL still match. These browser-process
++  // helpers keep document-token implementation inside content.
++  static std::optional<std::string> GetPrimaryDocumentIdentityFor(
++      WebContents* web_contents);
++  static bool CloseIfDocumentUnchangedFor(
++      WebContents* web_contents,
++      const std::string& expected_document_identity,
++      const std::string& expected_url);
++
+   using List = std::vector<scoped_refptr<DevToolsAgentHost>>;
+ 
+   // Returns all DevToolsAgentHosts without forcing their creation.
 diff --git a/third_party/blink/public/devtools_protocol/domains/Page.pdl b/third_party/blink/public/devtools_protocol/domains/Page.pdl
 index a2d197c5bc6c698a20182d9175223dad2e4bd866..2206bec1016c9950d856c41d3436ec22e49ed8ab 100644
 --- a/third_party/blink/public/devtools_protocol/domains/Page.pdl
