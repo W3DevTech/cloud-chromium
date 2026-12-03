@@ -43,12 +43,16 @@ the depot_tools revision, dependency sync, SDK selection, GN arguments,
 headless launch and sidebar browser tests. Native tests and signed
 distribution have separate requirements. The prototype is under development.
 
-Identify an acceptance build by its outer commit, native fork gitlink,
-and source patch digest. At the `d689123` handoff base these were outer commit
-`d689123a87b0e8f16b6f2af3b9b83400511805a3`, fork
-`f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`, and patch SHA-256
-`b0976a0b766670cc4a98d0aab5e40514def5fb7642145b68cdeff1234b5ef56b`. Use these commands
-to identify the checkout being tested.
+The December 3 acceptance builds use the following source revisions.
+
+| Platform | Outer commit | Build |
+| --- | --- | --- |
+| Linux worker | `25f712da719f712a6071ab8825cb9d4185435f2c` | [Verified package](https://github.com/W3DevTech/cloud-chromium/actions/runs/47049699028) |
+| macOS arm64 | `3488479a33bcc35ac512f74f2016d1a79ceea1ac` | [Mac build and native tests](https://github.com/W3DevTech/cloud-chromium/actions/runs/47069653687) |
+
+Both use Chromium fork commit `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1` and
+source patch SHA-256 `bd77b0c323095540631f0ea81fe155e2adf243731ca51302750f7e04804afa78`.
+To verify the checkout for either build, run these commands from its outer commit.
 
 ```sh
 git rev-parse HEAD HEAD:deps/chromium
