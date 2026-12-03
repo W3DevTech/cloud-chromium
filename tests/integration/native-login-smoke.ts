@@ -545,9 +545,10 @@ https://127.0.0.1:${caddyPort} {
     await writeFile(caddyFile, (await Bun.file(caddyFile).text())
       .replace("__CONTROL_PORT__", controlPort)
       .replace("__GATE_PORT__", String(nativeCommandGate.port)), { mode: 0o600 });
+    const namespaceContainer = process.env.CLOUD_CHROME_TEST_NETWORK_NAMESPACE_CONTAINER;
     const caddy = Bun.spawnSync([
       "docker", "run", "--rm", "--detach", "--name", caddyName,
-      "--network", "host",
+      "--network", namespaceContainer ? `container:${namespaceContainer}` : "host",
       "--mount", `type=bind,src=${scratch},dst=/run/fixture,readonly`,
       "--mount", `type=bind,src=${caddyFile},dst=/etc/caddy/Caddyfile,readonly`,
       caddyImage, "caddy", "run", "--config", "/etc/caddy/Caddyfile",
