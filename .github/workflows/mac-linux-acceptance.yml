@@ -208,7 +208,8 @@ jobs:
           path: |
             ${{ runner.temp }}/linux-worker.tar.gz
             ${{ runner.temp }}/linux-worker-source.sha256
-          retention-days: 1
+          # The verified worker can finish several Mac build checkpoints earlier.
+          retention-days: 7
           compression-level: 0
 
       - name: Exercise fork recovery, SDK, transfer and Go Dex on Linux
