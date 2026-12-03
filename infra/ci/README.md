@@ -69,6 +69,14 @@ after reconnect. Both Mac interfaces are removed on test and workflow cleanup;
 the relay still provides the same private host and endpoint, so this measures
 an overlay route switch rather than failover between physical networks.
 
+For full acceptance, also select `viewer_network_profile_check=true`. This adds
+a bandwidth and loss check to the authenticated viewer journey. On the Ubuntu
+worker, the test limits outgoing traffic on the WireGuard interface to 1,024
+kbit/s, adds 50 ms delay and configures 0.5% packet loss. It checks the traffic
+counters while the profile is active and then removes the profile. Use the
+original successful package run ID for each platform when dispatching the
+[full acceptance command](../../README.md#native-browser).
+
 On the relay host, create the GitHub environment `cloud-chromium-private-worker` with a custom deployment branch policy limited to the exact branch `main`. Authenticate the GitHub CLI with environment-secret access. Supply `GH_REPO` and `RELAY_IPV4` (the host's externally reachable local IPv4 address, with inbound Docker-published UDP allowed). Run `bash infra/ci/relay/serve.sh` shortly before the acceptance jobs start. Keep the process running through the test. The default lifetime is three hours and `RELAY_SECONDS` sets a shorter or longer lease up to twelve hours. Use one operator host and one active relay per repository.
 
 First dispatch **Native Mac and Linux private network** to verify pinned SSH, TLS issuer discovery and PKCE sign-in to the same fixture account on both hosts. Then dispatch **Mac and Linux fork acceptance**, selecting successful matching build runs where available. Stop the operator process after the jobs finish. Its exit handler removes the relay and both temporary GitHub environment secrets. Following an unclean host shutdown, remove any expired `MAC_TUNNEL` and `LINUX_TUNNEL` secrets before starting a fresh lease.
