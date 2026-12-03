@@ -201,6 +201,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
           compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: inputs.linux_build_run_id == ''
+        with:
+          name: linux-fork-worker
+          path: |
+            ${{ runner.temp }}/linux-worker.tar.gz
+            ${{ runner.temp }}/linux-worker-source.sha256
+          retention-days: 1
+          compression-level: 0
+
       - name: Exercise fork recovery, SDK, transfer and Go Dex on Linux
         id: verify_linux
         run: |
@@ -218,6 +228,11 @@ jobs:
           browser_sha256=$(awk 'NR == 2 {print $1}' "$RUNNER_TEMP/verified-linux/browser.txt")
           [[ "$browser_sha256" =~ ^[0-9a-f]{64}$ ]]
           echo "browser_sha256=$browser_sha256" >> "$GITHUB_OUTPUT"
+      - name: Identify failing Linux test locations
+        if: failure() && steps.verify_linux.outcome == 'failure'
+        run: |
+          python3 infra/ci/linux-test-failures.py "$RUNNER_TEMP/verified-linux" |
+            tee "$RUNNER_TEMP/verified-linux/failures.tsv"
       - name: Upload the current Linux verification summary
         if: always()
         uses: actions/upload-artifact@v4
@@ -225,6 +240,7 @@ jobs:
           name: linux-verification-summary
           path: |
             ${{ runner.temp }}/verified-linux/summary.tsv
+            ${{ runner.temp }}/verified-linux/failures.tsv
             ${{ runner.temp }}/verified-linux/revisions.txt
             ${{ runner.temp }}/verified-linux/browser.txt
           if-no-files-found: ignore
@@ -236,15 +252,6 @@ jobs:
           path: ${{ runner.temp }}/linux-sccache-stats.txt
           if-no-files-found: ignore
           retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: inputs.linux_build_run_id == ''
-        with:
-          name: linux-fork-worker
-          path: |
-            ${{ runner.temp }}/linux-worker.tar.gz
-            ${{ runner.temp }}/linux-worker-source.sha256
-          retention-days: 1
-          compression-level: 0
   hosted-worker:
     needs: [mac, linux]
     if: >-

@@ -7,6 +7,8 @@ the Linux fork worker is still required.
 
 On the staged Linux fork a refused source close now keeps its active viewer connected. The original implementation ended the stream on a stale URL. The fixed test received two fresh frames on the same connection. [Linux transfer regression](evidence/R3-beforeunload-linux-2026-12-03.md#keeping-a-source-viewer-connected-after-a-refused-close).
 
+The hosted Ubuntu package built and passed TypeScript, the outer suite and Dex checks. Its real-browser suite failed and the uploaded summary did not identify the assertion. The next run will retain the package and report failing test locations. [Hosted package result](evidence/native-build-checkpoints-2026-12-02.md#hosted-ubuntu-package-built-browser-verification-failed).
+
 The linked Linux sidebar now passes keyboard width changes through the normally focused resize control. The same browser test then failed to find a background tab with an explicit unselected accessibility state. All five Space input cases and the cross-Space drop passed. [Linked native results](evidence/native-client-linux-2026-12-02.md#linked-linux-keyboard-resize-and-initial-tab-selection).
 
 The unattended CLI transfer now checks for an explicit beforeunload handler on the source tab and its active child frames. Its native regression covers retained sources and ordinary document closure. The patched implementation and test passed Linux syntax checking. Linked execution is pending. [Source and validation](evidence/R3-beforeunload-linux-2026-12-03.md#unattended-cli-close-guard).
