@@ -413,16 +413,30 @@ const nativeLatencyPhases: NativeLatencyPhase[] = [];
 async function writeNativeLatencyReport(report: NativeLatencyPhase): Promise<void> {
   const reportPath = process.env.CLOUD_CHROME_TEST_LATENCY_REPORT;
   nativeLatencyPhases.push(report);
-  if (!reportPath) return;
-  assert(reportPath.startsWith("/"), "Latency report path must be absolute");
-  const artifact = {
-    schemaVersion: 1,
-    platform: process.platform,
-    clientGraphics,
-    phases: nativeLatencyPhases,
-  };
-  await writeFile(reportPath, `${JSON.stringify(artifact, null, 2)}\n`, { mode: 0o600 });
-  console.log("Native latency artifact updated");
+  if (reportPath) {
+    assert(reportPath.startsWith("/"), "Latency report path must be absolute");
+    const artifact = {
+      schemaVersion: 1,
+      platform: process.platform,
+      clientGraphics,
+      phases: nativeLatencyPhases,
+    };
+    await writeFile(reportPath, `${JSON.stringify(artifact, null, 2)}\n`, { mode: 0o600 });
+    console.log("Native latency artifact updated");
+  }
+  if (framePhaseProbeEnabled && "samples" in report) {
+    const pipeline = report.framePipeline;
+    assert(pipeline, `Missing frame timing for ${report.phase}`);
+    const counts = {
+      ...pipeline.counts,
+      websocketRtt: pipeline.viewerWebSocketControlRttMs.count,
+      vizCopyOutput: pipeline.workerNativeStages?.vizCopyOutputMs.count ?? 0,
+      jpegEncode: pipeline.workerNativeStages?.jpegEncodeMs.count ?? 0,
+    };
+    for (const [stage, count] of Object.entries(counts)) {
+      assert(count > 0, `Missing ${stage} timing for ${report.phase}`);
+    }
+  }
 }
 
 try {
@@ -1023,6 +1037,11 @@ https://127.0.0.1:${caddyPort} {
       controlAfterP95Ms: controlAfter.p95Ms,
       recoverySamplesMs: controlAfter.samples.map((sample) => sample.visibleFrameMs),
     });
+    if (framePhaseProbeEnabled) {
+      for (const measurement of [controlBefore, shaped, controlAfter]) {
+        await writeNativeLatencyReport(measurement);
+      }
+    }
     console.log(`Measured authenticated viewer under egress rate ${profile.egressRateKbit} kbit/s, ` +
       `${profile.addedDelayMs} ms delay, ${profile.lossPercent}% loss: p50/p95 ` +
       `${shaped.p50Ms}/${shaped.p95Ms} ms; adjacent control p50/p95 ` +
