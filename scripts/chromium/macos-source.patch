@@ -2842,10 +2842,10 @@ index 0000000000000000000000000000000000000000..640406db968f889d8937c5c68caf8baa
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..90fa66d05e59777a68e8abcdec39710f95eb8595
+index 0000000000000000000000000000000000000000..11bd316940b763bb2d27d06e1ee2fe881984afe6
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime.cc
-@@ -0,0 +1,1213 @@
+@@ -0,0 +1,1310 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3036,6 +3036,12 @@ index 0000000000000000000000000000000000000000..90fa66d05e59777a68e8abcdec39710f
 +    }
 +    if (!navigation_id_) {
 +      completed_navigation_ = std::make_pair(navigation_id, committed);
++    }
++  }
++
++  void BeforeUnloadDialogCancelled() override {
++    if (close_callback_ || close_confirmed_callback_) {
++      CancelTransferClose();
 +    }
 +  }
 +
@@ -3605,18 +3611,109 @@ index 0000000000000000000000000000000000000000..90fa66d05e59777a68e8abcdec39710f
 +                     weak_factory_.GetWeakPtr(), profile,
 +                     std::string(principal_id), expected_epoch,
 +                     std::move(callback)),
-+      std::move(on_confirmed_closed));
++      base::BindRepeating(
++          [](base::WeakPtr<NativePageRuntime> runtime, Profile* profile,
++             std::string principal_id, uint64_t expected_epoch,
++             base::RepeatingClosure on_confirmed_closed) {
++            if (!runtime ||
++                runtime->ValidateHumanTransferAuthority(
++                    profile, principal_id, expected_epoch)) {
++              return;
++            }
++            on_confirmed_closed.Run();
++          },
++          weak_factory_.GetWeakPtr(), profile, std::string(principal_id),
++          expected_epoch, std::move(on_confirmed_closed)));
 +  DCHECK(observer_started);
 +  if (command_deadline <= base::Time::Now() ||
 +      ValidateHumanTransferAuthority(profile, principal_id, expected_epoch)) {
 +    observer->second->CancelTransferClose();
 +    return;
 +  }
-+  if (!content::DevToolsAgentHost::CloseIfDocumentUnchangedFor(
-+          page.web_contents, std::string(expected_document_identity),
-+          std::string(expected_url))) {
++
++  // Use Chromium's tab-strip close path, which runs the same beforeunload
++  // lifecycle as a user closing a tab. ClosePage() bypasses this UI path for
++  // background tabs and could destroy an unsaved source without confirmation.
++  BrowserWindowInterface* source_browser = nullptr;
++  int source_index = TabStripModel::kNoTab;
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [&](BrowserWindowInterface* browser) {
++        if (!browser || !browser->GetTabStripModel()) {
++          return true;
++        }
++        const auto bound_space =
++            service_->registry()->GetSpaceForBrowserWindow(browser);
++        if (!bound_space || *bound_space != local_space_id_) {
++          return true;
++        }
++        TabStripModel* tabs = browser->GetTabStripModel();
++        const int index = tabs->GetIndexOfWebContents(page.web_contents);
++        if (index == TabStripModel::kNoTab) {
++          return true;
++        }
++        source_browser = browser;
++        source_index = index;
++        return false;
++      });
++  const std::optional<std::string> close_identity =
++      page.web_contents
++          ? content::DevToolsAgentHost::GetPrimaryDocumentIdentityFor(
++                page.web_contents)
++          : std::nullopt;
++  if (!source_browser || source_index == TabStripModel::kNoTab ||
++      page.web_contents->GetBrowserContext() != profile ||
++      page.web_contents->GetController().GetPendingEntry() ||
++      page.state->document_generation != expected_tab_generation ||
++      CurrentUrl(page.web_contents) != expected_url ||
++      !close_identity || *close_identity != expected_document_identity ||
++      command_deadline <= base::Time::Now() ||
++      ValidateHumanTransferAuthority(profile, principal_id, expected_epoch)) {
 +    observer->second->CancelTransferClose();
++    return;
 +  }
++  TabStripModel::SetBeforeUnloadCloseGuard(
++      page.web_contents,
++      base::BindRepeating(
++          [](base::WeakPtr<NativePageRuntime> runtime, Profile* profile,
++             std::string principal_id, uint64_t expected_epoch,
++             std::string page_id, uint64_t expected_tab_generation,
++             std::string expected_document_identity,
++             std::string expected_url, base::Time command_deadline) {
++            if (!runtime) {
++              return false;
++            }
++            ResolvedPage current = runtime->FindPage(page_id);
++            const std::optional<std::string> current_identity =
++                current.web_contents
++                    ? content::DevToolsAgentHost::
++                          GetPrimaryDocumentIdentityFor(current.web_contents)
++                    : std::nullopt;
++            const bool authorized =
++                !runtime->ValidateHumanTransferAuthority(
++                    profile, principal_id, expected_epoch) &&
++                current.web_contents && current.state &&
++                current.web_contents->GetBrowserContext() == profile &&
++                !current.web_contents->GetController().GetPendingEntry() &&
++                current.state->document_generation ==
++                    expected_tab_generation &&
++                CurrentUrl(current.web_contents) == expected_url &&
++                current_identity &&
++                *current_identity == expected_document_identity &&
++                command_deadline > base::Time::Now();
++            if (!authorized) {
++              auto close_observer = runtime->page_observers_.find(page_id);
++              if (close_observer != runtime->page_observers_.end()) {
++                close_observer->second->CancelTransferClose();
++              }
++            }
++            return authorized;
++          },
++          weak_factory_.GetWeakPtr(), profile, std::string(principal_id),
++          expected_epoch, std::string(page_id), expected_tab_generation,
++          std::string(expected_document_identity), std::string(expected_url),
++          command_deadline));
++  source_browser->GetTabStripModel()->CloseWebContentsAt(
++      source_index, TabCloseTypes::CLOSE_USER_GESTURE);
 +}
 +
 +void NativePageRuntime::OnTransferSourceCloseFinished(
@@ -4288,10 +4385,10 @@ index 0000000000000000000000000000000000000000..112bea1401f33874128b9def5be1b15f
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_NATIVE_PAGE_RUNTIME_H_
 diff --git a/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc b/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..be925eab5a5b19334d57944c3d35c60e69bd9016
+index 0000000000000000000000000000000000000000..27c0e0821f330999f3cfeec382398fac8ba37e0f
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/native_page_runtime_browsertest.cc
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,260 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4403,6 +4500,29 @@ index 0000000000000000000000000000000000000000..be925eab5a5b19334d57944c3d35c60e
 +                                     canceled_beforeunload_url));
 +  content::PrepContentsForBeforeUnloadTest(canceled_beforeunload);
 +
++  auto revoked_contents = content::WebContents::Create(
++      content::WebContents::CreateParams(profile));
++  ASSERT_NE(revoked_contents, nullptr);
++  tabs->AppendWebContents(std::move(revoked_contents), false);
++  content::WebContents* revoked_beforeunload =
++      tabs->GetWebContentsAt(tabs->count() - 1);
++  ASSERT_NE(revoked_beforeunload, nullptr);
++  const GURL revoked_url =
++      embedded_test_server()->GetURL("/beforeunload.html?revoke=1");
++  ASSERT_TRUE(content::NavigateToURL(revoked_beforeunload, revoked_url));
++  content::PrepContentsForBeforeUnloadTest(revoked_beforeunload);
++
++  // Model the production arrangement: the source remains in a background
++  // tab while the user is looking at the foreground transfer panel.
++  auto transfer_panel_contents = content::WebContents::Create(
++      content::WebContents::CreateParams(profile));
++  ASSERT_NE(transfer_panel_contents, nullptr);
++  tabs->AppendWebContents(std::move(transfer_panel_contents), true);
++  content::WebContents* transfer_panel = tabs->GetActiveWebContents();
++  ASSERT_NE(transfer_panel, nullptr);
++  const int initial_tab_count = tabs->count();
++  ASSERT_EQ(initial_tab_count, 5);
++
 +  constexpr std::string_view kProductSpaceId = "product-native-close-test";
 +  constexpr std::string_view kChannelToken = "test-channel";
 +  constexpr std::string_view kPrincipalId = "test-owner";
@@ -4419,7 +4539,7 @@ index 0000000000000000000000000000000000000000..be925eab5a5b19334d57944c3d35c60e
 +                            profile->GetPath().AsUTF8Unsafe(), 1);
 +  auto listed = runtime.ListTransferSources(profile, kPrincipalId, 1);
 +  ASSERT_TRUE(listed.has_value());
-+  ASSERT_EQ(listed->size(), 3u);
++  ASSERT_EQ(listed->size(), 4u);
 +  const auto ordinary_source =
 +      std::find_if(listed->begin(), listed->end(), [&](const auto& source) {
 +        return source.url == ordinary_url.spec();
@@ -4435,6 +4555,11 @@ index 0000000000000000000000000000000000000000..be925eab5a5b19334d57944c3d35c60e
 +        return source.url == canceled_beforeunload_url.spec();
 +      });
 +  ASSERT_NE(canceled_source, listed->end());
++  const auto revoked_source =
++      std::find_if(listed->begin(), listed->end(), [&](const auto& source) {
++        return source.url == revoked_url.spec();
++      });
++  ASSERT_NE(revoked_source, listed->end());
 +
 +  base::test::TestFuture<SourceCloseResult> ordinary_closed;
 +  runtime.CloseTransferSourceIfUnchanged(
@@ -4444,9 +4569,9 @@ index 0000000000000000000000000000000000000000..be925eab5a5b19334d57944c3d35c60e
 +      ordinary_closed.GetCallback(), base::DoNothing());
 +  ASSERT_TRUE(ordinary_closed.Wait());
 +  EXPECT_TRUE(IsConfirmedClosed(ordinary_closed.Get()));
-+  EXPECT_EQ(tabs->count(), 2);
++  EXPECT_EQ(tabs->count(), initial_tab_count - 1);
 +
-+  tabs->ActivateTabAt(tabs->GetIndexOfWebContents(beforeunload));
++  ASSERT_EQ(tabs->GetActiveWebContents(), transfer_panel);
 +  base::test::TestFuture<SourceCloseResult> confirmed_after_dialog;
 +  runtime.CloseTransferSourceIfUnchanged(
 +      profile, kPrincipalId, 1, beforeunload_source->page_id,
@@ -4457,12 +4582,13 @@ index 0000000000000000000000000000000000000000..be925eab5a5b19334d57944c3d35c60e
 +  auto* dialog = ui_test_utils::WaitForAppModalDialog();
 +  ASSERT_NE(dialog, nullptr);
 +  EXPECT_FALSE(confirmed_after_dialog.IsReady());
-+  EXPECT_EQ(tabs->count(), 2);
++  EXPECT_EQ(tabs->count(), initial_tab_count - 1);
 +  dialog->view()->AcceptAppModalDialog();
 +  ASSERT_TRUE(confirmed_after_dialog.Wait());
 +  EXPECT_TRUE(IsConfirmedClosed(confirmed_after_dialog.Get()));
++  EXPECT_EQ(tabs->count(), initial_tab_count - 2);
 +
-+  tabs->ActivateTabAt(tabs->GetIndexOfWebContents(canceled_beforeunload));
++  ASSERT_EQ(tabs->GetActiveWebContents(), transfer_panel);
 +  int stale_close_confirmations = 0;
 +  base::test::TestFuture<SourceCloseResult> canceled_close;
 +  runtime.CloseTransferSourceIfUnchanged(
@@ -4475,16 +4601,48 @@ index 0000000000000000000000000000000000000000..be925eab5a5b19334d57944c3d35c60e
 +  auto* canceled_dialog = ui_test_utils::WaitForAppModalDialog();
 +  ASSERT_NE(canceled_dialog, nullptr);
 +  canceled_dialog->view()->CancelAppModalDialog();
++  ASSERT_TRUE(canceled_close.Wait());
++  SourceCloseResult canceled_result = canceled_close.Take();
++  ASSERT_FALSE(canceled_result.has_value());
++  EXPECT_EQ(canceled_result.error().code, "REF_STALE");
++  // Dismissing the native dialog leaves the background source alive and the
++  // transfer's close proof unconfirmed.
++  EXPECT_NE(tabs->GetIndexOfWebContents(canceled_beforeunload),
++            TabStripModel::kNoTab);
 +  ASSERT_TRUE(content::ExecJs(canceled_beforeunload,
 +                              "window.onbeforeunload = null"));
 +  const GURL replacement_url = embedded_test_server()->GetURL("/title2.html");
 +  ASSERT_TRUE(content::NavigateToURL(canceled_beforeunload, replacement_url));
-+  ASSERT_TRUE(canceled_close.Wait());
-+  const SourceCloseResult canceled_result = canceled_close.Get();
-+  ASSERT_FALSE(canceled_result.has_value());
-+  EXPECT_EQ(canceled_result.error().code, "REF_STALE");
 +  EXPECT_EQ(stale_close_confirmations, 0);
-+  EXPECT_EQ(tabs->count(), 1);
++  EXPECT_NE(tabs->GetIndexOfWebContents(canceled_beforeunload),
++            TabStripModel::kNoTab);
++  EXPECT_EQ(tabs->count(), initial_tab_count - 2);
++
++  // The dialog can remain open while the authoritative lease changes. The
++  // guard installed for this close must revalidate after acceptance and veto
++  // destruction under the replacement lease.
++  base::test::TestFuture<SourceCloseResult> revoked_close;
++  runtime.CloseTransferSourceIfUnchanged(
++      profile, kPrincipalId, 1, revoked_source->page_id,
++      revoked_source->tab_generation, revoked_source->document_identity,
++      revoked_source->url, base::Time::Now() + base::Seconds(30),
++      revoked_close.GetCallback(), base::DoNothing());
++  auto* revoked_dialog = ui_test_utils::WaitForAppModalDialog();
++  ASSERT_NE(revoked_dialog, nullptr);
++  ASSERT_EQ(service->ApplyProductControlLease(
++                profile, kProductSpaceId, "human", "replacement-owner", 2,
++                base::Time::Now() + base::Minutes(2), 1),
++            cloud_chrome::spaces::SpaceControlLeaseRegistry::ApplyResult::
++                kApplied);
++  revoked_dialog->view()->AcceptAppModalDialog();
++  ASSERT_TRUE(revoked_close.Wait());
++  SourceCloseResult revoked_result = revoked_close.Take();
++  ASSERT_FALSE(revoked_result.has_value());
++  EXPECT_EQ(revoked_result.error().code, "REF_STALE");
++  EXPECT_NE(tabs->GetIndexOfWebContents(revoked_beforeunload),
++            TabStripModel::kNoTab);
++  EXPECT_EQ(revoked_beforeunload->GetLastCommittedURL(), revoked_url);
++  EXPECT_EQ(tabs->count(), initial_tab_count - 2);
 +
 +  service->RemoveLocalSpace(local_space_id);
 +}
@@ -15215,6 +15373,105 @@ index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..9d102dcc8e679eadc01001299159e78e
      "//chrome/browser:font_pref",
      "//chrome/browser:renderer_preferences_util",
      "//chrome/browser:resources_util",
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
+index 4c885cba778e7d8823127d36b1afe355a4cee346..b002705d49483d7e983bb0e9d249cb4ac88b5542 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -35,6 +35,7 @@
+ #include "base/notimplemented.h"
+ #include "base/notreached.h"
+ #include "base/observer_list.h"
++#include "base/supports_user_data.h"
+ #include "base/trace_event/common/trace_event_common.h"
+ #include "base/trace_event/trace_event.h"
+ #include "base/types/pass_key.h"
+@@ -124,6 +125,19 @@ using content::WebContents;
+ namespace {
+ 
+ TabGroupModelFactory* factory_instance = nullptr;
++const char kBeforeUnloadCloseGuardKey[] =
++    "cloud_chrome_before_unload_close_guard";
++
++class BeforeUnloadCloseGuardData final : public base::SupportsUserData::Data {
++ public:
++  explicit BeforeUnloadCloseGuardData(base::RepeatingCallback<bool()> guard)
++      : guard_(std::move(guard)) {}
++
++  bool Run() { return guard_.Run(); }
++
++ private:
++  base::RepeatingCallback<bool()> guard_;
++};
+ 
+ // Works similarly to base::AutoReset but checks for access from the wrong
+ // thread as well as ensuring that the previous value of the re-entrancy guard
+@@ -1432,6 +1446,38 @@ void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
+   CloseWebContents(GetWebContentsAt(index), close_types);
+ }
+ 
++// static
++void TabStripModel::SetBeforeUnloadCloseGuard(
++    content::WebContents* contents,
++    base::RepeatingCallback<bool()> guard) {
++  if (!contents) {
++    return;
++  }
++  contents->SetUserData(
++      kBeforeUnloadCloseGuardKey,
++      guard ? std::make_unique<BeforeUnloadCloseGuardData>(std::move(guard))
++            : nullptr);
++}
++
++// static
++bool TabStripModel::ValidateBeforeUnloadClose(
++    content::WebContents* contents,
++    bool user_proceeded) {
++  if (!contents) {
++    return false;
++  }
++  auto* close_guard = static_cast<BeforeUnloadCloseGuardData*>(
++      contents->GetUserData(kBeforeUnloadCloseGuardKey));
++  if (!close_guard) {
++    return user_proceeded;
++  }
++  const bool authorized = user_proceeded && close_guard->Run();
++  // This guard applies to exactly one tab-close attempt, including a user
++  // dismissal or an authorization failure after the dialog was accepted.
++  contents->SetUserData(kBeforeUnloadCloseGuardKey, nullptr);
++  return authorized;
++}
++
+ bool TabStripModel::TabsNeedLoadingUI() const {
+   for (const tabs::TabInterface* tab : *this) {
+     if (tab->GetContents()->ShouldShowLoadingUI()) {
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.h b/chrome/browser/ui/tabs/tab_strip_model.h
+index b51d7b38feb71bc80d249eb006272c0c42011676..a89751a49d6c6e086478a83a97679aa8557c8089 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.h
++++ b/chrome/browser/ui/tabs/tab_strip_model.h
+@@ -18,6 +18,7 @@
+ 
+ #include "base/containers/span.h"
+ #include "base/feature_list.h"
++#include "base/functional/callback.h"
+ #include "base/gtest_prod_util.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -334,6 +335,15 @@ class TabStripModel {
+   // `close_types` is a bitmask of CloseTypes.
+   void CloseWebContentsAt(int index, uint32_t close_types);
+ 
++  // Installs and evaluates a one-shot authorization callback for a tab close
++  // that may pause for beforeunload UI. Validation runs after the user responds
++  // and before the tab strip commits the close.
++  static void SetBeforeUnloadCloseGuard(
++      content::WebContents* contents,
++      base::RepeatingCallback<bool()> guard);
++  static bool ValidateBeforeUnloadClose(content::WebContents* contents,
++                                        bool user_proceeded);
++
+   // Discards `contents` and replaces it with `new_contents`.
+   // The WebContents that was discarded is returned and its ownership returns
+   // to the caller.
 diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
 index ca0afc6fd02f5124a956e145bdfec3f2bea12c81..50a93a93840a73aef85db655b1392f2990da0469 100644
 --- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
@@ -15304,6 +15561,18 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..276163c8f215a5d56ada328b66bf3cf7
    // This menu item is not visible in Guest Mode. If incognito mode is not
    // available, it will be shown in disabled state. (crbug.com/40703208)
    if (!browser_->GetProfile()->IsGuestSession()) {
+diff --git a/chrome/browser/ui/unload_controller.cc b/chrome/browser/ui/unload_controller.cc
+index 201af07cf7cbe30e3032783cee1f6f7f9bfbc432..41909b8dce4f69bf0c0357b7a47fde8dcabb2c1e 100644
+--- a/chrome/browser/ui/unload_controller.cc
++++ b/chrome/browser/ui/unload_controller.cc
+@@ -353,6 +353,7 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
+ 
+ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
+                                          bool proceed) {
++  proceed = TabStripModel::ValidateBeforeUnloadClose(contents, proceed);
+   if (!proceed) {
+     DevToolsWindow::OnPageCloseCanceled(contents);
+ 
 diff --git a/chrome/browser/ui/views/cloud_chrome/BUILD.gn b/chrome/browser/ui/views/cloud_chrome/BUILD.gn
 new file mode 100644
 index 0000000000000000000000000000000000000000..6cb8b00cecfed4366911882e4916cc7a9737ce45

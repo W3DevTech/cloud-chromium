@@ -114,7 +114,7 @@ jobs:
           export GIT_INDEX_FILE="$RUNNER_TEMP/candidate.index"
           git read-tree HEAD
           git apply --cached "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch"
-          test "$(git write-tree)" = b8b754397c1c7e54153d01fff4a25b39db092035
+          test "$(git write-tree)" = bbfb0747790bf51028ce13d56ae2e5c9165b4db3
           git diff --cached --name-only -z HEAD | xargs -0 git diff --quiet --
           unset GIT_INDEX_FILE
           gn gen out/CloudChrome --args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"'
@@ -123,6 +123,8 @@ jobs:
             obj/content/browser/browser/web_contents_devtools_agent_host.o
             obj/chrome/browser/cloud_chrome/browser_tests/native_page_runtime_browsertest.o
             obj/chrome/browser/cloud_chrome/automation/native_page_runtime.o
+            obj/chrome/browser/ui/ui/unload_controller.o
+            obj/chrome/browser/ui/tabs/tab_strip_impl/tab_strip_model.o
             obj/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote/cloud_chrome_login_handler.o
             obj/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote/cloud_chrome_remote_ui.o
           )
