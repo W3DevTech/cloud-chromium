@@ -5,6 +5,8 @@ assessment on the approved Linux machine was 21.52 out of 25 (86.08%).
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The hosted Apple Silicon build restored the final source and completed 4,896 Chrome build actions before its time limit. It saved the next checkpoint. The continuation is running on the same native source. [Mac build and continuation](evidence/native-build-checkpoints-2026-12-02.md#final-source-apple-silicon-checkpoint-at-1357-utc).
+
 The final sidebar and native transfer sources compiled on Apple Silicon with macOS SDK 26.5. The hosted runner verified the patched tree and all five arm64 object files. The packaged app launch and native test execution remain pending. [Final Mac compile](evidence/native-client-linux-2026-12-02.md#final-sidebar-and-transfer-objects-on-apple-silicon).
 
 All five Linux sidebar browser tests passed, including default keyboard navigation, activation of the selected Space’s window and persistence across restart. Five native input cases, five capture cases and both DevTools conditional-close cases passed. The native close gtest now also passes ordinary destruction, confirmed closure, dismissal, and rejection after a lease change while the dialog is open. The tested Chromium runtime was byte-identical across the final test-only revisions. The remaining cross-host run requires hosted packages of the published source. [Sidebar results](evidence/native-client-linux-2026-12-02.md#linked-sidebar-and-close-tests-on-the-corrected-source) · [Native close and lease change](evidence/native-client-linux-2026-12-02.md#native-close-across-confirmation-dismissal-and-lease-change).
