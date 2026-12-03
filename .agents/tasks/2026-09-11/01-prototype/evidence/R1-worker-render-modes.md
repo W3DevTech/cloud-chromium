@@ -81,3 +81,14 @@ On December 2, the approved Linux host ran the unshaped command above at outer r
 | Headful under Xvfb | 10 | 4,333,132 | 48.39 |
 
 Resident memory includes shared pages counted in multiple processes. CPU time is cumulative for the live processes since launch, including startup and navigation. These are endpoint samples for one workload. The sampler also passed a scope check with a CPU-consuming child and an unrelated process tree (one process and 0.29 CPU seconds versus zero processes and zero seconds). The hosted resource TSV adds `chrome_sum_cpu_seconds` to each measurement on the Ubuntu worker.
+
+## Final staged Linux worker, December 3
+
+At 06:33 UTC on the approved x86-64 Linux worker, an unprivileged user ran `xvfb-run -a bun tests/integration/worker-render-modes.ts` from outer revision `25f712da719f712a6071ab8825cb9d4185435f2c`. Both runs used Bun 1.4.2 and the sandboxed staged Chromium executable with SHA-256 `97738d7df24c6e66ffc6e2aaa9ea33713f617a0d6713d64f989c146f7faf52f0`. The expected and observed exit status was 0. Both modes delivered 12 distinct 800 × 600 JPEGs in 12 packets. Against the fixture glyphs, both achieved 98.48% precision and 97.34% recall, above the 95% threshold for each measure.
+
+| Linux rendering mode | Startup | First frame | Steady frames/s | Payload kbit/s |
+| --- | ---: | ---: | ---: | ---: |
+| Headless | 8,058 ms | 723 ms | 4.10 | 556.60 |
+| Headful under Xvfb | 8,591 ms | 676 ms | 4.09 | 555.84 |
+
+Measurements cover the worker's local viewer connection. The packaged Mac journey measures input-to-visible latency across hosts separately. [Machine-readable results and worker resource samples](final-linux-render-modes-2026-12-03.jsonl).
