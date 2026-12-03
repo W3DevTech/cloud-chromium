@@ -129,10 +129,12 @@ export const nativeViewerFramePhaseProbeScript = `(() => {
     if (type !== 'message' || typeof listener !== 'function') {
       return originalAdd.call(this, type, listener, options);
     }
-    if (typeof this.protocol !== 'string' || !this.protocol.startsWith('cloud-chrome.viewer.')) {
-      return originalAdd.call(this, type, listener, options);
-    }
     const observed = function(event) {
+      // The product registers listeners while CONNECTING. The negotiated
+      // protocol is available when the browser actually dispatches a message.
+      if (typeof this.protocol !== 'string' || !this.protocol.startsWith('cloud-chrome.viewer.')) {
+        return listener.call(this, event);
+      }
       const data = event.data;
       if (data instanceof ArrayBuffer && data.byteLength >= 12) {
         const header = new DataView(data, 0, 12);
@@ -203,6 +205,7 @@ export const nativeViewerFramePhaseProbeScript = `(() => {
 })();`;
 
 export interface NativeViewerDriver {
+  traceWorkerFrames?(measure: () => Promise<NativeViewerLatencyReport>): Promise<NativeViewerLatencyReport>;
   evaluate<T>(expression: string): Promise<T>;
   installFramePhaseProbe?(): Promise<void>;
   clearFramePhaseProbe?(): Promise<void>;
@@ -271,6 +274,7 @@ export interface FramePhaseStatistic {
 }
 
 export interface FramePipelineReport {
+  workerNativeStages?: { vizCopyOutputMs: FramePhaseStatistic; jpegEncodeMs: FramePhaseStatistic };
   clockBasis: string;
   alignment: string;
   measurementLimits: {
@@ -320,7 +324,7 @@ async function waitForValue<T>(read: () => Promise<T | null>, description: strin
   throw new Error("Timed out waiting for " + description);
 }
 
-function framePhaseStatistic(values: number[]): FramePhaseStatistic {
+export function framePhaseStatistic(values: number[]): FramePhaseStatistic {
   const sorted = [...values].sort((a, b) => a - b);
   const percentile = (fraction: number) => sorted.length === 0
     ? null : Number(sorted[Math.ceil(sorted.length * fraction) - 1]!.toFixed(3));
@@ -403,7 +407,7 @@ function buildFramePipelineReport(
       ? "Unique ordered frame window matched by document generation, surface revision, and packet byte length."
       : "Server frame stages could not be uniquely aligned to all renderer receives; server-to-client interval omitted.",
     measurementLimits: {
-      capture: "Page.captureScreenshot timing includes tab capture, Chromium JPEG encoding, and the CDP round trip; this interface does not expose a defensible split between them.",
+      capture: "Page.captureScreenshot timing includes tab capture, Chromium JPEG encoding, and the CDP round trip; workerNativeStages separately times successful Viz copy-output requests and Chromium JPEG encoding when native tracing is enabled. These are independent stage distributions.",
       sameHostDelivery: "The interval is server send-attempt start to renderer WebSocket message callback. It includes socket buffering/backpressure, transport, OS scheduling, and renderer dispatch; it is not pure wire time.",
       websocketRtt: "Server-monotonic ping-send to matching automatic browser pong callback on the authenticated media WebSocket. This is application-level round-trip time including transport and socket scheduling/queueing, not one-way or network-only transit.",
       decodeAndDraw: "Image decode is createImageBitmap completion. Canvas draw is the synchronous drawImage call, not compositor presentation; input-to-visible-pixel timing is reported separately.",
@@ -684,6 +688,11 @@ export async function measureNativeViewerInputLatency(
   driver: NativeViewerDriver,
   phase: string,
 ): Promise<NativeViewerLatencyReport> {
+  const measure = () => measureViewerFrames(driver, phase);
+  return driver.traceWorkerFrames ? driver.traceWorkerFrames(measure) : measure();
+}
+
+async function measureViewerFrames(driver: NativeViewerDriver, phase: string): Promise<NativeViewerLatencyReport> {
   const evaluateViewer = driver.evaluate;
   const title = "document.querySelector('#remote-title').textContent";
   const ready = "!document.querySelector('#go').disabled";

@@ -1,3 +1,5 @@
+import { connectCdp, CdpProtocolError, type CdpConnection, waitFor, withTimeout } from "../fixtures/native-cdp";
+import { withWorkerFrameTrace } from "../fixtures/native-worker-frame-trace";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -127,105 +129,6 @@ function spki(certPath: string): string {
   const publicKey = openssl(["x509", "-in", certPath, "-noout", "-pubkey"]);
   const der = openssl(["pkey", "-pubin", "-outform", "DER"], publicKey);
   return createHash("sha256").update(der).digest("base64");
-}
-
-async function waitFor<T>(condition: () => Promise<T>, description: string,
-                          timeoutMs = 20_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  do {
-    const result = await condition();
-    if (result) return result;
-    await Bun.sleep(75);
-  } while (Date.now() < deadline);
-  throw new Error(`Timed out: ${description}`);
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, description: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Timed out: ${description}`)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
-interface CdpConnection {
-  socket: WebSocket;
-  call(method: string, params?: object): Promise<Record<string, any>>;
-  onEvent(callback: (method: string, params: Record<string, any>) => void): void;
-}
-
-class CdpProtocolError extends Error {
-  constructor(readonly method: string, readonly code: number | undefined) {
-    super(`CDP protocol error for ${method} (${code ?? "unknown"})`);
-  }
-}
-
-async function connectCdp(url: string): Promise<CdpConnection> {
-  const socket = new WebSocket(url);
-  let nextId = 0;
-  const pending = new Map<number, {
-    method: string;
-    resolve(value: Record<string, any>): void;
-    reject(error: Error): void;
-  }>();
-  const listeners: Array<(method: string, params: Record<string, any>) => void> = [];
-  socket.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data as string) as Record<string, any>;
-    if (typeof message.id === "number") {
-      const completion = pending.get(message.id);
-      if (message.error) {
-        completion?.reject(new CdpProtocolError(
-          completion.method,
-          typeof (message.error as Record<string, unknown>).code === "number"
-            ? (message.error as Record<string, number>).code
-            : undefined,
-        ));
-      } else {
-        completion?.resolve(message.result ?? {});
-      }
-    } else if (typeof message.method === "string") {
-      for (const listener of listeners) listener(message.method, message.params ?? {});
-    }
-  });
-  const rejectPending = () => {
-    for (const completion of pending.values()) {
-      completion.reject(new Error("CDP socket closed"));
-    }
-    pending.clear();
-  };
-  socket.addEventListener("close", rejectPending);
-  socket.addEventListener("error", rejectPending);
-  await waitFor(async () => socket.readyState === WebSocket.OPEN, "CDP socket");
-  return {
-    socket,
-    call(method, params = {}) {
-      const id = ++nextId;
-      const completion = Promise.withResolvers<Record<string, any>>();
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        completion.reject(new Error(`CDP timeout for ${method}`));
-      }, 12_000);
-      pending.set(id, { method, resolve: completion.resolve, reject: completion.reject });
-      try {
-        socket.send(JSON.stringify({ id, method, params }));
-      } catch {
-        clearTimeout(timer);
-        pending.delete(id);
-        completion.reject(new Error("CDP socket send failed"));
-      }
-      return completion.promise.finally(() => {
-        clearTimeout(timer);
-        pending.delete(id);
-      });
-    },
-    onEvent(callback) { listeners.push(callback); },
-  };
 }
 
 async function evaluate<T>(cdp: CdpConnection, expression: string): Promise<T> {
@@ -360,6 +263,9 @@ function nativeViewerDriver(cdp: CdpConnection, workerObserver?: CdpConnection):
   return {
     evaluate: <T>(expression: string) => evaluate<T>(cdp, expression),
     ...(framePhaseProbeEnabled ? {
+      traceWorkerFrames: (measure: () => Promise<NativeViewerLatencyReport>) =>
+        withWorkerFrameTrace(measure, clientOnly ? { sshConfig: process.env.CLOUD_CHROME_TEST_SSH_CONFIG!,
+          sshTarget: process.env.CLOUD_CHROME_TEST_SSH_TARGET! } : { port: server!.runtime!.cdpPort }),
       installFramePhaseProbe: async () => {
         const installed = await evaluate<boolean>(cdp, "!!window.__cloudChromeFramePhaseProbe");
         assert(installed, "Frame timing probe was not installed before the viewer registered its WSS listener");
@@ -515,16 +421,30 @@ const nativeLatencyPhases: NativeLatencyPhase[] = [];
 async function writeNativeLatencyReport(report: NativeLatencyPhase): Promise<void> {
   const reportPath = process.env.CLOUD_CHROME_TEST_LATENCY_REPORT;
   nativeLatencyPhases.push(report);
-  if (!reportPath) return;
-  assert(reportPath.startsWith("/"), "Latency report path must be absolute");
-  const artifact = {
-    schemaVersion: 1,
-    platform: process.platform,
-    clientGraphics,
-    phases: nativeLatencyPhases,
-  };
-  await writeFile(reportPath, `${JSON.stringify(artifact, null, 2)}\n`, { mode: 0o600 });
-  console.log("Native latency artifact updated");
+  if (reportPath) {
+    assert(reportPath.startsWith("/"), "Latency report path must be absolute");
+    const artifact = {
+      schemaVersion: 1,
+      platform: process.platform,
+      clientGraphics,
+      phases: nativeLatencyPhases,
+    };
+    await writeFile(reportPath, `${JSON.stringify(artifact, null, 2)}\n`, { mode: 0o600 });
+    console.log("Native latency artifact updated");
+  }
+  if (framePhaseProbeEnabled && "samples" in report) {
+    const pipeline = report.framePipeline;
+    assert(pipeline, `Missing frame timing for ${report.phase}`);
+    const counts = {
+      ...pipeline.counts,
+      websocketRtt: pipeline.viewerWebSocketControlRttMs.count,
+      vizCopyOutput: pipeline.workerNativeStages?.vizCopyOutputMs.count ?? 0,
+      jpegEncode: pipeline.workerNativeStages?.jpegEncodeMs.count ?? 0,
+    };
+    for (const [stage, count] of Object.entries(counts)) {
+      assert(count > 0, `Missing ${stage} timing for ${report.phase}`);
+    }
+  }
 }
 
 try {
@@ -1283,6 +1203,11 @@ https://127.0.0.1:${caddyPort} {
       controlAfterP95Ms: controlAfter.p95Ms,
       recoverySamplesMs: controlAfter.samples.map((sample) => sample.visibleFrameMs),
     });
+    if (framePhaseProbeEnabled) {
+      for (const measurement of [controlBefore, shaped, controlAfter]) {
+        await writeNativeLatencyReport(measurement);
+      }
+    }
     console.log(`Measured authenticated viewer under egress rate ${profile.egressRateKbit} kbit/s, ` +
       `${profile.addedDelayMs} ms delay, ${profile.lossPercent}% loss: p50/p95 ` +
       `${shaped.p50Ms}/${shaped.p95Ms} ms; adjacent control p50/p95 ` +
