@@ -276,6 +276,7 @@ export interface FramePipelineReport {
   measurementLimits: {
     capture: string;
     sameHostDelivery: string;
+    websocketRtt: string;
     decodeAndDraw: string;
     crossHost: string;
   };
@@ -286,6 +287,7 @@ export interface FramePipelineReport {
   frameReadyToSocketSendMs: FramePhaseStatistic;
   socketSendWaitMs: FramePhaseStatistic;
   sameHostSendAttemptToRendererMessageMs: FramePhaseStatistic | null;
+  viewerWebSocketControlRttMs: FramePhaseStatistic;
   rendererImageDecodeMs: FramePhaseStatistic;
   rendererMessageToCanvasDrawMs: FramePhaseStatistic;
   rendererCanvasDrawCallMs: FramePhaseStatistic;
@@ -360,6 +362,9 @@ function buildFramePipelineReport(
 ): FramePipelineReport {
   const captures = serverEvents.filter(event => event.phase === "worker-capture-screenshot-roundtrip");
   const sends = serverEvents.filter(event => event.phase === "server-websocket-send-accepted");
+  const websocketRtt = serverEvents.filter(event =>
+    event.phase === "viewer-websocket-control-rtt" && event.outcome === "pong" &&
+    typeof event.applicationRttMs === "number");
   const alignedCaptures = uniqueAlignedWindow(captures, client.received);
   const alignedSends = uniqueAlignedWindow(sends, client.received);
   const aligned = alignedCaptures !== undefined && alignedSends !== undefined;
@@ -400,6 +405,7 @@ function buildFramePipelineReport(
     measurementLimits: {
       capture: "Page.captureScreenshot timing includes tab capture, Chromium JPEG encoding, and the CDP round trip; this interface does not expose a defensible split between them.",
       sameHostDelivery: "The interval is server send-attempt start to renderer WebSocket message callback. It includes socket buffering/backpressure, transport, OS scheduling, and renderer dispatch; it is not pure wire time.",
+      websocketRtt: "Server-monotonic ping-send to matching automatic browser pong callback on the authenticated media WebSocket. This is application-level round-trip time including transport and socket scheduling/queueing, not one-way or network-only transit.",
       decodeAndDraw: "Image decode is createImageBitmap completion. Canvas draw is the synchronous drawImage call, not compositor presentation; input-to-visible-pixel timing is reported separately.",
       crossHost: "Client and worker wall clocks are independent on the hosted Mac/Linux path, so one-way send-to-receive delay is omitted.",
     },
@@ -417,6 +423,8 @@ function buildFramePipelineReport(
     socketSendWaitMs: framePhaseStatistic(sendWaitValues),
     sameHostSendAttemptToRendererMessageMs: sameHostDelivery.length > 0
       ? framePhaseStatistic(sameHostDelivery) : null,
+    viewerWebSocketControlRttMs: framePhaseStatistic(websocketRtt.flatMap(event =>
+      typeof event.applicationRttMs === "number" ? [event.applicationRttMs] : [])),
     rendererImageDecodeMs: framePhaseStatistic(decodeValues),
     rendererMessageToCanvasDrawMs: framePhaseStatistic(messageToDraw),
     rendererCanvasDrawCallMs: framePhaseStatistic(drawValues),

@@ -533,6 +533,72 @@ describe("HTTP command endpoint", () => {
     }
   });
 
+  test("measures the authenticated media WebSocket RTT with automatic pong control frames", async () => {
+    const priorTimingFlag = Bun.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING;
+    Bun.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING = "1";
+    const phaseGlobal = globalThis as typeof globalThis & {
+      __cloudChromeTestFramePhaseEvents?: Array<Record<string, string | number>>;
+    };
+    const priorEvents = phaseGlobal.__cloudChromeTestFramePhaseEvents;
+    phaseGlobal.__cloudChromeTestFramePhaseEvents = [];
+    const nativeRuntime: NativeCommandRuntime = {
+      apply: async () => ({}),
+      runtimeGenerationFor: () => 1,
+      openJpegFrameStream: async () => new ReadableStream<Uint8Array>()
+    };
+    const fixture = createFixture(nativeRuntime);
+    const server = new BunCommandServer(fixture.endpoint, {
+      port: 0,
+      authentication: { token: "viewer-rtt-secret" }
+    }).start();
+    const sessionResponse = await fetch(new URL("/viewer/session", server.url), {
+      method: "POST",
+      headers: { authorization: "Bearer viewer-rtt-secret", "content-type": "application/json" },
+      body: JSON.stringify({
+        ...fixture.command,
+        requestId: "viewer-rtt-request",
+        pageId: "page-1",
+        method: "page.stream",
+        params: {}
+      })
+    });
+    const session = await sessionResponse.json() as { ticket: string };
+    const socketUrl = new URL("/viewer/ws", server.url);
+    socketUrl.protocol = "ws:";
+    const socket = new WebSocket(socketUrl, `cloud-chrome.viewer.${session.ticket}`);
+    try {
+      expect(sessionResponse.status).toBe(201);
+      expect(JSON.parse((await receiveWebSocketMessage(socket)) as string).type)
+        .toBe("surface_ready");
+      const deadline = Date.now() + 4_000;
+      while (Date.now() < deadline && !phaseGlobal.__cloudChromeTestFramePhaseEvents?.some(event =>
+        event.phase === "viewer-websocket-control-rtt" && event.outcome === "pong")) {
+        await Bun.sleep(20);
+      }
+      const probe = phaseGlobal.__cloudChromeTestFramePhaseEvents?.find(event =>
+        event.phase === "viewer-websocket-control-rtt" && event.outcome === "pong");
+      expect(probe).toMatchObject({
+        phase: "viewer-websocket-control-rtt",
+        outcome: "pong",
+        connectionId: expect.stringMatching(/^[0-9a-f]{16}$/),
+        connectionSequence: expect.any(Number),
+        probeSequence: expect.any(Number),
+        applicationRttMs: expect.any(Number),
+        pingPayloadBytes: 16
+      });
+
+      const closed = receiveWebSocketClose(socket);
+      socket.send("application data remains forbidden");
+      expect(await closed).toBe(1008);
+    } finally {
+      socket.close();
+      await server.stop();
+      phaseGlobal.__cloudChromeTestFramePhaseEvents = priorEvents;
+      if (priorTimingFlag === undefined) delete Bun.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING;
+      else Bun.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING = priorTimingFlag;
+    }
+  });
+
   test("expires one-use viewer tickets and rejects grants after runtime replacement", async () => {
     let nowMs = Date.now();
     let runtimeGeneration = 1;

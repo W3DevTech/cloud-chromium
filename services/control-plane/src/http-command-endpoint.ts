@@ -15,6 +15,7 @@ import {
 import { PRODUCT_ROUTES, type ProductGateway } from "./auth/product-gateway";
 import type { AuthorizationActor } from "./authorization";
 import { DOCUMENT_JPEG_PROTOCOL } from "./viewer-frame-scope";
+import { framePhaseTimingEnabled, recordFramePhaseEvent } from "./frame-phase-timing";
 
 /**
  * HTTP adapter for the deterministic command transport.
@@ -441,17 +442,29 @@ interface BunViewerSocketData {
   reader?: ReadableStreamDefaultReader<Uint8Array>;
   expirationTimer?: ReturnType<typeof setTimeout>;
   drainWaiter?: () => void;
+  timingConnectionSequence?: number;
+  timingConnectionId?: string;
+  timingProbeSequence?: number;
+  timingProbeNonce?: Uint8Array;
+  timingProbeStartedAt?: number;
+  timingProbeSendStatus?: number;
+  timingProbeTimer?: ReturnType<typeof setTimeout>;
+  timingProbeTimeout?: ReturnType<typeof setTimeout>;
   closed?: boolean;
 }
 
 interface BunViewerSocket {
   data: BunViewerSocketData;
   send(data: string | Uint8Array): number;
+  ping(data?: string | Uint8Array): number;
   close(code?: number, reason?: string): void;
 }
 
 const VIEWER_PROTOCOL_PREFIX = "cloud-chrome.viewer.";
 const NATIVE_VIEWER_ORIGIN = "chrome://cloud-chrome-remote";
+const VIEWER_RTT_PROBE_INTERVAL_MS = 1_000;
+const VIEWER_RTT_PROBE_TIMEOUT_MS = 5_000;
+const VIEWER_RTT_NONCE_BYTES = 16;
 export const HTTP_TRANSFER_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const NATIVE_VIEWER_CORS = {
   "access-control-allow-origin": NATIVE_VIEWER_ORIGIN,
@@ -506,6 +519,11 @@ function createOpaqueToken(): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
+function createViewerTimingConnectionId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export async function sendViewerMessage(
   socket: BunViewerSocket,
   message: string | Uint8Array,
@@ -549,21 +567,6 @@ function viewerFrameRevision(frame: Uint8Array): { documentGeneration: number; s
   return { documentGeneration: header.getUint32(4), surfaceRevision: header.getUint32(8) };
 }
 
-function recordViewerSocketSendPhase(event: Record<string, string | number>): void {
-  if (Bun.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING !== "1") return;
-  const global = globalThis as typeof globalThis & {
-    __cloudChromeTestFramePhaseEvents?: Array<Record<string, string | number>>;
-    __cloudChromeTestFramePhaseSequence?: number;
-  };
-  const sequence = (global.__cloudChromeTestFramePhaseSequence ?? 0) + 1;
-  global.__cloudChromeTestFramePhaseSequence = sequence;
-  const record = { ...event, eventSequence: sequence };
-  const events = global.__cloudChromeTestFramePhaseEvents ??= [];
-  events.push(record);
-  if (events.length > 8_192) events.shift();
-  console.log(`CLOUD_CHROME_TEST_FRAME_PHASE ${JSON.stringify(record)}`);
-}
-
 async function readFrameOrPoll(
   pendingRead: ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>
 ) {
@@ -595,6 +598,7 @@ interface BunRuntime {
       message(socket: BunViewerSocket, message: unknown): void;
       close(socket: BunViewerSocket, code: number, reason: string): void;
       drain(socket: BunViewerSocket): void;
+      pong(socket: BunViewerSocket, data: Uint8Array): void;
     };
     hostname?: string;
     port?: number;
@@ -606,6 +610,7 @@ export class BunCommandServer {
   private server: BunServer | undefined;
   private readonly viewerSockets = new Set<BunViewerSocket>();
   private viewerSocketReservations = 0;
+  private viewerSocketSequence = 0;
 
   constructor(
     private readonly endpoint: HttpCommandEndpoint,
@@ -931,6 +936,8 @@ export class BunCommandServer {
         open: (socket) => {
           this.viewerSocketReservations = Math.max(0, this.viewerSocketReservations - 1);
           this.viewerSockets.add(socket);
+          socket.data.timingConnectionSequence = ++this.viewerSocketSequence;
+          socket.data.timingConnectionId = createViewerTimingConnectionId();
           socket.data.expirationTimer = setTimeout(() => {
             this.closeViewerSocket(socket, 4001, "viewer_grant_expired");
           }, this.endpoint.viewerGrantRemainingMs(socket.data.grant));
@@ -946,6 +953,9 @@ export class BunCommandServer {
           const wake = socket.data.drainWaiter;
           socket.data.drainWaiter = undefined;
           wake?.();
+        },
+        pong: (socket, data) => {
+          this.handleViewerRttPong(socket, data);
         }
       }
     });
@@ -1009,6 +1019,8 @@ export class BunCommandServer {
       return;
     }
 
+    this.scheduleViewerRttProbe(socket, current);
+
     const reader = stream.getReader();
     socket.data.reader = reader;
     try {
@@ -1021,9 +1033,10 @@ export class BunCommandServer {
         if (frame.done || !current()) {
           break;
         }
-        const revision = viewerFrameRevision(frame.value);
-        const sendStartedAt = performance.now();
-        const sendStartedAtEpochMs = Date.now();
+        const phaseTiming = framePhaseTimingEnabled();
+        const revision = phaseTiming ? viewerFrameRevision(frame.value) : undefined;
+        const sendStartedAt = phaseTiming ? performance.now() : 0;
+        const sendStartedAtEpochMs = phaseTiming ? Date.now() : 0;
         if (!await sendViewerMessage(socket, frame.value, current)) {
           if (!current()) {
             this.closeViewerSocket(socket, 1012, "runtime_replaced_or_grant_expired");
@@ -1032,7 +1045,7 @@ export class BunCommandServer {
           break;
         }
         if (revision !== undefined) {
-          recordViewerSocketSendPhase({
+          recordFramePhaseEvent({
             phase: "server-websocket-send-accepted",
             ...revision,
             sendStartedAtEpochMs,
@@ -1088,6 +1101,16 @@ export class BunCommandServer {
       clearTimeout(socket.data.expirationTimer);
       socket.data.expirationTimer = undefined;
     }
+    if (socket.data.timingProbeTimer !== undefined) {
+      clearTimeout(socket.data.timingProbeTimer);
+      socket.data.timingProbeTimer = undefined;
+    }
+    if (socket.data.timingProbeTimeout !== undefined) {
+      clearTimeout(socket.data.timingProbeTimeout);
+      socket.data.timingProbeTimeout = undefined;
+    }
+    socket.data.timingProbeNonce = undefined;
+    socket.data.timingProbeStartedAt = undefined;
     const wake = socket.data.drainWaiter;
     socket.data.drainWaiter = undefined;
     wake?.();
@@ -1098,6 +1121,100 @@ export class BunCommandServer {
     for (const socket of this.viewerSockets) {
       this.closeViewerSocket(socket, 1001, "server_stopping");
     }
+  }
+
+  private scheduleViewerRttProbe(socket: BunViewerSocket, isCurrent: () => boolean): void {
+    if (!framePhaseTimingEnabled() || socket.data.closed ||
+        socket.data.timingProbeTimer !== undefined || socket.data.timingProbeNonce !== undefined) {
+      return;
+    }
+    socket.data.timingProbeTimer = setTimeout(() => {
+      socket.data.timingProbeTimer = undefined;
+      if (socket.data.closed) return;
+      if (!isCurrent()) {
+        this.closeViewerSocket(socket, 1012, "runtime_replaced_or_grant_expired");
+        return;
+      }
+
+      const nonce = crypto.getRandomValues(new Uint8Array(VIEWER_RTT_NONCE_BYTES));
+      const probeSequence = (socket.data.timingProbeSequence ?? 0) + 1;
+      socket.data.timingProbeSequence = probeSequence;
+      socket.data.timingProbeNonce = nonce;
+      socket.data.timingProbeStartedAt = performance.now();
+      let sendStatus: number;
+      try {
+        sendStatus = socket.ping(nonce);
+      } catch {
+        this.finishViewerRttProbe(socket, "send_error");
+        this.scheduleViewerRttProbe(socket, isCurrent);
+        return;
+      }
+      if (sendStatus === 0) {
+        this.finishViewerRttProbe(socket, "dropped");
+        this.scheduleViewerRttProbe(socket, isCurrent);
+        return;
+      }
+      socket.data.timingProbeTimeout = setTimeout(() => {
+        if (socket.data.timingProbeNonce !== nonce) return;
+        this.finishViewerRttProbe(socket, "timeout");
+        this.scheduleViewerRttProbe(socket, isCurrent);
+      }, VIEWER_RTT_PROBE_TIMEOUT_MS);
+      socket.data.timingProbeSendStatus = sendStatus;
+    }, VIEWER_RTT_PROBE_INTERVAL_MS);
+  }
+
+  private handleViewerRttPong(socket: BunViewerSocket, data: Uint8Array): void {
+    const expected = socket.data.timingProbeNonce;
+    const startedAt = socket.data.timingProbeStartedAt;
+    if (socket.data.closed || expected === undefined || startedAt === undefined ||
+        data.byteLength !== expected.byteLength) {
+      return;
+    }
+    for (let index = 0; index < expected.byteLength; index++) {
+      if (data[index] !== expected[index]) return;
+    }
+
+    const context = socket.data.context;
+    if (!this.endpoint.isViewerGrantCurrent(socket.data.grant, context)) {
+      this.closeViewerSocket(socket, 1012, "runtime_replaced_or_grant_expired");
+      return;
+    }
+    const elapsedMs = performance.now() - startedAt;
+    const probeSequence = socket.data.timingProbeSequence ?? 0;
+    const sendStatus = socket.data.timingProbeSendStatus ?? 0;
+    this.finishViewerRttProbe(socket, "pong");
+    recordFramePhaseEvent({
+      phase: "viewer-websocket-control-rtt",
+      outcome: "pong",
+      connectionId: socket.data.timingConnectionId ?? "unknown",
+      connectionSequence: socket.data.timingConnectionSequence ?? 0,
+      probeSequence,
+      applicationRttMs: Number(elapsedMs.toFixed(3)),
+      pingSendState: sendStatus === -1 ? "queued-under-backpressure" : "direct",
+      pingPayloadBytes: VIEWER_RTT_NONCE_BYTES,
+    });
+    this.scheduleViewerRttProbe(socket, () =>
+      this.endpoint.isViewerGrantCurrent(socket.data.grant, socket.data.context));
+  }
+
+  private finishViewerRttProbe(socket: BunViewerSocket, outcome: string): void {
+    if (socket.data.timingProbeTimeout !== undefined) {
+      clearTimeout(socket.data.timingProbeTimeout);
+      socket.data.timingProbeTimeout = undefined;
+    }
+    if (socket.data.timingProbeNonce !== undefined && outcome !== "pong") {
+      recordFramePhaseEvent({
+        phase: "viewer-websocket-control-rtt",
+        outcome,
+        connectionId: socket.data.timingConnectionId ?? "unknown",
+        connectionSequence: socket.data.timingConnectionSequence ?? 0,
+        probeSequence: socket.data.timingProbeSequence ?? 0,
+        pingPayloadBytes: VIEWER_RTT_NONCE_BYTES,
+      });
+    }
+    socket.data.timingProbeNonce = undefined;
+    socket.data.timingProbeStartedAt = undefined;
+    socket.data.timingProbeSendStatus = undefined;
   }
 }
 

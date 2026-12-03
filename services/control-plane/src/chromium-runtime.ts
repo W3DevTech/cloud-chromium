@@ -17,6 +17,7 @@ import { chmod, mkdir, mkdtemp, open, readFile, rmdir, unlink } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchGuardedChromium } from "./posix-chromium-launcher";
+import { framePhaseTimingEnabled, recordFramePhaseEvent } from "./frame-phase-timing";
 import {
   documentJpegSize, encodeDocumentJpeg, ViewerFrameSamplers, type ViewerCaptureScheduler
 } from "./viewer-frame-scope";
@@ -113,25 +114,6 @@ interface CdpPendingReply {
 }
 
 type CdpEventObserver = (message: CdpMessage) => void;
-
-type ViewerFramePhaseEvent = Record<string, string | number>;
-const viewerFramePhaseGlobal = globalThis as typeof globalThis & {
-  __cloudChromeTestFramePhaseEvents?: ViewerFramePhaseEvent[];
-  __cloudChromeTestFramePhaseSequence?: number;
-};
-
-function recordViewerFramePhase(event: Record<string, string | number>): void {
-  if (Bun.env.CLOUD_CHROME_TEST_FRAME_PHASE_TIMING !== "1") {
-    return;
-  }
-  const sequence = (viewerFramePhaseGlobal.__cloudChromeTestFramePhaseSequence ?? 0) + 1;
-  viewerFramePhaseGlobal.__cloudChromeTestFramePhaseSequence = sequence;
-  const record = { ...event, eventSequence: sequence };
-  const events = viewerFramePhaseGlobal.__cloudChromeTestFramePhaseEvents ??= [];
-  events.push(record);
-  if (events.length > 8_192) events.shift();
-  console.log(`CLOUD_CHROME_TEST_FRAME_PHASE ${JSON.stringify(record)}`);
-}
 
 const MAX_ACCESSIBILITY_SNAPSHOT_NODES = 200;
 const MAX_ACCESSIBILITY_SNAPSHOT_DEPTH = 12;
@@ -921,34 +903,35 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         !current() || performance.now() >= deadline) {
       return undefined;
     }
-    const captureStartedAt = performance.now();
-    const captureStartedAtEpochMs = Date.now();
+    const phaseTiming = framePhaseTimingEnabled();
+    const captureStartedAt = phaseTiming ? performance.now() : 0;
+    const captureStartedAtEpochMs = phaseTiming ? Date.now() : 0;
     const screenshot = await send("Page.captureScreenshot", {
       format: "jpeg", quality: 75, fromSurface: true, captureBeyondViewport: false,
       optimizeForSpeed: true
     });
-    const captureReturnedAt = performance.now();
-    const captureReturnedAtEpochMs = Date.now();
+    const captureReturnedAt = phaseTiming ? performance.now() : 0;
+    const captureReturnedAtEpochMs = phaseTiming ? Date.now() : 0;
     const after = await boundary();
     const data = screenshot.result?.data;
     if (!current() || after?.fingerprint !== before.fingerprint || typeof data !== "string" ||
         data.length > Math.ceil(16 * 1024 * 1024 / 3) * 4) {
       return undefined;
     }
-    const jpegDecodeStartedAt = performance.now();
+    const jpegDecodeStartedAt = phaseTiming ? performance.now() : 0;
     const jpeg = decodeBase64(data);
-    const jpegDecodeMs = performance.now() - jpegDecodeStartedAt;
+    const jpegDecodeMs = phaseTiming ? performance.now() - jpegDecodeStartedAt : 0;
     const size = documentJpegSize(jpeg);
     if (!size || size.width <= 0 || size.height <= 0 || size.width * size.height > 8192 * 4096 ||
         (page.viewerSize !== undefined &&
           (size.width !== page.viewerSize.width || size.height !== page.viewerSize.height))) {
       return undefined;
     }
-    const packetWrapStartedAt = performance.now();
+    const packetWrapStartedAt = phaseTiming ? performance.now() : 0;
     const packet = encodeDocumentJpeg(jpeg, documentGeneration, surfaceRevision);
-    const frameReadyAtEpochMs = Date.now();
-    if (packet !== undefined) {
-      recordViewerFramePhase({
+    if (packet !== undefined && phaseTiming) {
+      const frameReadyAtEpochMs = Date.now();
+      recordFramePhaseEvent({
         phase: "worker-capture-screenshot-roundtrip",
         documentGeneration,
         surfaceRevision,
