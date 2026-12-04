@@ -406,6 +406,7 @@ let fixture: ReturnType<typeof Bun.serve> | undefined;
 let bridgeSecret: ReturnType<typeof createNativeBridgeSecretFile> | undefined;
 let nativeCommandGate: NativeCommandGateServer | undefined;
 let nativeCommandGateControl: NativeCommandGateControl | undefined;
+let cleanupSdkMembership: (() => Promise<void>) | undefined;
 
 class RendererControlsOnlyComplete extends Error {}
 
@@ -1585,6 +1586,30 @@ https://127.0.0.1:${caddyPort} {
     assert.equal(viewerSpace.lease.holder, "human",
       "The viewer must begin the unified SDK test with an owner-held cloud lease");
     const pageId = connectionValues["#page-id"]!;
+    let sdkMembershipCleaned = false;
+    cleanupSdkMembership = async () => {
+      if (sdkMembershipCleaned) return;
+      const cleanupOwner = await authenticateProductUser(credentials[0]!, "SDK membership cleanup owner");
+      try {
+        const currentSpaces = await requestProduct<Array<{
+          id: string; lease?: { epoch: number; runtimeGeneration: number; holder: "human" | "agent" };
+        }>>("/product/spaces", cleanupOwner.sessionId);
+        const currentSpace = currentSpaces.find(space => space.id === viewerSpace.id);
+        if (currentSpace?.lease?.holder === "agent") {
+          await requestProduct("/product/control", cleanupOwner.sessionId, {
+            spaceId: viewerSpace.id, operation: "takeover",
+            expectedEpoch: currentSpace.lease.epoch,
+            expectedRuntimeGeneration: currentSpace.lease.runtimeGeneration,
+          });
+        }
+        await requestProduct("/product/membership", cleanupOwner.sessionId, {
+          spaceId: viewerSpace.id, subjectId: agent.subjectId, operation: "revoke",
+        });
+        sdkMembershipCleaned = true;
+      } finally {
+        await requestProduct("/product/logout", cleanupOwner.sessionId, {});
+      }
+    };
     const grantResponse = await gatewayFetch(new URL("/product/membership", gatewayOrigin!), {
       method: "POST", headers: {
         authorization: `Bearer ${ownerIdentity.sessionId}`, "content-type": "application/json",
@@ -1755,6 +1780,16 @@ https://127.0.0.1:${caddyPort} {
       `!document.querySelector('#surface').hidden &&
        document.querySelector('#remote-title').textContent === 'Native login fixture'`),
     "authenticated viewer reconnects on the human lease after SDK takeover", 25_000);
+    // The test agent used a deliberately persistent product identity. Revoke
+    // the temporary grant so later acceptance journeys get a true unassigned
+    // principal, while keeping the negative authorization checks above.
+    await cleanupSdkMembership();
+    cleanupSdkMembership = undefined;
+    const remainingAgentSpaces = await requestProduct<Array<{ id: string }>>(
+      "/product/spaces", agent.sessionId);
+    assert.ok(!remainingAgentSpaces.some(space => space.id === viewerSpace.id),
+      "Temporary SDK agent membership remained visible after fixture cleanup");
+    console.log("PASS native viewer acceptance revoked its temporary SDK membership after exercising agent access");
     await requestProduct<{ status: string }>("/product/logout", ownerIdentity.sessionId, {});
     await requestProduct<{ status: string }>("/product/logout", agent.sessionId, {});
     console.log("PASS unified cloud SDK handoff: agent SDK changed the exact page shown in the authenticated viewer; human takeover fenced stale SDK work and the viewer recovered on the new lease");
@@ -2037,6 +2072,11 @@ https://127.0.0.1:${caddyPort} {
   }
   if (!(error instanceof RendererControlsOnlyComplete)) throw error;
 } finally {
+  if (cleanupSdkMembership) {
+    try { await cleanupSdkMembership(); }
+    catch { console.error("Could not clean up temporary SDK membership on the worker"); }
+    cleanupSdkMembership = undefined;
+  }
   for (const socket of sockets) socket.close();
   browser?.kill();
   await browser?.exited;
