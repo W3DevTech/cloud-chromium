@@ -691,6 +691,11 @@ export async function exerciseNativeCrossSpaceDrag(input: {
   assert(bTargetId, "Could not identify B's existing ordinary browser tab");
   const bCdpWindowId = (await a.cdp.call("Browser.getWindowForTarget", { targetId: bTargetId })).windowId;
   assert(Number.isSafeInteger(bCdpWindowId), "Could not identify B's existing CDP window");
+  const aCdpWindowId = (await a.cdp.call("Browser.getWindowForTarget", {
+    targetId: sourceTarget.id,
+  })).windowId;
+  assert(Number.isSafeInteger(aCdpWindowId) && aCdpWindowId !== bCdpWindowId,
+    "A and B must have different CDP window identities");
   await a.localTabCdp!.call("Page.bringToFront");
   const aOsWindowId = Number(device.focusedWindow());
   assert(Number.isSafeInteger(aOsWindowId), "Could not identify A's existing OS window");
@@ -736,15 +741,36 @@ export async function exerciseNativeCrossSpaceDrag(input: {
     const prompt = await waitFor(async () => {
       const state = device.dialogState(sourceTitle);
       return state.promptVisible && state.cancelVisible && state.yesVisible ? state : undefined;
-    }, "native cross-Space URL confirmation with accessible Cancel and Yes buttons", 15_000).catch(error => {
+    }, "native cross-Space URL confirmation with accessible Cancel and Yes buttons", 15_000).catch(async () => {
       const state = device.dialogState(sourceTitle);
       const focused = Number(device.focusedWindow());
-      console.error("Cross-Space drop result", {
-        prompt: state.promptVisible, cancel: state.cancelVisible, yes: state.yesVisible,
-        sourceFocused: focused === aOsWindowId, destinationFocused: focused === bOsWindowId,
-        accessibleElements: state.visited,
-      });
-      throw error;
+      let sourceWindowAfter: number | undefined;
+      try {
+        const sourceWindow = await a.cdp.call("Browser.getWindowForTarget", {
+          targetId: sourceTarget.id,
+        });
+        if (Number.isSafeInteger(sourceWindow.windowId)) {
+          sourceWindowAfter = Number(sourceWindow.windowId);
+        }
+      } catch {
+        // A missing CDP binding is reported as an unknown outcome below.
+      }
+      const sourceDisposition = sourceWindowAfter === undefined
+        ? "source tab window unavailable"
+        : sourceWindowAfter === aCdpWindowId
+          ? "source tab stayed in A; native prompt may be a sheet"
+          : sourceWindowAfter === bCdpWindowId
+            ? "source tab moved into B"
+            : "source tab detached into another window";
+      const promptState = state.promptVisible && state.cancelVisible && state.yesVisible
+        ? "accessible prompt present"
+        : state.promptVisible ? "prompt text found but buttons unavailable"
+          : "prompt not found in focused window AX tree";
+      throw new Error(
+        "Cross-Space drop confirmation timed out (" + sourceDisposition +
+        "; " + promptState + `; focused A=${focused === aOsWindowId}; ` +
+        `focused B=${focused === bOsWindowId}; AX nodes=${Math.min(state.visited, 10000)})`,
+      );
     });
     assert(prompt);
     assert(prompt.visited > 0);
@@ -1120,9 +1146,9 @@ async function exerciseNativeBrowserProcessRestart(input: {
   }
 
   const reauthAIndex = await input.commandGate.sessionCount();
-  const pairA = await signInAndPairNativeProfile({
+  await signInNativeViewer({
     cdp: cdpA, connect: input.connect, pages: input.pages, issuer: input.issuer,
-    credential: input.ownerCredential, productSpaceId: a.productSpaceId, label: "Restarted Space A",
+    credential: input.ownerCredential, label: "Restarted Space A",
   });
   const reauthASession = await waitFor(async () => input.commandGate.sessionAt(reauthAIndex),
     "reauthenticated owner session in local Space A");
@@ -1139,15 +1165,18 @@ async function exerciseNativeBrowserProcessRestart(input: {
     "A reauthentication did not issue a fresh product session");
   assertSecretRotated(reauthBSession, input.initialUiSessionIds[1],
     "B reauthentication did not issue a fresh product session");
-  assert.equal(pairA.localSpaceId, a.localSpaceId, "A profile identity changed after browser restart");
 
   const newBindings = await waitFor(async () => {
     const bindings = await readNativeBindings(input.browserUserDataDir);
+    const bindingA = bindings.find(value => value.productSpaceId === a.productSpaceId);
     const binding = bindings.find(value => value.productSpaceId === b.productSpaceId);
-    return binding && binding.nativeInstanceId !== oldNativeInstance &&
+    return bindingA && bindingA.nativeInstanceId !== oldNativeInstance &&
+      bindingA.channelToken !== oldBindingA.channelToken &&
+      bindingA.runtimeGeneration > oldBindingA.runtimeGeneration &&
+      binding && binding.nativeInstanceId !== oldNativeInstance &&
       binding.channelToken !== oldBChannel && binding.runtimeGeneration > input.expectedRuntimeGeneration
       ? bindings : undefined;
-  }, "native B automatic reattach after owner sign-in", 30_000);
+  }, "native A and B automatic reattach after owner sign-in", 30_000);
   assert(newBindings);
   const newBindingA = newBindings.find(binding => binding.productSpaceId === a.productSpaceId);
   const newBindingB = newBindings.find(binding => binding.productSpaceId === b.productSpaceId);
@@ -1158,6 +1187,12 @@ async function exerciseNativeBrowserProcessRestart(input: {
     "Reattached Spaces do not belong to the relaunched browser process");
   assert.notEqual(newBindingA.nativeInstanceId, oldBindingA.nativeInstanceId,
     "A reattachment retained the old browser instance identity");
+  assertSecretRotated(newBindingA.channelToken, oldBindingA.channelToken,
+    "Browser restart did not rotate A's native channel token");
+  assert(newBindingA.runtimeGeneration > oldBindingA.runtimeGeneration,
+    "Browser restart did not advance A's runtime generation");
+  assert.equal(newBindingA.localSpaceId, a.localSpaceId, "A profile identity changed after browser restart");
+  assert.equal(newBindingA.profileRef, oldBindingA.profileRef, "A profile path changed after browser restart");
   assertSecretRotated(newBindingB.channelToken, oldBChannel,
     "Browser restart did not rotate B's native channel token");
   assert(newBindingB.runtimeGeneration > input.expectedRuntimeGeneration,
@@ -1196,7 +1231,9 @@ async function exerciseNativeBrowserProcessRestart(input: {
   assert.equal(staleBrowserRestartRequests.stalePathRequests?.["/stale-after-browser-restart-b"], undefined,
     "A stale agent navigation reached B's ordinary website after browser restart");
   const oldOwnerSpaces = await productJson(input.gatewayFetch, input.productOrigin, "/product/spaces", reauthBSession) as Array<{
-    id: string; location?: string; lease?: { holder: string; epoch: number; runtimeGeneration: number };
+    id: string; location?: string; lease?: {
+      holder: string; heldByYou?: boolean; epoch: number; runtimeGeneration: number;
+    };
   }>;
   const aSpace = oldOwnerSpaces.find(space => space.id === a.productSpaceId);
   const bSpaceAfterRestart = oldOwnerSpaces.find(space => space.id === b.productSpaceId);
@@ -1204,8 +1241,13 @@ async function exerciseNativeBrowserProcessRestart(input: {
   assert.equal(aSpace.location, "local");
   assert.equal(bSpaceAfterRestart.location, "local");
   assert.equal(aSpace.lease?.holder, "human", "A's owner membership or human lease was lost");
+  assert.equal(aSpace.lease?.heldByYou, true, "A's restarted native profile is not controlled by its owner");
+  assert.equal(aSpace.lease?.runtimeGeneration, newBindingA.runtimeGeneration,
+    "A's native reattachment does not match the current runtime generation");
   assert.equal(bSpaceAfterRestart.lease?.holder, "human",
     "Native process reattach did not restore B to its owner human lease");
+  assert.equal(bSpaceAfterRestart.lease?.heldByYou, true,
+    "B's restarted native profile is not controlled by its owner");
   assert(bSpaceAfterRestart.lease!.epoch > input.expectedAgentEpoch);
   assert.equal(bSpaceAfterRestart.lease!.runtimeGeneration, newBindingB.runtimeGeneration);
 
@@ -1238,7 +1280,38 @@ async function exerciseNativeBrowserProcessRestart(input: {
   await tabB.call("Page.navigate", { url: new URL("/second", input.fixtureUrl).href });
   await waitFor(async () => (await evaluate<string>(tabB, "document.title")) === "Second document",
     "actual ordinary B page after browser process restart");
-  pairA.localTabCdp = tabA;
+  const ownerTransport = new HttpCommandTransport({
+    endpoint: new URL("/product/commands", input.productOrigin).href,
+    fetch: Object.assign((url: RequestInfo | URL, init?: RequestInit | BunFetchRequestInit) => {
+      const headers = new Headers(init?.headers);
+      headers.set("authorization", `Bearer ${reauthASession}`);
+      return input.gatewayFetch(url, { ...init, headers, credentials: "omit", redirect: "error" });
+    }, { preconnect: fetch.preconnect }),
+  });
+  const ownerClient = new CloudChromeClient(ownerTransport);
+  const restartedASpace = new SpaceHandle(ownerClient, a.productSpaceId,
+    aSpace.lease!.epoch, newBindingA.runtimeGeneration);
+  const restartedBSpace = new SpaceHandle(ownerClient, b.productSpaceId,
+    bSpaceAfterRestart.lease!.epoch, newBindingB.runtimeGeneration);
+  const [restartedAPages, restartedBPages] = await Promise.all([
+    restartedASpace.listPages(), restartedBSpace.listPages(),
+  ]);
+  assert.equal(restartedAPages.status, "applied", "A's automatically reattached native command path is unavailable");
+  assert.equal(restartedBPages.status, "applied", "B's automatically reattached native command path is unavailable");
+  const aPagesAfterRestart = (restartedAPages.result as { pages?: Array<{ pageId: string; url: string }> }).pages;
+  const bPagesAfterRestart = (restartedBPages.result as { pages?: Array<{ pageId: string; url: string }> }).pages;
+  assert(aPagesAfterRestart?.some(page => page.url === new URL("/account", input.fixtureUrl).href),
+    "A's automatically reattached native command path observed the wrong profile");
+  assert(bPagesAfterRestart?.some(page => page.url === new URL("/second", input.fixtureUrl).href),
+    "B's automatically reattached native command path observed the wrong profile");
+  const pairA: NativePairWindow = {
+    cdp: cdpA,
+    localTabCdp: tabA,
+    productSpaceId: a.productSpaceId,
+    localSpaceId: a.localSpaceId,
+    runtimeGeneration: newBindingA.runtimeGeneration,
+    epoch: aSpace.lease!.epoch,
+  };
   const pairB: NativePairWindow = {
     cdp: cdpB,
     localTabCdp: tabB,

@@ -72,7 +72,12 @@ func windowPoint(_ xArg: String, _ yArg: String) -> CGPoint {
           let frame = window[kCGWindowBounds as String] as? [String: NSNumber],
           let left = frame["X"], let top = frame["Y"],
           let width = frame["Width"], let height = frame["Height"],
-          x >= 0, y >= 0, x < width.intValue, y < height.intValue else { exit(2) }
+          x >= 0, y >= 0, x < width.intValue, y < height.intValue else {
+        let boundsText = String(describing: window[kCGWindowBounds as String] ?? "missing")
+        fputs("Quartz point (\(xArg), \(yArg)) is outside browser window bounds " +
+              "(\(boundsText)).\n", stderr)
+        exit(2)
+    }
     return CGPoint(x: left.doubleValue + Double(x), y: top.doubleValue + Double(y))
 }
 
@@ -145,31 +150,80 @@ case "dialog-state" where args.count == 3:
         return AXUIElementCopyAttributeValue(element, name, &value) == .success ? value : nil
     }
     guard let focused = attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString),
-          CFGetTypeID(focused) == AXUIElementGetTypeID() else { exit(5) }
+          CFGetTypeID(focused) == AXUIElementGetTypeID(),
+          let frame = window[kCGWindowBounds as String] as? [String: NSNumber],
+          let left = frame["X"], let top = frame["Y"],
+          let windowWidth = frame["Width"], let windowHeight = frame["Height"] else { exit(5) }
     let prompt = "Reopen the URL from \(args[2]) in the selected Space? The source tab will stay here."
-    var nodes = [focused as! AXUIElement]
-    var visited = 0
-    var promptVisible = false
-    var cancelVisible = false
-    var yesVisible = false
-    while let element = nodes.popLast() {
-        visited += 1
-        guard visited <= 10000 else { exit(5) }
-        let role = attribute(element, kAXRoleAttribute as CFString) as? String ?? ""
-        let labels = [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].compactMap {
+    func elements(in roots: [AXUIElement]) -> [AXUIElement] {
+        var nodes = roots
+        var result: [AXUIElement] = []
+        while let element = nodes.popLast() {
+            if result.contains(where: { CFEqual($0, element) }) { continue }
+            result.append(element)
+            guard result.count <= 10000 else { exit(5) }
+            if let children = attribute(element, kAXChildrenAttribute as CFString) as? [AXUIElement] {
+                nodes.append(contentsOf: children)
+            }
+            if let sheets = attribute(element, "AXSheets" as CFString) as? [AXUIElement] {
+                nodes.append(contentsOf: sheets)
+            }
+        }
+        return result
+    }
+    func labels(_ element: AXUIElement) -> [String] {
+        [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].compactMap {
             attribute(element, $0 as CFString) as? String
         }
-        if labels.contains(where: { $0.contains(prompt) }) { promptVisible = true }
-        if role == (kAXButtonRole as String) {
-            cancelVisible = cancelVisible || labels.contains("Cancel")
-            yesVisible = yesVisible || labels.contains("Yes")
-        }
-        if let children = attribute(element, kAXChildrenAttribute as CFString) as? [AXUIElement] {
-            nodes.append(contentsOf: children)
-        }
     }
-    print("{\"promptVisible\":\(promptVisible),\"cancelVisible\":\(cancelVisible)," +
-          "\"yesVisible\":\(yesVisible),\"visited\":\(visited)}")
+    func center(_ element: AXUIElement) -> [String: Int]? {
+        guard let pos = attribute(element, kAXPositionAttribute as CFString),
+              let size = attribute(element, kAXSizeAttribute as CFString),
+              CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(pos as! AXValue, .cgPoint, &point),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent),
+              extent.width > 0, extent.height > 0 else { return nil }
+        let x = Int(point.x + extent.width / 2 - left.doubleValue)
+        let y = Int(point.y + extent.height / 2 - top.doubleValue)
+        guard x >= 0, y >= 0, x < windowWidth.intValue, y < windowHeight.intValue else { return nil }
+        return ["x": x, "y": y]
+    }
+    let root = focused as! AXUIElement
+    let rootScope = elements(in: [root])
+    let directSheetRoots = (attribute(root, "AXSheets" as CFString) as? [AXUIElement]) ?? []
+    let nestedSheetRoots = rootScope.filter {
+        (attribute($0, kAXRoleAttribute as CFString) as? String) == (kAXSheetRole as String)
+    }
+    let sheetRoots = directSheetRoots + nestedSheetRoots
+    let matchingSheet = sheetRoots.first { sheet in
+        elements(in: [sheet]).contains { labels($0).contains(where: { $0.contains(prompt) }) }
+    }
+    // Prefer the matching modal's own tree. Fall back to the focused window
+    // only when the prompt is not exposed as a sheet by AX.
+    let scope = matchingSheet.map { elements(in: [$0]) } ?? rootScope
+    let promptVisible = scope.contains { labels($0).contains(where: { $0.contains(prompt) }) }
+    var cancelCenter: [String: Int]?
+    var yesCenter: [String: Int]?
+    for element in scope where (attribute(element, kAXRoleAttribute as CFString) as? String) == (kAXButtonRole as String) {
+        let buttonLabels = labels(element)
+        if buttonLabels.contains("Cancel") { cancelCenter = center(element) }
+        if buttonLabels.contains("Yes") { yesCenter = center(element) }
+    }
+    let cancelVisible = cancelCenter != nil
+    let yesVisible = yesCenter != nil
+    var output: [String: Any] = [
+        "promptVisible": promptVisible,
+        "cancelVisible": cancelVisible,
+        "yesVisible": yesVisible,
+        "visited": scope.count,
+    ]
+    if let cancelCenter { output["cancelCenter"] = cancelCenter }
+    if let yesCenter { output["yesCenter"] = yesCenter }
+    guard let data = try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys]),
+          let json = String(data: data, encoding: .utf8) else { exit(5) }
+    print(json)
 case "button-center", "tab-center", "field-center", "focus-button":
     guard args.count >= 3 else { exit(2) }
     guard AXIsProcessTrusted() else {
@@ -184,13 +238,29 @@ case "button-center", "tab-center", "field-center", "focus-button":
     guard let focused = attribute(browser, kAXFocusedWindowAttribute as CFString),
           CFGetTypeID(focused) == AXUIElementGetTypeID(),
           let frame = window[kCGWindowBounds as String] as? [String: NSNumber],
-          let left = frame["X"], let top = frame["Y"] else { exit(5) }
+          let left = frame["X"], let top = frame["Y"],
+          let windowWidth = frame["Width"], let windowHeight = frame["Height"] else { exit(5) }
     var nodes = [focused as! AXUIElement]
     let names = Set(args.dropFirst(2))
     var centers: [CGPoint] = []
     var focusTargets: [(AXUIElement, String)] = []
     var visited = 0
     var candidates = 0
+    let windowRect = CGRect(x: left.doubleValue, y: top.doubleValue,
+                            width: windowWidth.doubleValue, height: windowHeight.doubleValue)
+    func accessibleRect(_ element: AXUIElement) -> CGRect? {
+        guard let pos = attribute(element, kAXPositionAttribute as CFString),
+              let size = attribute(element, kAXSizeAttribute as CFString),
+              CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else {
+            return nil
+        }
+        var point = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(pos as! AXValue, .cgPoint, &point),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent),
+              extent.width > 0, extent.height > 0 else { return nil }
+        return CGRect(origin: point, size: extent)
+    }
     while let element = nodes.popLast() {
         visited += 1
         guard visited <= 30000 else { exit(5) }
@@ -213,17 +283,22 @@ case "button-center", "tab-center", "field-center", "focus-button":
             if action == "focus-button", let label = labels.first(where: { names.contains($0) }) {
                 focusTargets.append((element, label))
             }
-            if matchesName,
-               let pos = attribute(element, kAXPositionAttribute as CFString),
-               let size = attribute(element, kAXSizeAttribute as CFString),
-               CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() {
-                var point = CGPoint.zero
-                var extent = CGSize.zero
-                if AXValueGetValue(pos as! AXValue, .cgPoint, &point),
-                   AXValueGetValue(size as! AXValue, .cgSize, &extent),
-                   extent.width > 0, extent.height > 0 {
-                    centers.append(CGPoint(x: point.x + extent.width / 2 - left.doubleValue,
-                                           y: point.y + extent.height / 2 - top.doubleValue))
+            if matchesName {
+                if action == "tab-center" &&
+                   AXUIElementPerformAction(element, "AXScrollToVisible" as CFString) == .success {
+                    // This scrolls the matched chip's tab-strip container only;
+                    // it does not activate the chip or select another tab.
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+                guard let tabRect = accessibleRect(element) else { continue }
+                let visible = tabRect.intersection(windowRect)
+                if action == "tab-center" {
+                    guard !visible.isNull, !visible.isEmpty else { continue }
+                    centers.append(CGPoint(x: visible.midX - left.doubleValue,
+                                           y: visible.midY - top.doubleValue))
+                } else {
+                    centers.append(CGPoint(x: tabRect.midX - left.doubleValue,
+                                           y: tabRect.midY - top.doubleValue))
                 }
             }
         }

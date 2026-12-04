@@ -65,7 +65,16 @@ export function macosBrowserInput(scratch: string, browserPid: number) {
         cancelVisible: boolean;
         yesVisible: boolean;
         visited: number;
+        cancelCenter?: { x: number; y: number };
+        yesCenter?: { x: number; y: number };
       };
+    },
+    dialogButtonCenter(sourceTitle: string, label: "Cancel" | "Yes") {
+      const state = this.dialogState(sourceTitle);
+      if (!state.promptVisible) return undefined;
+      if (label === "Cancel" && state.cancelVisible) return state.cancelCenter;
+      if (label === "Yes" && state.yesVisible) return state.yesCenter;
+      return undefined;
     },
     pickerState(expectedPath: string) {
       return JSON.parse(run("picker-state", expectedPath)) as {

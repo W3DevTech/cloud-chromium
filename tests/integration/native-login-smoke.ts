@@ -1447,7 +1447,12 @@ https://127.0.0.1:${caddyPort} {
     await waitFor(() => evaluate<boolean>(viewer,
       `document.querySelector('#remote-title').textContent === ${JSON.stringify(remoteTitleBeforeSwitch)}`),
     "cloud fixture input focused before selecting the local tab");
-    input.click(localChip.x, localChip.y);
+    const localChipForClick = process.platform === "darwin"
+      ? await waitFor(async () => input.tabCenter(localPage.title),
+        "current local tab AX bounds immediately before activation")
+      : localChip;
+    assert(localChipForClick);
+    input.click(localChipForClick.x, localChipForClick.y);
     await waitFor(async () => await evaluate<boolean>(local, "!document.hidden") &&
       await evaluate<boolean>(viewer, "document.hidden"), "sidebar selected the local tab");
     const localViewport = await evaluate<{ width: number; height: number }>(local,
@@ -1471,10 +1476,16 @@ https://127.0.0.1:${caddyPort} {
       "Local tab input changed the cloud Space/page/runtime scope");
     assert.equal(input.focusedWindow(), focusedWindow,
       "Local tab native input changed the browser window focus");
-    // The local selection can temporarily remove the background page's AX
-    // name while its WebContents is hidden; the already verified sidebar
-    // button bounds remain stable because no tabs or windows were added.
-    input.click(cloudChip.x, cloudChip.y);
+    // On Mac, reacquire the named Cloud chip after its title changed and the
+    // local tab switch. Linux keeps the previously verified hidden-tab bounds.
+    const cloudChipForClick = process.platform === "darwin"
+      ? await waitFor(async () => {
+        const currentTarget = (await pages()).find(page => page.id === viewerPage.id);
+        return currentTarget?.title ? input.tabCenter(currentTarget.title) : undefined;
+      }, "current cloud tab AX bounds immediately before activation")
+      : cloudChip;
+    assert(cloudChipForClick);
+    input.click(cloudChipForClick.x, cloudChipForClick.y);
     await waitFor(async () => await evaluate<boolean>(local, "document.hidden") &&
       await evaluate<boolean>(viewer, "!document.hidden && document.querySelector('#stage').dataset.interactive === 'true'"),
       "sidebar restored the interactive cloud viewer");
