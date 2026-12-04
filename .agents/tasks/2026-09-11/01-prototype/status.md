@@ -1,11 +1,11 @@
 # Implementation status
 
-Updated December 3, 2026. The prototype is in progress. The most recent
+Updated December 4, 2026. The prototype is in progress. The most recent
 assessment is 22.52 out of 25 (90.08%), including the verified Apple Silicon build, launch and test-page capture.
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
-The hosted Apple Silicon runner passed the corrected headless smoke check and packaged Chromium 155.0.8052.0. Independent verification on Linux matched the uploaded archive and inner ZIP checksums, checked every ZIP entry and confirmed an executable arm64 Mach-O browser. Native Mac tests and the six packaged Mac-to-Linux journeys await results. [Verified Mac package](evidence/native-build-checkpoints-2026-12-02.md#verified-hosted-apple-silicon-package).
+The hosted Apple Silicon runner passed the corrected headless smoke check and packaged Chromium 155.0.8052.0. Independent verification on Linux matched the uploaded archive and inner ZIP checksums, checked every ZIP entry and confirmed an executable arm64 Mach-O browser. The runner reached its checkpoint deadline while compiling the native test binary. The build completed 3,364 actions with zero failures and 3,250 remaining. The native tests and six packaged Mac-to-Linux journeys are pending. [Native test build checkpoint](evidence/native-build-checkpoints-2026-12-02.md#mac-native-test-build-checkpoint-on-december-4). [Verified Mac package](evidence/native-build-checkpoints-2026-12-02.md#verified-hosted-apple-silicon-package).
 
 On the packaged Mac, selecting B from A’s sidebar activated B’s existing profile window, and selecting A from B activated A’s. The two profiles remained distinct and both transitions preserved the window set and Space catalog. [Native Mac window selection](evidence/native-build-checkpoints-2026-12-02.md#selecting-each-local-space-activates-its-own-mac-window).
 
