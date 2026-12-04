@@ -41,6 +41,10 @@ on:
         description: Resume a failed trusted-main Linux build checkpoint
         required: false
         type: string
+      profile_volume_artifact_id:
+        description: Independently verify the named-profile-volume step using an existing Linux worker artifact
+        required: false
+        type: string
 permissions:
   contents: read
   actions: read
@@ -49,11 +53,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mac:
-    if: inputs.mac_build_run_id == '' && !inputs.linux_build_only
+    if: inputs.profile_volume_artifact_id == '' && inputs.mac_build_run_id == '' && !inputs.linux_build_only
     uses: ./.github/workflows/macos-fork-build.yml
     with:
       checkpoint_run_id: ${{ inputs.mac_checkpoint_run_id }}
   linux:
+    if: inputs.profile_volume_artifact_id == ''
     outputs:
       browser_sha256: ${{ steps.verify_linux.outputs.browser_sha256 }}
     runs-on: ubuntu-24.04
@@ -263,7 +268,7 @@ jobs:
   hosted-worker:
     needs: [mac, linux]
     if: >-
-      always() && !cancelled() && !inputs.build_only && inputs.worker_network == 'native-wireguard' &&
+      always() && !cancelled() && inputs.profile_volume_artifact_id == '' && !inputs.build_only && inputs.worker_network == 'native-wireguard' &&
       needs.linux.result == 'success' &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
     runs-on: ubuntu-24.04
@@ -361,7 +366,7 @@ jobs:
           digest=$(docker run --rm --network none --entrypoint sha256sum "$image" /opt/browser/chrome)
           test "${digest%% *}" = "$VERIFIED_BROWSER_SHA256"
           report="$RUNNER_TEMP/worker-profile-volumes.txt"
-          printf 'outer_revision=%s\nbrowser_sha256=%s\n' "$GITHUB_SHA" "$VERIFIED_BROWSER_SHA256" > "$report"
+          printf 'outer_revision=%s\nbrowser_sha256=%s\n' "$GITHUB_SHA" "$VERIFIED_BROWSER_SHA256" >> "$report"
           bun infra/worker-image/profile-volume-attachment-smoke.ts "$image" "$policy" | tee -a "$report"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -371,10 +376,79 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  profile-volume-diagnostic:
+    if: inputs.profile_volume_artifact_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Download and verify the official Linux worker artifact ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKER_ARTIFACT_ID: ${{ inputs.profile_volume_artifact_id }}
+          WORKER_RUN_ID: '47049699028'
+          WORKER_ZIP_SHA256: '70a5cb44298de2033e5aa445494caa8b16099039ba54fedeeeffbb7e0b444c97'
+          VERIFIED_BROWSER_SHA256: '65538d1ec85307a8189252b354f0a9f7feee4141d835fe7315a991259cd5c6f2'
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/worker-profile-volumes.txt"
+          printf 'artifact_id=%s\nartifact_run_id=%s\nexpected_zip_sha256=%s\nexpected_browser_sha256=%s\n' \
+            "$WORKER_ARTIFACT_ID" "$WORKER_RUN_ID" "$WORKER_ZIP_SHA256" "$VERIFIED_BROWSER_SHA256" > "$report"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WORKER_ARTIFACT_ID" --jq '.workflow_run.id')" = "$WORKER_RUN_ID"
+          gh api --output "$RUNNER_TEMP/linux-worker-artifact.zip" \
+            "repos/$GITHUB_REPOSITORY/actions/artifacts/$WORKER_ARTIFACT_ID/zip"
+          printf '%s  %s\n' "$WORKER_ZIP_SHA256" "$RUNNER_TEMP/linux-worker-artifact.zip" | sha256sum --check
+          printf 'artifact_zip_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/linux-worker-artifact.zip" | cut -d' ' -f1)" >> "$report"
+          mkdir -p "$RUNNER_TEMP/linux-worker-artifact"
+          unzip -q "$RUNNER_TEMP/linux-worker-artifact.zip" -d "$RUNNER_TEMP/linux-worker-artifact"
+          test -s "$RUNNER_TEMP/linux-worker-artifact/linux-worker.tar.gz"
+          sudo mkdir -p /opt/cloud-chromium
+          sudo tar -xzf "$RUNNER_TEMP/linux-worker-artifact/linux-worker.tar.gz" -C /opt/cloud-chromium
+          (cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./chrome --version)
+          printf '%s  /opt/cloud-chromium/chrome\n' "$VERIFIED_BROWSER_SHA256" | sha256sum --check
+          echo "Installed the Linux acceptance executable with SHA-256 $VERIFIED_BROWSER_SHA256"
+          command -v ffmpeg >/dev/null || { sudo apt-get -qq update && sudo apt-get -y install ffmpeg; }
+          docker info >/dev/null
+          sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
+          ln -s "$GITHUB_WORKSPACE" "$HOME/project"
+          bun install --ignore-scripts
+      - name: Verify distinct Space profile volumes on the hosted worker
+        env:
+          BROWSER_DIR: /opt/cloud-chromium
+          VERIFIED_BROWSER_SHA256: '65538d1ec85307a8189252b354f0a9f7feee4141d835fe7315a991259cd5c6f2'
+        run: |
+          set -euo pipefail
+          policy="$RUNNER_TEMP/worker-volume-seccomp.json"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json -o "$policy"
+          printf '%s  %s\n' cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849 "$policy" | sha256sum --check
+          image="cloud-chromium-worker:volumes-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx build --load --build-context "browser=$BROWSER_DIR" \
+            -f infra/worker-image/Dockerfile -t "$image" .
+          digest=$(docker run --rm --network none --entrypoint sha256sum "$image" /opt/browser/chrome)
+          test "${digest%% *}" = "$VERIFIED_BROWSER_SHA256"
+          printf 'outer_revision=%s\nbrowser_sha256=%s\n' "$GITHUB_SHA" "$VERIFIED_BROWSER_SHA256" > "$report"
+          bun infra/worker-image/profile-volume-attachment-smoke.ts "$image" "$policy" | tee -a "$report"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: worker-profile-volumes-diagnostic
+          path: ${{ runner.temp }}/worker-profile-volumes.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
   acceptance:
     needs: [mac, linux]
     if: >-
-      always() && !cancelled() && !inputs.build_only &&
+      always() && !cancelled() && inputs.profile_volume_artifact_id == '' && !inputs.build_only &&
       needs.linux.result == 'success' &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && inputs.mac_build_run_id != ''))
     runs-on: macos-26
