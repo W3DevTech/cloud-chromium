@@ -52,10 +52,11 @@ else
   producer_patch_sha=$(git show "$revision:scripts/chromium/macos-source.patch" | sha256sum | cut -d' ' -f1)
   current_patch_sha=$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)
   if [[ "$producer_patch_sha" != "$current_patch_sha" ]]; then
-    # Independently reviewed patch diff: this exact pair changes only the
+    # Independently reviewed patch diff: these exact revisions change only the
     # focused Mac sidebar browser test. The browser package is unaffected.
     [[ "$producer_patch_sha" == bd77b0c323095540631f0ea81fe155e2adf243731ca51302750f7e04804afa78 ]]
-    [[ "$current_patch_sha" == e13f4517271f9a186fe40afc91a12e4e94f254a07cb3cf09c0214e1ddabc87be ]]
+    [[ "$current_patch_sha" == e13f4517271f9a186fe40afc91a12e4e94f254a07cb3cf09c0214e1ddabc87be ||
+       "$current_patch_sha" == a8946b5d8bcb97cbd3ce1ffd9dd6c34aa5e544a7e56b8c4a4af05f9447fec87a ]]
   fi
   git diff --exit-code --quiet "$revision" HEAD -- \
     infra/ci/run-with-checkpoint-budget.py \

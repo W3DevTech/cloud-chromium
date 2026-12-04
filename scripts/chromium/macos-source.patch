@@ -11388,10 +11388,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f54ed5edc2e1af58391d1e00a34d9625b758ca8
+index 0000000000000000000000000000000000000000..50bd4f9658e3b644398652a5284ffea4a3a5186f
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,1017 @@
+@@ -0,0 +1,1021 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -12031,6 +12031,10 @@ index 0000000000000000000000000000000000000000..8f54ed5edc2e1af58391d1e00a34d962
 +  ASSERT_NE(child_binding->second.mac_input_event_handler, nullptr);
 +  EXPECT_TRUE(
 +      child_binding->second.mac_input_event_handler->is_attached_for_testing());
++  child_window->GetTabStripModel()->AppendWebContents(
++      content::WebContents::Create(
++          content::WebContents::CreateParams(owner_profile)),
++      /*foreground=*/true);
 +  child_window->GetWindow()->Show();
 +  ASSERT_TRUE(base::test::RunUntil(
 +      [&] { return child_window->GetWindow()->IsActive(); }));
