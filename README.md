@@ -43,12 +43,12 @@ the depot_tools revision, dependency sync, SDK selection, GN arguments,
 headless launch and sidebar browser tests. Native tests and signed
 distribution have separate requirements. The prototype is under development.
 
-The December 3 acceptance builds use the following source revisions.
+The December 3 Linux and December 4 macOS development packages use the following source revisions.
 
 | Platform | Outer commit | Build |
 | --- | --- | --- |
 | Linux worker | `25f712da719f712a6071ab8825cb9d4185435f2c` | [Verified package](https://github.com/W3DevTech/cloud-chromium/actions/runs/47049699028) |
-| macOS arm64 | `153b5cfc93d92031b72632989066e3db452e6b46` | [Verified development package and native test job](https://github.com/W3DevTech/cloud-chromium/actions/runs/47213983251) |
+| macOS arm64 | `6abc9bde836d38e3f70433afe319516ecc7ac528` | [Verified development package and native test job](https://github.com/W3DevTech/cloud-chromium/actions/runs/47260602742) |
 
 Both use Chromium fork commit `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1` and
 source patch SHA-256 `bd77b0c323095540631f0ea81fe155e2adf243731ca51302750f7e04804afa78`.
@@ -113,7 +113,7 @@ The packaged app and native test summary are in `$work`.
 
 ### Launching an Apple Silicon development artifact
 
-For the December 3 Apple Silicon development package, use `BUILD_RUN_ID=47213983251`. Its build and headless smoke check passed. The linked job reports native test status separately. For a later build, use its original package-producing run ID. The development artifact is available for one day after upload. The following commands verify the archive, unpack it into a fresh directory, and open a fixture page using a separate Chromium profile.
+For the December 4 Apple Silicon development package, use `export BUILD_RUN_ID=47260602742`. Its build and headless smoke check passed. The linked job reports native test status separately. For a later build, use its original package-producing run ID. The development artifact is available for one day after upload. The following commands verify the archive, unpack it into a fresh directory, and open a fixture page using a separate Chromium profile.
 
 ```sh
 (
