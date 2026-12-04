@@ -51,3 +51,18 @@ The atomic move, product HTTPS and registered native move journeys again exited 
 On December 5 (Europe/Berlin), the local issuer source published at `f097559` ran on the approved x86-64 Linux machine with a private operator-supplied account file. Two invocations of `bash services/auth-server/start-local.sh <fresh-state-dir>` with the same issuer URL and account returned identical owner subjects across a container stop/restart. The native `tests/integration/native-login-smoke.ts` run exited 0 after browser sign-in, a state-checked callback, registered viewer access and explicit logout. The real Dex product identity suite passed 117 assertions. [Local issuer and reproduction instructions](../../../../../services/auth-server/README.md).
 
 The native client in this compatibility check was an earlier Linux build with executable SHA-256 `67501d00398848076a6dce45c3fcb1fc13c26aa1db901f037e8044a8cd99c28a`. The private native and identity test logs have SHA-256 `4d88620171f2cd5bbb64ca785c4a3db6089b0d3638a15bf0045c79c3d03123ce` and `1ee4cb81bbfd3dd2ccc97f4b5b7c2406b49d80188e63c88ee8f87ca3dc35e2fd` respectively. The test used the local project issuer. Production account storage and issuer deployment remain open.
+
+## Fourth full run
+
+GitHub Actions ran the six signed-in journeys at `c6a9a69ec77be5852f8e87b2f3b10ba64c365728` with the same verified packages. The Mac in MacCloud westus reached Ubuntu in Azure centralus over WireGuard. The approved Linux machine matched the six-file results ZIP against GitHub's SHA-256 `f7809985be7fd36298327397f31691ffc6cc54c87dc53d595eb9adcca2b3f387` and the placement ZIP against `10fe28cec9ee514cd20fd25317f49f6f712b7c320b1d8d35f8a7bc79337a9dd4`. Linux verification, hosted worker and placement passed. The Mac job exited 1. [Full run](https://github.com/W3DevTech/cloud-chromium/actions/runs/47441892451) · [Mac log](https://github.com/W3DevTech/cloud-chromium/actions/runs/47441892451/job/145423923031).
+
+| Signed-in journey | Exit | Observed outcome |
+| --- | ---: | --- |
+| Native viewer and worker restart | 0 | Sidebar switching isolated local and remote input. Human takeover fenced the SDK. Switching WireGuard routes restored the same page and runtime in 2,544 ms, and a trusted click reached it. Restarting the worker fenced the prior generation. Fresh login restored viewer input. |
+| Atomic local-to-worker move | 0 | Move, protected-source retention, cancellation and replay passed. |
+| Product HTTPS acceptance | 1 | The guest saw a nonempty Space list after the preceding viewer and restart journey. Team visibility after restart requires diagnosis. |
+| Native cross-Space drag | 1 | Reordering and closing within A passed. During the cross-Space drag, the source tab detached into another window and the destination confirmation was absent. |
+| Two native Spaces and browser restart | 1 | Two-Space control, takeover and regrant passed. Both profiles reattached, but the owner pages command for A returned a failed receipt. |
+| Registered native local-to-cloud transfer | 0 | Confirm and dismiss both operated on the selected source and used the destination account. |
+
+**R1 passed.** Seven ordinary visible-input samples measured 443 ms p50 and 608 ms p95 against the 1,000 ms threshold. With 1,024 kbit/s bandwidth, 50 ms added delay and 0.5% configured loss, p50 was 606 ms and p95 was 637 ms. The two adjacent unshaped trials measured 560 ms and 624 ms p95. The resource report contains 100 samples with a peak summed browser-process RSS of 2,757,952 KiB. C4 remains open until the Mac also passes product isolation after the viewer restart.
