@@ -399,7 +399,7 @@ jobs:
           VERIFIED_BROWSER_SHA256: '65538d1ec85307a8189252b354f0a9f7feee4141d835fe7315a991259cd5c6f2'
         run: |
           set -euo pipefail
-          report="$RUNNER_TEMP/worker-profile-volumes.txt"
+          report="$RUNNER_TEMP/artifact-verification.txt"
           printf 'artifact_id=%s\nartifact_run_id=%s\nexpected_zip_sha256=%s\nexpected_browser_sha256=%s\n' \
             "$WORKER_ARTIFACT_ID" "$WORKER_RUN_ID" "$WORKER_ZIP_SHA256" "$VERIFIED_BROWSER_SHA256" > "$report"
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WORKER_ARTIFACT_ID" --jq '.workflow_run.id')" = "$WORKER_RUN_ID"
@@ -435,13 +435,16 @@ jobs:
             -f infra/worker-image/Dockerfile -t "$image" .
           digest=$(docker run --rm --network none --entrypoint sha256sum "$image" /opt/browser/chrome)
           test "${digest%% *}" = "$VERIFIED_BROWSER_SHA256"
+          report="$RUNNER_TEMP/worker-profile-volumes.txt"
           printf 'outer_revision=%s\nbrowser_sha256=%s\n' "$GITHUB_SHA" "$VERIFIED_BROWSER_SHA256" > "$report"
           bun infra/worker-image/profile-volume-attachment-smoke.ts "$image" "$policy" | tee -a "$report"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: worker-profile-volumes-diagnostic
-          path: ${{ runner.temp }}/worker-profile-volumes.txt
+          path: |
+            ${{ runner.temp }}/artifact-verification.txt
+            ${{ runner.temp }}/worker-profile-volumes.txt
           if-no-files-found: ignore
           retention-days: 7
 
