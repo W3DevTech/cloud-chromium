@@ -1280,24 +1280,104 @@ async function exerciseNativeBrowserProcessRestart(input: {
   await tabB.call("Page.navigate", { url: new URL("/second", input.fixtureUrl).href });
   await waitFor(async () => (await evaluate<string>(tabB, "document.title")) === "Second document",
     "actual ordinary B page after browser process restart");
-  const ownerTransport = new HttpCommandTransport({
-    endpoint: new URL("/product/commands", input.productOrigin).href,
-    fetch: Object.assign((url: RequestInfo | URL, init?: RequestInit | BunFetchRequestInit) => {
-      const headers = new Headers(init?.headers);
-      headers.set("authorization", `Bearer ${reauthASession}`);
-      return input.gatewayFetch(url, { ...init, headers, credentials: "omit", redirect: "error" });
-    }, { preconnect: fetch.preconnect }),
-  });
-  const ownerClient = new CloudChromeClient(ownerTransport);
-  const restartedASpace = new SpaceHandle(ownerClient, a.productSpaceId,
+  const ownerClientFor = (sessionId: string): CloudChromeClient => new CloudChromeClient(
+    new HttpCommandTransport({
+      endpoint: new URL("/product/commands", input.productOrigin).href,
+      fetch: Object.assign((url: RequestInfo | URL, init?: RequestInit | BunFetchRequestInit) => {
+        const headers = new Headers(init?.headers);
+        headers.set("authorization", `Bearer ${sessionId}`);
+        return input.gatewayFetch(url, { ...init, headers, credentials: "omit", redirect: "error" });
+      }, { preconnect: fetch.preconnect }),
+    })
+  );
+  const restartedASpace = new SpaceHandle(ownerClientFor(reauthASession), a.productSpaceId,
     aSpace.lease!.epoch, newBindingA.runtimeGeneration);
-  const restartedBSpace = new SpaceHandle(ownerClient, b.productSpaceId,
+  const restartedBSpace = new SpaceHandle(ownerClientFor(reauthBSession), b.productSpaceId,
     bSpaceAfterRestart.lease!.epoch, newBindingB.runtimeGeneration);
+
+  const waitForNativeReadyAuthority = async (
+    sessionId: string,
+    binding: { channelToken: string; localSpaceId: string; productSpaceId: string;
+      profileRef: string; nativeInstanceId: string; runtimeGeneration: number },
+    expectedEpoch: number,
+    label: string,
+  ): Promise<void> => {
+    const spaces = await productJson(input.gatewayFetch, input.productOrigin,
+      "/product/spaces", sessionId) as Array<{
+        id: string; lease?: { heldByYou?: boolean; epoch?: number; runtimeGeneration?: number };
+      }>;
+    const ownerSpace = spaces.find(space => space.id === binding.productSpaceId);
+    assert(ownerSpace, `${label} reauthenticated profile cannot list its restored native Space`);
+    assert.equal(ownerSpace?.lease?.heldByYou, true,
+      `${label} reauthenticated profile does not own its restored native Space`);
+    assert.equal(ownerSpace.lease?.epoch, expectedEpoch,
+      `${label} owner session sees a different restored lease epoch`);
+    assert.equal(ownerSpace.lease?.runtimeGeneration, binding.runtimeGeneration,
+      `${label} owner session sees a different restored runtime generation`);
+
+    let lastObservation = "no poll response";
+    try {
+      await waitFor(async () => {
+        const response = await input.gatewayFetch(
+          new URL("/product/native-spaces/pending", input.productOrigin), {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${sessionId}`,
+              "content-type": "application/json",
+              "x-cloud-chrome-native-bridge": input.bridgeToken,
+            },
+            body: JSON.stringify({
+              channelToken: binding.channelToken,
+              localSpaceId: binding.localSpaceId,
+              profileRef: binding.profileRef,
+              nativeInstanceId: binding.nativeInstanceId,
+            }),
+            credentials: "omit",
+            redirect: "error",
+            signal: AbortSignal.timeout(15_000),
+          }
+        );
+        const body = await response.json() as {
+          errorCode?: string;
+          lease?: { spaceId?: string; holder?: string; epoch?: number;
+            runtimeGeneration?: number; expiresAtMs?: number } | null;
+          transitions?: unknown[];
+        };
+        if (response.status !== 200) {
+          lastObservation = `http_${response.status}:${body.errorCode ?? "unknown"}`;
+          if (body.errorCode === "RUNTIME_REPLACED" || body.errorCode === "LEASE_STALE") return;
+          assert.equal(response.status, 200, `${label} native poll rejected (${lastObservation})`);
+        }
+        const lease = body.lease;
+        if (Array.isArray(body.transitions) && body.transitions.length > 0) {
+          lastObservation = `pending_transitions:${body.transitions.length}`;
+          return;
+        }
+        if (!lease || lease.spaceId !== binding.productSpaceId || lease.holder !== "human" ||
+            lease.epoch !== expectedEpoch || lease.runtimeGeneration !== binding.runtimeGeneration ||
+            !Number.isFinite(lease.expiresAtMs) || lease.expiresAtMs! <= Date.now()) {
+          lastObservation = "current_lease_not_ready";
+          return;
+        }
+        lastObservation = "ready";
+        return lease;
+      }, `${label} current-generation native authority`, 20_000);
+    } catch (error) {
+      throw new Error(`${label} native reattachment did not become ready (${lastObservation})`, { cause: error });
+    }
+  };
+
+  await Promise.all([
+    waitForNativeReadyAuthority(reauthASession, newBindingA, aSpace.lease!.epoch, "A"),
+    waitForNativeReadyAuthority(reauthBSession, newBindingB, bSpaceAfterRestart.lease!.epoch, "B"),
+  ]);
   const [restartedAPages, restartedBPages] = await Promise.all([
     restartedASpace.listPages(), restartedBSpace.listPages(),
   ]);
-  assert.equal(restartedAPages.status, "applied", "A's automatically reattached native command path is unavailable");
-  assert.equal(restartedBPages.status, "applied", "B's automatically reattached native command path is unavailable");
+  assert.equal(restartedAPages.status, "applied",
+    `A's automatically reattached native command path failed (${restartedAPages.errorCode ?? "no error code"})`);
+  assert.equal(restartedBPages.status, "applied",
+    `B's automatically reattached native command path failed (${restartedBPages.errorCode ?? "no error code"})`);
   const aPagesAfterRestart = (restartedAPages.result as { pages?: Array<{ pageId: string; url: string }> }).pages;
   const bPagesAfterRestart = (restartedBPages.result as { pages?: Array<{ pageId: string; url: string }> }).pages;
   assert(aPagesAfterRestart?.some(page => page.url === new URL("/account", input.fixtureUrl).href),
