@@ -48,7 +48,7 @@ The December 3 Linux and December 4 macOS development packages use the following
 | Platform | Outer commit | Build |
 | --- | --- | --- |
 | Linux worker | `25f712da719f712a6071ab8825cb9d4185435f2c` | [Verified package](https://github.com/W3DevTech/cloud-chromium/actions/runs/47049699028) |
-| macOS arm64 | `814b381d89a1d3abd101271b0bcfd0b678a96867` | [Verified development package and native test job](https://github.com/W3DevTech/cloud-chromium/actions/runs/47303556761) |
+| macOS arm64 | `870319c4c0740f8c36ccbc8ab0864da35ddaf8c8` | [Verified development package and native test job](https://github.com/W3DevTech/cloud-chromium/actions/runs/47363381538) |
 
 Both use Chromium fork commit `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1` and
 source patch SHA-256 `bd77b0c323095540631f0ea81fe155e2adf243731ca51302750f7e04804afa78`.
@@ -113,7 +113,7 @@ The packaged app and native test summary are in `$work`.
 
 ### Launching an Apple Silicon development artifact
 
-For the December 4 Apple Silicon development package, use `export BUILD_RUN_ID=47303556761`. Its build and headless smoke check passed. The linked job reports native test status separately. For a later build, use its original package-producing run ID. The development artifact is available for one day after upload. The following commands verify the archive, unpack it into a fresh directory, and open a fixture page using a separate Chromium profile.
+For the December 4 Apple Silicon development package, use `export BUILD_RUN_ID=47363381538`. Its build and headless smoke check passed. The linked job reports native test status separately. For a later build, use its original package-producing run ID. The development artifact is available for one day after upload. The following commands verify the archive, unpack it into a fresh directory, and open a fixture page using a separate Chromium profile.
 
 ```sh
 (
