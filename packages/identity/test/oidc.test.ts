@@ -17,7 +17,7 @@ test("public OIDC login binds PKCE, nonce, redirect and signed issuer identity t
   const utf8 = new TextEncoder();
   const claimSegment = (input: unknown) => encode(utf8.encode(JSON.stringify(input)));
   let authorization: URL;
-  let invalid: "nonce" | "audience" | "signature" | undefined;
+  let invalid: "nonce" | "audience" | "signature" | "issuer" | "expired" | undefined;
   let exchanges = 0;
   const fetch: CustomFetch = async (url, options) => {
     switch (new URL(url).pathname) {
@@ -47,9 +47,10 @@ test("public OIDC login binds PKCE, nonce, redirect and signed issuer identity t
           .toBe(authorization.searchParams.get("code_challenge")!);
         const now = Math.floor(Date.now() / 1000);
         const data = claimSegment({ alg: "RS256", kid: "fixture" }) + "." + claimSegment({
-          iss: issuer.href, sub: "fixture-user", aud: invalid === "audience" ? "foreign-client" : clientId,
+          iss: invalid === "issuer" ? "https://other.invalid" : issuer.href,
+          sub: "fixture-user", aud: invalid === "audience" ? "foreign-client" : clientId,
           nonce: invalid === "nonce" ? "other-nonce" : authorization.searchParams.get("nonce"),
-          iat: now, exp: now + 120
+          iat: now - 60, exp: invalid === "expired" ? now - 1 : now + 120
         });
         const signature = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", signing.privateKey, utf8.encode(data)));
         if (invalid === "signature") {
@@ -88,7 +89,7 @@ test("public OIDC login binds PKCE, nonce, redirect and signed issuer identity t
   expect(provider.getSession(result.value.sessionId)).toEqual(result.value);
   provider.revokeSession(result.value.sessionId);
   expect(provider.getSession(result.value.sessionId)).toBeUndefined();
-  for (const failure of ["nonce", "audience", "signature"] as const) {
+  for (const failure of ["nonce", "audience", "signature", "issuer", "expired"] as const) {
     invalid = failure;
     await expect(provider.completeLogin(await start())).rejects.toMatchObject({ code: "LOGIN_CODE_INVALID" });
   }
