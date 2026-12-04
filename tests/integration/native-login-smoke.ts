@@ -1189,8 +1189,9 @@ https://127.0.0.1:${caddyPort} {
     return true;
   })()`);
   await waitFor(() => evaluate<boolean>(viewer,
-    `!document.querySelector('#controls').hidden && !document.querySelector('#surface').hidden`),
-  "authenticated remote surface", 25_000);
+    `!document.querySelector('#controls').hidden && !document.querySelector('#surface').hidden &&
+      !document.querySelector('#go').disabled`),
+  "authenticated controllable remote surface", 25_000);
   await evaluate(viewer, `(() => {
     document.querySelector('#remote-url').value = ${JSON.stringify(
       clientOnly ? process.env.CLOUD_CHROME_TEST_REMOTE_URL : fixture!.url.href)};

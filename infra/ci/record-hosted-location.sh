@@ -10,9 +10,15 @@ api="repos/${GITHUB_REPOSITORY:?}/actions"
 job=$(gh api "$api/runs/$run_id/attempts/$attempt/jobs?per_page=100" |
   jq -er --arg name "$job_name" '[.jobs[] | select(.name == $name and .status == "completed")] | select(length == 1) | .[0]')
 job_id=$(jq -er .id <<<"$job")
+# Recent gh versions reject ANSI in Actions logs, even in a pipe. Only the
+# validated placement fields from the runner setup section reach stdout.
+log_flags=()
+if gh api --allow-escape-sequences --help >/dev/null 2>&1; then
+  log_flags+=(--allow-escape-sequences)
+fi
 for delay in 0 2 4 8 16; do
   sleep "$delay"
-  if placement=$(gh api "$api/jobs/$job_id/logs" | awk '
+  if placement=$(gh api "${log_flags[@]}" "$api/jobs/$job_id/logs" | awk '
     / ##\[group\]Runner Image Provisioner\r?$/ { header=1; next }
     / ##\[endgroup\]/ { header=0 }
     header && $2 == "Region:" { sub(/\r$/, "", $3); region=$3 }
@@ -28,5 +34,5 @@ for delay in 0 2 4 8 16; do
     exit 0
   fi
 done
-echo "Hosted Mac runner placement was unavailable in the completed job setup log" >&2
+echo "Hosted runner placement was unavailable in the completed job setup log" >&2
 exit 1

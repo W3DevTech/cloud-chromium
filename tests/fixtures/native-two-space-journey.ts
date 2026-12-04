@@ -151,6 +151,7 @@ export async function signInAndPairNativeProfile(input: {
   label?: string;
 }): Promise<NativePairWindow> {
   await signInNativeViewer(input);
+  await input.cdp.call("Page.bringToFront");
   await waitFor(async () => evaluate<boolean>(input.cdp,
     `Array.from(document.querySelector('#native-pair-space').options).some(option => option.value === ${JSON.stringify(input.productSpaceId)})`),
   "requested product Space in the signed-in native UI", 25_000);
@@ -161,13 +162,34 @@ export async function signInAndPairNativeProfile(input: {
     return true;
   })()`);
   await clickElement(input.cdp, "#native-pair-action");
-  const pairingStatus = await waitFor(async () => {
+  let pairingStatus = "";
+  try {
+    const activeStatus = await waitFor(async () => {
+      const status = await evaluate<string>(input.cdp,
+        "document.querySelector('#native-pair-status').textContent");
+      return status.startsWith("Paired local profile ") &&
+        !status.includes("waiting for a fresh control lease") ? status : undefined;
+    }, "native profile pairing and initial control ACK", 30_000);
+    pairingStatus = activeStatus ?? "";
+  } catch {
     const status = await evaluate<string>(input.cdp,
       "document.querySelector('#native-pair-status').textContent");
-    return status.startsWith("Paired local profile ") && !status.includes("waiting for a fresh control lease")
-      ? status : undefined;
-  }, "native profile pairing and initial control ACK", 30_000);
-  assert(pairingStatus, "Native UI did not confirm pairing");
+    const safeStatus = status.startsWith("Paired local profile ")
+      ? status.includes("waiting for a fresh control lease")
+        ? "paired; waiting for initial control ACK"
+        : "paired; initial control ACK active"
+      : status.startsWith("Pairing failed")
+        ? "pairing failed"
+        : status === "Pairing this browser profile…"
+          ? "pairing still in progress"
+          : "pairing status unavailable";
+    throw new Error("Native profile pairing and initial control ACK timed out (" + safeStatus + ")");
+  }
+  assert(
+    pairingStatus.startsWith("Paired local profile ") &&
+      !pairingStatus.includes("waiting for a fresh control lease"),
+    "Native pairing result did not confirm an active initial control ACK: " + pairingStatus,
+  );
   const localSpaceId = /^Paired local profile (.+)$/.exec(pairingStatus)?.[1];
   assert(localSpaceId, "Native UI did not report the local profile selected by Chromium");
   const productSpaceId = await evaluate<string>(input.cdp, "document.querySelector('#space-id').value");
@@ -1491,12 +1513,21 @@ async function waitFor<T>(condition: () => Promise<T>, description: string, time
 }
 
 async function clickElement(cdp: CdpConnection, selector: string): Promise<void> {
-  const point = await evaluate<{ x: number; y: number }>(cdp, `(() => {
+  await cdp.call("Page.bringToFront");
+  const point = await waitFor(async () => evaluate<{ x: number; y: number } | undefined>(cdp, `(() => {
     const element = document.querySelector(${JSON.stringify(selector)});
     if (!element) throw new Error('Required native viewer control is missing');
+    element.scrollIntoView({block: 'center', inline: 'center'});
+    if (element.disabled || element.getAttribute('aria-disabled') === 'true') return;
     const rect = element.getBoundingClientRect();
-    return {x:(rect.left + rect.right) / 2, y:(rect.top + rect.bottom) / 2};
-  })()`);
+    const x = (rect.left + rect.right) / 2;
+    const y = (rect.top + rect.bottom) / 2;
+    if (rect.width <= 0 || rect.height <= 0 || x < 0 || y < 0 ||
+        x >= innerWidth || y >= innerHeight) return;
+    const hit = document.elementFromPoint(x, y);
+    if (hit !== element && !element.contains(hit)) return;
+    return {x, y};
+  })()`), "enabled and hit-tested native viewer control " + selector, 10_000);
   await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
   await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
   await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });

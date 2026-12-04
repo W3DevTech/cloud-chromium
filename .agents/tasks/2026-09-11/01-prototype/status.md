@@ -5,6 +5,8 @@ assessment is 22.52 out of 25 (90.08%), including the verified Apple Silicon bui
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
 
+The first full packaged Mac-to-Linux run passed two of six signed-in journeys over WireGuard. The atomic CLI move and product HTTPS journeys passed. The native viewer timed out on its first remote navigation, and three journeys timed out at profile pairing. Linux package, team isolation, rendering and volume verification passed. [Journey exits, placement and resource evidence](evidence/hosted-mac-linux-2026-12-04.md).
+
 The hosted Apple Silicon runner built Chromium 155.0.8052.0, passed the headless smoke check and passed all 15 named native test cases, including scoped input in both owner and child windows. Two additional restart setup stages also passed. The approved Linux machine verified the report ZIP and every case outcome. The six signed-in Mac-to-Linux journeys require separate evidence. [Native suite and verified package](evidence/native-build-checkpoints-2026-12-02.md#hosted-mac-native-suite-passes-on-december-4).
 
 On the packaged Mac, selecting B from A’s sidebar activated B’s existing profile window, and selecting A from B activated A’s. The two profiles remained distinct and both transitions preserved the window set and Space catalog. [Native Mac window selection](evidence/native-build-checkpoints-2026-12-02.md#selecting-each-local-space-activates-its-own-mac-window).
