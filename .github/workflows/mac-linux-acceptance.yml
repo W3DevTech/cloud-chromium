@@ -379,7 +379,7 @@ jobs:
   profile-volume-diagnostic:
     if: inputs.profile_volume_artifact_id != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
@@ -402,51 +402,128 @@ jobs:
           report="$RUNNER_TEMP/artifact-verification.txt"
           printf 'artifact_id=%s\nartifact_run_id=%s\nexpected_zip_sha256=%s\nexpected_browser_sha256=%s\n' \
             "$WORKER_ARTIFACT_ID" "$WORKER_RUN_ID" "$WORKER_ZIP_SHA256" "$VERIFIED_BROWSER_SHA256" > "$report"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WORKER_ARTIFACT_ID" --jq '.workflow_run.id')" = "$WORKER_RUN_ID"
+          artifact_metadata="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WORKER_ARTIFACT_ID")"
+          jq -e --arg run "$WORKER_RUN_ID" \
+            '.name == "linux-fork-worker" and .expired == false and (.workflow_run.id | tostring) == $run' \
+            <<<"$artifact_metadata" >/dev/null
+          run_metadata="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$WORKER_RUN_ID")"
+          jq -e '.head_branch == "main" and .event == "workflow_dispatch" and .conclusion == "success"' \
+            <<<"$run_metadata" >/dev/null
+          worker_head="$(jq -er '.head_sha' <<<"$run_metadata")"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WORKER_ARTIFACT_ID/zip" \
             > "$RUNNER_TEMP/linux-worker-artifact.zip"
           printf '%s  %s\n' "$WORKER_ZIP_SHA256" "$RUNNER_TEMP/linux-worker-artifact.zip" | sha256sum --check
           printf 'artifact_zip_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/linux-worker-artifact.zip" | cut -d' ' -f1)" >> "$report"
-          mkdir -p "$RUNNER_TEMP/linux-worker-artifact"
-          unzip -q "$RUNNER_TEMP/linux-worker-artifact.zip" -d "$RUNNER_TEMP/linux-worker-artifact"
-          test -s "$RUNNER_TEMP/linux-worker-artifact/linux-worker.tar.gz"
-          sudo mkdir -p /opt/cloud-chromium
-          sudo tar -xzf "$RUNNER_TEMP/linux-worker-artifact/linux-worker.tar.gz" -C /opt/cloud-chromium
+          mkdir -p "$RUNNER_TEMP/worker"
+          unzip -q "$RUNNER_TEMP/linux-worker-artifact.zip" -d "$RUNNER_TEMP/worker"
+          test -s "$RUNNER_TEMP/worker/linux-worker.tar.gz"
+          test -s "$RUNNER_TEMP/worker/linux-worker-source.sha256"
+          git fetch --depth=1 origin "$worker_head"
+          expected_patch="$(git show "$worker_head:scripts/chromium/macos-source.patch" | sha256sum | cut -d' ' -f1)"
+          expected_gitlink="$(git rev-parse "$worker_head:deps/chromium")"
+          test "$(cat "$RUNNER_TEMP/worker/linux-worker-source.sha256")" = "$expected_patch"
+          provenance="$(tar -xOf "$RUNNER_TEMP/worker/linux-worker.tar.gz" ./build-provenance.json)"
+          jq -e --arg outer "$worker_head" --arg fork "$expected_gitlink" --arg browser "$VERIFIED_BROWSER_SHA256" \
+            '.outer.head == $outer and .fork.head == $fork and .originalChromeSha256 == $browser and .stagedChromeSha256 == $browser' \
+            <<<"$provenance" >/dev/null
+          printf 'package_outer_head=%s\npackage_fork_head=%s\npatch_sha256=%s\npackage_provenance=verified\n' \
+            "$worker_head" "$expected_gitlink" "$expected_patch" >> "$report"
+          test "$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)" = "$(cat "$RUNNER_TEMP/worker/linux-worker-source.sha256")"
+          sudo install -d /opt/cloud-chromium
+          sudo tar -xzf "$RUNNER_TEMP/worker/linux-worker.tar.gz" -C /opt/cloud-chromium
           (cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./chrome --version)
           printf '%s  /opt/cloud-chromium/chrome\n' "$VERIFIED_BROWSER_SHA256" | sha256sum --check
           echo "Installed the Linux acceptance executable with SHA-256 $VERIFIED_BROWSER_SHA256"
+          if command -v apparmor_parser >/dev/null && [[ -e /sys/module/apparmor ]]; then
+            sudo apparmor_parser -r infra/ci/hosted-worker.apparmor
+          fi
           command -v ffmpeg >/dev/null || { sudo apt-get -qq update && sudo apt-get -y install ffmpeg; }
           docker info >/dev/null
           sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
           ln -s "$GITHUB_WORKSPACE" "$HOME/project"
           bun install --ignore-scripts
-      - name: Verify distinct Space profile volumes on the hosted worker
-        env:
-          BROWSER_DIR: /opt/cloud-chromium
-          VERIFIED_BROWSER_SHA256: '65538d1ec85307a8189252b354f0a9f7feee4141d835fe7315a991259cd5c6f2'
+      - name: Confirm the hosted Chromium AppArmor profile is loaded
         run: |
           set -euo pipefail
-          policy="$RUNNER_TEMP/worker-volume-seccomp.json"
-          curl --fail --silent --show-error --location --retry 3 \
-            https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json -o "$policy"
-          printf '%s  %s\n' cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849 "$policy" | sha256sum --check
-          image="cloud-chromium-worker:volumes-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          docker buildx build --load --build-context "browser=$BROWSER_DIR" \
-            -f infra/worker-image/Dockerfile -t "$image" .
-          digest=$(docker run --rm --network none --entrypoint sha256sum "$image" /opt/browser/chrome)
-          test "${digest%% *}" = "$VERIFIED_BROWSER_SHA256"
-          report="$RUNNER_TEMP/worker-profile-volumes.txt"
-          printf 'outer_revision=%s\nbrowser_sha256=%s\n' "$GITHUB_SHA" "$VERIFIED_BROWSER_SHA256" > "$report"
-          bun infra/worker-image/profile-volume-attachment-smoke.ts "$image" "$policy" | tee -a "$report"
+          command -v apparmor_parser >/dev/null
+          test -e /sys/module/apparmor
+          sudo aa-status | grep -F 'cloud-chromium-ci'
+          printf 'apparmor_profile=cloud-chromium-ci\napparmor_profile_loaded=true\n' > "$RUNNER_TEMP/apparmor-summary.txt"
+      - name: Start the pinned Go Dex fixture for hosted isolation checks
+        run: |
+          set -euo pipefail
+          fixture_root="$HOME/ci-fixture/native-login"
+          mkdir -m 700 -p "$fixture_root"
+          dex="$fixture_root/dex"
+          bash services/auth-server/start-local.sh "$dex" > "$RUNNER_TEMP/dex-start.log" 2>&1
+          printf 'dex_image=ghcr.io/dexidp/dex@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab\nissuer=https://127.0.0.1:19443/dex\ncredentials=two-ephemeral-accounts\n' \
+            > "$RUNNER_TEMP/dex-fixture-summary.txt"
+      - name: Verify cloud Space and team isolation on the hosted Linux worker
+        env:
+          CLOUD_CHROME_TEST_HOSTED_CLOUD_ISOLATION: "1"
+          CLOUD_CHROME_TEST_DEX_ISSUER: https://127.0.0.1:19443/dex
+          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
+        run: |
+          set -euo pipefail
+          dex="$HOME/ci-fixture/native-login/dex"
+          test -r "$dex/credentials.json"
+          test -r "$dex/issuer.crt"
+          test -x /opt/cloud-chromium/chrome
+          curl --silent --show-error --fail --cacert "$dex/issuer.crt" \
+            https://127.0.0.1:19443/dex/.well-known/openid-configuration >/dev/null
+          export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
+          export NODE_EXTRA_CA_CERTS="$dex/issuer.crt"
+          bun test ./tests/integration/dex-hosted-cloud-space-isolation.test.ts
+      - name: Record sanitized hosted cloud isolation assertions
+        run: |
+          cat > "$RUNNER_TEMP/cloud-isolation-summary.txt" <<'REPORT'
+          test=dex-hosted-cloud-space-isolation
+          result=passed
+          authenticated_accounts=2
+          assertions=distinct Dex subjects; per-account Space listing; cloud runtime open; isolated browser cookies and profiles; cross-team command/viewer/runtime/token requests rejected; worker tokens rejected across Spaces; runtime restart retained owner state and advanced lease epoch and generation
+          REPORT
+      - name: Compare packaged worker rendering modes after the Mac journey
+        env:
+          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get -qq update
+            sudo apt-get -y install --no-install-recommends xvfb xauth
+          fi
+          xvfb-run -a bun tests/integration/worker-render-modes.ts | tee "$RUNNER_TEMP/worker-render-modes.jsonl"
+      - name: Assert sandbox and rendering checks passed in both modes
+        run: |
+          set -euo pipefail
+          jq -s -e '
+            length == 2 and
+            (map(.mode) | sort) == ["headful-xvfb", "headless"] and
+            all(.[]; .packets == 12 and .distinctImages > 1 and
+              .rendererSandbox.browserProcesses > 0 and .rendererSandbox.rendererProcesses > 0 and
+              .rendererSandbox.rendererSeccompMode == 2 and .rendererSandbox.rendererNoNewPrivs == 1 and
+              .rendererSandbox.rendererSeccompFilters > .rendererSandbox.browserSeccompFilters and
+              .textGlyphs.precision >= 0.95 and .textGlyphs.recall >= 0.95)
+          ' "$RUNNER_TEMP/worker-render-modes.jsonl" >/dev/null
+          jq -s -r '.[] | "mode=\(.mode) browser_processes=\(.rendererSandbox.browserProcesses) renderer_processes=\(.rendererSandbox.rendererProcesses) renderer_seccomp_filters=\(.rendererSandbox.rendererSeccompFilters) browser_seccomp_filters=\(.rendererSandbox.browserSeccompFilters) frame_packets=\(.packets) distinct_frames=\(.distinctImages) text_precision=\(.textGlyphs.precision) text_recall=\(.textGlyphs.recall)"' \
+            "$RUNNER_TEMP/worker-render-modes.jsonl" > "$RUNNER_TEMP/rendering-sandbox-summary.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: worker-profile-volumes-diagnostic
+          name: hosted-worker-package-render-isolation-diagnostic
           path: |
             ${{ runner.temp }}/artifact-verification.txt
-            ${{ runner.temp }}/worker-profile-volumes.txt
+            ${{ runner.temp }}/apparmor-summary.txt
+            ${{ runner.temp }}/dex-fixture-summary.txt
+            ${{ runner.temp }}/cloud-isolation-summary.txt
+            ${{ runner.temp }}/worker-render-modes.jsonl
+            ${{ runner.temp }}/rendering-sandbox-summary.txt
           if-no-files-found: ignore
           retention-days: 7
+      - name: Stop the disposable Go Dex fixture
+        if: always()
+        run: |
+          dex="$HOME/ci-fixture/native-login/dex"
+          if [[ -s "$dex/container-id" ]]; then docker stop "$(cat "$dex/container-id")" >/dev/null; fi
 
   acceptance:
     needs: [mac, linux]
