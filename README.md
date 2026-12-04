@@ -7,6 +7,9 @@ stay inside that profile. A tab transfer reopens a URL in the destination
 Space using the destination's session.
 
 The [prototype support matrix](.agents/tasks/2026-09-11/01-prototype/evidence/prototype-support.md) records tested platforms and remaining acceptance checks.
+The [V3 handoff record](.agents/tasks/2026-09-11/01-prototype/evidence/V3-handoff-2026-12-05.md)
+pins this checkout, links the runnable SDK example and current package proof,
+and lists the remaining source-provenance and hosted acceptance work.
 
 ## Try the SDK and control plane
 
