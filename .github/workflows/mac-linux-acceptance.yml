@@ -403,8 +403,8 @@ jobs:
           printf 'artifact_id=%s\nartifact_run_id=%s\nexpected_zip_sha256=%s\nexpected_browser_sha256=%s\n' \
             "$WORKER_ARTIFACT_ID" "$WORKER_RUN_ID" "$WORKER_ZIP_SHA256" "$VERIFIED_BROWSER_SHA256" > "$report"
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WORKER_ARTIFACT_ID" --jq '.workflow_run.id')" = "$WORKER_RUN_ID"
-          gh api --output "$RUNNER_TEMP/linux-worker-artifact.zip" \
-            "repos/$GITHUB_REPOSITORY/actions/artifacts/$WORKER_ARTIFACT_ID/zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WORKER_ARTIFACT_ID/zip" \
+            > "$RUNNER_TEMP/linux-worker-artifact.zip"
           printf '%s  %s\n' "$WORKER_ZIP_SHA256" "$RUNNER_TEMP/linux-worker-artifact.zip" | sha256sum --check
           printf 'artifact_zip_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/linux-worker-artifact.zip" | cut -d' ' -f1)" >> "$report"
           mkdir -p "$RUNNER_TEMP/linux-worker-artifact"
