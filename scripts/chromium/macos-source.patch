@@ -11388,10 +11388,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..50bd4f9658e3b644398652a5284ffea4a3a5186f
+index 0000000000000000000000000000000000000000..65a1af05796b109a90dc292c4fbd4673135edbf3
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,1021 @@
+@@ -0,0 +1,1039 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -12394,14 +12394,32 @@ index 0000000000000000000000000000000000000000..50bd4f9658e3b644398652a5284ffea4
 +    EXPECT_EQ(source_contents,
 +              source_window->GetTabStripModel()->GetActiveWebContents());
 +
++    // A real drag crosses a gap between the tab chip and Space rows. The
++    // sidebar target must keep the tab attached without making the gap
++    // eligible for a cross-Space reopen.
++    TabDragTarget* sidebar_gap_target =
++        source_view->GetCrossSpaceTabDragTargetForSidebar();
++    ASSERT_NE(sidebar_gap_target, nullptr);
++    EXPECT_EQ(source_context,
++              sidebar_gap_target->OnTabDragUpdated(drag_controller,
++                                                    sidebar_gap_point));
++    EXPECT_FALSE(sidebar_gap_target->CanDropTab());
++    EXPECT_FALSE(sidebar_gap_target->ShouldMoveAttachedTabs());
++    EXPECT_EQ(2, drop_requests);
++    sidebar_gap_target->OnTabDragExited(gfx::Point(
++        source_sidebar_bounds.right() + 1, sidebar_gap_point.y()));
++    EXPECT_TRUE(sidebar_gap_target->ShouldMoveAttachedTabs());
++
 +    const gfx::Point source_point =
 +        source_button->GetBoundsInScreen().CenterPoint();
 +    TabDragTarget* same_space_target =
 +        source_view->GetCrossSpaceTabDragTarget(source_point);
 +    ASSERT_NE(same_space_target, nullptr);
-+    EXPECT_EQ(nullptr, same_space_target->OnTabDragUpdated(drag_controller,
-+                                                           source_point));
++    EXPECT_EQ(source_context,
++              same_space_target->OnTabDragUpdated(drag_controller,
++                                                    source_point));
 +    EXPECT_FALSE(same_space_target->CanDropTab());
++    EXPECT_FALSE(same_space_target->ShouldMoveAttachedTabs());
 +    EXPECT_EQ(2, drop_requests);
 +    EXPECT_EQ(source_url, source_contents->GetLastCommittedURL());
 +  }
@@ -16314,10 +16332,10 @@ index 0000000000000000000000000000000000000000..682c8e8c983a0ba08fe4a9b8824b37dd
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SELECTOR_VIEW_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..da751f9d87eec17251641244dc01b7464e5b2718
+index 0000000000000000000000000000000000000000..c5f654de2795cb9ffc262a9d468a11fbbcec5f11
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,242 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16358,7 +16376,9 @@ index 0000000000000000000000000000000000000000..da751f9d87eec17251641244dc01b746
 +                                   const gfx::Point& point_in_screen) override {
 +    last_point_in_screen_ = point_in_screen;
 +    eligible_ = false;
++    in_sidebar_ = host_->IsPointInVisibleSidebarBounds(point_in_screen);
 +    destination_space_id_.clear();
++    source_space_id_.clear();
 +    const DragSessionData& session = controller.GetSessionData();
 +    if (session.num_dragging_tabs() != 1 || !session.dragging_groups.empty() ||
 +        !profile_to_space_callback_ || !drop_callback_) {
@@ -16374,36 +16394,44 @@ index 0000000000000000000000000000000000000000..da751f9d87eec17251641244dc01b746
 +    const auto destination_space_id =
 +        host_->selector_->SpaceIdAtPointInScreen(point_in_screen);
 +    const GURL& url = contents->GetLastCommittedURL();
-+    if (!source_space_id || !destination_space_id ||
-+        !source_space_id->starts_with("local-") ||
-+        !destination_space_id->starts_with("local-") ||
-+        *source_space_id == *destination_space_id ||
++    if (!source_space_id || !source_space_id->starts_with("local-") ||
 +        !url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
 +        url.has_password()) {
++      in_sidebar_ = false;
 +      return nullptr;
 +    }
-+    source_space_id_ = *source_space_id;
-+    destination_space_id_ = *destination_space_id;
-+    eligible_ = true;
-+    // Keep the tab attached to its source context. Returning no context would
-+    // detach it into a new window before the user confirms the reopen.
++    if (destination_space_id && destination_space_id->starts_with("local-") &&
++        *source_space_id != *destination_space_id) {
++      source_space_id_ = *source_space_id;
++      destination_space_id_ = *destination_space_id;
++      eligible_ = true;
++    }
++    if (!eligible_ && !in_sidebar_) {
++      return nullptr;
++    }
++    // Keep the tab attached while it crosses the sidebar's empty space and
++    // only allow a drop when a different local Space row is selected.
 +    return const_cast<TabDragContext*>(controller.GetAttachedContext());
 +  }
 +
 +  void OnTabDragExited(const gfx::Point& point_in_screen) override {
 +    eligible_ = false;
++    in_sidebar_ = false;
 +    destination_space_id_.clear();
 +  }
 +
 +  void OnTabDragEnded() override {
 +    eligible_ = false;
++    in_sidebar_ = false;
 +    destination_space_id_.clear();
 +    source_space_id_.clear();
 +  }
 +
 +  bool CanDropTab() override { return eligible_; }
 +
-+  bool ShouldMoveAttachedTabs() const override { return !eligible_; }
++  bool ShouldMoveAttachedTabs() const override {
++    return !eligible_ && !in_sidebar_;
++  }
 +
 +  void HandleTabDrop(DragController& controller) override {
 +    eligible_ = false;
@@ -16448,6 +16476,7 @@ index 0000000000000000000000000000000000000000..da751f9d87eec17251641244dc01b746
 +  std::string destination_space_id_;
 +  gfx::Point last_point_in_screen_;
 +  bool eligible_ = false;
++  bool in_sidebar_ = false;
 +};
 +
 +SpaceSidebarHostView::SpaceSidebarHostView(
@@ -16507,6 +16536,25 @@ index 0000000000000000000000000000000000000000..da751f9d87eec17251641244dc01b746
 +  return cross_space_drop_target_.get();
 +}
 +
++TabDragTarget* SpaceSidebarHostView::GetCrossSpaceTabDragTargetForSidebar() {
++  return cross_space_drop_target_ && selector_ && IsDrawn()
++             ? cross_space_drop_target_.get()
++             : nullptr;
++}
++
++bool SpaceSidebarHostView::IsPointInVisibleSidebarBounds(
++    const gfx::Point& point_in_screen) const {
++  if (!IsDrawn()) {
++    return false;
++  }
++  gfx::Rect visible_bounds = GetVisibleBounds();
++  if (visible_bounds.IsEmpty()) {
++    return false;
++  }
++  views::View::ConvertRectToScreen(this, &visible_bounds);
++  return visible_bounds.Contains(point_in_screen);
++}
++
 +std::optional<std::string> SpaceSidebarHostView::SpaceIdAtPointInScreen(
 +    const gfx::Point& point_in_screen) const {
 +  return selector_ ? selector_->SpaceIdAtPointInScreen(point_in_screen)
@@ -16532,10 +16580,10 @@ index 0000000000000000000000000000000000000000..da751f9d87eec17251641244dc01b746
 +}  // namespace cloud_chrome::views
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..64622d09f0f778e460bbebc8c001b4dad32691cf
+index 0000000000000000000000000000000000000000..30e0df33b6be0bea8cab9028671c54ddc8b5718d
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,94 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16604,8 +16652,10 @@ index 0000000000000000000000000000000000000000..64622d09f0f778e460bbebc8c001b4da
 +  bool compact_mode_for_testing() const { return compact_mode_; }
 +  TabDragTarget* GetCrossSpaceTabDragTarget(
 +      const gfx::Point& point_in_screen);
++  TabDragTarget* GetCrossSpaceTabDragTargetForSidebar();
 +  std::optional<std::string> SpaceIdAtPointInScreen(
 +      const gfx::Point& point_in_screen) const;
++  bool IsPointInVisibleSidebarBounds(const gfx::Point& point_in_screen) const;
 +  void SetCrossSpaceDropCallbackForTesting(CrossSpaceDropCallback callback);
 +
 +  // Compact presentation follows the vertical-tab collapse state but does not
@@ -16629,7 +16679,7 @@ index 0000000000000000000000000000000000000000..64622d09f0f778e460bbebc8c001b4da
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..7d388e51d490e897db585a8b45da30bd3f8ea755 100644
+index b0638c8e9df147e651c7e335a151834fcb652782..cd416dc0d83a1bc713b51dbd4a3b6843ee369ab8 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -34,6 +34,7 @@
@@ -16786,7 +16836,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..7d388e51d490e897db585a8b45da30bd
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -2495,6 +2600,73 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2495,6 +2600,89 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -16814,6 +16864,22 @@ index b0638c8e9df147e651c7e335a151834fcb652782..7d388e51d490e897db585a8b45da30bd
 +    return nullptr;
 +  }
 +  return sidebar->GetCrossSpaceTabDragTarget(point_in_screen);
++#else
++  return nullptr;
++#endif
++}
++
++TabDragTarget* BrowserView::GetCrossSpaceTabDragTargetForSidebar() {
++#if !BUILDFLAG(IS_ANDROID)
++  if (!IsRegisteredLocalSpaceWindow() || !vertical_tab_strip_region_view_ ||
++      !space_sidebar_controller_ || !g_browser_process ||
++      !g_browser_process->GetFeatures() ||
++      !g_browser_process->GetFeatures()->space_browser_service()) {
++    return nullptr;
++  }
++  auto* sidebar = static_cast<cloud_chrome::views::SpaceSidebarHostView*>(
++      vertical_tab_strip_region_view_->product_sidebar_view());
++  return sidebar ? sidebar->GetCrossSpaceTabDragTargetForSidebar() : nullptr;
 +#else
 +  return nullptr;
 +#endif
@@ -16860,7 +16926,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..7d388e51d490e897db585a8b45da30bd
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -4148,6 +4320,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4148,6 +4336,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -16873,7 +16939,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..7d388e51d490e897db585a8b45da30bd
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 9bee7422f6811cd80a6c70c469704b8e5061feb3..cee0aaabf721a281d6d42f80362f907308704332 100644
+index 9bee7422f6811cd80a6c70c469704b8e5061feb3..3f0e2792ead1e82dae163c7fe96a4a6f6c3afdbd 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
 @@ -107,6 +107,12 @@ namespace tabs {
@@ -16889,7 +16955,7 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..cee0aaabf721a281d6d42f80362f9073
  namespace ui {
  class NativeTheme;
  }  // namespace ui
-@@ -796,6 +802,13 @@ class BrowserView : public BrowserWindow,
+@@ -796,6 +802,14 @@ class BrowserView : public BrowserWindow,
  
    // Returns a `TabDragHandler`, if any available, to handle a tab drag.
    TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
@@ -16897,13 +16963,14 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..cee0aaabf721a281d6d42f80362f9073
 +  // Chromium's ordinary tab-strip attachment remains Profile-scoped.
 +  TabDragTarget* GetCrossSpaceTabDragTarget(
 +      const gfx::Point& point_in_screen);
++  TabDragTarget* GetCrossSpaceTabDragTargetForSidebar();
 +  bool IsPointInVisibleCrossSpaceSidebarBounds(
 +      const gfx::Point& point_in_screen) const;
 +  bool IsRegisteredLocalSpaceWindow() const;
  
  #if BUILDFLAG(IS_CHROMEOS)
    // This is used only for SWA/PWA scenario.
-@@ -1208,6 +1221,12 @@ class BrowserView : public BrowserWindow,
+@@ -1208,6 +1222,12 @@ class BrowserView : public BrowserWindow,
  
    // The view responsible for housing the contents of the vertical tab strip.
    raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
@@ -17139,7 +17206,7 @@ index 70443037e2b8d5f68982a9de5e9f230d440211f2..014335309bb6b8ffdd38748bb9ecd87e
    bool OnKeyReleased(const ui::KeyEvent& event) override;
    bool OnMousePressed(const ui::MouseEvent& event) override;
 diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
-index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..b9a9cf82495b663b1aaef9e8e4b3a06609242a75 100644
+index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..0a9107f4771744c5455cd2da13e04d9d6ba2d50a 100644
 --- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
 +++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
 @@ -110,6 +110,10 @@
@@ -17187,7 +17254,7 @@ index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..b9a9cf82495b663b1aaef9e8e4b3a066
      dragging_tabs_session_->MoveAttached(point_in_screen);
    }
    return Liveness::kAlive;
-@@ -1355,6 +1375,74 @@ TabDragController::GetDragTargetForPoint(gfx::Point point_in_screen) {
+@@ -1355,6 +1375,77 @@ TabDragController::GetDragTargetForPoint(gfx::Point point_in_screen) {
      }
    }
  
@@ -17255,7 +17322,10 @@ index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..b9a9cf82495b663b1aaef9e8e4b3a066
 +        !url->has_password() &&
 +        source_browser_view->IsPointInVisibleCrossSpaceSidebarBounds(
 +            point_in_screen)) {
-+      return std::tuple(Liveness::kAlive, attached_context_.get(), nullptr);
++      if (TabDragTarget* target =
++              source_browser_view->GetCrossSpaceTabDragTargetForSidebar()) {
++        return std::tuple(Liveness::kAlive, nullptr, target);
++      }
 +    }
 +  }
 +
