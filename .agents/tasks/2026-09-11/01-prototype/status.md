@@ -1,9 +1,11 @@
 # Implementation status
 
 Updated December 4, 2026. The prototype is in progress. The most recent
-assessment is 23.31 out of 25 (93.24%). Seventeen key results have full evidence.
+assessment is 23.45 out of 25 (93.80%). Eighteen key results have full evidence.
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
+
+The V2 negative and recovery checks passed, including closing a tab during a pending navigation in the packaged Linux fork, preserving another live tab, recovering from a worker crash and revoking viewer access during control. [V2 evidence](evidence/V2-negative-and-recovery-2026-12-04.md).
 
 The third full run verified clipboard isolation and byte-exact file transfer across the packaged Mac and Ubuntu worker (R2). The constrained network measured 622 ms p95 for visible input. The outstanding failures are a viewer sidebar click, cross-Space drag and reattachment after both local profile windows reopen. [Third-run evidence](evidence/hosted-mac-linux-2026-12-04.md#third-full-run).
 
@@ -176,7 +178,7 @@ The staged Linux fork passed TypeScript checking, 231 outer tests, 40 real-brows
 
 ### Partial-credit breakdown
 
-Each key result carries one point. Seventeen results have full credit on their stated scope. Eight retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
+Each key result carries one point. Eighteen results have full credit on their stated scope. Seven retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
 
 | Module | Key result scores | Points remaining |
 | --- | --- | ---: |
@@ -186,8 +188,8 @@ Each key result carries one point. Seventeen results have full credit on their s
 | Identity | I1 .82, I2 1, I3 1 | .18 |
 | Cloud | C1 1, C2 1, C3 1, C4 .55 | .45 |
 | Remote tabs | R1 .96, R2 1, R3 1 | .04 |
-| Validation | V1 .64, V2 .86, V3 .86 | .64 |
-| **Total** | **23.31 of 25 verified or partially verified** | **1.69** |
+| Validation | V1 .64, V2 1, V3 .86 | .50 |
+| **Total** | **23.45 of 25 verified or partially verified** | **1.55** |
 
 A GitHub-hosted Apple Silicon Mac passed the product HTTPS and Keychain journey against a separate Ubuntu browser worker over WireGuard. The run covered same-origin account isolation, stale navigation after takeover, cookie persistence across runtime replacement and WSS reconnect. Ubuntu used installed Google Chrome. C4 still requires the packaged fork journey. [Hosted product evidence](evidence/native-worker-network/README.md#mac-product-client-and-linux-browser-over-wireguard).
 
