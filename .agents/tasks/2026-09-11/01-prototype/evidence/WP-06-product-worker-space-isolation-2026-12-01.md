@@ -139,3 +139,9 @@ exited 0. The signed-in owner received `location: cloud` for the initial
 Space, for a second Space created via the product API, and after reopening
 the second worker runtime. Cookies, lease takeover, WSS closure, old
 worker-token rejection and HTTPS SDK actions all passed. [Run output](wp06-worker-product-https-2026-11-30/cloud-location.log).
+
+### Hosted Ubuntu named-volume replay
+
+On December 4 UTC a GitHub-hosted Ubuntu 24.04 runner at diagnostic revision `c04f440e6e7eb662599167f922c9c40da9cec072` retrieved official worker artifact 15699631693 from run 47049699028. Its ZIP checksum, original bundle manifest and packaged browser checksum passed. The runner executed the production named-volume step verbatim, building the worker image from that bundle and rechecking the browser inside the image. Matching volumes opened, swapped volumes were rejected before browser launch, and restoring each Space’s own volume recovered its cookie and local storage. The step and job exited 0. [Hosted job](https://github.com/W3DevTech/cloud-chromium/actions/runs/47235105947/job/144712024147).
+
+The approved Linux machine independently downloaded the [two-file report](https://github.com/W3DevTech/cloud-chromium/actions/runs/47235105947/artifacts/15788376624), verified its ZIP SHA-256 `5b1eb46f4d5197e7d21a7a579d55ac40c1fb02aa4bb3033024838c0b82d833ea` against GitHub and checked the reported revision, browser SHA and all three passing assertions. Two earlier attempts stopped in the diagnostic wrapper, first on an unsupported option to the download command and then on an unset report variable. The final replay used the original production shell step and separate download evidence. [Download failure](https://github.com/W3DevTech/cloud-chromium/actions/runs/47234213827/job/144708904456) · [Wrapper failure](https://github.com/W3DevTech/cloud-chromium/actions/runs/47234378257/job/144709473824).
