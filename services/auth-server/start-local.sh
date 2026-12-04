@@ -8,18 +8,37 @@ if [[ $# != 1 || "$1" != /* ]]; then
 fi
 
 state="$1"
+mode="${CLOUD_CHROME_AUTH_MODE:-fixture}"
+if [[ "$mode" != fixture && "$mode" != operator ]]; then
+  echo "CLOUD_CHROME_AUTH_MODE must be fixture or operator" >&2
+  exit 2
+fi
 port="${CLOUD_CHROME_AUTH_PORT:-19443}"
 if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
   echo "Invalid CLOUD_CHROME_AUTH_PORT" >&2
   exit 2
 fi
 
-mkdir -m 700 -- "$state"
+if [[ "$mode" == operator ]]; then
+  if [[ -e "$state" || -L "$state" ]]; then
+    echo "Operator mode provisions a new state directory; choose a fresh path" >&2
+    exit 2
+  fi
+  mkdir -m 700 -- "$state"
+  if [[ -z "${CLOUD_CHROME_AUTH_CREDENTIALS_FILE:-}" ]]; then
+    echo "Operator mode requires CLOUD_CHROME_AUTH_CREDENTIALS_FILE" >&2
+    exit 2
+  fi
+else
+  mkdir -m 700 -- "$state"
+fi
 issuer="https://127.0.0.1:$port/dex"
 export CLOUD_CHROME_DEX_ISSUER="$issuer"
 credentials="${CLOUD_CHROME_AUTH_CREDENTIALS_FILE:-$state/credentials.json}"
 
-if ! openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+certificate_days=30
+if [[ "$mode" == operator ]]; then certificate_days=825; fi
+if ! openssl req -x509 -newkey rsa:2048 -nodes -days "$certificate_days" \
   -keyout "$state/issuer.key" -out "$state/issuer.crt" -subj "/CN=127.0.0.1" \
   -addext "subjectAltName=IP:127.0.0.1" 2>"$state/tls-generation.log"; then
   cat "$state/tls-generation.log" >&2
@@ -32,6 +51,7 @@ import { lstat, readFile, writeFile } from "node:fs/promises";
 const [directory] = process.argv.slice(1);
 const credentialsPath = process.env.CLOUD_CHROME_AUTH_CREDENTIALS_FILE;
 const customAccounts = Boolean(credentialsPath);
+const operatorMode = process.env.CLOUD_CHROME_AUTH_MODE === "operator";
 let accounts;
 if (credentialsPath) {
   const file = await lstat(credentialsPath);
@@ -79,7 +99,9 @@ if (!customAccounts) {
 }
 await Bun.write(directory + "/dex.json", JSON.stringify({
   issuer: process.env.CLOUD_CHROME_DEX_ISSUER,
-  storage: { type: "memory" },
+  storage: operatorMode
+    ? { type: "sqlite3", config: { file: "/data/dex.db" } }
+    : { type: "memory" },
   web: { https: "0.0.0.0:5556", tlsCert: "/fixture/issuer.crt", tlsKey: "/fixture/issuer.key" },
   oauth2: { responseTypes: ["code"], skipApprovalScreen: true, pkce: { enforce: true, codeChallengeMethodsSupported: ["S256"] } },
   staticClients: [{ id: "cloud-chromium", name: "Cloud Chromium", public: true, redirectURIs: ["http://127.0.0.1:49152/callback"] }],
@@ -88,20 +110,43 @@ await Bun.write(directory + "/dex.json", JSON.stringify({
 }));
 ' "$state"
 
-# The host directory is private. Only these three files are mounted for Dex's
-# unprivileged user, and the plaintext fixture credentials stay on the host.
-chmod 0444 "$state/issuer.key" "$state/issuer.crt" "$state/dex.json"
-container="$(docker run --rm -d --publish "127.0.0.1:$port:5556" \
-  --mount "type=bind,src=$state/issuer.key,dst=/fixture/issuer.key,readonly" \
-  --mount "type=bind,src=$state/issuer.crt,dst=/fixture/issuer.crt,readonly" \
-  --mount "type=bind,src=$state/dex.json,dst=/fixture/dex.json,readonly" \
-  ghcr.io/dexidp/dex@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab \
-  dex serve /fixture/dex.json)"
-printf '%s\n' "$container" > "$state/container-id"
+# Fixture mode mounts read-only inputs and keeps Dex state in memory. Operator
+# mode provisions one stable container plus a private Docker volume for SQLite.
+if [[ "$mode" == operator ]]; then
+  chmod 0444 "$state/issuer.key" "$state/issuer.crt" "$state/dex.json"
+  operator_suffix="$(bun -e 'console.log(crypto.randomUUID().replaceAll("-", "").slice(0, 12))')"
+  container_name="cloud-chromium-dex-$operator_suffix"
+  volume_name="cloud-chromium-dex-data-$operator_suffix"
+  dex_image='ghcr.io/dexidp/dex@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab'
+  docker volume create "$volume_name" >/dev/null
+  docker run --rm --user 0:0 --mount "type=volume,source=$volume_name,target=/data" \
+    --entrypoint /bin/sh "$dex_image" -c 'chown dex:dex /data'
+  container="$(docker run -d --name "$container_name" --publish "127.0.0.1:$port:5556" \
+    --mount "type=bind,src=$state/issuer.key,dst=/fixture/issuer.key,readonly" \
+    --mount "type=bind,src=$state/issuer.crt,dst=/fixture/issuer.crt,readonly" \
+    --mount "type=bind,src=$state/dex.json,dst=/fixture/dex.json,readonly" \
+    --mount "type=volume,source=$volume_name,target=/data" \
+    "$dex_image" dex serve /fixture/dex.json)"
+  printf '%s\n' "$container" > "$state/container-id"
+  printf '%s\n' "$volume_name" > "$state/volume-name"
+else
+  chmod 0444 "$state/issuer.key" "$state/issuer.crt" "$state/dex.json"
+  container="$(docker run --rm -d --publish "127.0.0.1:$port:5556" \
+    --mount "type=bind,src=$state/issuer.key,dst=/fixture/issuer.key,readonly" \
+    --mount "type=bind,src=$state/issuer.crt,dst=/fixture/issuer.crt,readonly" \
+    --mount "type=bind,src=$state/dex.json,dst=/fixture/dex.json,readonly" \
+    ghcr.io/dexidp/dex@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab \
+    dex serve /fixture/dex.json)"
+  printf '%s\n' "$container" > "$state/container-id"
+fi
 if ! NODE_EXTRA_CA_CERTS="$state/issuer.crt" bun "$(dirname "$0")/fixture-owner.ts" \
   "$issuer" "$credentials" > "$state/owner-subject"; then
   docker stop "$container" >/dev/null
   exit 1
 fi
-printf 'Issuer: %s\nCertificate: %s/issuer.crt\nLogin credentials: %s\nOwner subject: %s/owner-subject\nContainer: %s\n' \
-  "$issuer" "$state" "$credentials" "$state" "$container"
+printf 'Issuer: %s\nCertificate: %s/issuer.crt\nLogin credentials: %s\nOwner subject: %s/owner-subject\nContainer: %s\nMode: %s\n' \
+  "$issuer" "$state" "$credentials" "$state" "$container" "$mode"
+if [[ "$mode" == operator ]]; then
+  printf 'Persistent data volume: %s\nStop with: docker stop %s\nRestart with: docker start %s\n' \
+    "$volume_name" "$container" "$container"
+fi

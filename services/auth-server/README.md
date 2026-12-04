@@ -49,6 +49,47 @@ certificate is ephemeral and self-signed, and the sample account is
 synthetic. Do not expose it on a network or treat it as an account directory
 for production.
 
+## Persistent local operator mode
+
+For a reusable local prototype issuer, set `CLOUD_CHROME_AUTH_MODE=operator`
+and provision a new private state directory and account file. This mode uses
+a named SQLite3 volume for OAuth state and signing keys, retains its
+self-signed loopback certificate in the state directory, and derives stable
+subjects from the configured issuer and normalized email. Dex's upstream
+storage guide documents SQLite3 for quick local setups and says its storage
+contains signing keys and other sensitive state ([Dex storage](https://dexidp.io/docs/configuration/storage/)).
+
+```sh
+umask 077
+operator_root="$(mktemp -d)"
+cat > "$operator_root/accounts.json" <<'JSON'
+[{"email":"operator@example.invalid","password":"replace-with-a-private-password"}]
+JSON
+chmod 600 "$operator_root/accounts.json"
+CLOUD_CHROME_AUTH_MODE=operator \
+CLOUD_CHROME_AUTH_CREDENTIALS_FILE="$operator_root/accounts.json" \
+  bash services/auth-server/start-local.sh "$operator_root/dex-state"
+```
+
+The host port still binds only to `127.0.0.1`; the private state directory is
+mode `0700`. Keep the account file and whole state directory private. The
+launcher provisions the named container and volume once; running it again at
+the same state path fails so it cannot silently replace the issuer keys. To
+stop and restart the same issuer, use the container ID it prints:
+
+```sh
+docker stop "$(cat "$operator_root/dex-state/container-id")"
+docker start "$(cat "$operator_root/dex-state/container-id")"
+```
+
+The same container mounts the same SQLite volume and TLS certificate after a
+restart. Removing the volume loses Dex's persisted signing keys and OAuth
+state; replacing the certificate changes the trusted TLS identity. Keep both
+when existing product identities must remain valid. To intentionally create
+a separate issuer, provision a new state directory and volume. Changing the
+port also changes the issuer URL. This mode is for a single local operator
+and is not a production identity service.
+
 Enable product authentication on the standalone loopback control plane by
 setting `CLOUD_CHROME_CONTROL_HOST=127.0.0.1`,
 `CLOUD_CHROME_OIDC_ISSUER`, `CLOUD_CHROME_OIDC_CLIENT_ID` and
