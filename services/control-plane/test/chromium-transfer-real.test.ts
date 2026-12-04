@@ -265,3 +265,89 @@ test.skipIf(!executablePath || process.env.CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE
     }
   }, 45_000
 );
+
+test.skipIf(executablePath === undefined)(
+  "closing a target during real Chromium navigation rejects it without affecting a surviving tab",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cloud-close-in-flight-"));
+    let runtime: ChromiumRuntime | undefined;
+    let releaseNavigation!: () => void;
+    let navigationRequested!: () => void;
+    const requested = new Promise<void>(resolve => { navigationRequested = resolve; });
+    const release = new Promise<void>(resolve => { releaseNavigation = resolve; });
+    const site = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/held-navigation") {
+          navigationRequested();
+          await release;
+          return new Response("<title>late response</title>", {
+            headers: { "content-type": "text/html" },
+          });
+        }
+        const title = path === "/survivor-after-close" ? "survivor still works" : "survivor";
+        return new Response(`<title>${title}</title>`, {
+          headers: { "content-type": "text/html" },
+        });
+      },
+    });
+
+    const command = (method: string, pageId?: string, params: unknown = {}): CommandEnvelope => ({
+      protocolVersion: "v1", requestId: crypto.randomUUID(), spaceId: "close-race",
+      method, pageId, params, expectedEpoch: 1, expectedRuntimeGeneration: 1,
+      deadlineMs: Date.now() + 20_000,
+    });
+    try {
+      runtime = await ChromiumRuntime.launch({
+        executablePath: executablePath!, userDataDir: directory, cdpPort: 0,
+        headless: true, noSandbox: true, viewportWidth: 640, viewportHeight: 480,
+        startupTimeoutMs: 20_000,
+      });
+      const sourceCreated = await runtime.apply(command("pages.create", undefined, {
+        url: new URL("/source", site.url).href,
+      }));
+      const sourcePageId = (sourceCreated.result as { page: PageSummary }).page.pageId;
+      const survivorCreated = await runtime.apply(command("pages.create", undefined, {
+        url: new URL("/survivor", site.url).href,
+      }));
+      const survivorPageId = (survivorCreated.result as { page: PageSummary }).page.pageId;
+      const connection = runtime["connection"];
+      const sourceTargetId = runtime["pages"].get(sourcePageId)?.targetId;
+      if (!sourceTargetId) throw new Error("Missing source target for close-race fixture");
+
+      const destroyed = new Promise<void>(resolve => {
+        const unsubscribe = connection.observe(event => {
+          if (event.method === "Target.targetDestroyed" && event.params?.targetId === sourceTargetId) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+      const navigation = runtime.apply(command("page.goto", sourcePageId, {
+        url: new URL("/held-navigation", site.url).href,
+      }));
+      await Promise.race([requested, new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error("held_navigation_request_timeout")), 10_000))]);
+      await connection.send("Target.closeTarget", { targetId: sourceTargetId });
+      await destroyed;
+      await expect(navigation).rejects.toMatchObject({ code: "REF_STALE" });
+
+      const survivorNavigation = await runtime.apply(command("page.goto", survivorPageId, {
+        url: new URL("/survivor-after-close", site.url).href,
+      }));
+      expect(survivorNavigation.result).toMatchObject({ title: "survivor still works" });
+      const listed = await runtime.apply(command("pages.list"));
+      const survivingPages = (listed.result as { pages: PageSummary[] }).pages;
+      expect(survivingPages.some(page => page.pageId === sourcePageId)).toBe(false);
+      expect(survivingPages.find(page => page.pageId === survivorPageId)?.title)
+        .toBe("survivor still works");
+      console.log("PASS real Chromium: held navigation rejected with REF_STALE after target close; surviving tab navigated and remained listed");
+    } finally {
+      releaseNavigation();
+      await runtime?.stop();
+      await site.stop(true);
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 45_000
+);
