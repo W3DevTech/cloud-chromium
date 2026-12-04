@@ -17,9 +17,37 @@ The issuer is `https://127.0.0.1:19443/dex`. Its public client ID is
 `cloud-chromium`. The only registered redirect is
 `http://127.0.0.1:49152/callback`. Dex enforces S256 PKCE and serves
 discovery, authorization, token exchange and signing keys over HTTPS. The
-generated certificate and fixture passwords are under the private directory
+generated certificate and default fixture passwords are under the private directory
 from the start command. Add the certificate to Bun's trust for this process
 with `NODE_EXTRA_CA_CERTS="$test_root/dex/issuer.crt"`.
+
+The launcher is also usable with local developer accounts instead of the two
+generated fixture identities. Write an array of `{ "email", "password" }`
+records to a private JSON file (owner-readable only, normally mode `0600`),
+then set `CLOUD_CHROME_AUTH_CREDENTIALS_FILE` when starting Dex. The launcher
+accepts 1–32 unique email/usernames and passwords of at least 12 characters
+and at most 72 UTF-8 bytes; the byte limit matches bcrypt's input limit. It
+rejects symlinks, non-regular files and group/world-readable files. It reads
+the supplied file directly and does not copy its plaintext passwords into the
+generated state. Custom accounts receive stable issuer-and-email-derived
+subject IDs across restarts. The same public client, S256 PKCE policy and
+exact loopback callback are used for fixture and developer accounts.
+
+```sh
+umask 077
+custom_root="$(mktemp -d)"
+cat > "$custom_root/accounts.json" <<'JSON'
+[{"email":"dev@example.invalid","password":"replace-with-a-private-password"}]
+JSON
+chmod 600 "$custom_root/accounts.json"
+CLOUD_CHROME_AUTH_CREDENTIALS_FILE="$custom_root/accounts.json" \
+  bash services/auth-server/start-local.sh "$custom_root/dex"
+```
+
+This remains a local convenience issuer: its storage is in memory, its TLS
+certificate is ephemeral and self-signed, and the sample account is
+synthetic. Do not expose it on a network or treat it as an account directory
+for production.
 
 Enable product authentication on the standalone loopback control plane by
 setting `CLOUD_CHROME_CONTROL_HOST=127.0.0.1`,

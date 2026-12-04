@@ -17,6 +17,7 @@ fi
 mkdir -m 700 -- "$state"
 issuer="https://127.0.0.1:$port/dex"
 export CLOUD_CHROME_DEX_ISSUER="$issuer"
+credentials="${CLOUD_CHROME_AUTH_CREDENTIALS_FILE:-$state/credentials.json}"
 
 if ! openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
   -keyout "$state/issuer.key" -out "$state/issuer.crt" -subj "/CN=127.0.0.1" \
@@ -26,18 +27,56 @@ if ! openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
 fi
 
 bun -e '
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, readFile, writeFile } from "node:fs/promises";
 const [directory] = process.argv.slice(1);
-const users = await Promise.all(["alice", "bob"].map(async (username) => {
-  const password = crypto.randomUUID();
-  return {
-    username,
+const credentialsPath = process.env.CLOUD_CHROME_AUTH_CREDENTIALS_FILE;
+const customAccounts = Boolean(credentialsPath);
+let accounts;
+if (credentialsPath) {
+  const file = await lstat(credentialsPath);
+  if (!file.isFile() || (file.mode & 0o077) !== 0) {
+    throw new Error("CLOUD_CHROME_AUTH_CREDENTIALS_FILE must be a regular private file (mode 0600)");
+  }
+  accounts = JSON.parse(await readFile(credentialsPath, "utf8"));
+  if (!Array.isArray(accounts) || accounts.length < 1 || accounts.length > 32) {
+    throw new Error("Local account file must contain one to 32 account records");
+  }
+  const addresses = new Set();
+  const usernames = new Set();
+  for (const account of accounts) {
+    if (!account || typeof account.email !== "string" ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account.email) ||
+        typeof account.password !== "string" || account.password.length < 12 ||
+        new TextEncoder().encode(account.password).length > 72 || /[\r\n\0]/.test(account.password)) {
+      throw new Error("Local account records require an email and a 12+ character password of at most 72 UTF-8 bytes");
+    }
+    const address = account.email.trim().toLowerCase();
+    if (addresses.has(address)) throw new Error("Local account emails must be unique");
+    addresses.add(address);
+    const username = account.email.slice(0, account.email.indexOf("@")).toLowerCase();
+    if (usernames.has(username)) throw new Error("Local account usernames must be unique");
+    usernames.add(username);
+  }
+} else {
+  accounts = await Promise.all(["alice", "bob"].map(async username => ({
     email: username + "@cloud-chromium.invalid",
-    password,
-    hash: await Bun.password.hash(password, { algorithm: "bcrypt", cost: 12 }),
-    userID: crypto.randomUUID()
-  };
-}));
-await Bun.write(directory + "/credentials.json", JSON.stringify(users.map(({ email, password }) => ({ email, password }))));
+    password: crypto.randomUUID()
+  })));
+}
+const users = await Promise.all(accounts.map(async account => ({
+  username: account.email.slice(0, account.email.indexOf("@")),
+  email: account.email.trim(),
+  password: account.password,
+  hash: await Bun.password.hash(account.password, { algorithm: "bcrypt", cost: 12 }),
+  userID: customAccounts
+    ? createHash("sha256").update(process.env.CLOUD_CHROME_DEX_ISSUER + "\n" + account.email.trim().toLowerCase()).digest("hex")
+    : randomUUID()
+})));
+if (!customAccounts) {
+  await writeFile(directory + "/credentials.json",
+    JSON.stringify(users.map(({ email, password }) => ({ email, password }))), { mode: 0o600 });
+}
 await Bun.write(directory + "/dex.json", JSON.stringify({
   issuer: process.env.CLOUD_CHROME_DEX_ISSUER,
   storage: { type: "memory" },
@@ -60,9 +99,9 @@ container="$(docker run --rm -d --publish "127.0.0.1:$port:5556" \
   dex serve /fixture/dex.json)"
 printf '%s\n' "$container" > "$state/container-id"
 if ! NODE_EXTRA_CA_CERTS="$state/issuer.crt" bun "$(dirname "$0")/fixture-owner.ts" \
-  "$issuer" "$state/credentials.json" > "$state/owner-subject"; then
+  "$issuer" "$credentials" > "$state/owner-subject"; then
   docker stop "$container" >/dev/null
   exit 1
 fi
-printf 'Issuer: %s\nCertificate: %s/issuer.crt\nFixture credentials: %s/credentials.json\nOwner subject: %s/owner-subject\nContainer: %s\n' \
-  "$issuer" "$state" "$state" "$state" "$container"
+printf 'Issuer: %s\nCertificate: %s/issuer.crt\nLogin credentials: %s\nOwner subject: %s/owner-subject\nContainer: %s\n' \
+  "$issuer" "$state" "$credentials" "$state" "$container"
