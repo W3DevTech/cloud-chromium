@@ -172,6 +172,7 @@ async function selectViewerText(cdp: CdpConnection): Promise<void> {
   const modifier = process.platform === "darwin" ? 4 : 2;
   await cdp.call("Input.dispatchKeyEvent", {
     type: "keyDown", key: "a", code: "KeyA", modifiers: modifier, windowsVirtualKeyCode: 65,
+    ...(process.platform === "darwin" ? { commands: ["selectAll"] } : {}),
   });
   await cdp.call("Input.dispatchKeyEvent", {
     type: "keyUp", key: "a", code: "KeyA", modifiers: modifier, windowsVirtualKeyCode: 65,

@@ -539,13 +539,19 @@ export async function exerciseNativeViewerPage(
     await driver.clickElement("#clipboard-text");
     await driver.selectAll();
     await driver.typeText(pasted);
+    if (await evaluateViewer<string>("document.querySelector('#clipboard-text').value") !== pasted) {
+      throw new Error("Select all did not replace the local clipboard buffer before paste");
+    }
     const pasteViewport = await evaluateViewer<string>("document.querySelector('#remote-viewport').textContent");
     const [, pasteHeight] = pasteViewport.split(" × ").map(Number);
     await driver.clickRemotePoint(136, Math.round(pasteHeight / 2));
     await waitFor(`${title} === "Paste field focused [trusted true]"`, "fresh editable remote paste field");
+    await waitFor("!document.querySelector('#clipboard-paste').disabled", "viewer paste control enabled");
     await driver.clickElement("#clipboard-paste");
-    await waitFor(`${title} === ${JSON.stringify(`Pasted ${pasted} [trusted true]`)} && ` +
-      "document.querySelector('#clipboard-text').value === ''", "explicit paste and cleared local buffer");
+    await waitFor(`${title} === ${JSON.stringify(`Pasted ${pasted} [trusted true]`)}`,
+      "explicit paste reached the remote page");
+    await waitFor("document.querySelector('#clipboard-text').value === ''",
+      "explicit paste cleared the local buffer");
     if (await readDeviceClipboard() !== "COPYME") {
       throw new Error("Typing and pasting into the remote page changed the device clipboard");
     }

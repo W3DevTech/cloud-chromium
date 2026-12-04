@@ -720,6 +720,8 @@ export async function exerciseNativeCrossSpaceDrag(input: {
 
   async function locateDragEndpoints() {
     await a.cdp.call("Page.bringToFront");
+    await waitFor(async () => Number(device.focusedWindow()) === aOsWindowId,
+      "A's existing OS window before reading drag coordinates");
     const source = await waitFor(async () => device.tabCenter(sourceTitle),
       "accessible native source tab chip in A");
     const destination = await waitFor(async () => device.buttonCenter(...destinationLabels),
@@ -734,7 +736,16 @@ export async function exerciseNativeCrossSpaceDrag(input: {
     const prompt = await waitFor(async () => {
       const state = device.dialogState(sourceTitle);
       return state.promptVisible && state.cancelVisible && state.yesVisible ? state : undefined;
-    }, "native cross-Space URL confirmation with accessible Cancel and Yes buttons", 15_000);
+    }, "native cross-Space URL confirmation with accessible Cancel and Yes buttons", 15_000).catch(error => {
+      const state = device.dialogState(sourceTitle);
+      const focused = Number(device.focusedWindow());
+      console.error("Cross-Space drop result", {
+        prompt: state.promptVisible, cancel: state.cancelVisible, yes: state.yesVisible,
+        sourceFocused: focused === aOsWindowId, destinationFocused: focused === bOsWindowId,
+        accessibleElements: state.visited,
+      });
+      throw error;
+    });
     assert(prompt);
     assert(prompt.visited > 0);
   }
@@ -1078,7 +1089,16 @@ async function exerciseNativeBrowserProcessRestart(input: {
     const labels = ["", " (human control)", " (agent control)", " (unowned)", " (expired)"].map(suffix => name + suffix);
     const button = await waitFor(async () => restarted.device.buttonCenter(...labels), "persisted Space button in the active window");
     assert(button);
-    restarted.device.click(button.x, button.y);
+    if (process.platform === "darwin") {
+      const device = restarted.device;
+      assert("focusButton" in device && typeof device.focusButton === "function",
+        "Packaged Mac restart acceptance requires native AX Space focus");
+      assert(labels.includes(device.focusButton(...labels)),
+        "Accessibility did not focus the persisted Space button");
+      device.enter();
+    } else {
+      restarted.device.click(button.x, button.y);
+    }
     await waitFor(async () => {
       await inspectTargets();
       assert.deepEqual(await readLocalSpaces(input.browserUserDataDir), catalog,
