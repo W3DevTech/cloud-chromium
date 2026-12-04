@@ -11388,10 +11388,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3de1772d1144cfbfaa005581b87f2aee6823027f
+index 0000000000000000000000000000000000000000..8f54ed5edc2e1af58391d1e00a34d9625b758ca8
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,1015 @@
+@@ -0,0 +1,1017 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -11927,6 +11927,8 @@ index 0000000000000000000000000000000000000000..3de1772d1144cfbfaa005581b87f2aee
 +    content::NavigationController::LoadURLParams params(input_url);
 +    contents->GetController().LoadURLWithParams(std::move(params));
 +    EXPECT_TRUE(content::WaitForLoadStop(contents));
++    // Route native keyboard input to the page before selecting the DOM field.
++    contents->Focus();
 +    EXPECT_TRUE(
 +        content::ExecJs(contents, "document.getElementById('field').focus()"));
 +    return contents;
@@ -12029,11 +12031,11 @@ index 0000000000000000000000000000000000000000..3de1772d1144cfbfaa005581b87f2aee
 +  ASSERT_NE(child_binding->second.mac_input_event_handler, nullptr);
 +  EXPECT_TRUE(
 +      child_binding->second.mac_input_event_handler->is_attached_for_testing());
-+  content::WebContents* child_contents = prepare_input(child_window);
-+  ASSERT_NE(child_contents, nullptr);
 +  child_window->GetWindow()->Show();
 +  ASSERT_TRUE(base::test::RunUntil(
 +      [&] { return child_window->GetWindow()->IsActive(); }));
++  content::WebContents* child_contents = prepare_input(child_window);
++  ASSERT_NE(child_contents, nullptr);
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    auto* render_view = child_contents->GetRenderWidgetHostView();
 +    return render_view && render_view->HasFocus();
