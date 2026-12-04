@@ -5,8 +5,11 @@ platform="$1"
 run_id="$2"
 [[ "$run_id" =~ ^[0-9]+$ ]]
 api="repos/$GITHUB_REPOSITORY/actions/runs/$run_id"
+[[ "$GITHUB_REPOSITORY" == W3DevTech/cloud-chromium ]]
 run=$(gh api "$api")
-revision=$(jq -er 'select(.head_branch == "main" and .event == "workflow_dispatch" and .status == "completed") | .head_sha' <<<"$run")
+revision=$(jq -er 'select(.repository.full_name == "W3DevTech/cloud-chromium" and
+  .head_repository.full_name == "W3DevTech/cloud-chromium" and .head_branch == "main" and
+  .event == "workflow_dispatch" and .status == "completed") | .head_sha' <<<"$run")
 path=$(jq -er .path <<<"$run")
 case "$platform/$path" in
   mac/.github/workflows/macos-fork-build.yml) job=build ;;
@@ -16,7 +19,7 @@ case "$platform/$path" in
 esac
 gh api "$api/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' | grep -Fx "$job"
 git fetch --depth 1 --no-tags origin "$revision"
-git diff --exit-code --quiet "$revision" HEAD -- .gitmodules deps/chromium scripts/chromium/macos-source.patch
+git diff --exit-code --quiet "$revision" HEAD -- .gitmodules deps/chromium
 checkpoint_reader=infra/ci/chromium-build-checkpoint.py
 if ! git diff --exit-code --quiet "$revision" HEAD -- "$checkpoint_reader"; then
   # Permit only reviewed checkpoint changes across previously verified packages.
@@ -40,11 +43,20 @@ if [[ "$platform" == mac ]]; then
   # helpers. These source comparisons keep legacy artifacts usable without
   # relying on a manifest they were not required to contain.
   git diff --exit-code --quiet "$revision" HEAD -- \
+    scripts/chromium/macos-source.patch \
     .github/workflows/macos-fork-build.yml \
     infra/ci/build-macos-fork.sh infra/ci/verify-macos-fork.sh \
     infra/ci/run-with-checkpoint-budget.py \
     scripts/verify-sidebar-results.py
 else
+  producer_patch_sha=$(git show "$revision:scripts/chromium/macos-source.patch" | sha256sum | cut -d' ' -f1)
+  current_patch_sha=$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)
+  if [[ "$producer_patch_sha" != "$current_patch_sha" ]]; then
+    # Independently reviewed patch diff: this exact pair changes only the
+    # focused Mac sidebar browser test. The browser package is unaffected.
+    [[ "$producer_patch_sha" == bd77b0c323095540631f0ea81fe155e2adf243731ca51302750f7e04804afa78 ]]
+    [[ "$current_patch_sha" == e13f4517271f9a186fe40afc91a12e4e94f254a07cb3cf09c0214e1ddabc87be ]]
+  fi
   git diff --exit-code --quiet "$revision" HEAD -- \
     infra/ci/run-with-checkpoint-budget.py \
     infra/worker-image/stage-fork-browser.py

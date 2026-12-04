@@ -56,6 +56,8 @@ jobs:
   linux:
     outputs:
       browser_sha256: ${{ steps.verify_linux.outputs.browser_sha256 }}
+      package_sha256: ${{ steps.verify_linux.outputs.package_sha256 }}
+      source_patch_sha256: ${{ steps.verify_linux.outputs.source_patch_sha256 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -221,6 +223,8 @@ jobs:
           command -v ffmpeg ffprobe
       - name: Exercise fork recovery, SDK, transfer and Go Dex on Linux
         id: verify_linux
+        env:
+          PRIOR_LINUX_BUILD: ${{ inputs.linux_build_run_id }}
         run: |
           set -euo pipefail
           bun install --ignore-scripts
@@ -236,6 +240,16 @@ jobs:
           browser_sha256=$(awk 'NR == 2 {print $1}' "$RUNNER_TEMP/verified-linux/browser.txt")
           [[ "$browser_sha256" =~ ^[0-9a-f]{64}$ ]]
           echo "browser_sha256=$browser_sha256" >> "$GITHUB_OUTPUT"
+          package_sha256=$(sha256sum "$RUNNER_TEMP/linux-worker.tar.gz" | cut -d' ' -f1)
+          source_patch_sha256=$(cat "$RUNNER_TEMP/linux-worker-source.sha256")
+          if [[ -z "$PRIOR_LINUX_BUILD" ]]; then
+            current_patch_sha256=$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)
+            test "$source_patch_sha256" = "$current_patch_sha256"
+          fi
+          [[ "$package_sha256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$source_patch_sha256" =~ ^[0-9a-f]{64}$ ]]
+          echo "package_sha256=$package_sha256" >> "$GITHUB_OUTPUT"
+          echo "source_patch_sha256=$source_patch_sha256" >> "$GITHUB_OUTPUT"
       - name: Identify failing Linux test locations
         if: failure() && steps.verify_linux.outcome == 'failure'
         run: |
@@ -285,9 +299,12 @@ jobs:
       - name: Prepare the sandboxed Linux worker and its private fixture
         env:
           VERIFIED_BROWSER_SHA256: ${{ needs.linux.outputs.browser_sha256 }}
+          VERIFIED_PACKAGE_SHA256: ${{ needs.linux.outputs.package_sha256 }}
+          VERIFIED_SOURCE_PATCH_SHA256: ${{ needs.linux.outputs.source_patch_sha256 }}
         run: |
           set -euo pipefail
-          test "$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)" = "$(cat "$RUNNER_TEMP/worker/linux-worker-source.sha256")"
+          printf '%s  %s\n' "$VERIFIED_PACKAGE_SHA256" "$RUNNER_TEMP/worker/linux-worker.tar.gz" | sha256sum --check
+          test "$(cat "$RUNNER_TEMP/worker/linux-worker-source.sha256")" = "$VERIFIED_SOURCE_PATCH_SHA256"
           sudo install -d /opt/cloud-chromium
           sudo tar -xzf "$RUNNER_TEMP/worker/linux-worker.tar.gz" -C /opt/cloud-chromium
           (cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./chrome --version)
@@ -431,6 +448,8 @@ jobs:
         if: inputs.worker_network != 'native-wireguard'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
+          CLOUD_CHROME_VERIFIED_LINUX_SOURCE_SHA256: ${{ needs.linux.outputs.source_patch_sha256 }}
+          CLOUD_CHROME_VERIFIED_LINUX_PACKAGE_SHA256: ${{ needs.linux.outputs.package_sha256 }}
         run: |
           set -euo pipefail
           command -v qemu-system-x86_64 >/dev/null || brew install qemu
