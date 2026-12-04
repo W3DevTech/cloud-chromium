@@ -119,7 +119,7 @@ On Linux, trusted typing in A now passed while an SDK navigation in B waited for
 | Identity | Go Dex with public-client PKCE, product membership, scoped worker tokens and session revocation passed Linux integration. | Verify browser-initiated sign-in and logout on the packaged Mac client. |
 | Cloud | Linux fork profiles preserve state across replacement. Taking over one Space closed its agent viewer and stopped a queued browser navigation before the fixture received it. A human navigated the other Space throughout. | Run the Mac client against the Linux worker and verify reconnect and restart. |
 | Remote tabs | The Linux fork renders a remote surface and routes scoped input and file operations. | Verify the packaged Mac interaction, file and transfer journeys against the hosted worker. |
-| Acceptance | Public checkout passes the outer checks. The public workflow provisions GitHub-hosted runners. | Complete and record the full Mac/Linux acceptance run. |
+| Acceptance | Public checkout passes the outer checks. A hosted Apple Silicon Mac reproduced the README download, checksum, extraction and GUI launch commands with the December 4 package. [Contributor launch evidence](evidence/native-build-checkpoints-2026-12-02.md#contributor-launch-of-the-december-4-mac-package). The public workflow provisions GitHub-hosted runners. | Complete and record the full Mac/Linux acceptance run. |
 
 Selecting a Space activates its own profile-bound window. A background lease
 change must preserve the user's focus. The integration issuer is Dex. The
