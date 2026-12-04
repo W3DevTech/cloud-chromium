@@ -1,9 +1,13 @@
 # Implementation status
 
 Updated December 5, 2026. The prototype is in progress. The most recent
-assessment is 23.49 out of 25 (93.96%). Nineteen key results have full evidence.
+assessment is 24.12 out of 25 (96.48%). Twenty-one key results have full evidence.
 This is a partial-credit estimate. A complete run of the Mac client against
 the Linux fork worker is still required.
+
+The fifth full run passed four of six Mac journeys and completed hosted worker acceptance (C4). The signed-in Mac verified guest isolation, runtime credential fencing, cookie persistence and reconnect on the same worker. The two remaining journeys failed at a detached tab and a restored profile command denied with `NOT_AUTHORIZED`. [Fifth-run evidence](evidence/hosted-mac-linux-2026-12-04.md#fifth-full-run).
+
+The S5 sidebar checks passed on the packaged Mac. Native tests restored distinct widths and collapse settings after restart. The signed-in Mac also verified the cloud tab’s control label, local/cloud switching and the human/agent labels exposed to accessibility. Physical cross-Space dragging remains open under S4. [Sidebar evidence](evidence/S4-S5-V1-crosswalk-2026-12-05.md).
 
 The fourth hosted run completed the full native viewer journey (R1), including trusted input across a WireGuard route change and worker restart. Three of six journeys passed. Guest Space visibility after restart, cross-Space drag and restored profile command delivery still failed. [Fourth-run evidence](evidence/hosted-mac-linux-2026-12-04.md#fourth-full-run).
 
@@ -180,18 +184,18 @@ The staged Linux fork passed TypeScript checking, 231 outer tests, 40 real-brows
 
 ### Partial-credit breakdown
 
-Each key result carries one point. Nineteen results have full credit on their stated scope. Six retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
+Each key result carries one point. Twenty-one results have full credit on their stated scope. Four retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
 
 | Module | Key result scores | Points remaining |
 | --- | --- | ---: |
 | Foundation | F1 1, F2 1, F3 1 | 0.00 |
-| Spaces | S1 1, S2 1, S3 1, S4 .80, S5 .82 | .38 |
+| Spaces | S1 1, S2 1, S3 1, S4 .80, S5 1 | .20 |
 | SDK | A1 1, A2 1, A3 1, A4 1 | 0.00 |
 | Identity | I1 .82, I2 1, I3 1 | .18 |
-| Cloud | C1 1, C2 1, C3 1, C4 .55 | .45 |
+| Cloud | C1 1, C2 1, C3 1, C4 1 | 0.00 |
 | Remote tabs | R1 1, R2 1, R3 1 | 0.00 |
 | Validation | V1 .64, V2 1, V3 .86 | .50 |
-| **Total** | **23.49 of 25 verified or partially verified** | **1.51** |
+| **Total** | **24.12 of 25 verified or partially verified** | **.88** |
 
 A GitHub-hosted Apple Silicon Mac passed the product HTTPS and Keychain journey against a separate Ubuntu browser worker over WireGuard. The run covered same-origin account isolation, stale navigation after takeover, cookie persistence across runtime replacement and WSS reconnect. Ubuntu used installed Google Chrome. C4 still requires the packaged fork journey. [Hosted product evidence](evidence/native-worker-network/README.md#mac-product-client-and-linux-browser-over-wireguard).
 
