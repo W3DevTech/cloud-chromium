@@ -387,6 +387,9 @@ jobs:
           path: ${{ runner.temp }}/worker-profile-volumes.txt
           if-no-files-found: ignore
           retention-days: 7
+      - name: Remove the private native-login fixture after worker checks
+        if: always()
+        run: bash infra/ci/stop-native-login-fixture.sh --remove-state
 
   acceptance:
     needs: [mac, linux]
@@ -534,8 +537,20 @@ jobs:
       - name: Stop the guest and its worker
         if: always()
         run: |
+          set +e
+          cleanup_status=0
+          config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
+          if [[ "${{ inputs.worker_network }}" != native-wireguard && -f "$config" ]]; then
+            ssh -o ConnectTimeout=5 -F "$config" linux-worker \
+              'bash ~/project/infra/ci/stop-native-login-fixture.sh --remove-state'
+            cleanup_status=$?
+          fi
           pid="$RUNNER_TEMP/cloud-chromium-guest/qemu.pid"
           if test -f "$pid"; then kill "$(cat "$pid")" || true; fi
+          if (( cleanup_status != 0 )); then
+            echo 'Failed to confirm private fixture teardown before stopping the guest' >&2
+            exit "$cleanup_status"
+          fi
 
   placement:
     needs: [acceptance, hosted-worker]

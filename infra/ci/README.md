@@ -1,7 +1,7 @@
 # Native viewer login fixture
 
-The Linux worker starts a private Go Dex issuer, loopback-only control
-plane, TLS gateway, and remote fixture. The workspace must be checked out at
+The Linux worker starts a private persistent Go Dex operator issuer,
+loopback-only control plane, TLS gateway, and remote fixture. The workspace must be checked out at
 `~/project`, and the guest browser must be installed as
 `/opt/cloud-chromium/chrome`.
 
@@ -14,7 +14,7 @@ bash ~/project/infra/ci/start-native-login-fixture.sh
 This reserves ports 19443 (Dex), 18443 (HTTPS product and worker gateway),
 18888 (remote fixture), 8787 (control plane), and 8788 (private test observer).
 The native browser opens port 49152 on the Mac for its loopback callback. The fixture's private handoff directory is
-`~/ci-fixture/native-login`. It contains temporary Dex credentials, public TLS
+`~/ci-fixture/native-login`. It contains per-run random Dex credentials, public TLS
 certificates, and the current Space scope. It also contains private service
 logs, profile data, and restart configuration. The Mac workflow copies
 `client.env`, `dex/credentials.json`, `dex/issuer.crt`, and `worker.crt` over
@@ -22,6 +22,19 @@ pinned SSH. For native profile pairing it also copies `native-bridge.token`
 into the temporary Mac fixture directory with mode 0600. The worker uses
 the same private configuration for its first launch and after a restart.
 Never upload the directory or its contents as CI artifacts.
+
+The operator issuer uses a per-run Docker named volume for Dex's SQLite
+database and signing keys. Startup stops and removes any prior fixture at that
+fixed private guest path before provisioning fresh credentials and keys. It
+then stops and starts Dex once, checks that discovery and signing keys remain
+stable, and performs a fresh PKCE login before exposing the client bundle.
+Workflow teardown calls `stop-native-login-fixture.sh --remove-state` to stop
+the private services and remove only the container and volume recorded by this
+fixture's private ownership marker. Starting again at the same path performs
+that cleanup first and provisions new random accounts, certificate and
+SQLite volume. The standalone
+`start-local.sh` default remains the memory-backed fixture issuer used by
+connectivity and unit-test flows.
 
 On the macOS runner, run:
 

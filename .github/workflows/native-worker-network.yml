@@ -55,6 +55,9 @@ jobs:
       - name: Stop the disposable Linux WireGuard interface
         if: always()
         run: bash infra/ci/stop-worker-tunnel.sh linux
+      - name: Remove the private product fixture
+        if: always() && inputs.product_probe
+        run: bash infra/ci/stop-native-login-fixture.sh --remove-state
   mac:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30

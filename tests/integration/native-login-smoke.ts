@@ -69,6 +69,11 @@ if (clientOnly) {
 
 const scratch = await mkdtemp(join(tmpdir(), "cloud-chrome-native-login-"));
 const caddyName = `cloud-chrome-login-${crypto.randomUUID().slice(0, 8)}`;
+const remoteGatewayContainer = process.env.CLOUD_CHROME_TEST_GATEWAY_CONTAINER ??
+  "cloud-chromium-native-login-gateway";
+assert(remoteGatewayContainer === "cloud-chromium-native-login-gateway" ||
+  /^cloud-chromium-native-login-[a-f0-9]{16}$/.test(remoteGatewayContainer),
+"Hosted gateway restart requires the fixture's validated container identifier");
 const caddyImage = "caddy@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648";
 const caddyPort = clientOnly ? undefined : await freePort();
 const configuredOrigin = process.env.CLOUD_CHROME_TEST_PRODUCT_ORIGIN ??
@@ -1834,7 +1839,7 @@ https://127.0.0.1:${caddyPort} {
     const sshTarget = process.env.CLOUD_CHROME_TEST_SSH_TARGET;
     assert(sshConfig && sshTarget, "Gateway interruption requires the private worker connection");
     interruptions.push({ name: "gateway restart", command: ["ssh", "-F", sshConfig, sshTarget,
-      "docker", "restart", "--time", "1", "cloud-chromium-native-login-gateway"] });
+      "docker", "restart", "--time", "1", remoteGatewayContainer] });
   }
   if (process.argv.includes("--network-change-check")) {
     const changePath = process.env.CLOUD_CHROME_TEST_NETWORK_SWITCH;

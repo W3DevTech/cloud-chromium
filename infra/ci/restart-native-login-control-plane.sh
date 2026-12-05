@@ -29,6 +29,10 @@ cd "$repo"
 set -a
 source "$state/server.env"
 set +a
+control_port="${CLOUD_CHROME_CONTROL_PORT:-8787}"
+product_port="${CLOUD_CHROME_TEST_FIXTURE_PRODUCT_PORT:-18443}"
+dex_port="${CLOUD_CHROME_TEST_FIXTURE_DEX_PORT:-19443}"
+fixture_port="${CLOUD_CHROME_TEST_FIXTURE_PAGE_PORT:-18888}"
 restart_log=$(mktemp "$state/logs/control-plane-restart.XXXXXX")
 nohup bun services/control-plane/src/serve-entry.ts \
   > "$restart_log" 2>&1 < /dev/null &
@@ -42,9 +46,9 @@ for _ in $(seq 1 120); do
     break
   fi
   if grep -Fq '{"service":"cloud-chrome-control-plane"' "$restart_log" &&
-     curl --silent --fail http://127.0.0.1:8787/healthz >/dev/null && \
+     curl --silent --fail "http://127.0.0.1:$control_port/healthz" >/dev/null && \
      curl --silent --show-error --cacert "$state/worker.crt" --fail \
-       https://127.0.0.1:18443/healthz >/dev/null; then
+       "https://127.0.0.1:$product_port/healthz" >/dev/null; then
     ready=1
     break
   fi
@@ -62,13 +66,14 @@ if (!line) throw new Error("control-plane-start-record-missing");
 const state = JSON.parse(line);
 const pins = process.argv[2];
 const output = {
-  CLOUD_CHROME_TEST_DEX_ISSUER: "https://127.0.0.1:19443/dex",
-  CLOUD_CHROME_TEST_PRODUCT_ORIGIN: "https://127.0.0.1:18443",
+  CLOUD_CHROME_TEST_DEX_ISSUER: `https://127.0.0.1:${process.env.CLOUD_CHROME_TEST_FIXTURE_DEX_PORT || "19443"}/dex`,
+  CLOUD_CHROME_TEST_PRODUCT_ORIGIN: `https://127.0.0.1:${process.env.CLOUD_CHROME_TEST_FIXTURE_PRODUCT_PORT || "18443"}`,
+  CLOUD_CHROME_TEST_GATEWAY_CONTAINER: process.env.CLOUD_CHROME_TEST_GATEWAY_CONTAINER || "cloud-chromium-native-login-gateway",
   CLOUD_CHROME_TEST_SPACE_ID: state.spaceId,
   CLOUD_CHROME_TEST_PAGE_ID: state.pageId,
   CLOUD_CHROME_TEST_EPOCH: String(state.epoch),
   CLOUD_CHROME_TEST_RUNTIME_GENERATION: String(state.runtimeGeneration),
-  CLOUD_CHROME_TEST_REMOTE_URL: "http://127.0.0.1:18888/",
+  CLOUD_CHROME_TEST_REMOTE_URL: `http://127.0.0.1:${process.env.CLOUD_CHROME_TEST_FIXTURE_PAGE_PORT || "18888"}/`,
   CLOUD_CHROME_TEST_CERT_SPKI_PINS: pins
 };
 for (const [key, value] of Object.entries(output)) console.log(key + "=" + value);
