@@ -1371,19 +1371,136 @@ async function exerciseNativeBrowserProcessRestart(input: {
     waitForNativeReadyAuthority(reauthASession, newBindingA, aSpace.lease!.epoch, "A"),
     waitForNativeReadyAuthority(reauthBSession, newBindingB, bSpaceAfterRestart.lease!.epoch, "B"),
   ]);
-  const [restartedAPages, restartedBPages] = await Promise.all([
+  const [ownerAPages, ownerBPages] = await Promise.all([
     restartedASpace.listPages(), restartedBSpace.listPages(),
   ]);
-  assert.equal(restartedAPages.status, "applied",
-    `A's automatically reattached native command path failed (${restartedAPages.errorCode ?? "no error code"})`);
-  assert.equal(restartedBPages.status, "applied",
-    `B's automatically reattached native command path failed (${restartedBPages.errorCode ?? "no error code"})`);
-  const aPagesAfterRestart = (restartedAPages.result as { pages?: Array<{ pageId: string; url: string }> }).pages;
-  const bPagesAfterRestart = (restartedBPages.result as { pages?: Array<{ pageId: string; url: string }> }).pages;
-  assert(aPagesAfterRestart?.some(page => page.url === new URL("/account", input.fixtureUrl).href),
-    "A's automatically reattached native command path observed the wrong profile");
-  assert(bPagesAfterRestart?.some(page => page.url === new URL("/second", input.fixtureUrl).href),
-    "B's automatically reattached native command path observed the wrong profile");
+  for (const [label, pages] of [["A", ownerAPages], ["B", ownerBPages]] as const) {
+    assert.equal(pages.status, "failed",
+      `${label}'s human owner unexpectedly used the agent-only native pages command`);
+    assert.equal(pages.errorCode, "NOT_AUTHORIZED",
+      `${label}'s human-owned native pages command did not preserve the agent-lease guard`);
+  }
+  const foreignAgentA = new SpaceHandle(input.client, a.productSpaceId,
+    aSpace.lease!.epoch, newBindingA.runtimeGeneration);
+  await expectHttpCommandDenied(
+    () => foreignAgentA.listPages(), 403, "NOT_AUTHORIZED",
+    "B-only agent read of A after browser restart",
+  );
+  const humanHeldAgentB = new SpaceHandle(input.client, b.productSpaceId,
+    bSpaceAfterRestart.lease!.epoch, newBindingB.runtimeGeneration);
+  const humanHeldAgentPages = await humanHeldAgentB.listPages();
+  assert.equal(humanHeldAgentPages.status, "failed",
+    "The previous B agent kept page access after restart restored human ownership");
+  assert.equal(humanHeldAgentPages.errorCode, "NOT_AUTHORIZED",
+    "B's human lease did not fence the prior agent session");
+
+  const aName = catalog.get(a.localSpaceId);
+  const bName = catalog.get(b.localSpaceId);
+  assert(aName && bName, "Restarted native Space names were not restored");
+  const aRestoredTabTitle = "Restarted native profile A human input";
+  const bRestoredTabTitle = "Restarted native profile B human input";
+  assert.equal(await evaluate<string>(tabA,
+    `(() => { document.title = ${JSON.stringify(aRestoredTabTitle)}; return document.title; })()`),
+  aRestoredTabTitle);
+  assert.equal(await evaluate<string>(tabB,
+    `(() => { document.title = ${JSON.stringify(bRestoredTabTitle)}; return document.title; })()`),
+  bRestoredTabTitle);
+  function readFocusedWindowId(): number | undefined {
+    const windowId = Number(restarted.device.focusedWindow());
+    return Number.isSafeInteger(windowId) && windowId > 0 ? windowId : undefined;
+  }
+  function focusedWindowId(): number {
+    const windowId = readFocusedWindowId();
+    assert(windowId !== undefined, "Could not identify the focused native profile window");
+    return windowId;
+  }
+  async function focusedWindowFor(
+    tab: CdpConnection,
+    tabTitle: string,
+    label: string,
+  ): Promise<number> {
+    await tab.call("Page.bringToFront");
+    await waitFor(async () => restarted.device.tabCenter(tabTitle),
+      `${label} ordinary tab in its native focused window`);
+    return focusedWindowId();
+  }
+  const aWindowId = await focusedWindowFor(tabA, aRestoredTabTitle, "A");
+  const bWindowId = await focusedWindowFor(tabB, bRestoredTabTitle, "B");
+  assert.notEqual(aWindowId, bWindowId,
+    "Restarted A and B do not have distinct native profile windows");
+
+  async function selectRestoredSpace(
+    sourceTab: CdpConnection,
+    sourceTabTitle: string,
+    sourceWindowId: number,
+    destinationName: string,
+    expectedWindowId: number,
+    label: string,
+  ): Promise<void> {
+    await sourceTab.call("Page.bringToFront");
+    await waitFor(async () => readFocusedWindowId() === sourceWindowId,
+      `${label} known source native profile window activation`);
+    await waitFor(async () => restarted.device.tabCenter(sourceTabTitle),
+      `${label} source tab in its native focused window`);
+    assert.equal(focusedWindowId(), sourceWindowId,
+      `${label} inspected the sidebar before the known source profile window was focused`);
+    assert.notEqual(sourceWindowId, expectedWindowId,
+      `${label} was already focused before sidebar selection`);
+    const button = await waitFor(async () => restarted.device.buttonCenter(
+      destinationName + " (human control)", destinationName,
+    ), `${label} human-owned Space button in the native sidebar`);
+    assert(button, `${label} human-owned Space button has no native accessibility bounds`);
+    restarted.device.click(button.x, button.y);
+    await waitFor(async () => focusedWindowId() === expectedWindowId,
+      `${label} sidebar selection activated the existing profile window`);
+    const expectedTabTitle = expectedWindowId === aWindowId ? aRestoredTabTitle : bRestoredTabTitle;
+    await waitFor(async () => restarted.device.tabCenter(expectedTabTitle),
+      `${label} destination tab in its native focused window`);
+  }
+
+  async function verifyRestartedHumanInput(
+    tab: CdpConnection,
+    account: "a" | "b",
+    marker: string,
+    expectedWindowId: number,
+  ): Promise<void> {
+    await tab.call("Page.navigate", { url: localFixtureUrl });
+    await waitFor(async () => (await evaluate<string>(tab, "document.title")) ===
+      "Local profile input fixture", `A/B ${account.toUpperCase()} trusted-input fixture`);
+    const geometry = await evaluate<{ width: number; height: number; rect: {
+      left: number; top: number; right: number; bottom: number;
+    } }>(tab, `(() => { const element=document.querySelector('#human-input'); const rect=element.getBoundingClientRect();
+      return {width:innerWidth,height:innerHeight,rect:{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom}}; })()`);
+    assert(geometry.width > 0 && geometry.height > 0 &&
+      geometry.rect.left <= 0 && geometry.rect.top <= 0 &&
+      geometry.rect.right >= geometry.width && geometry.rect.bottom >= geometry.height,
+    `Restarted ${account.toUpperCase()} human input fixture does not cover the visible page`);
+    await waitFor(async () => readFocusedWindowId() === expectedWindowId,
+      `Restarted ${account.toUpperCase()} profile activation before human input`);
+    restarted.device.click(640, 430);
+    await waitFor(async () => (await evaluate<string>(tab, "document.title")) ===
+      "Local field focused [trusted true]",
+    `trusted physical click in restarted ${account.toUpperCase()} human-owned profile`);
+    restarted.device.type(marker);
+    await waitFor(async () => (await evaluate<string>(tab, "document.title")) ===
+      `Typed ${marker} [trusted true]`,
+    `trusted physical typing in restarted ${account.toUpperCase()} human-owned profile`);
+    assert.equal(await fixtureAccountTitle(tab), `Fixture account ${account}`,
+      `Restarted ${account.toUpperCase()} human input changed its separate fixture account`);
+    assert.equal(focusedWindowId(), expectedWindowId,
+      `Restarted ${account.toUpperCase()} trusted input changed native window focus`);
+  }
+
+  await selectRestoredSpace(tabA, aRestoredTabTitle, aWindowId, bName, bWindowId, "A-to-B");
+  await verifyRestartedHumanInput(tabB, "b", "restart-human-b", bWindowId);
+  const bTitleAfterHumanInput = await evaluate<string>(tabB, "document.title");
+  await selectRestoredSpace(tabB, bTitleAfterHumanInput, bWindowId, aName, aWindowId, "B-to-A");
+  await verifyRestartedHumanInput(tabA, "a", "restart-human-a", aWindowId);
+  assert.equal(await evaluate<string>(tabB, "document.title"), bTitleAfterHumanInput,
+    "A's trusted human input affected B after sidebar profile selection");
+  assert.equal(focusedWindowId(), aWindowId,
+    "A's trusted human input escaped its selected native profile window");
+  console.log("PASS native sidebar restored human-owned A/B windows; trusted input stayed in each selected profile; owner and stale-agent SDK commands were denied");
   const pairA: NativePairWindow = {
     cdp: cdpA,
     localTabCdp: tabA,
@@ -1428,6 +1545,14 @@ async function exerciseNativeBrowserProcessRestart(input: {
   assert.equal(regrantedLease.holder, "agent");
   assert(regrantedLease.epoch > currentHumanLease.epoch);
   assert.equal(regrantedLease.runtimeGeneration, newBindingB.runtimeGeneration);
+
+  const ownerBWhileAgentHeld = new SpaceHandle(ownerClientFor(reauthBSession),
+    b.productSpaceId, regrantedLease.epoch, newBindingB.runtimeGeneration);
+  const ownerBWhileAgentHeldPages = await ownerBWhileAgentHeld.listPages();
+  assert.equal(ownerBWhileAgentHeldPages.status, "failed",
+    "B's human owner bypassed the agent-only native command guard after regrant");
+  assert.equal(ownerBWhileAgentHeldPages.errorCode, "NOT_AUTHORIZED",
+    "B's native command guard did not reject the human owner while the agent held control");
 
   const regrantedSpace = new SpaceHandle(input.client, b.productSpaceId,
     regrantedLease.epoch, regrantedLease.runtimeGeneration);
