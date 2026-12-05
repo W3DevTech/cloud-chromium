@@ -46,15 +46,15 @@ the depot_tools revision, dependency sync, SDK selection, GN arguments,
 headless launch and sidebar browser tests. Native tests and signed
 distribution have separate requirements. The prototype is under development.
 
-The December 3 Linux and December 4 macOS development packages use the following source revisions.
+The December 5 signed-in Mac-to-Linux acceptance run used these packages.
 
 | Platform | Outer commit | Build |
 | --- | --- | --- |
-| Linux worker | `25f712da719f712a6071ab8825cb9d4185435f2c` | [Verified package](https://github.com/W3DevTech/cloud-chromium/actions/runs/47049699028) |
-| macOS arm64 | `5e1ae47e37e379c19bd5e45d40b89567c4349394` | [Verified development package and native test job](https://github.com/W3DevTech/cloud-chromium/actions/runs/47420414380) |
+| Linux worker | `3122c11cf850024a14a9fc9efab7744fd0dd9cd5` | [Verified package](https://github.com/W3DevTech/cloud-chromium/actions/runs/47478543313/job/145543698501) |
+| macOS arm64 | `6364d5361f574721912aa51d9515cab3ed6d35b7` | [Verified development package and native test job](https://github.com/W3DevTech/cloud-chromium/actions/runs/47504981112/job/145627115108) |
 
 Both use Chromium fork commit `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1` and
-source patch SHA-256 `bd77b0c323095540631f0ea81fe155e2adf243731ca51302750f7e04804afa78`.
+source patch SHA-256 `8c204e534b98707c3d67e4708291bb104a4081b815bcc0988c99d186dc5fb2cf`.
 To verify the checkout for either build, run these commands from its outer commit.
 
 ```sh
@@ -116,7 +116,7 @@ The packaged app and native test summary are in `$work`.
 
 ### Launching an Apple Silicon development artifact
 
-For the December 4 Apple Silicon development package, use `export BUILD_RUN_ID=47420414380`. Its build, headless smoke check and native test suite passed. For a later build, use its original package-producing run ID. The development artifact is available for one day after upload. The following commands verify the archive, unpack it into a fresh directory, and open a fixture page using a separate Chromium profile.
+For the December 5 Apple Silicon development package, use `export BUILD_RUN_ID=47504981112`. Its build, headless smoke check and native test suite passed. For a later build, use its original package-producing run ID. The development artifact is available for one day after upload. The following commands verify the archive, unpack it into a fresh directory, and open a fixture page using a separate Chromium profile.
 
 ```sh
 (
@@ -244,8 +244,7 @@ cmp scripts/chromium/macos-source.patch "$candidate_patch"
 Run the full Actions workflow for the candidate, including the sidebar
 browser tests and the Mac client journey. Keep failed runs with the upgrade
 record. The development app is for internal testing. Developer ID distribution signing
-and notarization remain open. The handoff still needs a successful packaged
-Mac-to-Linux run.
+and notarization remain open. The [December 5 acceptance record](.agents/tasks/2026-09-11/01-prototype/evidence/mac-linux-acceptance-2026-12-05.md) lists all six passing Mac-to-Linux journeys and their package identities.
 
 ## License
 

@@ -1,36 +1,39 @@
 # Implementation status
 
-Updated December 5, 2026. The prototype is in progress. The most recent
-assessment is 24.30 out of 25 (97.20%). Twenty-two key results have full evidence.
-This is a partial-credit estimate. A complete run of the Mac client against
-the Linux fork worker is still required.
+Updated December 5, 2026. **All 25 prototype key results are verified.**
+The final signed-in Apple Silicon client passed all six journeys against a
+separate hosted Ubuntu worker over WireGuard. Both local Space profile windows
+restored after restart. A physical cross-Space drag preserved the source on
+Cancel and reopened the URL in the destination profile on confirmation.
+[Run and measured outcomes](evidence/mac-linux-acceptance-2026-12-05.md) ·
+[GitHub Actions](https://github.com/W3DevTech/cloud-chromium/actions/runs/47523699153).
 
-The selected Go Dex operator issuer passed prototype identity acceptance (I1). The hosted Mac authenticated over both WireGuard routes, used Keychain and verified logout revocation. A registered native viewer independently completed sign-in and logout against the persistent operator configuration. [Issuer evidence](evidence/I1-hosted-operator-dex-2026-12-05.md#hosted-mac-acceptance-of-the-prototype-identity-provider).
-
-The fifth full run passed four of six Mac journeys and completed hosted worker acceptance (C4). The signed-in Mac verified guest isolation, runtime credential fencing, cookie persistence and reconnect on the same worker. The two remaining journeys failed at a detached tab and a restored profile command denied with `NOT_AUTHORIZED`. [Fifth-run evidence](evidence/hosted-mac-linux-2026-12-04.md#fifth-full-run).
-
-The S5 sidebar checks passed on the packaged Mac. Native tests restored distinct widths and collapse settings after restart. The signed-in Mac also verified the cloud tab’s control label, local/cloud switching and the human/agent labels exposed to accessibility. On Linux, the drag-margin fix passed the standard signed-in gesture and a repeat that crossed the measured eight-pixel gap. The equivalent Mac gesture remains open under S4. [Linux drag and restart evidence](evidence/V3-handoff-2026-12-05.md#signed-in-linux-checks-for-the-drag-margin-fix). [Sidebar evidence](evidence/S4-S5-V1-crosswalk-2026-12-05.md).
-
-The candidate at `3122c11` covers the eight-pixel gap measured between the sidebar and the tab strip. All three affected C++ files passed a Linux syntax check. The hosted Mac built the candidate and passed its headless page smoke check. The approved Linux machine verified the app ZIP and arm64 framework. The Linux build passed typecheck, outer, browser and identity checks. The approved Linux machine verified every file in the worker package. The Mac runner reached its compilation deadline with 251 build steps remaining. The hosted Mac continuation passed the headless smoke check and all 15 native test cases. The full signed-in Mac-to-Linux workflow is running. [Native results and acceptance run](evidence/V3-handoff-2026-12-05.md#mac-native-suite-passes-on-the-drag-margin-revision). All 683 packaged app entries match the first build. [Continuation package](evidence/V3-handoff-2026-12-05.md#mac-package-from-the-checkpoint-continuation). [Checkpoint and continuation](evidence/V3-handoff-2026-12-05.md#mac-checkpoint-for-the-drag-margin-revision). [Linux package evidence](evidence/V3-handoff-2026-12-05.md#linux-package-for-the-drag-margin-fix). [Mac package evidence](evidence/V3-handoff-2026-12-05.md#mac-package-for-the-drag-margin-fix). [Candidate evidence](evidence/V3-handoff-2026-12-05.md#candidate-for-the-eight-pixel-drag-gap) · [Hosted build](https://github.com/W3DevTech/cloud-chromium/actions/runs/47478543313).
-
-The previous candidate produced verified Mac and Linux packages and passed the signed-in two-Space restart on the approved Linux machine, including trusted input and SDK revocation and regrant. Its intermittent Linux drag failure led to the new candidate. [Mac package](evidence/V3-handoff-2026-12-05.md#corrected-apple-silicon-package) · [Linux package](evidence/V3-handoff-2026-12-05.md#corrected-linux-package) · [Restart evidence](evidence/V3-handoff-2026-12-05.md#two-space-restart-on-the-corrected-linux-fork).
-
-The Task CLI snapshot example passed from a fresh checkout with a signed-in user and the approved Linux browser package. [Linux CLI reproduction](evidence/V3-sdk-task-cli-linux-2026-12-05.md).
+The Mac package passed 15 native browser tests. The approved Linux machine
+checked both packages, ran the signed-in Linux regressions and verified cleanup
+of the disposable relay. The selected Go Dex issuer also passed its separate
+hosted login, Keychain and logout checks.
+[Mac native results](evidence/V3-handoff-2026-12-05.md#mac-native-suite-passes-on-the-drag-margin-revision) ·
+[Linux drag and restart](evidence/V3-handoff-2026-12-05.md#signed-in-linux-checks-for-the-drag-margin-fix) ·
+[Issuer evidence](evidence/I1-hosted-operator-dex-2026-12-05.md#hosted-mac-acceptance-of-the-prototype-identity-provider).
 
 ## Current score
 
-Each key result carries one point. Twenty-two results have full credit on their stated scope. Three retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
-
-| Module | Key result scores | Points remaining |
+| Module | Verified key results | Count |
 | --- | --- | ---: |
-| Foundation | F1 1, F2 1, F3 1 | 0.00 |
-| Spaces | S1 1, S2 1, S3 1, S4 .80, S5 1 | .20 |
-| SDK | A1 1, A2 1, A3 1, A4 1 | 0.00 |
-| Identity | I1 1, I2 1, I3 1 | 0.00 |
-| Cloud | C1 1, C2 1, C3 1, C4 1 | 0.00 |
-| Remote tabs | R1 1, R2 1, R3 1 | 0.00 |
-| Validation | V1 .64, V2 1, V3 .86 | .50 |
-| **Total** | **24.30 of 25 verified or partially verified** | **.70** |
+| Foundation | F1, F2, F3 | 3/3 |
+| Spaces | S1, S2, S3, S4, S5 | 5/5 |
+| SDK | A1, A2, A3, A4 | 4/4 |
+| Identity | I1, I2, I3 | 3/3 |
+| Cloud | C1, C2, C3, C4 | 4/4 |
+| Remote tabs | R1, R2, R3 | 3/3 |
+| Validation | V1, V2, V3 | 3/3 |
+| **Total** | | **25/25** |
+
+The [evidence by key result](evidence/mac-linux-acceptance-2026-12-05.md#evidence-by-prototype-key-result) combines the final hosted run with the per-platform, identity, SDK, isolation and failure-recovery suites. Distribution signing and
+notarization, production identity hosting and production cloud budgets remain
+open. The worker evidence measures resource consumption. Enforcement of production worker-count, idle-time, storage and cost limits remains a separate cloud runtime item. The development packages and known product limits are documented in
+the [handoff](evidence/V3-handoff-2026-12-05.md) and
+[support matrix](evidence/prototype-support.md).
 
 ## Earlier verification runs
 

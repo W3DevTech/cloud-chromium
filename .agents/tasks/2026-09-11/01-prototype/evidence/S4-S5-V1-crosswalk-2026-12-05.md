@@ -1,6 +1,6 @@
 # S4, S5 and V1 evidence crosswalk — December 5, 2026
 
-This crosswalk maps [M02 S4/S5](../modules/02-spaces.md#L23-L24) and [M07 V1](../modules/07-validation.md#L14-L22) to executed tests and hosted runs. It records no implementation status change.
+This crosswalk maps [M02 S4/S5](../modules/02-spaces.md#L23-L24) and [M07 V1](../modules/07-validation.md#L14-L22) to executed tests and hosted runs. It records the evidence available before the final hosted run. The signed-in Mac subsequently passed the outstanding drag and restart checks. [Final journey results](mac-linux-acceptance-2026-12-05.md#expected-and-observed-results).
 
 ## S4 — ownership-safe close, restart and movement
 
