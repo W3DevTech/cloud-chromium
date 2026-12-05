@@ -7,11 +7,13 @@ Parent: [M04](../modules/04-identity.md). Dex is selected for the project-owned 
 Use the upstream Go Dex server for the runnable local issuer. The project
 launcher pins its container by digest, uses a public `cloud-chromium` OIDC
 client, requires S256 PKCE, and registers only the native loopback callback.
-Local development can generate disposable fixture users or load developer
-accounts from a private file. The issuer uses in-memory storage and loopback
-TLS; it is not a production identity service. This resolves the development
-provider choice without choosing an account system, DNS name, deployment or
-storage policy for production.
+The selected prototype provider is the project's pinned Go Dex configuration.
+Operator mode stores issuer signing state in a private SQLite volume and
+loads operator-supplied accounts. Its public client uses a pinned loopback
+TLS endpoint. The signed-in Mac acceptance workflow provisions this same
+mode with temporary accounts. The in-memory configuration remains available
+for disposable local development. Production DNS, account provisioning and
+deployment remain open under D1. [Operator evidence](../evidence/I1-dex-operator-2026-12-05.md).
 
 ## Actual candidate source and gap
 

@@ -26,7 +26,7 @@
 
 - The user approved the current Linux machine for acceptance work and asked for
   a minimal auth server with no Java. Linux integration uses one upstream Dex
-  container on IPv4 loopback with TLS and a public S256 PKCE client. The test
+  container on IPv4 loopback with TLS and a public S256 PKCE client. The selected prototype operator configuration persists signing state in a private SQLite volume. The test
   issuer is `https://127.0.0.1:19443/dex`. See the [local setup](../../../../services/auth-server/README.md).
 - The current Linux machine is approved for the worker and test issuer.
 - GitHub Actions hosts the full integration test. The packaged arm64 app runs on a GitHub-hosted Mac. Its worker and Go Dex issuer run on a separate GitHub-hosted Ubuntu runner. Both runners connect outbound to a temporary WireGuard relay on the approved Linux machine. The Mac uses pinned SSH to forward the issuer, HTTPS/WSS gateway and fixture page over loopback. The workflow records both hosts’ locations and the worker’s resource use. A Debian guest on the Mac remains available through the optional `runner-vm` configuration. [Acceptance workflow](../../../../.github/workflows/mac-linux-acceptance.yml).

@@ -24,10 +24,10 @@ bun test ./packages/contracts/test ./packages/sdk/test ./services/control-plane/
 The [control plane](services/control-plane/README.md) provides the standalone
 server and worker configuration. The [Task CLI](apps/cli/README.md) runs SDK
 scripts against a Space. The [auth server setup](services/auth-server/README.md)
-uses Dex and a public client with PKCE. Dex is the minimum issuer used by the
-local and hosted integration fixtures; a production issuer, account directory
-and durable identity store have not been selected (D1 remains open). Do not use
-the fixture accounts for real user data. The [Linux worker](infra/worker-image/README.md)
+uses Go Dex and a public client with S256 PKCE. The prototype operator
+mode keeps signing state in SQLite across restarts. The hosted test uses the
+same configuration with two temporary accounts. Production issuer hosting
+and account provisioning remain open under D1. The [Linux worker](infra/worker-image/README.md)
 runs Chromium with a private profile volume.
 
 ## Native browser
