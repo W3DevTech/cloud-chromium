@@ -11388,10 +11388,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..65a1af05796b109a90dc292c4fbd4673135edbf3
+index 0000000000000000000000000000000000000000..85d07f9eaf2e658f15a9553fd1f7f5203f3a4d97
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,1039 @@
+@@ -0,0 +1,1072 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -12379,6 +12379,39 @@ index 0000000000000000000000000000000000000000..65a1af05796b109a90dc292c4fbd4673
 +    EXPECT_FALSE(source_view->IsPointInVisibleCrossSpaceSidebarBounds(
 +        gfx::Point(source_sidebar_bounds.right() + 1,
 +                   sidebar_gap_point.y())));
++
++    // Sample the real external margin between the product sidebar child and
++    // Chromium's tab-strip child. The point must select the source sidebar
++    // target, which keeps the tab attached without making the gap droppable.
++    ::views::View* source_tab_strip = source_region->GetTabStripView();
++    ASSERT_NE(source_tab_strip, nullptr);
++    const gfx::Rect source_sidebar_layout_bounds =
++        source_sidebar->GetBoundsInScreen();
++    const gfx::Rect source_tab_strip_bounds =
++        source_tab_strip->GetBoundsInScreen();
++    const int corridor_left = std::max(source_sidebar_layout_bounds.x(),
++                                       source_tab_strip_bounds.x());
++    const int corridor_right = std::min(source_sidebar_layout_bounds.right(),
++                                        source_tab_strip_bounds.right());
++    ASSERT_LT(corridor_left, corridor_right);
++    ASSERT_LT(source_sidebar_layout_bounds.bottom(),
++              source_tab_strip_bounds.y());
++    const int margin_x = corridor_left + (corridor_right - corridor_left) / 2;
++    TabDragTarget* margin_target =
++        source_view->GetCrossSpaceTabDragTargetForSidebar();
++    ASSERT_NE(margin_target, nullptr);
++    for (int y = source_sidebar_layout_bounds.bottom();
++         y < source_tab_strip_bounds.y(); ++y) {
++      const gfx::Point margin_point(margin_x, y);
++      EXPECT_TRUE(source_view->IsPointInVisibleCrossSpaceSidebarBounds(
++          margin_point));
++      EXPECT_EQ(source_context,
++                margin_target->OnTabDragUpdated(drag_controller, margin_point));
++      EXPECT_FALSE(margin_target->CanDropTab());
++      EXPECT_FALSE(margin_target->ShouldMoveAttachedTabs());
++    }
++    EXPECT_FALSE(source_view->IsPointInVisibleCrossSpaceSidebarBounds(
++        gfx::Point(margin_x, source_tab_strip_bounds.y())));
 +    TabDragTarget* source_sidebar_target =
 +        source_view->GetCrossSpaceTabDragTarget(
 +            source_sidebar_destination_point);
@@ -16332,16 +16365,17 @@ index 0000000000000000000000000000000000000000..682c8e8c983a0ba08fe4a9b8824b37dd
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SELECTOR_VIEW_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..0021c9dd52f5b28249df8dc2cff1f0ab342a0ef7
+index 0000000000000000000000000000000000000000..32a1fbe8709aaf1479e421b5962ff097a19d4e7d
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,268 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
 +
++#include <algorithm>
 +#include <memory>
 +#include <optional>
 +#include <utility>
@@ -16486,7 +16520,9 @@ index 0000000000000000000000000000000000000000..0021c9dd52f5b28249df8dc2cff1f0ab
 +    tabs::VerticalTabStripStateController* state_controller,
 +    SpaceSelectorView::CreateCallback create_callback,
 +    ProfileToSpaceCallback profile_to_space_callback,
-+    CrossSpaceDropCallback cross_space_drop_callback) {
++    CrossSpaceDropCallback cross_space_drop_callback,
++    base::RepeatingCallback<::views::View*()> get_tab_strip)
++    : get_tab_strip_(std::move(get_tab_strip)) {
 +  SetOrientation(::views::BoxLayout::Orientation::kVertical);
 +  SetCrossAxisAlignment(::views::BoxLayout::CrossAxisAlignment::kStretch);
 +  // AXNodeData requires a concrete role before assigning an accessible name.
@@ -16552,7 +16588,30 @@ index 0000000000000000000000000000000000000000..0021c9dd52f5b28249df8dc2cff1f0ab
 +    return false;
 +  }
 +  ::views::View::ConvertRectToScreen(this, &visible_bounds);
-+  return visible_bounds.Contains(point_in_screen);
++  if (visible_bounds.Contains(point_in_screen)) {
++    return true;
++  }
++
++  // The host is installed directly in VerticalTabStripRegionView, above
++  // Chromium's native tab strip. Bridge only their external-margin gap so a
++  // single local-Space drag stays attached between those adjacent children.
++  const ::views::View* tab_strip = get_tab_strip_ ? get_tab_strip_.Run() : nullptr;
++  if (!tab_strip || tab_strip->GetVisibleBounds().IsEmpty()) {
++    return false;
++  }
++  const gfx::Rect sidebar_bounds = GetBoundsInScreen();
++  const gfx::Rect tab_strip_bounds = tab_strip->GetBoundsInScreen();
++  const int overlap_left = std::max(sidebar_bounds.x(), tab_strip_bounds.x());
++  const int overlap_right =
++      std::min(sidebar_bounds.right(), tab_strip_bounds.right());
++  if (overlap_left >= overlap_right ||
++      sidebar_bounds.bottom() >= tab_strip_bounds.y()) {
++    return false;
++  }
++  const gfx::Rect margin_corridor(
++      overlap_left, sidebar_bounds.bottom(), overlap_right - overlap_left,
++      tab_strip_bounds.y() - sidebar_bounds.bottom());
++  return margin_corridor.Contains(point_in_screen);
 +}
 +
 +std::optional<std::string> SpaceSidebarHostView::SpaceIdAtPointInScreen(
@@ -16580,10 +16639,10 @@ index 0000000000000000000000000000000000000000..0021c9dd52f5b28249df8dc2cff1f0ab
 +}  // namespace cloud_chrome::views
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..30e0df33b6be0bea8cab9028671c54ddc8b5718d
+index 0000000000000000000000000000000000000000..ff3ae747e6bf4492bc58b7b3b717ca7081a3c047
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,96 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16640,7 +16699,8 @@ index 0000000000000000000000000000000000000000..30e0df33b6be0bea8cab9028671c54dd
 +      ProfileToSpaceCallback profile_to_space_callback =
 +          ProfileToSpaceCallback(),
 +      CrossSpaceDropCallback cross_space_drop_callback =
-+          CrossSpaceDropCallback());
++          CrossSpaceDropCallback(),
++      base::RepeatingCallback<::views::View*()> get_tab_strip = {});
 +  SpaceSidebarHostView(const SpaceSidebarHostView&) = delete;
 +  SpaceSidebarHostView& operator=(const SpaceSidebarHostView&) = delete;
 +  ~SpaceSidebarHostView() override;
@@ -16670,6 +16730,7 @@ index 0000000000000000000000000000000000000000..30e0df33b6be0bea8cab9028671c54dd
 +  raw_ptr<SpaceSelectorView> selector_ = nullptr;
 +  class SpaceSidebarTabDropTarget;
 +  std::unique_ptr<SpaceSidebarTabDropTarget> cross_space_drop_target_;
++  base::RepeatingCallback<::views::View*()> get_tab_strip_;
 +  bool compact_mode_ = false;
 +  base::CallbackListSubscription collapse_state_subscription_;
 +  base::WeakPtrFactory<SpaceSidebarHostView> weak_ptr_factory_{this};
@@ -16679,7 +16740,7 @@ index 0000000000000000000000000000000000000000..30e0df33b6be0bea8cab9028671c54dd
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..cd416dc0d83a1bc713b51dbd4a3b6843ee369ab8 100644
+index b0638c8e9df147e651c7e335a151834fcb652782..aaa61454a9c5f5a60dc78070dc3a6e4063bb4bbc 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -34,6 +34,7 @@
@@ -16786,7 +16847,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..cd416dc0d83a1bc713b51dbd4a3b6843
  }  // namespace
  
  // Implements the exclusive access context and bubble context.
-@@ -987,6 +1049,49 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -987,6 +1049,52 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -16829,14 +16890,17 @@ index b0638c8e9df147e651c7e335a151834fcb652782..cd416dc0d83a1bc713b51dbd4a3b6843
 +                  },
 +                  space_service->GetWeakPtr()),
 +              base::BindRepeating(&ConfirmOpenCrossSpaceUrl,
-+                                  space_service->GetWeakPtr())));
++                                  space_service->GetWeakPtr()),
++              base::BindRepeating(&BaseTabStripRegionView::GetTabStripView,
++                                  base::Unretained(
++                                      vertical_tab_strip_region_view_.get()))));
 +    }
 +#endif
 +
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -2495,6 +2600,89 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2495,6 +2603,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -16894,15 +16958,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..cd416dc0d83a1bc713b51dbd4a3b6843
 +  }
 +  auto* sidebar = static_cast<cloud_chrome::views::SpaceSidebarHostView*>(
 +      vertical_tab_strip_region_view_->product_sidebar_view());
-+  if (!sidebar || !sidebar->IsDrawn()) {
-+    return false;
-+  }
-+  gfx::Rect visible_bounds = sidebar->GetVisibleBounds();
-+  if (visible_bounds.IsEmpty()) {
-+    return false;
-+  }
-+  views::View::ConvertRectToScreen(sidebar, &visible_bounds);
-+  return visible_bounds.Contains(point_in_screen);
++  return sidebar && sidebar->IsPointInVisibleSidebarBounds(point_in_screen);
 +#else
 +  return false;
 +#endif
@@ -16926,7 +16982,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..cd416dc0d83a1bc713b51dbd4a3b6843
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -4148,6 +4336,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4148,6 +4331,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
