@@ -11,7 +11,7 @@ The fifth full run passed four of six Mac journeys and completed hosted worker a
 
 The S5 sidebar checks passed on the packaged Mac. Native tests restored distinct widths and collapse settings after restart. The signed-in Mac also verified the cloud tab’s control label, local/cloud switching and the human/agent labels exposed to accessibility. Physical cross-Space dragging remains open under S4. [Sidebar evidence](evidence/S4-S5-V1-crosswalk-2026-12-05.md).
 
-The Task CLI snapshot example passed from a fresh checkout with a signed-in user and the approved Linux browser package. The full Mac-to-Linux rerun still needs both packages with the cross-Space drag fix. [Linux CLI reproduction](evidence/V3-sdk-task-cli-linux-2026-12-05.md) · [Candidate build](https://github.com/W3DevTech/cloud-chromium/actions/runs/47446954874).
+The Task CLI snapshot example passed from a fresh checkout with a signed-in user and the approved Linux browser package. The candidate Mac build failed while compiling the sidebar. The namespace correction passed patch regeneration and still requires a successful native build and signed-in rerun. [Linux CLI reproduction](evidence/V3-sdk-task-cli-linux-2026-12-05.md) · [Compiler failure and correction](evidence/V3-handoff-2026-12-05.md#candidate-mac-compiler-failure-and-correction).
 
 ## Current score
 
