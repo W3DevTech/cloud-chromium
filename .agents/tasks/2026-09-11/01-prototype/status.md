@@ -11,7 +11,9 @@ The fifth full run passed four of six Mac journeys and completed hosted worker a
 
 The S5 sidebar checks passed on the packaged Mac. Native tests restored distinct widths and collapse settings after restart. The signed-in Mac also verified the cloud tab’s control label, local/cloud switching and the human/agent labels exposed to accessibility. Physical cross-Space dragging remains open under S4. [Sidebar evidence](evidence/S4-S5-V1-crosswalk-2026-12-05.md).
 
-The Task CLI snapshot example passed on the approved Linux machine. The corrected sidebar file also compiled there. The hosted Linux runner rejected the checkpoint during restore, and a fresh Linux build is running while the hosted Mac continues separately. The signed-in rerun needs both corrected packages. [Mac build](https://github.com/W3DevTech/cloud-chromium/actions/runs/47462766332) · [Linux build](https://github.com/W3DevTech/cloud-chromium/actions/runs/47464268336) · [Compiler and checkpoint evidence](evidence/V3-handoff-2026-12-05.md#candidate-mac-compiler-failure-and-correction) · [Linux CLI reproduction](evidence/V3-sdk-task-cli-linux-2026-12-05.md).
+The corrected Apple Silicon app passed its headless DOM and screenshot checks. An independent download on Linux verified the archive and the arm64 framework. The hosted Mac native suite is still pending. The fresh Linux worker build follows a checkpoint identity rejection. The signed-in rerun needs both verified packages. [Mac package evidence](evidence/V3-handoff-2026-12-05.md#corrected-apple-silicon-package) · [Linux build](https://github.com/W3DevTech/cloud-chromium/actions/runs/47464268336) · [Checkpoint evidence](evidence/V3-handoff-2026-12-05.md#candidate-mac-compiler-failure-and-correction).
+
+The Task CLI snapshot example passed from a fresh checkout with a signed-in user and the approved Linux browser package. [Linux CLI reproduction](evidence/V3-sdk-task-cli-linux-2026-12-05.md).
 
 ## Current score
 
