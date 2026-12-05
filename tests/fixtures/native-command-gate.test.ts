@@ -19,6 +19,26 @@ describe("native command gate fixture", () => {
     stateDirectory = undefined;
   });
 
+  test("reports an unavailable upstream and forwards the next request after recovery", async () => {
+    upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ready") });
+    const port = upstream.port!;
+    stateDirectory = await mkdtemp(join(tmpdir(), "native-command-gate-test-"));
+    gate = await serveNativeCommandGate(0, `http://127.0.0.1:${port}`, stateDirectory, "https://worker.test");
+    await upstream.stop(true);
+    upstream = undefined;
+
+    const url = `http://127.0.0.1:${gate.port}/product/spaces`;
+    const headers = { "x-forwarded-host": "worker.test" };
+    const unavailable = await fetch(url, { headers });
+    expect(unavailable.status).toBe(502);
+    expect(await unavailable.json()).toEqual({ errorCode: "NATIVE_TEST_UPSTREAM_UNAVAILABLE" });
+
+    upstream = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => Response.json([]) });
+    const recovered = await fetch(url, { headers });
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toEqual([]);
+  });
+
   test("captures private session metadata and holds only the matching real next response", async () => {
     upstream = Bun.serve({
       hostname: "127.0.0.1",

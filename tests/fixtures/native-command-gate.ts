@@ -113,14 +113,24 @@ export async function serveNativeCommandGate(
       if (requestUrl.pathname === "/viewer/session" && requestBytes !== undefined) {
         viewerRequest = sanitizeViewerSessionRequest(requestBytes);
       }
-      const upstreamResponse = await fetch(forwardedUrl, {
-        method: request.method,
-        headers,
-        ...(requestBytes === undefined ? {} : { body: requestBytes }),
-        redirect: "error",
-        signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS),
-      });
-      const responseBytes = await upstreamResponse.arrayBuffer();
+      const timeout = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
+      let upstreamResponse: Response;
+      let responseBytes: ArrayBuffer;
+      try {
+        upstreamResponse = await fetch(forwardedUrl, {
+          method: request.method,
+          headers,
+          ...(requestBytes === undefined ? {} : { body: requestBytes }),
+          redirect: "error",
+          signal: timeout,
+        });
+        responseBytes = await upstreamResponse.arrayBuffer();
+      } catch {
+        if (timeout.aborted) {
+          return Response.json({ errorCode: "NATIVE_TEST_UPSTREAM_TIMEOUT" }, { status: 504 });
+        }
+        return Response.json({ errorCode: "NATIVE_TEST_UPSTREAM_UNAVAILABLE" }, { status: 502 });
+      }
       if (request.method === "POST" && requestUrl.pathname === "/product/login/complete" &&
           upstreamResponse.status === 201) {
         const session = decodeJson(responseBytes) as { sessionId?: unknown } | undefined;
