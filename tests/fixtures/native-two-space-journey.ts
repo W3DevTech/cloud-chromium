@@ -250,6 +250,11 @@ export async function exerciseNativeTwoSpaceJourney(input: {
 
   await assertCookieIsolation(a.localTabCdp, b.localTabCdp, input.fixtureUrl);
 
+  await waitFor(async () => {
+    const bindings = await readNativeBindings(input.browserUserDataDir);
+    return input.windows.every(window => bindings.some(binding =>
+      binding.productSpaceId === window.productSpaceId && binding.localSpaceId === window.localSpaceId));
+  }, "durable browser-owned A/B native bindings");
   await assertRealNativeProfiles(input.browserUserDataDir,
     input.browserPid, input.chromeBinary, input.windows, localFixtureUrl);
 
