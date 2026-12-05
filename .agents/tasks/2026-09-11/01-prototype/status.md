@@ -11,6 +11,27 @@ The fifth full run passed four of six Mac journeys and completed hosted worker a
 
 The S5 sidebar checks passed on the packaged Mac. Native tests restored distinct widths and collapse settings after restart. The signed-in Mac also verified the cloud tab’s control label, local/cloud switching and the human/agent labels exposed to accessibility. Physical cross-Space dragging remains open under S4. [Sidebar evidence](evidence/S4-S5-V1-crosswalk-2026-12-05.md).
 
+The Task CLI snapshot example passed from a fresh checkout with a signed-in user and the approved Linux browser package. The full Mac-to-Linux rerun still needs both packages with the cross-Space drag fix. [Linux CLI reproduction](evidence/V3-sdk-task-cli-linux-2026-12-05.md) · [Candidate build](https://github.com/W3DevTech/cloud-chromium/actions/runs/47446954874).
+
+## Current score
+
+Each key result carries one point. Twenty-two results have full credit on their stated scope. Three retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
+
+| Module | Key result scores | Points remaining |
+| --- | --- | ---: |
+| Foundation | F1 1, F2 1, F3 1 | 0.00 |
+| Spaces | S1 1, S2 1, S3 1, S4 .80, S5 1 | .20 |
+| SDK | A1 1, A2 1, A3 1, A4 1 | 0.00 |
+| Identity | I1 1, I2 1, I3 1 | 0.00 |
+| Cloud | C1 1, C2 1, C3 1, C4 1 | 0.00 |
+| Remote tabs | R1 1, R2 1, R3 1 | 0.00 |
+| Validation | V1 .64, V2 1, V3 .86 | .50 |
+| **Total** | **24.30 of 25 verified or partially verified** | **.70** |
+
+## Earlier verification runs
+
+Each entry records the outcome and open checks at the cited revision.
+
 The fourth hosted run completed the full native viewer journey (R1), including trusted input across a WireGuard route change and worker restart. Three of six journeys passed. Guest Space visibility after restart, cross-Space drag and restored profile command delivery still failed. [Fourth-run evidence](evidence/hosted-mac-linux-2026-12-04.md#fourth-full-run).
 
 The V2 negative and recovery checks passed, including closing a tab during a pending navigation in the packaged Linux fork, preserving another live tab, recovering from a worker crash and revoking viewer access during control. [V2 evidence](evidence/V2-negative-and-recovery-2026-12-04.md).
@@ -183,21 +204,6 @@ On that build, eight of ten focused native executions passed. The OS-dispatched 
 The physical Linux pointer gesture reached the cross-Space confirmation for both single-tab and two-tab sources. Cancel preserved the source and Yes reopened the URL in the destination. The source moved partly offscreen once. Repeating the original overlapping-window setup preserved its position. [Gesture results and window geometry](evidence/native-client-linux-2026-12-02.md#continuous-cross-space-pointer-drag-on-linux).
 
 The staged Linux fork passed TypeScript checking, 231 outer tests, 40 real-browser tests and both Go Dex suites with strict atomic transfer enabled. The previously skipped OS-dispatched input case also passed in a separate run. [Linux regression results](evidence/native-client-linux-2026-12-02.md#linux-regression-on-the-staged-drag-fix-fork).
-
-### Partial-credit breakdown
-
-Each key result carries one point. Twenty-two results have full credit on their stated scope. Three retain an outstanding acceptance check. The fractions for partially verified results are engineering estimates.
-
-| Module | Key result scores | Points remaining |
-| --- | --- | ---: |
-| Foundation | F1 1, F2 1, F3 1 | 0.00 |
-| Spaces | S1 1, S2 1, S3 1, S4 .80, S5 1 | .20 |
-| SDK | A1 1, A2 1, A3 1, A4 1 | 0.00 |
-| Identity | I1 1, I2 1, I3 1 | 0.00 |
-| Cloud | C1 1, C2 1, C3 1, C4 1 | 0.00 |
-| Remote tabs | R1 1, R2 1, R3 1 | 0.00 |
-| Validation | V1 .64, V2 1, V3 .86 | .50 |
-| **Total** | **24.30 of 25 verified or partially verified** | **.70** |
 
 A GitHub-hosted Apple Silicon Mac passed the product HTTPS and Keychain journey against a separate Ubuntu browser worker over WireGuard. The run covered same-origin account isolation, stale navigation after takeover, cookie persistence across runtime replacement and WSS reconnect. Ubuntu used installed Google Chrome. C4 still requires the packaged fork journey. [Hosted product evidence](evidence/native-worker-network/README.md#mac-product-client-and-linux-browser-over-wireguard).
 
