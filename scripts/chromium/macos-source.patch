@@ -16332,7 +16332,7 @@ index 0000000000000000000000000000000000000000..682c8e8c983a0ba08fe4a9b8824b37dd
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SELECTOR_VIEW_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c5f654de2795cb9ffc262a9d468a11fbbcec5f11
+index 0000000000000000000000000000000000000000..0021c9dd52f5b28249df8dc2cff1f0ab342a0ef7
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.cc
 @@ -0,0 +1,242 @@
@@ -16551,7 +16551,7 @@ index 0000000000000000000000000000000000000000..c5f654de2795cb9ffc262a9d468a11fb
 +  if (visible_bounds.IsEmpty()) {
 +    return false;
 +  }
-+  views::View::ConvertRectToScreen(this, &visible_bounds);
++  ::views::View::ConvertRectToScreen(this, &visible_bounds);
 +  return visible_bounds.Contains(point_in_screen);
 +}
 +
