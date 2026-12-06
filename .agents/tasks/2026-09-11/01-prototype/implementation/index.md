@@ -16,6 +16,7 @@ Paths under `deps/chromium/` refer to the future fork checkout. Paths marked **n
 | [WP-08 Move and UX](journeys.md) | Cross-Space URL transfer, visible state and failure recovery | R3, S4, V1 | WP-02/06/07 |
 | [WP-09 Integration](verification.md) | Cross-package suites, build wiring, source-pinned handoff | F1–F3, V1–V3 | All; native work after deferred M01 |
 | [WP-10 Sidebar](sidebar.md) | Primary Arc-like Space/tab navigation using vertical tabs | S2, S4, S5, R1, V1 | WP-02; later M01; D6 shell proof |
+| [WP-11 Command bar](command-bar.md) | Flagged Cmd+T / sidebar "+" Space-aware command bar: current-Space tabs, Space actions, allowlisted autocomplete, All Spaces toggle; cloud and Move rows are modeled but disabled | S2, S5, R1, R3, V1 | WP-02/07/08/10; policy P1 and the other open decisions are resolved (2026-12-06); real cloud rows, Take over and Move are blocked by WP-12 (browser-side product session, not started) |
 
 ## Assignment completion rule
 
