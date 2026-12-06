@@ -87,7 +87,7 @@ jobs:
           linux_archive="$input/linux/linux-worker.tar.gz"
           test -s "$mac_archive"
           test -s "$linux_archive"
-          (cd "$input/macos" && shasum -a 256 -c Chromium-macOS-arm64.sha256)
+          (cd "$input/macos" && sha256sum --check Chromium-macOS-arm64.sha256)
           unzip -tq "$mac_archive"
           tar -xzf "$linux_archive" -C "$linux_bundle"
           (cd "$linux_bundle" && sha256sum --strict --check SHA256SUMS)
