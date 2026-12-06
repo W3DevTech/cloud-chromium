@@ -11,8 +11,17 @@ name: Linux VNC usability demo
 # wait for its `linux` job, then paste the run id here. See
 # infra/ci/vnc/README.md.
 #
-# Third-party actions follow the repository's existing policy: version tags for
-# GitHub-owned actions and oven-sh/setup-bun, as in the other workflows.
+# Action pinning policy, as practised in the other workflows: GitHub-owned
+# actions (actions/*) and oven-sh/setup-bun use version tags; every other
+# third-party action is pinned by full commit SHA with a version comment
+# (mozilla-actions/sccache-action in the macOS and acceptance workflows, and
+# tailscale/github-action here, which receives TS_AUTHKEY).
+#
+# Media policy: only the scripted `tour` job records video and screenshots (its
+# accounts are synthetic fixtures). The `live` job, where a human drives the
+# browser and could sign in to real sites, never records and never uploads
+# video or screenshots; it uploads redacted text logs only (redact.sh
+# --text-only). The repository is public, so artifacts are world-readable.
 
 on:
   workflow_dispatch:
@@ -78,6 +87,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  no-jobs-guard:
+    # With both toggles off nothing would run and the workflow would look green.
+    if: ${{ !inputs.tour && !inputs.live_session }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail loudly when no job was selected
+        run: |
+          echo "::error title=Nothing selected::Both tour and live_session are false, so no job ran. Set tour=true and/or live_session=true."
+          {
+            echo "## Nothing ran"
+            echo
+            echo "Both \`tour\` and \`live_session\` were false. Re-run with at least one enabled."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
   tour:
     if: ${{ inputs.tour }}
     runs-on: ubuntu-24.04
@@ -232,9 +258,14 @@ jobs:
   live:
     if: ${{ inputs.live_session }}
     runs-on: ubuntu-24.04
-    # Approval gate: create the `vnc-live` environment with required reviewers
-    # (infra/ci/vnc/README.md). The Tailscale key is best stored as an
-    # environment secret there so only approved runs can read it.
+    # Approval gate: the `vnc-live` environment does not exist yet. Create it with
+    # required reviewers BEFORE adding TS_AUTHKEY, and store the key as an
+    # environment secret of it (infra/ci/vnc/README.md).
+    #
+    # This job must never record or upload the screen: a human drives the
+    # browser here. It does not call record.sh, installs no ffmpeg, and its
+    # artifact passes through `redact.sh --text-only` plus a media check.
+    # infra/ci/vnc/test/workflow.test.ts enforces this structurally.
     environment: vnc-live
     timeout-minutes: 150
     permissions:
@@ -310,13 +341,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash infra/ci/vnc/install-fork.sh "$RUNNER_TEMP/fork-artifact" "$LINUX_BUILD_RUN_ID"
-      - name: Install the desktop, recording and VNC tools
+      - name: Install the desktop and VNC tools
         if: steps.gate.outputs.enabled == 'true'
         run: |
           set -euo pipefail
           sudo apt-get -qq update
           sudo apt-get install -y --no-install-recommends \
-            xvfb openbox ffmpeg x11vnc x11-utils \
+            xvfb openbox x11vnc x11-utils \
             dbus fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcups2t64 \
             libgbm1 libgtk-3-0t64 libnspr4 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 \
             libxfixes3 libxkbcommon0 libxrandr2 libxtst6
@@ -328,7 +359,7 @@ jobs:
           set -euo pipefail
           ln -s "$GITHUB_WORKSPACE" "$HOME/project"
           bash infra/ci/start-native-login-fixture.sh
-      - name: Start the desktop, the recording and the browser
+      - name: Start the desktop and the browser (no recording)
         if: steps.gate.outputs.enabled == 'true'
         run: |
           set -euo pipefail
@@ -336,15 +367,14 @@ jobs:
           # GITHUB_ENV only reaches later steps, so read the display back here.
           DISPLAY="$(sed -n 's/^DISPLAY=//p' "$VNC_RUN_DIR/desktop.env")"
           export DISPLAY
-          bash infra/ci/vnc/record.sh start "$VNC_RUN_DIR"
           nohup bun infra/ci/vnc/launch.ts > "$VNC_RUN_DIR/launch.log" 2>&1 &
           sleep 5
-      # TODO: pin tailscale/github-action by full commit SHA after verifying the
-      # release on GitHub (this was written offline and could not resolve it).
-      # Until then it is pinned to the v3 major tag.
+      # Pinned by full commit SHA because it receives TS_AUTHKEY. v4.4.0 peels to
+      # this commit (verified with the GitHub API, 2026-10-29 release); its
+      # action.yml keeps the `authkey` and `hostname` inputs used here.
       - name: Join the tailnet as an ephemeral node
         if: steps.gate.outputs.enabled == 'true'
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           authkey: ${{ secrets.TS_AUTHKEY }}
           hostname: cc-vnc-${{ github.run_id }}
@@ -353,20 +383,26 @@ jobs:
         # Hard limit: the script ends at session_minutes; this guards a hang.
         timeout-minutes: ${{ fromJSON(steps.prep.outputs.guard_minutes) }}
         run: bash infra/ci/vnc/live-vnc.sh "$VNC_RUN_DIR"
-      - name: Stop the recording cleanly
-        if: always() && steps.gate.outputs.enabled == 'true'
-        run: bash infra/ci/vnc/record.sh stop "$VNC_RUN_DIR"
       - name: Collect diagnostics after a failure
         if: (failure() || cancelled()) && steps.gate.outputs.enabled == 'true'
         run: bash infra/ci/vnc/collect-failure.sh "$VNC_RUN_DIR"
-      - name: Redact the live session run
+      - name: Redact the live session logs (text only, never media)
         if: always() && steps.gate.outputs.enabled == 'true'
-        run: bash infra/ci/vnc/redact.sh "$VNC_RUN_DIR" "$VNC_REDACTED_DIR"
-      - name: Upload the redacted live session run
+        run: bash infra/ci/vnc/redact.sh "$VNC_RUN_DIR" "$VNC_REDACTED_DIR" --text-only
+      - name: Refuse to upload any video or screenshot
+        if: always() && steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          if [[ -d "$VNC_REDACTED_DIR" ]] && find "$VNC_REDACTED_DIR" -type f \( -iname '*.png' -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' \) | grep -q .; then
+            echo "::error title=Media in live upload::the live session output contains screenshots or video; refusing to upload"
+            rm -rf "$VNC_REDACTED_DIR"
+            exit 1
+          fi
+      - name: Upload the redacted live session logs (text only)
         if: always() && steps.gate.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: vnc-live
+          name: vnc-live-logs
           path: ${{ runner.temp }}/vnc-live/
           if-no-files-found: warn
           retention-days: 7
