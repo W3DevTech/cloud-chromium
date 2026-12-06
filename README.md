@@ -30,6 +30,10 @@ same configuration with two temporary accounts. Production issuer hosting
 and account provisioning remain open under D1. The [Linux worker](infra/worker-image/README.md)
 runs Chromium with a private profile volume.
 
+## GitHub Releases
+
+Pushing a valid `vYYYY-MM-DD` tag on a commit reachable from `main` starts the dated release workflow. It verifies the macOS and Linux packages before publishing downloadable Apple Silicon macOS and x86_64 Linux bundles, checksums and install notes to GitHub Releases. See [RELEASING.md](RELEASING.md). The macOS app is currently unsigned and not notarized.
+
 ## Native browser
 
 The submodule pins a public W3Dev Chromium revision. The project-specific
@@ -116,7 +120,7 @@ The packaged app and native test summary are in `$work`.
 
 ### Launching an Apple Silicon development artifact
 
-For the December 5 Apple Silicon development package, use `export BUILD_RUN_ID=47504981112`. Its build, headless smoke check and native test suite passed. For a later build, use its original package-producing run ID. The development artifact is available for one day after upload. The following commands verify the archive, unpack it into a fresh directory, and open a fixture page using a separate Chromium profile.
+For the December 5 Apple Silicon development package, use `export BUILD_RUN_ID=47504981112`. Its build, headless smoke check and native test suite passed. For a later build, use its original package-producing run ID. The development artifact is available for seven days after upload. The following commands verify the archive, unpack it into a fresh directory, and open a fixture page using a separate Chromium profile.
 
 ```sh
 (
@@ -169,7 +173,7 @@ gh workflow run mac-linux-acceptance.yml --repo W3DevTech/cloud-chromium --ref m
 
 A matching Ubuntu image can acquire newer system packages. If the checkpoint verifier rejects the installed build dependencies, repeat the Linux-only command with `linux_checkpoint_run_id` omitted to build from clean output. [Observed package drift](.agents/tasks/2026-09-11/01-prototype/evidence/native-build-checkpoints-2026-12-02.md).
 
-If one platform already passed and uploaded its package, supply its `mac_build_run_id` or `linux_build_run_id` in place of its checkpoint input. Keep the **original package-producing run ID** for each platform. A continuation that reuses a package does not upload a fresh copy or extend its expiry. The Linux worker package is retained for seven days, the Mac development package for one day, and intermediate build checkpoints for one day. Check the original artifact’s expiry before provisioning the relay.
+If one platform already passed and uploaded its package, supply its `mac_build_run_id` or `linux_build_run_id` in place of its checkpoint input. Keep the **original package-producing run ID** for each platform. A continuation that reuses a package does not upload a fresh copy or extend its expiry. The Linux worker package is retained for seven days, the Mac development package for seven days, and intermediate build checkpoints for one day. Check the original artifact’s expiry before provisioning the relay.
 
 Once both packages are available, start a fresh relay using the setup above. Set `MAC_BUILD_RUN_ID` to the completed run that uploaded `chromium-arm64-development` and passed its Mac build job. Set `LINUX_BUILD_RUN_ID` to the completed run that uploaded `linux-fork-worker` and passed its Linux job. These IDs can be the same.
 
