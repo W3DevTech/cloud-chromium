@@ -35,6 +35,14 @@ open. The worker evidence measures resource consumption. Enforcement of producti
 the [handoff](evidence/V3-handoff-2026-12-05.md) and
 [support matrix](evidence/prototype-support.md).
 
+## Work packages beyond the scored key results
+
+These rows do not change any key-result count or the overall score above.
+
+| Work package | Status | Evidence |
+| --- | --- | --- |
+| [WP-11 Command bar](implementation/command-bar.md) (flagged Cmd+T / sidebar "+" bar) | in_progress | Linux unit level only. `cloud_chrome_command_bar_unittests` built and passed 275 of 275, and the page's 24 `bun` model tests passed, in the stale local checkout the bar was written in; the ported sources are byte-identical. The patch applies cleanly to a pristine sparse checkout of the pinned fork and regenerates identically. No Chromium build, `gn check` or browser test was run on the `origin/main` base; the bar's browser tests are compile-checked on the stale base and have never been linked or run; the bar has never been shown in a browser; nothing was run on macOS. Cloud rows, Take over and Move are disabled behind a disabled source and are blocked by WP-12 (browser-side product session, not started). [Port and re-verification](evidence/WP-11-command-bar-origin-port-linux-2026-12-06.md) · [Evidence files](evidence/WP-11-command-bar-linux-2026-12-06.md) |
+
 ## Earlier verification runs
 
 Each entry records the outcome and open checks at the cited revision.
