@@ -68,6 +68,30 @@ describe("analyzer", () => {
     expect(summary.counts.fail).toBe(2);
   });
 
+  test("NEGATIVE: not_requested and feature_absent are rejected for a step outside the command bar phase", () => {
+    for (const reason of ["not_requested", "feature_absent"]) {
+      const { summary, codes } = analyze({ status: { new_tab: "skipped" }, skipReasons: { new_tab: reason } });
+      expect(summary.ok).toBe(false);
+      expect(codes).toContain("unexpected_skip");
+      expect(summary.findings.find((f) => f.code === "unexpected_skip")?.stepId).toBe("new_tab");
+    }
+    // Fixture steps are not exempt either.
+    expect(analyze({ status: { signin_dex: "skipped" }, skipReasons: { signin_dex: "not_requested" } }).codes).toContain("unexpected_skip");
+  });
+
+  test("command bar steps skipped for not_requested or feature_absent still pass, and the headline shows the count", () => {
+    const skips = Object.fromEntries(REQUIRED_STEP_IDS.filter((id) => id.startsWith("command_bar_")).map((id) => [id, "skipped" as const]));
+    const reasons = Object.fromEntries(Object.keys(skips).map((id, index) => [id, index % 2 === 0 ? "not_requested" : "feature_absent"]));
+    const { summary } = analyze({ status: skips, skipReasons: reasons });
+    expect(summary.ok).toBe(true);
+    expect(summary.counts.skipped).toBe(8);
+    expect(summaryMarkdown(summary)).toContain("## Usability tour: PASS (8 skipped)");
+  });
+
+  test("the headline has no skipped suffix when nothing was skipped", () => {
+    expect(summaryMarkdown(analyze().summary)).toContain("## Usability tour: PASS\n");
+  });
+
   test("skips: feature_absent and not_requested are allowed, others are not", () => {
     const ok = analyze({ status: { command_bar_open: "skipped" }, skipReasons: { command_bar_open: "feature_absent" } });
     expect(ok.summary.ok).toBe(true);

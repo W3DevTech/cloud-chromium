@@ -5,14 +5,15 @@
  *   bun analyze.ts RUN_DIR [--allowlist FILE] [--summary-out FILE] [--github-summary] [--allow-skip REASON]...
  *
  * Fails (exit 1) on: missing steps, failed usability assertions, unexpected
- * skips, screenshots without events, events without screenshots, unexpected
+ * skips (not_requested and feature_absent are accepted only for command bar
+ * steps; --allow-skip reasons are accepted for any step), screenshots without events, events without screenshots, unexpected
  * ERROR/FATAL lines in chrome.log, or a missing/empty video. Always writes
  * summary.json so the cause is inspectable.
  */
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ALLOWED_SKIP_REASONS, parseEvents, stepIdFromScreenshot, type StepEvent } from "./lib/events";
-import { REQUIRED_STEP_IDS } from "./lib/manifest";
+import { REQUIRED_STEP_IDS, stepSpec } from "./lib/manifest";
 import type { RunMeta } from "./lib/meta";
 
 export type Severity = "error" | "warning";
@@ -108,7 +109,11 @@ export function analyzeRun(options: AnalyzeOptions): Summary {
   const { runDir } = options;
   const findings: Finding[] = [];
   const add = (severity: Severity, code: string, message: string, stepId?: string) => findings.push({ severity, code, message, ...(stepId ? { stepId } : {}) });
-  const allowedSkips = new Set<string>([...ALLOWED_SKIP_REASONS, ...(options.extraAllowedSkips ?? [])]);
+  // not_requested / feature_absent are legitimate only for command bar steps (the opt-in feature); any
+  // other step skipped for those reasons is a broken tour. --allow-skip reasons apply to every step.
+  const extraSkips = new Set<string>(options.extraAllowedSkips ?? []);
+  const skipAllowed = (stepId: string, reason: string) =>
+    extraSkips.has(reason) || (stepSpec(stepId)?.phase === "command_bar" && (ALLOWED_SKIP_REASONS as readonly string[]).includes(reason));
 
   const eventsPath = join(runDir, "events.jsonl");
   const steps: StepEvent[] = [];
@@ -131,7 +136,7 @@ export function analyzeRun(options: AnalyzeOptions): Summary {
   for (const step of steps) {
     if (!REQUIRED_STEP_IDS.includes(step.stepId)) add("warning", "unknown_step", `step ${step.stepId} is not in the manifest`, step.stepId);
     if (step.status === "fail") add("error", "step_failed", `${step.stepId} failed: ${step.reason ?? "no reason"}: ${step.actual}`, step.stepId);
-    if (step.status === "skipped" && !allowedSkips.has(step.reason ?? "")) {
+    if (step.status === "skipped" && !skipAllowed(step.stepId, step.reason ?? "")) {
       add("error", "unexpected_skip", `${step.stepId} was skipped with reason ${step.reason ?? "none"}`, step.stepId);
     }
   }
@@ -215,7 +220,8 @@ const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");
 /** Markdown for $GITHUB_STEP_SUMMARY. Text status words only, so it reads the same everywhere. */
 export function summaryMarkdown(summary: Summary): string {
   const lines: string[] = [];
-  lines.push(`## Usability tour: ${summary.ok ? "PASS" : "FAIL"}`);
+  const skipped = summary.counts.skipped > 0 ? ` (${summary.counts.skipped} skipped)` : "";
+  lines.push(`## Usability tour: ${summary.ok ? "PASS" : "FAIL"}${skipped}`);
   lines.push("");
   lines.push(`Steps ${summary.counts.steps}: ${summary.counts.pass} pass, ${summary.counts.fail} fail, ${summary.counts.skipped} skipped. Screenshots ${summary.counts.screenshots}. Unexpected chrome.log ERROR/FATAL lines: ${summary.counts.unexpectedChromeErrors}.`);
   lines.push("");
