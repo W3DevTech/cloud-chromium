@@ -1,8 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findLeaks, redactRun, redactText } from "../redact";
+
+function listFiles(dir: string, prefix = ""): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? listFiles(path, `${prefix}${name}/`) : [`${prefix}${name}`];
+  });
+}
 
 const JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.c2lnbmF0dXJlLXZhbHVl";
 
@@ -27,6 +34,32 @@ describe("redactText", () => {
     expect(text).toContain("https://example.com/[path-redacted]");
     expect(replacements).toBeGreaterThan(8);
     expect(findLeaks(text)).toEqual([]);
+  });
+
+  test("NEGATIVE: whole cookie values, Basic credentials and URL userinfo never survive", () => {
+    const input = [
+      "Cookie: a=b; c=sessionvalue2; d=third",
+      "Set-Cookie: sid=abc123xyz; Path=/; HttpOnly",
+      "Authorization: Basic dXNlcjpw",
+      `{"authorization":"Basic dXNlcjpw","cookie":"a=b; c=sessionvalue2"}`,
+      "GET https://alice:s3cretpw@example.com/x and ws://bob:pw9@127.0.0.1:9222/devtools",
+    ].join("\n");
+    const { text } = redactText(input);
+    for (const secret of ["a=b", "c=sessionvalue2", "d=third", "sid=abc123xyz", "dXNlcjpw", "alice", "s3cretpw", "bob:pw9"]) {
+      expect(text).not.toContain(secret);
+    }
+    expect(text).toContain("Cookie: [REDACTED]");
+    expect(text).toContain("Authorization: [REDACTED]");
+    expect(text).toContain("https://[REDACTED]@example.com/[path-redacted]");
+    expect(findLeaks(text)).toEqual([]);
+    expect(findLeaks("Cookie: a=b; c=d")).toContain("auth-header");
+    expect(findLeaks("Authorization: Basic dXNlcjpw")).toContain("auth-header");
+    expect(findLeaks("https://u:p@example.com/")).toContain("url-userinfo");
+  });
+
+  test("ordinary prose mentioning Basic, cookies or an @ in a path is preserved", () => {
+    const line = "Basic setup complete; cookie banner dismissed; see https://example.com/a@b";
+    expect(redactText(line).text).not.toContain("[REDACTED]");
   });
 
   test("literal secrets (VNC password, Dex credentials) are replaced anywhere", () => {
@@ -73,6 +106,43 @@ describe("redactRun", () => {
     expect(log).not.toContain("abcdefghij1234567890");
     expect(log).not.toContain("hunter2-literal");
     expect(readFileSync(join(out, "events.jsonl"), "utf8")).not.toContain("hunter2-literal");
+  });
+
+  test("live mode (textOnly): redaction output contains no png/mp4 even if the raw dir has them", () => {
+    const raw = mkdtempSync(join(tmpdir(), "vnc-live-raw-"));
+    const out = mkdtempSync(join(tmpdir(), "vnc-live-out-"));
+    mkdirSync(join(raw, "screens"));
+    mkdirSync(join(raw, "failure"));
+    writeFileSync(join(raw, "session.mp4"), "video of a real login");
+    writeFileSync(join(raw, "screens", "01-a.png"), "screenshot of a real login");
+    writeFileSync(join(raw, "failure", "late.png"), "png");
+    writeFileSync(join(raw, "chrome.log"), "started\n");
+    writeFileSync(join(raw, "x11vnc.log"), "client connected\n");
+    const result = redactRun({ rawDir: raw, outDir: out, literals: [], textOnly: true });
+    expect(result.filesCopied).toBe(0);
+    expect(result.filesExcluded).toEqual(expect.arrayContaining(["session.mp4", join("screens", "01-a.png"), join("failure", "late.png")]));
+    expect(listFiles(out).filter((file) => /\.(png|mp4)$/i.test(file))).toEqual([]);
+    expect(listFiles(out).sort()).toEqual(["chrome.log", "x11vnc.log"]);
+  });
+
+  test("live mode via the CLI and redact.sh: output tree has no png/mp4", () => {
+    const raw = mkdtempSync(join(tmpdir(), "vnc-live-cli-raw-"));
+    const base = mkdtempSync(join(tmpdir(), "vnc-live-cli-"));
+    writeFileSync(join(raw, "session.mp4"), "mp4");
+    writeFileSync(join(raw, "shot.png"), "png");
+    writeFileSync(join(raw, "chrome.log"), "ok\n");
+    const env = { ...process.env, VNC_FIXTURE_DIR: join(base, "no-fixture") };
+    const cli = Bun.spawnSync(["bun", join(import.meta.dir, "..", "redact.ts"), raw, join(base, "out-cli"), "--text-only"], { env });
+    expect(cli.exitCode).toBe(0);
+    expect(listFiles(join(base, "out-cli"))).toEqual(["chrome.log"]);
+    const script = Bun.spawnSync(["bash", join(import.meta.dir, "..", "redact.sh"), raw, join(base, "out-sh"), "--text-only"], { env });
+    expect(script.exitCode).toBe(0);
+    expect(listFiles(join(base, "out-sh"))).toEqual(["chrome.log"]);
+    // Without the flag (the tour) media is still copied.
+    const tour = Bun.spawnSync(["bash", join(import.meta.dir, "..", "redact.sh"), raw, join(base, "out-tour")], { env });
+    expect(tour.exitCode).toBe(0);
+    expect(listFiles(join(base, "out-tour")).sort()).toEqual(["chrome.log", "session.mp4", "shot.png"]);
+    expect(Bun.spawnSync(["bash", join(import.meta.dir, "..", "redact.sh"), raw, join(base, "x"), "--bogus"], { env }).exitCode).toBe(2);
   });
 
   test("CLI exits 0 on a clean run and writes only redacted text", () => {

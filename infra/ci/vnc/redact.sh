@@ -1,14 +1,27 @@
 #!/usr/bin/env bash
 # Redact a raw run directory into the directory that gets uploaded.
 #
-#   bash redact.sh RAW_DIR OUT_DIR
+#   bash redact.sh RAW_DIR OUT_DIR [--text-only]
 #
-# Secret values known to the job (Dex fixture credentials, native bridge token,
-# control-plane bearer, VNC password, Tailscale key) are replaced literally on
-# top of the pattern rules in redact.ts. Nothing is printed except counts.
+# Secret values read from the fixture state (Dex fixture credentials, native
+# bridge token, control-plane bearer) are replaced literally on top of the
+# pattern rules in redact.ts. VNC_PASSWORD, TS_AUTHKEY, GH_TOKEN and
+# GITHUB_TOKEN are literal-replaced only if they happen to be in this
+# environment; the workflow's redact steps do not set them, so for those the
+# pattern rules (tskey-, ghp_/github_pat_, key=value) and default-deny file
+# selection are what protect the output. Nothing is printed except counts.
+#
+# --text-only never copies PNG/MP4 (the live session, where a human drives the
+# browser; its screen must not be uploaded).
 set -euo pipefail
-raw="${1:?usage: redact.sh RAW_DIR OUT_DIR}"
-out="${2:?usage: redact.sh RAW_DIR OUT_DIR}"
+raw="${1:?usage: redact.sh RAW_DIR OUT_DIR [--text-only]}"
+out="${2:?usage: redact.sh RAW_DIR OUT_DIR [--text-only]}"
+shift 2
+case "${1:-}" in
+  "" | --text-only) ;;
+  *) echo "unknown option $1" >&2; exit 2 ;;
+esac
+mode_args=("$@")
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 state="${VNC_FIXTURE_DIR:-$HOME/ci-fixture/native-login}"
 args=()
@@ -26,4 +39,4 @@ if [[ -r "$state/server.env" ]]; then
   args+=(--literal-env CLOUD_CHROME_AUTH_TOKEN)
 fi
 rm -rf "$out"
-bun "$here/redact.ts" "$raw" "$out" "${args[@]}"
+bun "$here/redact.ts" "$raw" "$out" "${mode_args[@]}" "${args[@]}"
