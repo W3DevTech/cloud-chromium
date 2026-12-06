@@ -1,0 +1,414 @@
+name: Linux VNC usability demo
+
+# Runs the packaged Linux fork under a visible desktop (Xvfb + openbox) on
+# ubuntu-24.04, records video, logs structured step events, asserts basic
+# usability, and can optionally expose a Tailscale-only VNC session.
+#
+# This workflow never builds the browser. Pass `linux_build_run_id` of a
+# successful "Mac and Linux fork acceptance" run (workflow_dispatch on main)
+# whose `linux-fork-worker` artifact has not expired (7 days). To obtain one,
+# dispatch that workflow with build_only=true (and linux_build_only=true),
+# wait for its `linux` job, then paste the run id here. See
+# infra/ci/vnc/README.md.
+#
+# Action pinning policy, as practised in the other workflows: GitHub-owned
+# actions (actions/*) and oven-sh/setup-bun use version tags; every other
+# third-party action is pinned by full commit SHA with a version comment
+# (mozilla-actions/sccache-action in the macOS and acceptance workflows, and
+# tailscale/github-action here, which receives TS_AUTHKEY).
+#
+# Media policy: only the scripted `tour` job records video and screenshots (its
+# accounts are synthetic fixtures). The `live` job, where a human drives the
+# browser and could sign in to real sites, never records and never uploads
+# video or screenshots; it uploads redacted text logs only (redact.sh
+# --text-only). The repository is public, so artifacts are world-readable.
+
+on:
+  workflow_dispatch:
+    inputs:
+      linux_build_run_id:
+        description: Run id of a successful Mac and Linux fork acceptance run with a live linux-fork-worker artifact
+        required: false
+        type: string
+      tour:
+        description: Run the scripted usability tour with video, events and analysis
+        type: boolean
+        default: true
+      live_session:
+        description: Also expose a Tailscale-only VNC session (needs the vnc-live environment and a TS_AUTHKEY secret)
+        type: boolean
+        default: false
+      session_minutes:
+        description: Length of the live VNC session in minutes (1 to 120)
+        type: number
+        default: 30
+      command_bar:
+        description: Pass the command bar feature flag and run its steps when the build contains it
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      linux_build_run_id:
+        description: Run id of a successful Mac and Linux fork acceptance run with a live linux-fork-worker artifact
+        required: false
+        type: string
+        default: ""
+      tour:
+        description: Run the scripted usability tour with video, events and analysis
+        required: false
+        type: boolean
+        default: true
+      live_session:
+        description: Also expose a Tailscale-only VNC session
+        required: false
+        type: boolean
+        default: false
+      session_minutes:
+        description: Length of the live VNC session in minutes (1 to 120)
+        required: false
+        type: number
+        default: 30
+      command_bar:
+        description: Pass the command bar feature flag and run its steps when the build contains it
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      TS_AUTHKEY:
+        description: Ephemeral, pre-authorized, tagged Tailscale auth key for the live session
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: linux-vnc-demo-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  no-jobs-guard:
+    # With both toggles off nothing would run and the workflow would look green.
+    if: ${{ !inputs.tour && !inputs.live_session }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail loudly when no job was selected
+        run: |
+          echo "::error title=Nothing selected::Both tour and live_session are false, so no job ran. Set tour=true and/or live_session=true."
+          {
+            echo "## Nothing ran"
+            echo
+            echo "Both \`tour\` and \`live_session\` were false. Re-run with at least one enabled."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  tour:
+    if: ${{ inputs.tour }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      LINUX_BUILD_RUN_ID: ${{ inputs.linux_build_run_id }}
+      COMMAND_BAR_INPUT: ${{ inputs.command_bar }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate inputs and prepare the run directory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$LINUX_BUILD_RUN_ID" ]]; then
+            echo "::error title=linux_build_run_id is required::This workflow never rebuilds the browser. Re-run with a successful Mac and Linux fork acceptance run id (see infra/ci/vnc/README.md)."
+            echo "Recent unexpired linux-fork-worker artifacts (read-only listing):"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=linux-fork-worker&per_page=10" \
+              --jq '.artifacts[] | select(.expired == false) | "run \(.workflow_run.id) branch \(.workflow_run.head_branch) created \(.created_at)"' || true
+            exit 1
+          fi
+          [[ "$LINUX_BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::linux_build_run_id must be numeric"; exit 1; }
+          [[ "$COMMAND_BAR_INPUT" == true || "$COMMAND_BAR_INPUT" == false ]]
+          {
+            echo "VNC_RUN_DIR=$RUNNER_TEMP/vnc-raw"
+            echo "VNC_REDACTED_DIR=$RUNNER_TEMP/vnc-demo"
+            echo "VNC_COMMAND_BAR=$COMMAND_BAR_INPUT"
+            echo "VNC_LINUX_BUILD_RUN_ID=$LINUX_BUILD_RUN_ID"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/vnc-raw"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Run the tour tooling's unit tests
+        run: |
+          bun install --ignore-scripts
+          bun test ./infra/ci/vnc/test
+      - name: Verify the previous Linux build inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infra/ci/verify-build-inputs.sh linux "$LINUX_BUILD_RUN_ID"
+      - name: Download the Linux fork package
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-fork-worker
+          path: ${{ runner.temp }}/fork-artifact
+          run-id: ${{ inputs.linux_build_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify and install the Linux fork package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infra/ci/vnc/install-fork.sh "$RUNNER_TEMP/fork-artifact" "$LINUX_BUILD_RUN_ID"
+      - name: Install the desktop, recording and accessibility tools
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb openbox ffmpeg xdotool x11-utils at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            dbus fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcups2t64 \
+            libgbm1 libgtk-3-0t64 libnspr4 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 \
+            libxfixes3 libxkbcommon0 libxrandr2 libxtst6
+          docker info > /dev/null
+      - name: Start the private Dex, gateway and control-plane fixture
+        id: fixture
+        # A fixture failure must not hide the video of the browser itself; the
+        # analyzer then reports the sign-in and control steps as unexpected skips.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          ln -s "$GITHUB_WORKSPACE" "$HOME/project"
+          bash infra/ci/start-native-login-fixture.sh
+      - name: Start the desktop and the recording
+        run: |
+          set -euo pipefail
+          bash infra/ci/vnc/start-desktop.sh "$VNC_RUN_DIR"
+          # GITHUB_ENV only reaches later steps, so read the display back here.
+          DISPLAY="$(sed -n 's/^DISPLAY=//p' "$VNC_RUN_DIR/desktop.env")"
+          export DISPLAY
+          bash infra/ci/vnc/record.sh start "$VNC_RUN_DIR"
+      - name: Run the usability tour
+        id: tour
+        timeout-minutes: 30
+        env:
+          VNC_TOUR_TIMEOUT_S: "1200"
+        run: |
+          set -euo pipefail
+          # Trust the fixture's issuer and gateway certificates (written by the fixture script).
+          export NODE_EXTRA_CA_CERTS="$HOME/ci-fixture/native-login/client-cas.pem"
+          dbus-run-session -- bun infra/ci/vnc/tour.ts
+      - name: Stop the recording cleanly
+        if: always()
+        run: bash infra/ci/vnc/record.sh stop "$VNC_RUN_DIR"
+      - name: Collect diagnostics after a failure
+        if: failure() || cancelled()
+        run: bash infra/ci/vnc/collect-failure.sh "$VNC_RUN_DIR"
+      - name: Redact the run directory
+        if: always()
+        run: bash infra/ci/vnc/redact.sh "$VNC_RUN_DIR" "$VNC_REDACTED_DIR"
+      - name: Upload the redacted run (video, screenshots, events, logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vnc-demo
+          path: ${{ runner.temp }}/vnc-demo/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Stop the desktop and remove the private fixture
+        if: always()
+        run: |
+          bash infra/ci/vnc/stop-desktop.sh "$VNC_RUN_DIR" || true
+          bash infra/ci/stop-native-login-fixture.sh --remove-state || true
+
+  analyze:
+    needs: tour
+    if: ${{ always() && inputs.tour && needs.tour.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Download the redacted run
+        uses: actions/download-artifact@v4
+        with:
+          name: vnc-demo
+          path: ${{ runner.temp }}/vnc-demo
+      - name: Analyze the run
+        run: |
+          set -euo pipefail
+          bun install --ignore-scripts
+          bun infra/ci/vnc/analyze.ts "$RUNNER_TEMP/vnc-demo" \
+            --allowlist infra/ci/vnc/allowlist-chrome-errors.txt --github-summary
+      - name: Upload summary.json
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vnc-summary
+          path: ${{ runner.temp }}/vnc-demo/summary.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  live:
+    if: ${{ inputs.live_session }}
+    runs-on: ubuntu-24.04
+    # Approval gate: the `vnc-live` environment does not exist yet. Create it with
+    # required reviewers BEFORE adding TS_AUTHKEY, and store the key as an
+    # environment secret of it (infra/ci/vnc/README.md).
+    #
+    # This job must never record or upload the screen: a human drives the
+    # browser here. It does not call record.sh, installs no ffmpeg, and its
+    # artifact passes through `redact.sh --text-only` plus a media check.
+    # infra/ci/vnc/test/workflow.test.ts enforces this structurally.
+    environment: vnc-live
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+    env:
+      LINUX_BUILD_RUN_ID: ${{ inputs.linux_build_run_id }}
+      COMMAND_BAR_INPUT: ${{ inputs.command_bar }}
+      SESSION_MINUTES_INPUT: ${{ inputs.session_minutes }}
+    steps:
+      - name: Check that a Tailscale key is configured
+        id: gate
+        env:
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TS_AUTHKEY" ]]; then
+            echo "::notice title=Live session skipped::TS_AUTHKEY is not configured, so no VNC session was started and nothing was exposed. See infra/ci/vnc/README.md to set it up."
+            {
+              echo "## Live VNC session skipped"
+              echo
+              echo "The TS_AUTHKEY secret is not available to this job. Nothing was started or exposed."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+      - name: Validate inputs and prepare the run directory
+        id: prep
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          [[ "$LINUX_BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::linux_build_run_id is required and must be numeric"; exit 1; }
+          [[ "$COMMAND_BAR_INPUT" == true || "$COMMAND_BAR_INPUT" == false ]]
+          minutes="$SESSION_MINUTES_INPUT"
+          [[ "$minutes" =~ ^[0-9]+$ ]] || minutes=30
+          (( minutes >= 1 )) || minutes=1
+          (( minutes <= 120 )) || minutes=120
+          {
+            echo "VNC_RUN_DIR=$RUNNER_TEMP/vnc-raw"
+            echo "VNC_REDACTED_DIR=$RUNNER_TEMP/vnc-live"
+            echo "VNC_COMMAND_BAR=$COMMAND_BAR_INPUT"
+            echo "VNC_LINUX_BUILD_RUN_ID=$LINUX_BUILD_RUN_ID"
+            echo "SESSION_MINUTES=$minutes"
+          } >> "$GITHUB_ENV"
+          echo "guard_minutes=$((minutes + 5))" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/vnc-raw"
+      - uses: oven-sh/setup-bun@v2
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          bun-version: 1.4.2
+      - name: Verify the previous Linux build inputs
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun install --ignore-scripts
+          bash infra/ci/verify-build-inputs.sh linux "$LINUX_BUILD_RUN_ID"
+      - name: Download the Linux fork package
+        if: steps.gate.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-fork-worker
+          path: ${{ runner.temp }}/fork-artifact
+          run-id: ${{ inputs.linux_build_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify and install the Linux fork package
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infra/ci/vnc/install-fork.sh "$RUNNER_TEMP/fork-artifact" "$LINUX_BUILD_RUN_ID"
+      - name: Install the desktop and VNC tools
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb openbox x11vnc x11-utils \
+            dbus fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcups2t64 \
+            libgbm1 libgtk-3-0t64 libnspr4 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 \
+            libxfixes3 libxkbcommon0 libxrandr2 libxtst6
+          docker info > /dev/null
+      - name: Start the private Dex, gateway and control-plane fixture
+        if: steps.gate.outputs.enabled == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          ln -s "$GITHUB_WORKSPACE" "$HOME/project"
+          bash infra/ci/start-native-login-fixture.sh
+      - name: Start the desktop and the browser (no recording)
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          bash infra/ci/vnc/start-desktop.sh "$VNC_RUN_DIR"
+          # GITHUB_ENV only reaches later steps, so read the display back here.
+          DISPLAY="$(sed -n 's/^DISPLAY=//p' "$VNC_RUN_DIR/desktop.env")"
+          export DISPLAY
+          nohup bun infra/ci/vnc/launch.ts > "$VNC_RUN_DIR/launch.log" 2>&1 &
+          sleep 5
+      # Pinned by full commit SHA because it receives TS_AUTHKEY. v4.4.0 peels to
+      # this commit (verified with the GitHub API, 2026-10-29 release); its
+      # action.yml keeps the `authkey` and `hostname` inputs used here.
+      - name: Join the tailnet as an ephemeral node
+        if: steps.gate.outputs.enabled == 'true'
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          hostname: cc-vnc-${{ github.run_id }}
+      - name: Serve VNC on the Tailscale interface only
+        if: steps.gate.outputs.enabled == 'true'
+        # Hard limit: the script ends at session_minutes; this guards a hang.
+        timeout-minutes: ${{ fromJSON(steps.prep.outputs.guard_minutes) }}
+        run: bash infra/ci/vnc/live-vnc.sh "$VNC_RUN_DIR"
+      - name: Collect diagnostics after a failure
+        if: (failure() || cancelled()) && steps.gate.outputs.enabled == 'true'
+        run: bash infra/ci/vnc/collect-failure.sh "$VNC_RUN_DIR"
+      - name: Redact the live session logs (text only, never media)
+        if: always() && steps.gate.outputs.enabled == 'true'
+        run: bash infra/ci/vnc/redact.sh "$VNC_RUN_DIR" "$VNC_REDACTED_DIR" --text-only
+      - name: Refuse to upload any video or screenshot
+        if: always() && steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          if [[ -d "$VNC_REDACTED_DIR" ]] && find "$VNC_REDACTED_DIR" -type f \( -iname '*.png' -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' \) | grep -q .; then
+            echo "::error title=Media in live upload::the live session output contains screenshots or video; refusing to upload"
+            rm -rf "$VNC_REDACTED_DIR"
+            exit 1
+          fi
+      - name: Upload the redacted live session logs (text only)
+        if: always() && steps.gate.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vnc-live-logs
+          path: ${{ runner.temp }}/vnc-live/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Stop the desktop and remove the private fixture
+        if: always() && steps.gate.outputs.enabled == 'true'
+        run: |
+          pkill -f 'infra/ci/vnc/launch.ts' || true
+          bash infra/ci/vnc/stop-desktop.sh "$VNC_RUN_DIR" || true
+          bash infra/ci/stop-native-login-fixture.sh --remove-state || true
