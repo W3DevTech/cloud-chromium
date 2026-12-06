@@ -169,7 +169,7 @@ jobs:
           path: |
             ${{ runner.temp }}/Chromium-macOS-arm64.zip
             ${{ runner.temp }}/Chromium-macOS-arm64.sha256
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
 
       - name: Verify native Space windows, profile restart and browser automation
