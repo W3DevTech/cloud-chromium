@@ -158,3 +158,10 @@ Go Dex / fork verification or the Mac native acceptance journey. Successful
 build artifacts keep their existing retention and verification rules.
 
 The `mac-linux-guest-resources` artifact includes `mac-linux-journeys.tsv` after the Mac runner starts the product journeys. Each completed journey records its UTC start and finish, outer checkout revision, name and process exit status. The Actions log identifies setup or interruption failures that occur before a journey returns.
+
+## Linux VNC usability demo
+
+`infra/ci/vnc/` and `.github/workflows/linux-vnc-demo.yml` run the packaged Linux
+fork under a recorded visible desktop with an optional Tailscale-only VNC
+session. It is manual (`workflow_dispatch`) and reuses a previous Linux build
+artifact. See `infra/ci/vnc/README.md`.
