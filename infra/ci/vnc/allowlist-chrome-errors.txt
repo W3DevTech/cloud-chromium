@@ -1,0 +1,27 @@
+# Allowlist for ERROR/FATAL lines in chrome.log (see analyze.ts).
+#
+# Every non-comment line is a JavaScript regular expression tested against the
+# whole log line. Put a comment above each entry saying why it is benign. A
+# line that matches nothing here fails the analyze job, so unknown errors
+# surface instead of being absorbed. Never allow crash signatures
+# ("Received signal", "Check failed:") or anything from cloud_chrome sources.
+#
+# SEED ENTRIES: these are the well-known harmless Chromium-on-Linux noise
+# patterns expected on a runner without a system D-Bus, GPU or desktop shell.
+# They were written from memory and have NOT been confirmed against a real run
+# of this fork; trim or extend after the first dispatched run.
+
+# No system or session D-Bus services exist on a hosted runner.
+:ERROR:bus\.cc\(\d+\)\] Failed to connect to the bus
+
+# Optional desktop integrations that are not running (portals, power, network, Bluetooth).
+:ERROR:object_proxy\.cc\(\d+\)\] Failed to call method: org\.(freedesktop|bluez)\.
+
+# Bluetooth stack is absent on the runner.
+:ERROR:(floss_manager_client|bluez_dbus_manager)\.cc\(\d+\)\]
+
+# Software GL: vsync parameters cannot be read without a GPU.
+:ERROR:gl_surface_presentation_helper\.cc\(\d+\)\] GetVSyncParametersIfAvailable\(\) failed
+
+# Background services (component updater, Safe Browsing, sync) retry when the runner blocks or throttles them.
+:ERROR:(net|network)[a-z_]*\.cc\(\d+\)\].*ERR_(NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|CONNECTION_REFUSED)
