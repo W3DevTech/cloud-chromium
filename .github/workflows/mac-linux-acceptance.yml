@@ -1,5 +1,52 @@
 name: Mac and Linux fork acceptance
 on:
+  workflow_call:
+    inputs:
+      build_only:
+        description: Build and verify both packages without running the private cross-host journey
+        required: false
+        type: boolean
+        default: false
+      linux_build_only:
+        description: Build the Linux package while a separate Mac build is running
+        required: false
+        type: boolean
+        default: false
+      worker_network:
+        description: Linux worker used for the Mac product journey
+        required: false
+        type: string
+        default: runner-vm
+      network_change_check:
+        description: Switch the Mac client from its first to second private WireGuard route during the live viewer test
+        required: false
+        type: boolean
+        default: false
+      viewer_network_profile_check:
+        description: Measure authenticated viewer input latency over a bandwidth-limited, lossy WireGuard link
+        required: false
+        type: boolean
+        default: false
+      mac_build_run_id:
+        description: Optional macOS fork build run with the same native source patch
+        required: false
+        type: string
+        default: ""
+      linux_build_run_id:
+        description: Optional Linux fork build run with the same native source patch
+        required: false
+        type: string
+        default: ""
+      mac_checkpoint_run_id:
+        description: Resume a failed trusted-main macOS build checkpoint
+        required: false
+        type: string
+        default: ""
+      linux_checkpoint_run_id:
+        description: Resume a failed trusted-main Linux build checkpoint
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       build_only:
