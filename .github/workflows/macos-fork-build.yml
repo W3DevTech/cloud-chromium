@@ -3,12 +3,22 @@ name: macOS fork build and smoke
 on:
   workflow_call:
     inputs:
+      build_only:
+        description: Build and smoke the app without the native browser test suite
+        required: false
+        type: boolean
+        default: false
       checkpoint_run_id:
         description: Failed trusted-main macOS build run with an in-progress checkpoint
         required: false
         type: string
   workflow_dispatch:
     inputs:
+      build_only:
+        description: Build and smoke the app without the native browser test suite
+        required: false
+        type: boolean
+        default: false
       checkpoint_run_id:
         description: Failed trusted-main macOS build run with an in-progress checkpoint
         required: false
@@ -153,7 +163,8 @@ jobs:
           CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD: ${{ steps.verify_macos_checkpoint.outputs.head_sha }}
         run: |
           python3 "$GITHUB_WORKSPACE/infra/ci/run-with-checkpoint-budget.py" \
-            --job-start-epoch "$CLOUD_CHROME_JOB_START_EPOCH" --reserve-seconds 3600 \
+            --job-start-epoch "$CLOUD_CHROME_JOB_START_EPOCH" \
+            --reserve-seconds ${{ inputs.build_only && 900 || 3600 }} \
             --incomplete-marker "$RUNNER_TEMP/chromium-build-incomplete.json" -- \
             bash "$GITHUB_WORKSPACE/infra/ci/build-macos-fork.sh"
 
@@ -173,6 +184,7 @@ jobs:
           compression-level: 0
 
       - name: Verify native Space windows, profile restart and browser automation
+        if: ${{ !inputs.build_only }}
         run: |
           python3 "$GITHUB_WORKSPACE/infra/ci/run-with-checkpoint-budget.py" \
             --job-start-epoch "$CLOUD_CHROME_JOB_START_EPOCH" --reserve-seconds 3600 \

@@ -99,6 +99,7 @@ jobs:
     if: inputs.mac_build_run_id == '' && !inputs.linux_build_only
     uses: ./.github/workflows/macos-fork-build.yml
     with:
+      build_only: ${{ inputs.build_only }}
       checkpoint_run_id: ${{ inputs.mac_checkpoint_run_id }}
   linux:
     outputs:
