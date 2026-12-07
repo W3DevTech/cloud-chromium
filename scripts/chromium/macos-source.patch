@@ -1,5 +1,5 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
-index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..91acd185861b38a5d663a996f7b2428224f545c0 100644
+index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..cfa8cddcbfce0effa7ab9111f42643b522b3f40b 100644
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
 @@ -40,6 +40,7 @@ if (is_android) {
@@ -31,6 +31,15 @@ index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..91acd185861b38a5d663a996f7b24282
    }
  
    executable("chrome_initial") {
+@@ -1884,7 +1884,7 @@ if (is_linux || is_chromeos) {
+     }
+ 
+     extract_symbols("chrome_symbols") {
+-      binary = "$root_out_dir/chrome"
++      binary = "$root_out_dir/$chrome_product_full_name"
+ 
+       if (current_cpu == "x86") {
+         # GYP used "ia32" so keep that naming for back-compat.
 @@ -2034,7 +2034,7 @@ if (is_linux || is_chromeos) {
  
  if (_cros_generate_embed_section_target) {
@@ -36399,6 +36408,36 @@ index 1a6b899b4bc3a35a53ca99d9b8b6d8cf25e7ea6a..adcaf359b82fe4fef6f2cd7a2b236397
  #endif  // OS_*
  
  #if BUILDFLAG(IS_MAC)
+diff --git a/chrome/installer/linux/BUILD.gn b/chrome/installer/linux/BUILD.gn
+index 26c3bd1dd651042dd5e62ade7415c6d903f2f5eb..8500e59124489d63b9423b8a87f3842f176bd8f7 100644
+--- a/chrome/installer/linux/BUILD.gn
++++ b/chrome/installer/linux/BUILD.gn
+@@ -8,6 +8,7 @@ import("//build/config/sanitizers/sanitizers.gni")
+ import("//build/config/sysroot.gni")
+ import("//build/linux/strip_binary.gni")
+ import("//build/timestamp.gni")
++import("//build/util/branding.gni")
+ import("//build/util/lastchange.gni")
+ import("//build/util/process_version.gni")
+ import("//chrome/installer/installers.gni")
+@@ -71,7 +72,7 @@ if (current_cpu == "x86") {
+ }
+ 
+ packaging_files_executables = [
+-  "$root_out_dir/chrome",
++  "$root_out_dir/$chrome_product_full_name",
+   "$root_out_dir/chrome_crashpad_handler",
+   "$root_out_dir/chrome_management_service",
+   "$root_out_dir/chrome_sandbox",
+@@ -210,7 +211,7 @@ action("merge_rpm_dependencies") {
+ }
+ 
+ strip_binary("strip_chrome_binary") {
+-  binary_input = "$root_out_dir/chrome"
++  binary_input = "$root_out_dir/$chrome_product_full_name"
+   deps = [ "//chrome" ]
+ }
+ 
 diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
 index 4f9ed431dc6ad746c70f532a43044318fe35d1d2..c289d0e45c5412edba7305e98d0e87d3cc2df0a9 100644
 --- a/chrome/test/BUILD.gn
