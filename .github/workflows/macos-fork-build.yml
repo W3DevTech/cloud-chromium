@@ -39,7 +39,7 @@ jobs:
     # macOS 26 provides the SDK pinned by the selected Chromium revision.
     # Runner disk capacity is recorded before checkout/sync; Chromium may exceed it.
     runs-on: macos-26
-    timeout-minutes: 360
+    timeout-minutes: 480
     env:
       SCCACHE_GHA_ENABLED: "true"
       SCCACHE_GHA_CACHE_TO: cloud-chromium-macos-26-arm64-v1
