@@ -205,7 +205,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/worker-build/bundle"
           tar -xzf "$RUNNER_TEMP/linux-worker.tar.gz" -C "$RUNNER_TEMP/worker-build/bundle"
           (cd "$RUNNER_TEMP/worker-build/bundle" && sha256sum -c SHA256SUMS)
-          "$RUNNER_TEMP/worker-build/bundle/chrome" --version
+          "$RUNNER_TEMP/worker-build/bundle/CloudChromium" --version
       - name: Build the Linux fork package
         if: inputs.linux_build_run_id == ''
         env:
@@ -278,7 +278,7 @@ jobs:
           dex="$RUNNER_TEMP/fixture-dex"
           bash services/auth-server/start-local.sh "$dex"
           trap 'docker stop "$(cat "$dex/container-id")" >/dev/null' EXIT
-          export CLOUD_CHROME_TEST_CHROME_BINARY="$RUNNER_TEMP/worker-build/bundle/chrome"
+          export CLOUD_CHROME_TEST_CHROME_BINARY="$RUNNER_TEMP/worker-build/bundle/CloudChromium"
           export CLOUD_CHROME_TEST_REQUIRE_ATOMIC_MOVE=1
           export CLOUD_CHROME_TEST_DEX_ISSUER=https://127.0.0.1:19443/dex
           export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
@@ -354,8 +354,8 @@ jobs:
           test "$(cat "$RUNNER_TEMP/worker/linux-worker-source.sha256")" = "$VERIFIED_SOURCE_PATCH_SHA256"
           sudo install -d /opt/cloud-chromium
           sudo tar -xzf "$RUNNER_TEMP/worker/linux-worker.tar.gz" -C /opt/cloud-chromium
-          (cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./chrome --version)
-          printf '%s  /opt/cloud-chromium/chrome\n' "$VERIFIED_BROWSER_SHA256" | sha256sum --check
+          (cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./CloudChromium --version)
+          printf '%s  /opt/cloud-chromium/CloudChromium\n' "$VERIFIED_BROWSER_SHA256" | sha256sum --check
           echo "Installed the Linux acceptance executable with SHA-256 $VERIFIED_BROWSER_SHA256"
           if command -v apparmor_parser >/dev/null && [[ -e /sys/module/apparmor ]]; then
             sudo apparmor_parser -r infra/ci/hosted-worker.apparmor
@@ -380,13 +380,13 @@ jobs:
         env:
           CLOUD_CHROME_TEST_HOSTED_CLOUD_ISOLATION: "1"
           CLOUD_CHROME_TEST_DEX_ISSUER: https://127.0.0.1:19443/dex
-          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
+          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/CloudChromium
         run: |
           set -euo pipefail
           dex="$HOME/ci-fixture/native-login/dex"
           test -r "$dex/credentials.json"
           test -r "$dex/issuer.crt"
-          test -x /opt/cloud-chromium/chrome
+          test -x /opt/cloud-chromium/CloudChromium
           curl --silent --show-error --fail --cacert "$dex/issuer.crt" \
             https://127.0.0.1:19443/dex/.well-known/openid-configuration >/dev/null
           export CLOUD_CHROME_TEST_DEX_CREDENTIALS="$dex/credentials.json"
@@ -394,7 +394,7 @@ jobs:
           bun test ./tests/integration/dex-hosted-cloud-space-isolation.test.ts
       - name: Compare packaged worker rendering modes after the Mac journey
         env:
-          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/chrome
+          CLOUD_CHROME_TEST_CHROME_BINARY: /opt/cloud-chromium/CloudChromium
         run: |
           set -euo pipefail
           if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
@@ -422,7 +422,7 @@ jobs:
           image="cloud-chromium-worker:volumes-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           docker buildx build --load --build-context "browser=$BROWSER_DIR" \
             -f infra/worker-image/Dockerfile -t "$image" .
-          digest=$(docker run --rm --network none --entrypoint sha256sum "$image" /opt/browser/chrome)
+          digest=$(docker run --rm --network none --entrypoint sha256sum "$image" /opt/browser/CloudChromium)
           test "${digest%% *}" = "$VERIFIED_BROWSER_SHA256"
           report="$RUNNER_TEMP/worker-profile-volumes.txt"
           printf 'outer_revision=%s\nbrowser_sha256=%s\n' "$GITHUB_SHA" "$VERIFIED_BROWSER_SHA256" > "$report"
@@ -480,13 +480,13 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/mac"
-          shasum -a 256 -c Chromium-macOS-arm64.sha256
-          ditto -x -k Chromium-macOS-arm64.zip .
-          bash "$GITHUB_WORKSPACE/infra/ci/macos-client-identity.sh" "$PWD/Chromium.app/Contents/MacOS/Chromium" arm64 |
+          shasum -a 256 -c CloudChromium-macOS-arm64.sha256
+          ditto -x -k CloudChromium-macOS-arm64.zip .
+          bash "$GITHUB_WORKSPACE/infra/ci/macos-client-identity.sh" "$PWD/CloudChromium.app/Contents/MacOS/CloudChromium" arm64 |
             jq --arg run "$MAC_BUILD_RUN" --arg outer "$GITHUB_SHA" \
               --arg fork "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:deps/chromium)" \
               --arg patch "$(shasum -a 256 "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch" | cut -d' ' -f1)" \
-              --arg archive "$(cut -d' ' -f1 Chromium-macOS-arm64.sha256)" \
+              --arg archive "$(cut -d' ' -f1 CloudChromium-macOS-arm64.sha256)" \
               '. + {buildRun:$run, acceptanceRevision:$outer, forkRevision:$fork, patchSha256:$patch, archiveSha256:$archive}' \
               > "$RUNNER_TEMP/mac-tested-package.json"
       - name: Connect to the native Linux Actions runner
@@ -516,7 +516,7 @@ jobs:
           CLOUD_CHROME_TEST_WORKER_NETWORK: ${{ inputs.worker_network }}
           CLOUD_CHROME_TEST_JOURNEY_REPORT: ${{ runner.temp }}/mac-linux-journeys.tsv
           CLOUD_CHROME_TEST_LATENCY_REPORT: ${{ runner.temp }}/native-viewer-latency.json
-          CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/mac/Chromium.app/Contents/MacOS/Chromium
+          CLOUD_CHROME_TEST_CHROME_BINARY: ${{ runner.temp }}/mac/CloudChromium.app/Contents/MacOS/CloudChromium
         run: |
           set -euo pipefail
           if [[ "$CLOUD_CHROME_TEST_NETWORK_CHANGE" == true &&

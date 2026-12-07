@@ -11,7 +11,7 @@ read -r control_pid < "$pid_file"
 clock_ticks=$(getconf CLK_TCK)
 read -r processes rss cpu_seconds < <(ps -eo pid=,ppid=,comm=,rss= | awk -v root="$control_pid" -v hz="$clock_ticks" '
   { parent[$1]=$2 }
-  $3 == "chrome" && NF == 4 { memory[$1]=$4 }
+  $3 == "CloudChromium" && NF == 4 { memory[$1]=$4 }
   END {
     for (pid in memory) {
       ancestor=parent[pid]

@@ -30,12 +30,12 @@ RUN mkdir -p /var/lib/cloud-chromium/profiles \
   && chmod 0700 /var/lib/cloud-chromium /var/lib/cloud-chromium/profiles \
   && cd /opt/browser \
   && sha256sum --strict --quiet --check SHA256SUMS \
-  && test -x chrome \
-  && ./chrome --version
+  && test -x CloudChromium \
+  && ./CloudChromium --version
 
 ENV CLOUD_CHROME_RUNTIME=chromium \
   CLOUD_CHROME_CONTROL_PORT=8080 \
-  CLOUD_CHROME_CHROME_BINARY=/opt/browser/chrome \
+  CLOUD_CHROME_CHROME_BINARY=/opt/browser/CloudChromium \
   CLOUD_CHROME_STATE_PATH=/var/lib/cloud-chromium/control-plane.json \
   CLOUD_CHROME_USER_DATA_ROOT=/var/lib/cloud-chromium/profiles \
   CLOUD_CHROME_WORKER_LOCATION=cloud

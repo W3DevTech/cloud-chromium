@@ -45,7 +45,7 @@ Run this block from the repository root on x86-64 Linux. The December 3 producer
   printf '%s  %s\n' 70a5cb44298de2033e5aa445494caa8b16099039ba54fedeeeffbb7e0b444c97 "$work/package.zip" | sha256sum --check
   unzip -q "$work/package.zip" linux-worker.tar.gz -d "$work"
   tar -xzf "$work/linux-worker.tar.gz" -C "$work/bundle"
-  (cd "$work/bundle" && sha256sum --quiet --check SHA256SUMS && ./chrome --version)
+  (cd "$work/bundle" && sha256sum --quiet --check SHA256SUMS && ./CloudChromium --version)
   bun install
   docker buildx build --load --build-context "browser=$work/bundle" \
     -f infra/worker-image/Dockerfile -t cloud-chromium-worker:local .
@@ -85,7 +85,7 @@ opt-in real-browser suite at the staged executable. Running the
 tag then checks the same artifact in its container rendering environment.
 
 ```sh
-CLOUD_CHROME_TEST_CHROME_BINARY="$browser_bundle/chrome" \
+CLOUD_CHROME_TEST_CHROME_BINARY="$browser_bundle/CloudChromium" \
   bun test ./services/control-plane/test/chromium-runtime-multitab.test.ts
 ```
 

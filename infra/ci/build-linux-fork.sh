@@ -54,7 +54,7 @@ trap stop_sccache_stats_monitor EXIT
 autoninja -C "$output" chrome/browser/resources/cloud_chrome_remote:resources
 autoninja -C "$output" chrome
 echo 0 > "$workspace/build.exit"
-"$output/chrome" --version
+"$output/CloudChromium" --version
 python3 "$repo/infra/worker-image/stage-fork-browser.py" "$output" "$workspace/bundle" \
   --chromium "$PWD" --build-exit-file "$workspace/build.exit"
 tar -czf "$RUNNER_TEMP/linux-worker.tar.gz" -C "$workspace/bundle" .

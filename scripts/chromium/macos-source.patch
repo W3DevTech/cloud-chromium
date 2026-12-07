@@ -1,3 +1,45 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..91acd185861b38a5d663a996f7b2428224f545c0 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -40,6 +40,7 @@ if (is_android) {
+ } else if (is_linux || is_chromeos) {
+   import("//build/linux/extract_symbols.gni")
+   import("//build/linux/strip_binary.gni")
++  import("//build/util/branding.gni")
+ } else if (is_mac) {
+   import("//build/apple/compile_entitlements.gni")
+   import("//build/apple/compile_plist.gni")
+@@ -136,9 +137,8 @@ if (!is_android && !is_mac) {
+     data_deps = [ ":chrome_initial" ]
+ 
+     # Do not add any more deps or data_deps to group("chrome").
+-    # Because chrome_initial sets its output name to "chrome", running commands
+-    # such as `ninja chrome` causes chrome_initial to be built instead. All
+-    # deps and data_deps should be added to the chrome_initial target instead.
++    # Because chrome_initial outputs the product executable name, all deps and
++    # data_deps should be added to the chrome_initial target instead.
+     # Targets added here can only be built by explicitly using //chrome:chrome.
+     # Windows-only deps are OK because chrome_initial uses initialexe/chrome as
+     # the output name for that platform.
+@@ -152,7 +152,7 @@ if (!is_android && !is_mac) {
+   if (is_win) {
+     _chrome_output_name = "initialexe/chrome"
+   } else {
+-    _chrome_output_name = "chrome"
++    _chrome_output_name = chrome_product_full_name
+   }
+ 
+   executable("chrome_initial") {
+@@ -2034,7 +2034,7 @@ if (is_linux || is_chromeos) {
+ 
+ if (_cros_generate_embed_section_target) {
+   embed_sections("section_embedded_chrome_binary") {
+-    binary_input = "$root_out_dir/chrome"
++    binary_input = "$root_out_dir/$_chrome_output_name"
+     sections_embedded_binary_output = "$root_out_dir/chrome.sections_embedded"
+     deps = [ ":chrome" ]
+   }
 diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
 index d9bc634c50302631422d32cadfa469c3648ddcb6..7c33bc967bdced1073cbd7fb9d9ed428fe3ec919 100644
 --- a/chrome/app/chrome_command_ids.h
@@ -29,6 +71,20 @@ index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..1b4c96f898d5489d81854a72861104a2
          <message name="IDS_NEW_INCOGNITO_WINDOW" desc="The text label of a menu item for opening a new Incognito window">
            New &amp;Incognito window
          </message>
+diff --git a/chrome/app/theme/chromium/BRANDING b/chrome/app/theme/chromium/BRANDING
+index f8363d5b294fe210ebfdd18374e95b54d6ff5c17..829dc9cd21244b5a7278723a2405a34f0b80ab49 100644
+--- a/chrome/app/theme/chromium/BRANDING
++++ b/chrome/app/theme/chromium/BRANDING
+@@ -1,7 +1,7 @@
+ COMPANY_FULLNAME=The Chromium Authors
+ COMPANY_SHORTNAME=The Chromium Authors
+-PRODUCT_FULLNAME=Chromium
+-PRODUCT_SHORTNAME=Chromium
++PRODUCT_FULLNAME=CloudChromium
++PRODUCT_SHORTNAME=CloudChromium
+ PRODUCT_INSTALLER_FULLNAME=Chromium Installer
+ PRODUCT_INSTALLER_SHORTNAME=Chromium Installer
+ COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Chromium Authors. All rights reserved.
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..4efa1d2da8fd15496324f2e5c58e41ccd7d973b0 100644
 --- a/chrome/browser/BUILD.gn
@@ -36316,6 +36372,33 @@ index bf4f4183dc28488c6b04370f45f96ae44aefc51f..37e2d0de8f758bed28fc5d5419c50cd3
          "//chrome/browser/resources/contextual_cueing/internals:resources",
          "//chrome/browser/resources/geic:resources",
          "//components/headless/command_handler",
+diff --git a/chrome/common/chrome_constants.cc b/chrome/common/chrome_constants.cc
+index 1a6b899b4bc3a35a53ca99d9b8b6d8cf25e7ea6a..adcaf359b82fe4fef6f2cd7a2b23639729ae2bed 100644
+--- a/chrome/common/chrome_constants.cc
++++ b/chrome/common/chrome_constants.cc
+@@ -46,7 +46,8 @@ const base::FilePath::CharType kBrowserProcessExecutableName[] = FPL("chrome");
+ const base::FilePath::CharType kHelperProcessExecutableName[] =
+     FPL("sandboxed_process");
+ #elif BUILDFLAG(IS_POSIX)
+-const base::FilePath::CharType kBrowserProcessExecutableName[] = FPL("chrome");
++const base::FilePath::CharType kBrowserProcessExecutableName[] =
++    FPL(PRODUCT_FULLNAME_STRING);
+ // Helper processes end up with a name of "exe" due to execing via
+ // /proc/self/exe.  See bug 22703.
+ const base::FilePath::CharType kHelperProcessExecutableName[] = FPL("exe");
+@@ -75,8 +76,10 @@ const base::FilePath::CharType kHelperProcessExecutablePath[] =
+ const base::FilePath::CharType kBrowserProcessExecutablePath[] = FPL("chrome");
+ const base::FilePath::CharType kHelperProcessExecutablePath[] = FPL("chrome");
+ #elif BUILDFLAG(IS_POSIX)
+-const base::FilePath::CharType kBrowserProcessExecutablePath[] = FPL("chrome");
+-const base::FilePath::CharType kHelperProcessExecutablePath[] = FPL("chrome");
++const base::FilePath::CharType kBrowserProcessExecutablePath[] =
++    FPL(PRODUCT_FULLNAME_STRING);
++const base::FilePath::CharType kHelperProcessExecutablePath[] =
++    FPL(PRODUCT_FULLNAME_STRING);
+ #endif  // OS_*
+ 
+ #if BUILDFLAG(IS_MAC)
 diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
 index 4f9ed431dc6ad746c70f532a43044318fe35d1d2..c289d0e45c5412edba7305e98d0e87d3cc2df0a9 100644
 --- a/chrome/test/BUILD.gn

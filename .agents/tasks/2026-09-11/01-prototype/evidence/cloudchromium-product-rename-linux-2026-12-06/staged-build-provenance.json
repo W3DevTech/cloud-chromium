@@ -1,0 +1,31 @@
+{
+  "browserMtimeUtc": "2026-12-06T14:56:48.441339+00:00",
+  "buildExitArtifactSha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+  "fork": {
+    "head": "f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1",
+    "trackedDiffSha256AtStaging": "b4476276236b084f6f3bf91ebaacf2db61b5c67307e43c3293170eb186989f1b",
+    "untrackedSourcePaths": [
+      "chrome",
+      "content",
+      "components"
+    ],
+    "untrackedSourceSha256AtStaging": "8e1ff97d59dbc9ea731327074a7417b377ad2e6ed8addbc162b360c6b82a2ede"
+  },
+  "gnVersion": "2561 (0625da07ece7)",
+  "originalBrowserSha256": "3e03daf1c9c87d04570a56f8f60fd8b535f4cfd485a7b3fe737db28864c8aaef",
+  "outer": {
+    "head": "47cb34983a5153d1f8f599e94bccd24de5ccb3c8",
+    "trackedDiffSha256AtStaging": "1b05df0a7966d0d834b636821f594fd85f09e5841e1221891e7e9c0a6e184749",
+    "untrackedSourcePaths": [
+      "infra",
+      "packages",
+      "services"
+    ],
+    "untrackedSourceSha256AtStaging": "457d52ea61a490840aa149de5d04a841454b0804889749af3947590287f2560f"
+  },
+  "runtimeFiles": 5296,
+  "sourceBytes": 15144648997,
+  "stagedBrowserSha256": "3e03daf1c9c87d04570a56f8f60fd8b535f4cfd485a7b3fe737db28864c8aaef",
+  "strippedRuntimeFiles": 0,
+  "target": "//chrome:chrome"
+}

@@ -107,7 +107,7 @@ export interface StandaloneControlPlane {
 }
 
 const DEFAULTS = {
-  chromeBinary: "deps/chromium/out/Default/chrome",
+  chromeBinary: "deps/chromium/out/Default/CloudChromium",
   headless: true,
   healthPath: "/healthz",
   hostname: "0.0.0.0",

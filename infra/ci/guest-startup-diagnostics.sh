@@ -24,5 +24,5 @@ if [[ -f "$state/logs/control-plane.log" ]]; then
     echo 'browser_command_timeout=1'
   fi
 fi
-printf 'chrome_processes=%s\n' "$(ps -eo comm= | awk '$1 == "chrome" { n++ } END { print n+0 }')"
+printf 'chrome_processes=%s\n' "$(ps -eo comm= | awk '$1 == "CloudChromium" { n++ } END { print n+0 }')"
 awk '$1 == "MemAvailable:" { print "mem_available_kib=" $2 }' /proc/meminfo

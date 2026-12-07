@@ -76,7 +76,7 @@ build: ## Build/rebuild Chromium incrementally (run make gen for a new output)
 
 version: ## Print the built browser version; does not validate page rendering
 	@cd "$$REPO_ROOT/deps/chromium"
-	"$$CHROMIUM_OUT/chrome" --version
+	"$$CHROMIUM_OUT/CloudChromium" --version
 
 disk: ## Show remaining space on /data and the system volume
 	@df -h /data /

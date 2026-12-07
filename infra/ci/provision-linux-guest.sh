@@ -19,7 +19,7 @@ scp -F "$config" "$state/project.tar.gz" "$RUNNER_TEMP/worker/linux-worker.tar.g
 set -euo pipefail
 sudo mkdir -p /opt/cloud-chromium
 sudo tar -xzf linux-worker.tar.gz -C /opt/cloud-chromium
-(cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./chrome --version)
+(cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./CloudChromium --version)
 mkdir project
 tar -xzf project.tar.gz -C project
 cd project

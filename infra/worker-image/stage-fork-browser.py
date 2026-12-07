@@ -14,7 +14,7 @@ import tempfile
 
 
 REPO = Path(__file__).resolve().parents[2]
-REQUIRED = {"chrome", "chrome_crashpad_handler", "icudtl.dat", "resources.pak"}
+REQUIRED = {"CloudChromium", "chrome_crashpad_handler", "icudtl.dat", "resources.pak"}
 
 
 def output(command, *, cwd):
@@ -48,7 +48,7 @@ def runtime_closure(chromium, build_dir, gn):
         if source.resolve(strict=True) != source or not source.is_file():
             raise ValueError(f"GN dependency is not a regular in-tree file: {relative}")
         paths[relative] = source
-    if not REQUIRED <= paths.keys() or not os.access(paths["chrome"], os.X_OK):
+    if not REQUIRED <= paths.keys() or not os.access(paths["CloudChromium"], os.X_OK):
         raise ValueError("Runtime closure must contain executable Chrome and its core data")
     return dict(sorted(paths.items()))
 
@@ -110,11 +110,11 @@ def main():
     build_dir = options.build_dir.resolve(strict=True)
     gn = chromium / "buildtools/linux64/gn"
     paths = runtime_closure(chromium, build_dir, gn)
-    chrome = paths["chrome"]
+    chrome = paths["CloudChromium"]
     stats = {
         "runtimeFiles": len(paths),
         "sourceBytes": sum(path.stat().st_size for path in paths.values()),
-        "chromeMtimeUtc": timestamp(chrome),
+        "browserMtimeUtc": timestamp(chrome),
     }
     if options.inspect:
         print(json.dumps(stats))
@@ -150,8 +150,8 @@ def main():
             "outer": revision(REPO, ["infra", "packages", "services"]),
             "fork": revision(chromium, ["chrome", "content", "components"]),
             "buildExitArtifactSha256": sha256(options.build_exit_file),
-            "originalChromeSha256": sha256(chrome),
-            "stagedChromeSha256": sha256(staged / "chrome"),
+            "originalBrowserSha256": sha256(chrome),
+            "stagedBrowserSha256": sha256(staged / "CloudChromium"),
             "gnVersion": output([gn, "--version"], cwd=chromium).decode().strip(),
             "strippedRuntimeFiles": stripped,
         }

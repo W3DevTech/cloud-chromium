@@ -19,7 +19,7 @@ def main(profile_root):
         if not process.name.isdecimal():
             continue
         try:
-            if (process / "comm").read_bytes().strip() != b"chrome":
+            if (process / "comm").read_bytes().strip() != b"CloudChromium":
                 continue
             title = (process / "cmdline").read_bytes().replace(b"\0", b" ")
         except (FileNotFoundError, ProcessLookupError, PermissionError):

@@ -39,7 +39,7 @@ autoninja -C out/CloudChrome chrome
 sccache --show-stats | tee "$RUNNER_TEMP/macos-sccache-stats.txt"
 stop_sccache_stats_monitor
 trap - EXIT
-APP="$PWD/out/CloudChrome/Chromium.app/Contents/MacOS/Chromium"
+APP="$PWD/out/CloudChrome/CloudChromium.app/Contents/MacOS/CloudChromium"
 test -x "$APP"
 "$APP" --version
 "$APP" --headless --disable-gpu --no-first-run --no-default-browser-check --dump-dom 'data:text/html,<title>cloud-chromium-smoke</title><p>ok</p>' | tee "$RUNNER_TEMP/chromium-smoke.html"
@@ -65,5 +65,5 @@ for y, row in enumerate(rows):
 assert heading_pixels >= 100, "Missing visible heading on the smoke page"
 PYTHON
 cd "$PWD/out/CloudChrome"
-ditto -c -k --sequesterRsrc --keepParent Chromium.app "$RUNNER_TEMP/Chromium-macOS-arm64.zip"
-shasum -a 256 "$RUNNER_TEMP/Chromium-macOS-arm64.zip" | awk '{print $1 "  Chromium-macOS-arm64.zip"}' > "$RUNNER_TEMP/Chromium-macOS-arm64.sha256"
+ditto -c -k --sequesterRsrc --keepParent CloudChromium.app "$RUNNER_TEMP/CloudChromium-macOS-arm64.zip"
+shasum -a 256 "$RUNNER_TEMP/CloudChromium-macOS-arm64.zip" | awk '{print $1 "  CloudChromium-macOS-arm64.zip"}' > "$RUNNER_TEMP/CloudChromium-macOS-arm64.sha256"

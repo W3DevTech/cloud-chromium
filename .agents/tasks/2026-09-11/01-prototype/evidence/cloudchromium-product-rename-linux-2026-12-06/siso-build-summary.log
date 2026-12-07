@@ -1,0 +1,60 @@
+[1216/1347] 17m30.67s F CXX obj/chrome/chrome_initial/chrome_main_delegate.o obj/chrome/chrome_initial/chrome_main_delegate.dwo
+[1217/1347] 17m30.69s F CXX obj/chrome/browser/glic/suggestions/impl/contextual_cueing_helper.o obj/chrome/browser/glic/suggestions/impl/contextual_cueing_helper.dwo
+[1218/1347] 17m31.02s F CXX obj/chrome/browser/ui/webui/ai_overlay_dialog/impl/tools.o obj/chrome/browser/ui/webui/ai_overlay_dialog/impl/tools.dwo
+[1219/1347] 17m32.50s F CXX obj/chrome/browser/ui/desktop_to_mobile_promos/impl/ios_promos_utils.o obj/chrome/browser/ui/desktop_to_mobile_promos/impl/ios_promos_utils.dwo
+[1220/1347] 17m32.52s F CXX obj/chrome/browser/autocomplete/impl/chrome_autocomplete_provider_client.o obj/chrome/browser/autocomplete/impl/chrome_autocomplete_provider_client.dwo
+[1221/1347] 17m33.26s F CXX obj/chrome/browser/profiles/profiles_extra_parts_impl/chrome_browser_main_extra_parts_profiles.o obj/chrome/browser/profiles/profiles_extra_parts_impl/chrome_browser_main_extra_parts_profiles.dwo
+[1222/1347] 17m34.00s F CXX obj/chrome/browser/background/glic/impl/glic_status_icon.o obj/chrome/browser/background/glic/impl/glic_status_icon.dwo
+[1223/1347] 17m34.04s F CXX obj/chrome/browser/core/chrome_browser_main.o obj/chrome/browser/core/chrome_browser_main.dwo
+[1224/1347] 17m35.52s F CXX obj/chrome/browser/core/global_features.o obj/chrome/browser/core/global_features.dwo
+[1225/1346] 17m35.76s F CXX obj/chrome/browser/browsing_data/impl/chrome_browsing_data_remover_delegate.o obj/chrome/browser/browsing_data/impl/chrome_browsing_data_remover_delegate.dwo
+[1226/1346] 17m36.82s F CXX obj/chrome/browser/dictation/impl/application_registration_delegate.o obj/chrome/browser/dictation/impl/application_registration_delegate.dwo
+[1227/1346] 17m37.47s F CXX obj/chrome/browser/file_system_access/impl/chrome_file_system_access_permission_context.o obj/chrome/browser/file_system_access/impl/chrome_file_system_access_permission_context.dwo
+[1228/1346] 17m39.28s F CXX obj/chrome/browser/sharing_hub/impl/sharing_hub_model.o obj/chrome/browser/sharing_hub/impl/sharing_hub_model.dwo
+[1229/1346] 17m39.92s F CXX obj/chrome/browser/contextual_tasks/ui_impl/contextual_tasks_side_panel_coordinator.o obj/chrome/browser/contextual_tasks/ui_impl/contextual_tasks_side_panel_coordinator.dwo
+[1230/1345] 17m40.62s F CXX obj/chrome/browser/ui/tabs/impl/tab_features.o obj/chrome/browser/ui/tabs/impl/tab_features.dwo
+[1231/1345] 17m40.64s S AR obj/chrome/browser/ui/libui.a
+[1231/1345] 17m41.06s F CXX obj/chrome/browser/contextual_cueing/impl/contextual_cueing_metrics.o obj/chrome/browser/contextual_cueing/impl/contextual_cueing_metrics.dwo
+[1232/1345] 17m41.38s F CXX obj/chrome/browser/glic/suggestions/impl/glic_cue_target.o obj/chrome/browser/glic/suggestions/impl/glic_cue_target.dwo
+[1233/1345] 17m42.33s F AR obj/chrome/browser/ui/libui.a
+[1234/1282] 17m43.25s F CXX obj/chrome/browser/ui/webui/theme_colors_source_manager/theme_colors_source_manager.o obj/chrome/browser/ui/webui/theme_colors_source_manager/theme_colors_source_manager.dwo
+[1235/1282] 17m43.96s F CXX obj/chrome/browser/indigo/impl/indigo_cue_target.o obj/chrome/browser/indigo/impl/indigo_cue_target.dwo
+[1236/1282] 17m44.16s F CXX obj/chrome/browser/core/chrome_content_browser_client_receiver_bindings.o obj/chrome/browser/core/chrome_content_browser_client_receiver_bindings.dwo
+[1237/1282] 17m44.61s F CXX obj/chrome/browser/core/browser_process_impl.o obj/chrome/browser/core/browser_process_impl.dwo
+[1238/1281] 17m46.90s F CXX obj/chrome/browser/background/extensions/impl/background_mode_manager.o obj/chrome/browser/background/extensions/impl/background_mode_manager.dwo
+[1239/1281] 17m48.17s F CXX obj/chrome/browser/contextual_tasks/ui_impl/search_ai_mode_promo_tab_helper.o obj/chrome/browser/contextual_tasks/ui_impl/search_ai_mode_promo_tab_helper.dwo
+[1240/1281] 17m49.21s F CXX obj/chrome/browser/indigo/impl/indigo_service.o obj/chrome/browser/indigo/impl/indigo_service.dwo
+[1241/1280] 17m49.25s F CXX obj/chrome/browser/background/glic/impl/glic_background_mode_manager.o obj/chrome/browser/background/glic/impl/glic_background_mode_manager.dwo
+[1242/1279] 17m49.54s F CXX obj/chrome/browser/ui/webui/chrome_web_ui_controller_factory/chrome_web_ui_controller_factory.o obj/chrome/browser/ui/webui/chrome_web_ui_controller_factory/chrome_web_ui_controller_factory.dwo
+[1243/1277] 17m50.25s F CXX obj/chrome/browser/actor/impl/window_management_tool.o obj/chrome/browser/actor/impl/window_management_tool.dwo
+[1244/1275] 17m50.31s F CXX obj/chrome/browser/indigo/impl/indigo_page_action_controller.o obj/chrome/browser/indigo/impl/indigo_page_action_controller.dwo
+[1245/1275] 17m50.37s F CXX obj/chrome/browser/extensions/chrome_extensions_browser_client/chrome_extensions_browser_client.o obj/chrome/browser/extensions/chrome_extensions_browser_client/chrome_extensions_browser_client.dwo
+[1246/1273] 17m51.05s F CXX obj/chrome/browser/ai/impl/ai_data_keyed_service.o obj/chrome/browser/ai/impl/ai_data_keyed_service.dwo
+[1247/1273] 17m52.28s F CXX obj/chrome/browser/contextual_tasks/impl/contextual_tasks_extension_handler.o obj/chrome/browser/contextual_tasks/impl/contextual_tasks_extension_handler.dwo
+[1248/1273] 17m52.28s F CXX obj/chrome/browser/indigo/impl/indigo_image_replacement_manager.o obj/chrome/browser/indigo/impl/indigo_image_replacement_manager.dwo
+[1249/1271] 17m52.39s F CXX obj/chrome/browser/ui/webui/configs/chrome_web_ui_configs.o obj/chrome/browser/ui/webui/configs/chrome_web_ui_configs.dwo
+[1250/1271] 17m52.87s F CXX obj/chrome/browser/contextual_tasks/impl/contextual_tasks_utils.o obj/chrome/browser/contextual_tasks/impl/contextual_tasks_utils.dwo
+[1251/1269] 17m53.45s F CXX obj/chrome/browser/contextual_tasks/ui_impl/contextual_tasks_composebox_handler.o obj/chrome/browser/contextual_tasks/ui_impl/contextual_tasks_composebox_handler.dwo
+[1252/1268] 17m54.30s F CXX obj/chrome/browser/ui/navigator/impl/browser_navigator.o obj/chrome/browser/ui/navigator/impl/browser_navigator.dwo
+[1253/1267] 17m55.37s F CXX obj/chrome/browser/actor/ui/window_controller_impl/actor_ui_window_controller.o obj/chrome/browser/actor/ui/window_controller_impl/actor_ui_window_controller.dwo
+[1254/1267] 17m55.48s F CXX obj/chrome/browser/core/about_flags.o obj/chrome/browser/core/about_flags.dwo
+[1255/1266] 17m57.73s F CXX obj/chrome/browser/ui/browser_actions_impl/browser_actions.o obj/chrome/browser/ui/browser_actions_impl/browser_actions.dwo
+[1256/1265] 18m00.88s F CXX obj/chrome/browser/contextual_cueing/impl/contextual_cueing_controller.o obj/chrome/browser/contextual_cueing/impl/contextual_cueing_controller.dwo
+[1257/1264] 18m02.17s F CXX obj/chrome/browser/renderer_context_menu/impl/render_view_context_menu.o obj/chrome/browser/renderer_context_menu/impl/render_view_context_menu.dwo
+[1258/1264] 18m20.11s F CXX obj/chrome/browser/core/chrome_content_browser_client.o obj/chrome/browser/core/chrome_content_browser_client.dwo
+[1259/1262] 18m20.28s S LINK ./CloudChromium
+[1259/1261] 19m06.21s F LINK ./CloudChromium
+build finished
+
+	
+noexec:0 local:1260 remote:0 cache:0 skip:86005
+  cache-write:0(err:0) fallback:0 retry:0
+fs: ops: 24792(err:1264) / r:5723(err:0) 8.48GiB / w:37(err:0) 3.06MiB
+
+
+ resource/capa used(err)  wait-avg |   s m |  serv-avg |   s m |
+  localexec/48   1238(0)  8m58.90s |▂ ▂▂▂██|    40.60s | ▂▂▂█▄ |
+   pool=link/6     20(0)     0.09s |█ ▃    |    18.79s |  ▄█▆▃ |
+shutdown cloud logging/monitoring done 28.86µs
+
+19m12.62s Build Succeeded: 1260 steps - 1.09/s

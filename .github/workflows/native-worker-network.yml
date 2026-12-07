@@ -39,7 +39,7 @@ jobs:
           test -x /opt/google/chrome/chrome
           /opt/google/chrome/chrome --version
           sudo install -d /opt/cloud-chromium
-          sudo ln -s /opt/google/chrome/chrome /opt/cloud-chromium/chrome
+          sudo ln -s /opt/google/chrome/chrome /opt/cloud-chromium/CloudChromium
           ln -s "$GITHUB_WORKSPACE" "$HOME/project"
           bun install --ignore-scripts
           bash infra/ci/start-native-login-fixture.sh

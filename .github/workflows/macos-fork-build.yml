@@ -159,16 +159,16 @@ jobs:
 
       - name: Package the development app
         run: |
-          test -s "$RUNNER_TEMP/Chromium-macOS-arm64.zip"
-          test -s "$RUNNER_TEMP/Chromium-macOS-arm64.sha256"
+          test -s "$RUNNER_TEMP/CloudChromium-macOS-arm64.zip"
+          test -s "$RUNNER_TEMP/CloudChromium-macOS-arm64.sha256"
 
       - uses: actions/upload-artifact@v4
         timeout-minutes: 15
         with:
           name: chromium-arm64-development
           path: |
-            ${{ runner.temp }}/Chromium-macOS-arm64.zip
-            ${{ runner.temp }}/Chromium-macOS-arm64.sha256
+            ${{ runner.temp }}/CloudChromium-macOS-arm64.zip
+            ${{ runner.temp }}/CloudChromium-macOS-arm64.sha256
           retention-days: 7
           compression-level: 0
 

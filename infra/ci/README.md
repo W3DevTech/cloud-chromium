@@ -3,7 +3,7 @@
 The Linux worker starts a private persistent Go Dex operator issuer,
 loopback-only control plane, TLS gateway, and remote fixture. The workspace must be checked out at
 `~/project`, and the guest browser must be installed as
-`/opt/cloud-chromium/chrome`.
+`/opt/cloud-chromium/CloudChromium`.
 
 On the guest, run:
 
@@ -40,7 +40,7 @@ On the macOS runner, run:
 
 ```sh
 bash infra/ci/run-macos-native-login.sh \
-  /absolute/path/to/chrome \
+  /absolute/path/to/CloudChromium \
   "$RUNNER_TEMP/cloud-chromium-guest/ssh-config" \
   linux-worker
 ```

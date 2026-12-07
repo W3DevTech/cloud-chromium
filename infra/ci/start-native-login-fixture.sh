@@ -6,7 +6,7 @@ umask 077
 repo="$HOME/project"
 root="$HOME/ci-fixture"
 state="$root/native-login"
-chrome_binary="${CLOUD_CHROME_TEST_CHROME_BINARY:-/opt/cloud-chromium/chrome}"
+chrome_binary="${CLOUD_CHROME_TEST_CHROME_BINARY:-/opt/cloud-chromium/CloudChromium}"
 dex_port="${CLOUD_CHROME_TEST_FIXTURE_DEX_PORT:-19443}"
 product_port="${CLOUD_CHROME_TEST_FIXTURE_PRODUCT_PORT:-18443}"
 fixture_port="${CLOUD_CHROME_TEST_FIXTURE_PAGE_PORT:-18888}"

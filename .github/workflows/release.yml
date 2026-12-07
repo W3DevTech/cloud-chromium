@@ -83,16 +83,16 @@ jobs:
           linux_bundle="$RUNNER_TEMP/linux-release-bundle"
           mkdir -p "$assets" "$linux_bundle"
 
-          mac_archive="$input/macos/Chromium-macOS-arm64.zip"
+          mac_archive="$input/macos/CloudChromium-macOS-arm64.zip"
           linux_archive="$input/linux/linux-worker.tar.gz"
           test -s "$mac_archive"
           test -s "$linux_archive"
-          (cd "$input/macos" && sha256sum --check Chromium-macOS-arm64.sha256)
+          (cd "$input/macos" && sha256sum --check CloudChromium-macOS-arm64.sha256)
           unzip -tq "$mac_archive"
           tar -xzf "$linux_archive" -C "$linux_bundle"
           (cd "$linux_bundle" && sha256sum --strict --check SHA256SUMS)
-          test -x "$linux_bundle/chrome"
-          "$linux_bundle/chrome" --version
+          test -x "$linux_bundle/CloudChromium"
+          "$linux_bundle/CloudChromium" --version
 
           mac_asset="cloud-chromium-$RELEASE_TAG-macos-arm64.zip"
           linux_asset="cloud-chromium-$RELEASE_TAG-linux-x86_64.tar.gz"
@@ -120,8 +120,8 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<NOTES
           ## Downloads
 
-          - **macOS Apple Silicon:** `$mac_asset` contains the `Chromium.app` bundle. Unpack it and move the app to `/Applications`. This development build is unsigned and not notarized, so macOS Gatekeeper may require explicit approval on first launch.
-          - **Linux x86_64:** `$linux_asset` contains the Chromium executable and its runtime files. Extract it and run `./chrome`. This is a runtime archive rather than a distro-specific `.deb` or `.rpm` installer. The build is verified on Ubuntu 24.04.
+          - **macOS Apple Silicon:** `$mac_asset` contains the `CloudChromium.app` bundle. Unpack it and move the app to `/Applications`. This development build is unsigned and not notarized, so macOS Gatekeeper may require explicit approval on first launch.
+          - **Linux x86_64:** `$linux_asset` contains the CloudChromium executable and its runtime files. Extract it and run `./CloudChromium`. This is a runtime archive rather than a distro-specific `.deb` or `.rpm` installer. The build is verified on Ubuntu 24.04.
 
           Verify the downloaded archives with `SHA256SUMS.txt`. `BUILD-INFO.txt` records the source commit, Chromium fork pin and native patch digest.
           NOTES
