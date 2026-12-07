@@ -30739,10 +30739,10 @@ index 0000000000000000000000000000000000000000..818bafce9519e7b6b7694875d16dbdaf
 +}
 diff --git a/chrome/browser/ui/views/cloud_chrome/command_bar_host.cc b/chrome/browser/ui/views/cloud_chrome/command_bar_host.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..722983b1a14f57d2ec2127a5f3bcf6e0fd688537
+index 0000000000000000000000000000000000000000..694dcbb3183bb3f1548cde9c4d1587a5b6b9d695
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/command_bar_host.cc
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,184 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -30800,7 +30800,8 @@ index 0000000000000000000000000000000000000000..722983b1a14f57d2ec2127a5f3bcf6e0
 +
 +views::Widget* CommandBarHost::GetBrowserWidget() const {
 +  ui::BaseWindow* window = browser_->GetWindow();
-+  gfx::NativeWindow native_window = window ? window->GetNativeWindow() : nullptr;
++  gfx::NativeWindow native_window =
++      window ? window->GetNativeWindow() : gfx::NativeWindow();
 +  return native_window ? views::Widget::GetWidgetForNativeWindow(native_window)
 +                       : nullptr;
 +}
