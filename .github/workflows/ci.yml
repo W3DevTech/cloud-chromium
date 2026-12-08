@@ -1,0 +1,45 @@
+name: CI
+# Fast check for the outer Bun/TypeScript repository (contracts, SDK, CLI,
+# identity, control plane, worker, integration tests). No Chromium is built or
+# fetched here.
+#
+# The native Chromium builds live elsewhere: macos-fork-build.yml (macOS) and
+# mac-linux-acceptance.yml (the Linux Chromium build and acceptance run). They
+# are intentionally not triggered from this workflow.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+# One run per ref; a new push to a pull request cancels the stale run, but
+# runs on main and manual dispatches are never cancelled.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # deps/chromium is a very large submodule; none of these tests need it.
+          submodules: false
+          persist-credentials: false
+      # Same tag and Bun version as the other workflows (those pin
+      # oven-sh/setup-bun by version tag, not commit SHA).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Install workspaces
+        run: bun install
+      # Tests that need a real browser read CLOUD_CHROME_TEST_CHROME_BINARY (or
+      # other opt-in variables such as CLOUD_CHROME_TEST_SYSTEM_STORE) and skip
+      # themselves when it is unset, which it is here. Native/real-browser
+      # coverage belongs to the heavy workflows, not this one.
+      - name: Unit and integration tests
+        run: bun test ./apps ./packages ./services ./tests
+      - name: Typecheck
+        run: bun run typecheck
