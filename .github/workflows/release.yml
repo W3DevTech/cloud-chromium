@@ -44,7 +44,12 @@ jobs:
             exit 1
           fi
 
-  build:
+  # The two platforms build and publish independently. Linux finishes in
+  # roughly an hour; the hosted macOS build can take most of a job's time
+  # limit. If the macOS build fails or times out, use "Re-run failed jobs" on
+  # this run: it rebuilds macOS and attaches the package to the release that
+  # Linux already published, without a new tag.
+  build-linux:
     needs: validate-tag
     permissions:
       actions: read
@@ -52,10 +57,20 @@ jobs:
     uses: ./.github/workflows/mac-linux-acceptance.yml
     with:
       build_only: true
+      linux_build_only: true
       worker_network: runner-vm
 
-  publish:
-    needs: [validate-tag, build]
+  build-macos:
+    needs: validate-tag
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/macos-fork-build.yml
+    with:
+      build_only: true
+
+  publish-linux:
+    needs: [validate-tag, build-linux]
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -63,97 +78,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-fork-worker
+          path: ${{ runner.temp }}/release-inputs/linux
+      - name: Verify and attach the Linux package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash infra/ci/publish-release-platform.sh linux "$RUNNER_TEMP/release-inputs/linux"
+
+  publish-macos:
+    # Ordered after publish-linux only so the two jobs never race to create
+    # the release; it still runs when the Linux side failed.
+    needs: [validate-tag, build-macos, publish-linux]
+    if: ${{ !cancelled() && needs.validate-tag.result == 'success' && needs.build-macos.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: chromium-arm64-development
           path: ${{ runner.temp }}/release-inputs/macos
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-fork-worker
-          path: ${{ runner.temp }}/release-inputs/linux
-      - name: Verify and stage release assets
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          input="$RUNNER_TEMP/release-inputs"
-          assets="$RUNNER_TEMP/release-assets"
-          linux_bundle="$RUNNER_TEMP/linux-release-bundle"
-          mkdir -p "$assets" "$linux_bundle"
-
-          mac_archive="$input/macos/CloudChromium-macOS-arm64.zip"
-          linux_archive="$input/linux/linux-worker.tar.gz"
-          test -s "$mac_archive"
-          test -s "$linux_archive"
-          (cd "$input/macos" && sha256sum --check CloudChromium-macOS-arm64.sha256)
-          unzip -tq "$mac_archive"
-          tar -xzf "$linux_archive" -C "$linux_bundle"
-          (cd "$linux_bundle" && sha256sum --strict --check SHA256SUMS)
-          test -x "$linux_bundle/CloudChromium"
-          "$linux_bundle/CloudChromium" --version
-
-          mac_asset="cloud-chromium-$RELEASE_TAG-macos-arm64.zip"
-          linux_asset="cloud-chromium-$RELEASE_TAG-linux-x86_64.tar.gz"
-          cp "$mac_archive" "$assets/$mac_asset"
-          cp "$linux_archive" "$assets/$linux_asset"
-          (
-            cd "$assets"
-            sha256sum "$mac_asset" "$linux_asset" > SHA256SUMS.txt
-            sha256sum --check SHA256SUMS.txt
-          )
-
-          fork_revision="$(git rev-parse "$GITHUB_SHA:deps/chromium")"
-          patch_sha256="$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)"
-          cat > "$assets/BUILD-INFO.txt" <<INFO
-          Release tag: $RELEASE_TAG
-          Outer source commit: $GITHUB_SHA
-          Chromium fork commit: $fork_revision
-          Native source patch SHA-256: $patch_sha256
-          macOS package: Apple Silicon arm64
-          Linux package: x86_64 runtime bundle, built and verified on Ubuntu 24.04
-          macOS signing: unsigned
-          macOS notarization: not configured
-          INFO
-
-          cat > "$RUNNER_TEMP/release-notes.md" <<NOTES
-          ## Downloads
-
-          - **macOS Apple Silicon:** `$mac_asset` contains the `CloudChromium.app` bundle. Unpack it and move the app to `/Applications`. This development build is unsigned and not notarized, so macOS Gatekeeper may require explicit approval on first launch.
-          - **Linux x86_64:** `$linux_asset` contains the CloudChromium executable and its runtime files. Extract it and run `./CloudChromium`. This is a runtime archive rather than a distro-specific `.deb` or `.rpm` installer. The build is verified on Ubuntu 24.04.
-
-          Verify the downloaded archives with `SHA256SUMS.txt`. `BUILD-INFO.txt` records the source commit, Chromium fork pin and native patch digest.
-          NOTES
-      - name: Publish the verified packages
+      - name: Verify and attach the macOS package
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          assets="$RUNNER_TEMP/release-assets"
-          mac_asset="cloud-chromium-$RELEASE_TAG-macos-arm64.zip"
-          linux_asset="cloud-chromium-$RELEASE_TAG-linux-x86_64.tar.gz"
-          api_path="repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            release_json="$(gh api "$api_path")"
-            is_draft="$(jq -r '.draft' <<<"$release_json")"
-            if [[ "$is_draft" != true ]]; then
-              for asset in "$mac_asset" "$linux_asset" SHA256SUMS.txt BUILD-INFO.txt; do
-                jq -e --arg asset "$asset" '.assets | any(.name == $asset)' <<<"$release_json" >/dev/null || {
-                  echo "Release $RELEASE_TAG already exists without $asset" >&2
-                  exit 1
-                }
-              done
-              echo "Release $RELEASE_TAG is already published with all expected assets"
-              exit 0
-            fi
-            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
-          else
-            gh release create "$RELEASE_TAG" --verify-tag --draft \
-              --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
-          fi
-          gh release upload "$RELEASE_TAG" \
-            "$assets/$mac_asset" "$assets/$linux_asset" \
-            "$assets/SHA256SUMS.txt" "$assets/BUILD-INFO.txt" --clobber
-          gh release edit "$RELEASE_TAG" --draft=false
+        run: bash infra/ci/publish-release-platform.sh macos "$RUNNER_TEMP/release-inputs/macos"
