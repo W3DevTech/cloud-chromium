@@ -13,7 +13,7 @@ jq -e --arg repository "$GITHUB_REPOSITORY" --arg kind "$kind" '
   .status == "completed" and
   .conclusion == "failure" and
   (((.path | split("@")[0] | endswith(".github/workflows/mac-linux-acceptance.yml")) and .event == "workflow_dispatch") or
-   ($kind == "macos" and ((.path | split("@")[0] | endswith(".github/workflows/macos-fork-build.yml")) and .event == "workflow_dispatch")))
+   ($kind == "macos" and ((.path | split("@")[0] | endswith(".github/workflows/macos-fork-build.yml")) and (.event == "workflow_dispatch" or .event == "push" or .event == "schedule"))))
 ' <<<"$run_json" >/dev/null
 artifact_name="chromium-build-checkpoint-$kind"
 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" \

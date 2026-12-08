@@ -23,12 +23,26 @@ on:
         description: Failed trusted-main macOS build run with an in-progress checkpoint
         required: false
         type: string
+  # Releases build macOS from a tag, which can only read the compiler cache.
+  # These main-branch runs are what write it: once when the native inputs
+  # change, and weekly so GitHub's seven-day cache eviction never empties it
+  # before the next release.
   push:
     branches:
-      - feat/mac-arm64-check-20261201
+      - main
     paths:
       - ".github/workflows/macos-fork-build.yml"
+      - "deps/chromium"
       - "scripts/chromium/macos-source.patch"
+      - "infra/ci/build-macos-fork.sh"
+  schedule:
+    - cron: "17 3 * * 1"
+
+concurrency:
+  # One cache-writing build at a time on main; a newer push supersedes it.
+  # A release tag push also reports event_name 'push', so the ref is checked.
+  group: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && 'macos-cache-main' || format('macos-fork-build-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
 permissions:
   contents: read
@@ -164,7 +178,7 @@ jobs:
         run: |
           python3 "$GITHUB_WORKSPACE/infra/ci/run-with-checkpoint-budget.py" \
             --job-start-epoch "$CLOUD_CHROME_JOB_START_EPOCH" \
-            --reserve-seconds ${{ inputs.build_only && 900 || 3600 }} \
+            --reserve-seconds ${{ (inputs.build_only || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule'))) && 900 || 3600 }} \
             --incomplete-marker "$RUNNER_TEMP/chromium-build-incomplete.json" -- \
             bash "$GITHUB_WORKSPACE/infra/ci/build-macos-fork.sh"
 
@@ -184,7 +198,7 @@ jobs:
           compression-level: 0
 
       - name: Verify native Space windows, profile restart and browser automation
-        if: ${{ !inputs.build_only }}
+        if: ${{ !inputs.build_only && !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) }}
         run: |
           python3 "$GITHUB_WORKSPACE/infra/ci/run-with-checkpoint-budget.py" \
             --job-start-epoch "$CLOUD_CHROME_JOB_START_EPOCH" --reserve-seconds 3600 \
