@@ -31,10 +31,13 @@ if [[ -n "${CLOUD_CHROME_BUILD_CHECKPOINT_DIR:-}" ]]; then
 fi
 # Compile the product WebUI before pulling in the full browser graph.
 autoninja -C out/CloudChrome chrome/browser/resources/cloud_chrome_remote:resources
-# Catch Mac-only compiler errors before the full app build.
-autoninja -C out/CloudChrome \
-  obj/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.o \
-  obj/chrome/browser/cloud_chrome/browser_tests/space_sidebar_browsertest.o
+# Catch Mac-only compiler errors before the full app build. Release-only
+# builds skip the browser test objects they will not package.
+if [[ "${CLOUD_CHROME_BUILD_ONLY:-0}" != "1" ]]; then
+  autoninja -C out/CloudChrome \
+    obj/chrome/browser/cloud_chrome/spaces/space_input_event_handler_mac.o \
+    obj/chrome/browser/cloud_chrome/browser_tests/space_sidebar_browsertest.o
+fi
 autoninja -C out/CloudChrome chrome
 sccache --show-stats | tee "$RUNNER_TEMP/macos-sccache-stats.txt"
 stop_sccache_stats_monitor

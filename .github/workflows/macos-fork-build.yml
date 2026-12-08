@@ -172,6 +172,7 @@ jobs:
 
       - name: Build Chromium and run headless page smoke
         env:
+          CLOUD_CHROME_BUILD_ONLY: ${{ inputs.build_only && '1' || '0' }}
           CLOUD_CHROME_BUILD_CHECKPOINT_DIR: ${{ inputs.checkpoint_run_id != '' && format('{0}/macos-checkpoint', runner.temp) || '' }}
           CLOUD_CHROME_EXPECTED_CHECKPOINT_RUN_ID: ${{ inputs.checkpoint_run_id }}
           CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD: ${{ steps.verify_macos_checkpoint.outputs.head_sha }}
