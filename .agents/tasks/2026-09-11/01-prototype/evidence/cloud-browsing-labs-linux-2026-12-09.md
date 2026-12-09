@@ -46,3 +46,8 @@ xvfb + CDP: chrome://settings/labs
 - `SpaceSidebarBrowserTest.*` passed on the gated build with
   `--enable-cloud-browsing` (exit 0; the switch appended by the updated test
   fixtures is what the gate now requires).
+
+- Published [v2026-12-09 Linux artifact](https://github.com/W3DevTech/cloud-chromium/releases/download/v2026-12-09/cloud-chromium-v2026-12-09-linux-x86_64.tar.gz)
+  verified: checksums pass, `CloudChromium 155.0.8052.0`, and under Xvfb/CDP the
+  shipped browser renders `chrome://settings/labs` with the
+  `cloud_chrome.browsing_enabled` toggle checked **off** by default.

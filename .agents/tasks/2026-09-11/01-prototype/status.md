@@ -251,3 +251,5 @@ The fork product now builds an executable named `CloudChromium` with no space on
 Release [v2026-12-07](https://github.com/W3DevTech/cloud-chromium/releases/tag/v2026-12-07) published both platform archives with the `CloudChromium` executable: the Linux runtime reports `CloudChromium 155.0.8052.0` and the macOS archive contains `CloudChromium.app/Contents/MacOS/CloudChromium`. Downloads verified against the per-platform checksums after publication. [Rename evidence](evidence/cloudchromium-product-rename-linux-2026-12-06.md)
 
 Cloud browsing (Spaces, product sidebar, Space-aware command bar) is now off by default and must be enabled from the new `chrome://settings/labs` page; `--enable-cloud-browsing` keeps tests and automation unaffected. [Labs evidence](evidence/cloud-browsing-labs-linux-2026-12-09.md)
+
+The [v2026-12-09 Linux release artifact](https://github.com/W3DevTech/cloud-chromium/releases/download/v2026-12-09/cloud-chromium-v2026-12-09-linux-x86_64.tar.gz) was verified to render the Labs page with the Cloud browsing toggle off by default; the macOS archive publishes from the same release run.
