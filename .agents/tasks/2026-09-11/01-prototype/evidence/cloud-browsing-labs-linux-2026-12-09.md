@@ -42,3 +42,7 @@ xvfb + CDP: chrome://settings/labs
   itself keeps initializing so the worker runtime and the acceptance harnesses
   are unaffected.
 - macOS verification runs in CI (release build is build-only).
+
+- `SpaceSidebarBrowserTest.*` passed on the gated build with
+  `--enable-cloud-browsing` (exit 0; the switch appended by the updated test
+  fixtures is what the gate now requires).
