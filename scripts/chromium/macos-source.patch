@@ -80,6 +80,28 @@ index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..1b4c96f898d5489d81854a72861104a2
          <message name="IDS_NEW_INCOGNITO_WINDOW" desc="The text label of a menu item for opening a new Incognito window">
            New &amp;Incognito window
          </message>
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..762c175f2b6187a37d6e1ee7a4a8ada0158a3325 100644
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -1041,6 +1041,17 @@
+       Please enter a shorter URL
+     </message>
+ 
++    <!-- Cloud Chromium Labs page -->
++    <message name="IDS_SETTINGS_LABS_PAGE_TITLE" desc="Name of the experimental Labs settings page.">
++      Labs
++    </message>
++    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_TITLE" desc="Label for the cloud browsing toggle on the Labs settings page.">
++      Cloud browsing
++    </message>
++    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION" desc="Description for the cloud browsing toggle on the Labs settings page. Explains that Spaces, the product sidebar and the Space-aware command bar stay off until enabled, and that the change applies after a relaunch.">
++      Spaces, the product sidebar and the Space-aware command bar stay off until you enable cloud browsing. The change takes effect after you relaunch CloudChromium.
++    </message>
++
+     <!-- Performance Page -->
+     <message name="IDS_SETTINGS_PERFORMANCE_PAGE_TITLE" desc="Name of the performance settings page.">
+       Performance
 diff --git a/chrome/app/theme/chromium/BRANDING b/chrome/app/theme/chromium/BRANDING
 index f8363d5b294fe210ebfdd18374e95b54d6ff5c17..829dc9cd21244b5a7278723a2405a34f0b80ab49 100644
 --- a/chrome/app/theme/chromium/BRANDING
@@ -193,10 +215,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..851e2892613f1deb26967bd9aab2d43fb62f9b2d
+index 0000000000000000000000000000000000000000..47ee0220ed2a8884f1f77162392430170cbbf214
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,349 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -209,6 +231,20 @@ index 0000000000000000000000000000000000000000..851e2892613f1deb26967bd9aab2d43f
 +    "spaces/space_control_lease.h",
 +  ]
 +  public_deps = [ "//base" ]
++}
++
++source_set("cloud_browsing") {
++  sources = [
++    "cloud_browsing.cc",
++    "cloud_browsing.h",
++  ]
++  deps = [
++    "//base",
++    "//chrome/browser/profiles:profile",
++    "//chrome/common:constants",
++    "//chrome/common:non_code_constants",
++    "//components/prefs",
++  ]
 +}
 +
 +source_set("identity") {
@@ -6960,6 +6996,63 @@ index 0000000000000000000000000000000000000000..cca530b35e8035dab8545ee14d3499e1
 +}
 +
 +}  // namespace cloud_chrome::automation
+diff --git a/chrome/browser/cloud_chrome/cloud_browsing.cc b/chrome/browser/cloud_chrome/cloud_browsing.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..d514ded0f962d2c97c817609d2f4c3412b5edbee
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/cloud_browsing.cc
+@@ -0,0 +1,25 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/cloud_browsing.h"
++
++#include "base/command_line.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/common/chrome_switches.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_service.h"
++
++namespace cloud_chrome {
++
++bool IsCloudBrowsingEnabled(const Profile* profile) {
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kEnableCloudBrowsing)) {
++    return true;
++  }
++  return profile && profile->GetPrefs() &&
++         profile->GetPrefs()->GetBoolean(
++             prefs::kCloudChromeBrowsingEnabled);
++}
++
++}  // namespace cloud_chrome
+diff --git a/chrome/browser/cloud_chrome/cloud_browsing.h b/chrome/browser/cloud_chrome/cloud_browsing.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6dc254fba17b72191ebb2d38b199d47e7c3defc8
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/cloud_browsing.h
+@@ -0,0 +1,20 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_CLOUD_BROWSING_H_
++#define CHROME_BROWSER_CLOUD_CHROME_CLOUD_BROWSING_H_
++
++class Profile;
++
++namespace cloud_chrome {
++
++// Whether cloud browsing (Spaces, the product sidebar and the Space-aware
++// command bar) may run for `profile`. Reads the chrome://settings/labs
++// preference; the --enable-cloud-browsing switch force-enables it for tests
++// and automation.
++bool IsCloudBrowsingEnabled(const Profile* profile);
++
++}  // namespace cloud_chrome
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_CLOUD_BROWSING_H_
 diff --git a/chrome/browser/cloud_chrome/command_bar/all_spaces_tab_provider.cc b/chrome/browser/cloud_chrome/command_bar/all_spaces_tab_provider.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..a0f4fc7446b059c6de0e7674b1c908f8d2a502e5
@@ -18730,10 +18823,10 @@ index 0000000000000000000000000000000000000000..296e609f726dac16778ff26c46873742
 +}  // namespace cloud_chrome::identity
 diff --git a/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..32ca4a55a3cbb77043356691bd1af5c23bb44bbd
+index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59d52d5ddd
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc
-@@ -0,0 +1,1512 @@
+@@ -0,0 +1,1522 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -18762,6 +18855,8 @@ index 0000000000000000000000000000000000000000..32ca4a55a3cbb77043356691bd1af5c2
 +#include <utility>
 +#include <vector>
 +
++#include "chrome/common/chrome_switches.h"
++#include "base/command_line.h"
 +#include "base/feature_list.h"
 +#include "base/functional/bind.h"
 +#include "base/run_loop.h"
@@ -19007,6 +19102,10 @@ index 0000000000000000000000000000000000000000..32ca4a55a3cbb77043356691bd1af5c2
 +
 +class CommandBarBrowserTest : public InProcessBrowserTest {
 + public:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
 +  CommandBarBrowserTest() {
 +    // Must be set before the first window exists: the bar is created per
 +    // window in EmbedderBrowserWindowFeatures::Init.
@@ -19491,6 +19590,10 @@ index 0000000000000000000000000000000000000000..32ca4a55a3cbb77043356691bd1af5c2
 +// Same entry points, flag off: stock NewTab, no bar model at all.
 +class CommandBarFlagOffBrowserTest : public InProcessBrowserTest {
 + public:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
 +  CommandBarFlagOffBrowserTest() {
 +    feature_list_.InitAndDisableFeature(kCloudChromeCommandBar);
 +  }
@@ -21819,14 +21922,15 @@ index 0000000000000000000000000000000000000000..c557dd7f411dacb0d40075839e7c1082
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..371030d8ce91ee97cec22d8b79c2b391cb7e807d
+index 0000000000000000000000000000000000000000..b732f50b3e611eba4e06926f078c079cbbd8586d
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
-@@ -0,0 +1,824 @@
+@@ -0,0 +1,831 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
++#include "chrome/common/chrome_switches.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_input_event_handler.h"
 +
 +#include <cstdlib>
@@ -22038,7 +22142,13 @@ index 0000000000000000000000000000000000000000..371030d8ce91ee97cec22d8b79c2b391
 +
 +}  // namespace
 +
-+class SpaceInputEventHandlerBrowserTest : public InProcessBrowserTest {};
++class SpaceInputEventHandlerBrowserTest : public InProcessBrowserTest {
++ public:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
++};
 +
 +IN_PROC_BROWSER_TEST_F(SpaceInputEventHandlerBrowserTest,
 +                       OSDispatchedInputIsGatedPerSpace) {
@@ -23298,14 +23408,16 @@ index 0000000000000000000000000000000000000000..1c31187b5151ab69876bf36a9fd72577
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_PROFILE_MANAGER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..4154942b4ffe958f714372afdcb5d4b0eef26243
+index 0000000000000000000000000000000000000000..aae5bda67f6bc24bfbeea05b02c56a23277f01fc
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc
-@@ -0,0 +1,843 @@
+@@ -0,0 +1,849 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
++#include "chrome/common/chrome_switches.h"
++#include "base/command_line.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_profile_manager.h"
 +
 +#include <optional>
@@ -23500,6 +23612,10 @@ index 0000000000000000000000000000000000000000..4154942b4ffe958f714372afdcb5d4b0
 +
 +class SpaceProfileManagerBrowserTest : public InProcessBrowserTest {
 + public:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
 +  SpaceProfileManagerBrowserTest() {
 +    feature_list_.InitAndEnableFeature(features::kDestroyProfileOnBrowserClose);
 +  }
@@ -24721,10 +24837,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..85d07f9eaf2e658f15a9553fd1f7f5203f3a4d97
+index 0000000000000000000000000000000000000000..37277a3b00cbd908e04fa1c32e79d239bafa0345
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,1072 @@
+@@ -0,0 +1,1079 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -24732,6 +24848,8 @@ index 0000000000000000000000000000000000000000..85d07f9eaf2e658f15a9553fd1f7f520
 +#include <algorithm>
 +#include <utility>
 +
++#include "chrome/common/chrome_switches.h"
++#include "base/command_line.h"
 +#include "base/functional/bind.h"
 +#include "base/functional/callback_helpers.h"
 +#include "base/memory/raw_ptr.h"
@@ -24828,6 +24946,11 @@ index 0000000000000000000000000000000000000000..85d07f9eaf2e658f15a9553fd1f7f520
 +}  // namespace
 +
 +class SpaceSidebarBrowserTest : public InProcessBrowserTest {
++ public:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
 + protected:
 +  void CheckSpacePresentation(const char* space_id,
 +                              int expected_width,
@@ -26195,7 +26318,7 @@ index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..9d50335becd7ee1b2088c0562f405cf9
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..3addb2a572a56fb3c261c7402bb786c878b0c589 100644
+index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..73f4333701ed203712fe8807f91ca2a5130e89ae 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -24,6 +24,9 @@
@@ -26218,6 +26341,15 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..3addb2a572a56fb3c261c7402bb786c8
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
+@@ -1740,6 +1746,8 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
+                           const std::string& locale) {
+   TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
++  // Cloud Chromium: cloud browsing stays off until enabled in Labs.
++  registry->RegisterBooleanPref(prefs::kCloudChromeBrowsingEnabled, false);
+   // User prefs. Please keep this list alphabetized.
+   AccessibilityLabelsService::RegisterProfilePrefs(registry);
+   registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
 diff --git a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc b/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc
 index 210e73b316090c7a064689092c19f33b4b2b602e..4dac2b86f7397e8f064ec20840ff891e3ec5f744 100644
 --- a/chrome/browser/profiles/keep_alive/profile_keep_alive_types.cc
@@ -30270,8 +30402,197 @@ index 0000000000000000000000000000000000000000..3e24a368a9e5672f2818928b2422e0f7
 +    nativePairStatus.textContent = 'Could not load active Spaces.';
 +  }
 +}
+diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
+index e685cb690a150862e65c95edeb28fc9b4bdd4741..c3d0af22604d8c029668a0f378d70c0c1172dad7 100644
+--- a/chrome/browser/resources/settings/BUILD.gn
++++ b/chrome/browser/resources/settings/BUILD.gn
+@@ -434,6 +434,8 @@ build_webui("build") {
+       "default_browser_page/default_browser_browser_proxy.ts",
+       "default_browser_page/default_browser_page.html.ts",
+       "default_browser_page/default_browser_page.ts",
++      "labs_page/labs_page.html.ts",
++      "labs_page/labs_page.ts",
+       "languages_page/add_languages_dialog.html.ts",
+       "languages_page/add_languages_dialog.ts",
+       "languages_page/languages.ts",
+diff --git a/chrome/browser/resources/settings/labs_page/labs_page.html.ts b/chrome/browser/resources/settings/labs_page/labs_page.html.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..03c1bfb33023c6ee1ea71dd039a00ce8b5576d51
+--- /dev/null
++++ b/chrome/browser/resources/settings/labs_page/labs_page.html.ts
+@@ -0,0 +1,25 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++
++import type {SettingsLabsPageElement} from './labs_page.js';
++
++export function getHtml(this: SettingsLabsPageElement) {
++  return html`<!--_html_template_start_-->
++<settings-section page-title="$i18n{labsPageTitle}"
++    class="cr-centered-card-container">
++  <div class="cr-row first">
++    <div class="flex cr-padded-text">
++      <div class="secondary">$i18n{labsCloudBrowsingDescription}</div>
++    </div>
++  </div>
++  <settings-toggle-button
++      class="hr"
++      pref-key="cloud_chrome.browsing_enabled"
++      label="$i18n{labsCloudBrowsingTitle}">
++  </settings-toggle-button>
++</settings-section>
++<!--_html_template_end_-->`;
++}
+diff --git a/chrome/browser/resources/settings/labs_page/labs_page.ts b/chrome/browser/resources/settings/labs_page/labs_page.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b5cdcb23f6e7d4572df8184dbc92cdc0927edfdd
+--- /dev/null
++++ b/chrome/browser/resources/settings/labs_page/labs_page.ts
+@@ -0,0 +1,51 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++/**
++ * @fileoverview
++ * 'settings-labs-page' holds experimental Cloud Chromium features. Cloud
++ * browsing stays off until it is enabled here.
++ */
++import '../controls/settings_toggle_button.js';
++import '../settings_page/settings_section.js';
++
++import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++import {getCss as getCrSharedStyle} from 'chrome://resources/cr_elements/cr_shared_style_lit.css.js';
++import {RouteObserverMixinLit} from '../router.js';
++import type {SearchResult} from '../search_settings.js';
++import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
++import {getCss as getSettingsSharedLit} from '../settings_shared_lit.css.js';
++
++import {getHtml} from './labs_page.html.js';
++
++const SettingsLabsPageElementBase = RouteObserverMixinLit(CrLitElement);
++
++export class SettingsLabsPageElement extends SettingsLabsPageElementBase
++    implements SettingsPlugin {
++  static get is() {
++    return 'settings-labs-page';
++  }
++
++  static override get styles() {
++    return [getCrSharedStyle(), getSettingsSharedLit()];
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  // SettingsPlugin implementation. The Labs page is not searchable yet.
++  searchContents(): Promise<SearchResult> {
++    return Promise.resolve(
++        {canceled: false, matchCount: 0, wasClearSearch: false});
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'settings-labs-page': SettingsLabsPageElement;
++  }
++}
++
++customElements.define(SettingsLabsPageElement.is, SettingsLabsPageElement);
+diff --git a/chrome/browser/resources/settings/route.ts b/chrome/browser/resources/settings/route.ts
+index 2aaa938c7e14a03b6528aa087ff6109f8ac335eb..de79fc6026a5bc08fa844cbf5cbf3da8e624fb41 100644
+--- a/chrome/browser/resources/settings/route.ts
++++ b/chrome/browser/resources/settings/route.ts
+@@ -306,6 +306,10 @@ function createRoutes(): SettingsRoutes {
+         loadTimeData.getString('performancePageTitle'));
+   }
+ 
++  // Cloud Chromium: experimental features.
++  r.LABS = r.BASIC.createSection(
++      '/labs', 'labs', loadTimeData.getString('labsPageTitle'));
++
+   return r as unknown as SettingsRoutes;
+ }
+ 
+diff --git a/chrome/browser/resources/settings/router.ts b/chrome/browser/resources/settings/router.ts
+index a6b043271a7318309f7490d90f6ffd8ee4bc0a2a..76a42b7b96eb67ea5a9b363b0177f454ba63857a 100644
+--- a/chrome/browser/resources/settings/router.ts
++++ b/chrome/browser/resources/settings/router.ts
+@@ -40,6 +40,7 @@ export interface SettingsRoutes {
+   HISTORY_SEARCH: Route;
+   IDENTITY_DOCS: Route;
+   INLINE_CUE_MENU: Route;
++  LABS: Route;
+   LANGUAGES: Route;
+   MANAGE_PROFILE: Route;
+   OFFER_WRITING_HELP: Route;
+diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html b/chrome/browser/resources/settings/settings_main/settings_main.html
+index b5c3842ff0449c621350a20e5bacdd1ce8577228..e0a383d65ad822b3fda183cf56a353fb66c304a1 100644
+--- a/chrome/browser/resources/settings/settings_main/settings_main.html
++++ b/chrome/browser/resources/settings/settings_main/settings_main.html
+@@ -104,6 +104,15 @@
+     </div>
+   </template>
+ 
++  <!-- Cloud Chromium: experimental features. -->
++  <div slot="view" id="labs">
++    <template is="dom-if" if="[[renderPlugin_(
++        routes_.LABS, lastRoute_, inSearchMode_)]]">
++      <settings-labs-page in-search-mode="[[inSearchMode_]]">
++      </settings-labs-page>
++    </template>
++  </div>
++
+   <template is="dom-if" if="[[showPage_(pageVisibility_.appearance)]]">
+     <div slot="view" id="appearance">
+       <template is="dom-if" if="[[renderPlugin_(
+diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/chrome/browser/resources/settings/settings_main/settings_main.ts
+index d9fd6ab2a9aa0dda6774762475b764eec7123c40..8254f22d34606f1842db999598c7287d30fb7549 100644
+--- a/chrome/browser/resources/settings/settings_main/settings_main.ts
++++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
+@@ -13,6 +13,7 @@ import 'chrome://resources/cr_elements/icons.html.js';
+ import '../about_page/about_page.js';
+ import '../ai_page/ai_page_index.js';
+ import '../appearance_page/appearance_page_index.js';
++import '../labs_page/labs_page.js';
+ import '../autofill_page/autofill_page_index.js';
+ import '../on_startup_page/on_startup_page.js';
+ import '../people_page/people_page_index.js';
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
+index 4a7bd7d746c199f242359280d4ada68862435d5a..9781cc3510be2498d62bbaee23f07708bc6a148e 100644
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
+@@ -116,6 +116,12 @@
+           $i18n{aiPageTitle}
+           <cr-ripple></cr-ripple>
+         </a>
++        <a role="menuitem" id="labs" href="/labs"
++            class="cr-nav-menu-item">
++          <cr-icon icon="settings20:stream-science"></cr-icon>
++          $i18n{labsPageTitle}
++          <cr-ripple></cr-ripple>
++        </a>
+         <a role="menuitem" id="appearance" href="/appearance"
+             hidden="[[!pageVisibility_.appearance]]"
+             class="cr-nav-menu-item">
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
+index 564554a675e1b9c16ecbd9414f14083ed1d024a3..53a15e9aeb704c862af4fbebe866a1d6069bc06f 100644
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.ts
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
+@@ -50,6 +50,7 @@ const pathToActionMap: Map<string, string> = new Map([
+   ['/privacy', 'SettingsMenu_PrivacyClicked'],
+   ['/performance', 'SettingsMenu_PerformanceClicked'],
+   ['/ai', 'SettingsMenu_AiPageEntryPointClicked'],
++  ['/labs', 'SettingsMenu_LabsClicked'],
+   ['/appearance', 'SettingsMenu_AppearanceClicked'],
+   ['/search', 'SettingsMenu_SearchClicked'],
+   ['/defaultBrowser', 'SettingsMenu_DefaultBrowserClicked'],
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..a00fdd0db07f50f481fcf70ca7988649df0dd4a0 100644
+index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..846dcec512f5c9de741809709a0b27e65f6d21f4 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
 @@ -186,6 +186,7 @@ if (!is_android) {
@@ -30282,16 +30603,17 @@ index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..a00fdd0db07f50f481fcf70ca7988649
        "//chrome/browser/contextual_cueing",
        "//chrome/browser/contextual_tasks:ui",
        "//chrome/browser/devtools",
-@@ -673,6 +674,8 @@ static_library("ui") {
+@@ -673,6 +674,9 @@ static_library("ui") {
      "//chrome/app/theme:chrome_unscaled_resources",
      "//chrome/browser:chained_back_navigation_tracker",
      "//chrome/browser:chrome_content_browser_client",
++    "//chrome/browser/cloud_chrome:cloud_browsing",
 +    "//chrome/browser/cloud_chrome:command_bar_spaces",
 +    "//chrome/browser/cloud_chrome:spaces",
      "//chrome/browser:font_pref",
      "//chrome/browser:renderer_preferences_util",
      "//chrome/browser:resources_util",
-@@ -974,12 +977,14 @@ static_library("ui") {
+@@ -974,12 +978,14 @@ static_library("ui") {
        ":ui_controller_factory",
        "//chrome/browser/ui/browser_active_state_manager",
        "//chrome/browser/ui/infobars",
@@ -30356,10 +30678,18 @@ index 6851f19ff8d0779cad56daada15c9124a3650a96..e528216141923ee7ecb9631c4aa8a5be
        break;
      }
 diff --git a/chrome/browser/ui/browser_window/internal/BUILD.gn b/chrome/browser/ui/browser_window/internal/BUILD.gn
-index d7e13688cae63ebb6a60ff18b3949d87b2747882..e211a4bd15b46345642e56b10e9919fab72a9e07 100644
+index d7e13688cae63ebb6a60ff18b3949d87b2747882..268fa052669a08ef8e85c15e595369a554dcd637 100644
 --- a/chrome/browser/ui/browser_window/internal/BUILD.gn
 +++ b/chrome/browser/ui/browser_window/internal/BUILD.gn
-@@ -66,6 +66,8 @@ source_set("internal") {
+@@ -15,6 +15,7 @@ source_set("internal") {
+   deps = [
+     "//base",
+     "//chrome/browser:browser_process",
++    "//chrome/browser/cloud_chrome:cloud_browsing",
+     "//chrome/browser:global_features",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/ui/browser_window",
+@@ -66,6 +67,8 @@ source_set("internal") {
        "//chrome/browser/actor/ui",
        "//chrome/browser/actor/ui/task_list_bubble:controller",
        "//chrome/browser/autocomplete:aim_eligibility_service",
@@ -30369,15 +30699,16 @@ index d7e13688cae63ebb6a60ff18b3949d87b2747882..e211a4bd15b46345642e56b10e9919fa
        "//chrome/browser/contextual_tasks:ui",
        "//chrome/browser/devtools",
 diff --git a/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc b/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
-index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..f32cfac40fb25700fbe3b9a2436a9fe9aec52ecd 100644
+index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..1a946bb3873156ac3651b7a3ebe2a19e0f51172c 100644
 --- a/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
 +++ b/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
-@@ -4,7 +4,14 @@
+@@ -4,7 +4,15 @@
  
  #include "chrome/browser/ui/browser_window/public/embedder_browser_window_features.h"
  
 +#include "base/feature_list.h"
 +#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/cloud_browsing.h"
 +#include "chrome/browser/cloud_chrome/command_bar/command_bar_features.h"
 +#include "chrome/browser/cloud_chrome/command_bar/command_bar_service.h"
 +#include "chrome/browser/cloud_chrome/command_bar/space_command_bar_environment.h"
@@ -30387,7 +30718,7 @@ index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..f32cfac40fb25700fbe3b9a2436a9fe9
  #include "chrome/browser/ui/views/frame/browser_view.h"
  
  DEFINE_USER_DATA(EmbedderBrowserWindowFeatures);
-@@ -21,7 +28,17 @@ EmbedderBrowserWindowFeatures* EmbedderBrowserWindowFeatures::From(
+@@ -21,7 +29,18 @@ EmbedderBrowserWindowFeatures* EmbedderBrowserWindowFeatures::From(
  }
  
  void EmbedderBrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
@@ -30395,7 +30726,8 @@ index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..f32cfac40fb25700fbe3b9a2436a9fe9
 +  // Check the flag before touching the browser process so a disabled build is
 +  // inert even where no browser process exists (unit tests).
 +  if (!base::FeatureList::IsEnabled(
-+          cloud_chrome::command_bar::kCloudChromeCommandBar)) {
++          cloud_chrome::command_bar::kCloudChromeCommandBar) ||
++      !cloud_chrome::IsCloudBrowsingEnabled(browser->GetProfile())) {
 +    return;
 +  }
 +  browser_ = browser;
@@ -30406,7 +30738,7 @@ index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..f32cfac40fb25700fbe3b9a2436a9fe9
  }
  
  void EmbedderBrowserWindowFeatures::InitPostWindowConstruction(
-@@ -31,9 +48,24 @@ void EmbedderBrowserWindowFeatures::InitPostWindowConstruction(
+@@ -31,9 +50,24 @@ void EmbedderBrowserWindowFeatures::InitPostWindowConstruction(
  
  void EmbedderBrowserWindowFeatures::InitPostBrowserViewConstruction(
      BrowserView* browser_view) {
@@ -32085,7 +32417,7 @@ index 0000000000000000000000000000000000000000..ff3ae747e6bf4492bc58b7b3b717ca70
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..aaa61454a9c5f5a60dc78070dc3a6e4063bb4bbc 100644
+index b0638c8e9df147e651c7e335a151834fcb652782..12348dc4bb4d34d5441cd93cf50282621ae76100 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -34,6 +34,7 @@
@@ -32096,18 +32428,19 @@ index b0638c8e9df147e651c7e335a151834fcb652782..aaa61454a9c5f5a60dc78070dc3a6e40
  #include "base/task/sequenced_task_runner.h"
  #include "base/task/single_thread_task_runner.h"
  #include "base/trace_event/trace_event.h"
-@@ -42,6 +43,10 @@
+@@ -42,6 +43,11 @@
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
  #include "chrome/browser/app_mode/app_mode_utils.h"
  #include "chrome/browser/browser_process.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/cloud_browsing.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
 +#endif
  #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
  #include "chrome/browser/desktop_to_mobile_promos/promos_utils.h"
  #include "chrome/browser/devtools/devtools_ui_controller.h"
-@@ -52,6 +57,9 @@
+@@ -52,6 +58,9 @@
  #include "chrome/browser/extensions/browser_extension_window_controller.h"
  #include "chrome/browser/extensions/extension_util.h"
  #include "chrome/browser/feature_engagement/tracker_factory.h"
@@ -32117,7 +32450,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..aaa61454a9c5f5a60dc78070dc3a6e40
  #include "chrome/browser/glic/public/features.h"
  #include "chrome/browser/headless/headless_mode_util.h"
  #include "chrome/browser/optimization_guide/optimization_guide_keyed_service.h"
-@@ -120,6 +128,7 @@
+@@ -120,6 +129,7 @@
  #include "chrome/browser/ui/side_panel/side_panel_enums.h"
  #include "chrome/browser/ui/side_panel/side_panel_registry.h"
  #include "chrome/browser/ui/side_panel/side_panel_ui.h"
@@ -32125,7 +32458,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..aaa61454a9c5f5a60dc78070dc3a6e40
  #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
  #include "chrome/browser/ui/tabs/features.h"
  #include "chrome/browser/ui/tabs/organizer/organizer_panel_state_controller.h"
-@@ -149,6 +158,9 @@
+@@ -149,6 +159,9 @@
  #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
  #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
  #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
@@ -32135,7 +32468,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..aaa61454a9c5f5a60dc78070dc3a6e40
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
  #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
-@@ -654,6 +666,56 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+@@ -654,6 +667,56 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
    return dst->HitTestPoint(*point);
  }
  
@@ -32192,13 +32525,14 @@ index b0638c8e9df147e651c7e335a151834fcb652782..aaa61454a9c5f5a60dc78070dc3a6e40
  }  // namespace
  
  // Implements the exclusive access context and bubble context.
-@@ -987,6 +1049,52 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -987,6 +1050,53 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
 +#if !BUILDFLAG(IS_ANDROID)
 +    if (g_browser_process && g_browser_process->GetFeatures() &&
-+        g_browser_process->GetFeatures()->space_browser_service()) {
++        g_browser_process->GetFeatures()->space_browser_service() &&
++        cloud_chrome::IsCloudBrowsingEnabled(browser_->GetProfile())) {
 +      auto* const space_service =
 +          g_browser_process->GetFeatures()->space_browser_service();
 +      space_sidebar_controller_ = space_service->CreateSidebarController();
@@ -32245,7 +32579,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..aaa61454a9c5f5a60dc78070dc3a6e40
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -2495,6 +2603,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2495,6 +2605,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -32327,7 +32661,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..aaa61454a9c5f5a60dc78070dc3a6e40
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -4148,6 +4331,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4148,6 +4333,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -32786,10 +33120,10 @@ index 62b07dca0834562cb0393b09e4754a7d40af68a2..4f40c04dc786deea2b32050678bd5ff2
    map.AddWebUIConfig(std::make_unique<CustomizeChromeUIConfig>());
 diff --git a/chrome/browser/ui/webui/cloud_chrome_command_bar/BUILD.gn b/chrome/browser/ui/webui/cloud_chrome_command_bar/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..8b91d9718fd4319d7e6d69f69e1303fb7fe12f68
+index 0000000000000000000000000000000000000000..c124561c435b2cee1bb393830b70b3d463655812
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_command_bar/BUILD.gn
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -32816,6 +33150,7 @@ index 0000000000000000000000000000000000000000..8b91d9718fd4319d7e6d69f69e1303fb
 +  ]
 +  public_deps = [
 +    ":mojo_bindings",
++    "//chrome/browser/cloud_chrome:cloud_browsing",
 +    "//chrome/browser/cloud_chrome:command_bar",
 +    "//chrome/browser/ui/webui/top_chrome",
 +    "//content/public/browser",
@@ -33268,10 +33603,10 @@ index 0000000000000000000000000000000000000000..07dbe07b4a97d8d54d848d66e04e0cc5
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_COMMAND_BAR_COMMAND_BAR_PAGE_HANDLER_H_
 diff --git a/chrome/browser/ui/webui/cloud_chrome_command_bar/command_bar_ui.cc b/chrome/browser/ui/webui/cloud_chrome_command_bar/command_bar_ui.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ba1d41f1f8815e9208206e300c7e504b85fba48
+index 0000000000000000000000000000000000000000..efe23eac5d56d76c5ad2d16980b1cd675d6132a4
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_command_bar/command_bar_ui.cc
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,121 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -33282,6 +33617,7 @@ index 0000000000000000000000000000000000000000..1ba1d41f1f8815e9208206e300c7e504
 +
 +#include "base/feature_list.h"
 +#include "base/functional/bind.h"
++#include "chrome/browser/cloud_chrome/cloud_browsing.h"
 +#include "chrome/browser/cloud_chrome/command_bar/command_bar_features.h"
 +#include "chrome/browser/cloud_chrome/command_bar/command_bar_service.h"
 +#include "chrome/browser/profiles/profile.h"
@@ -33309,7 +33645,9 @@ index 0000000000000000000000000000000000000000..1ba1d41f1f8815e9208206e300c7e504
 +    content::BrowserContext* browser_context) {
 +  return !browser_context->IsOffTheRecord() &&
 +         base::FeatureList::IsEnabled(
-+             cloud_chrome::command_bar::kCloudChromeCommandBar);
++             cloud_chrome::command_bar::kCloudChromeCommandBar) &&
++         cloud_chrome::IsCloudBrowsingEnabled(
++             Profile::FromBrowserContext(browser_context));
 +}
 +
 +bool CloudChromeCommandBarUIConfig::ShouldAutoResizeHost() {
@@ -36360,6 +36698,21 @@ index 0000000000000000000000000000000000000000..d98edabba6bda4b25ec25937ae2a347f
 +}  // namespace cloud_chrome::remote
 +
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_WORKER_ORIGIN_H_
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+index 35b8312c5630ec5d275b24d61d542fd1efa7033c..22bf37223d03b7f2086ee89f43b145563dc7289a 100644
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -1267,6 +1267,10 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+   // UI no longer exists.
+   static constexpr webui::LocalizedString kLocalizedStrings[] = {
+       {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
++      {"labsPageTitle", IDS_SETTINGS_LABS_PAGE_TITLE},
++      {"labsCloudBrowsingTitle", IDS_SETTINGS_LABS_CLOUD_BROWSING_TITLE},
++      {"labsCloudBrowsingDescription",
++       IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION},
+       {"generalPageTitle", IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
+       {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
+       {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
 diff --git a/chrome/chrome_paks.gni b/chrome/chrome_paks.gni
 index bf4f4183dc28488c6b04370f45f96ae44aefc51f..37e2d0de8f758bed28fc5d5419c50cd3352555f4 100644
 --- a/chrome/chrome_paks.gni
@@ -36409,6 +36762,39 @@ index 1a6b899b4bc3a35a53ca99d9b8b6d8cf25e7ea6a..adcaf359b82fe4fef6f2cd7a2b236397
  #endif  // OS_*
  
  #if BUILDFLAG(IS_MAC)
+diff --git a/chrome/common/chrome_switches.h b/chrome/common/chrome_switches.h
+index 58a7df2b46a1479924464c847d7879d02baa9694..c9441989cce3ffe88faab3a459d0d5cdfa2a3887 100644
+--- a/chrome/common/chrome_switches.h
++++ b/chrome/common/chrome_switches.h
+@@ -309,6 +309,11 @@ inline constexpr char kEnableAudioDebugRecordingsFromExtension[] =
+ // Enable auto-reload of pages on top-level error.
+ inline constexpr char kEnableAutoReload[] = "enable-auto-reload";
+ 
++// Force-enables Cloud Chromium's cloud browsing (Spaces, the product sidebar
++// and the Space-aware command bar) regardless of the chrome://settings/labs
++// preference. Used by tests and automation.
++inline constexpr char kEnableCloudBrowsing[] = "enable-cloud-browsing";
++
+ // Enables the multi-level undo system for bookmarks.
+ inline constexpr char kEnableBookmarkUndo[] = "enable-bookmark-undo";
+ 
+diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
+index a4b175a64f5a58eec344df0b38c49df459f16ba7..d19fac2f8ed0a38c6fb9cf1d7a62a12e72ef7632 100644
+--- a/chrome/common/pref_names.h
++++ b/chrome/common/pref_names.h
+@@ -3296,6 +3296,12 @@ inline constexpr char kCpuPerformanceTierOverride[] =
+ // Value indicating that the CPU performance tier has not been overridden.
+ inline constexpr int kCpuPerformanceTierOverrideNone = -1;
+ 
++// Cloud Chromium: whether cloud browsing (Spaces, the product sidebar and the
++// Space-aware command bar) is enabled for this profile. Off by default; the
++// user opts in from chrome://settings/labs.
++inline constexpr char kCloudChromeBrowsingEnabled[] =
++    "cloud_chrome.browsing_enabled";
++
+ }  // namespace prefs
+ 
+ #endif  // CHROME_COMMON_PREF_NAMES_H_
 diff --git a/chrome/installer/linux/BUILD.gn b/chrome/installer/linux/BUILD.gn
 index 26c3bd1dd651042dd5e62ade7415c6d903f2f5eb..8500e59124489d63b9423b8a87f3842f176bd8f7 100644
 --- a/chrome/installer/linux/BUILD.gn
