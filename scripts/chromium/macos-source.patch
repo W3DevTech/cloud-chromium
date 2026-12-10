@@ -110,6 +110,213 @@ index d9bc634c50302631422d32cadfa469c3648ddcb6..7c33bc967bdced1073cbd7fb9d9ed428
  
  // Omnibox Everywhere status tray icon menu
  #define IDC_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE                      54030
+diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
+index d308b02edb59ab848fec2d0baddfa958677b00fa..d6dd79caccf2cccbd4d25a62c94ca9292236d763 100644
+--- a/chrome/app/chromium_strings.grd
++++ b/chrome/app/chromium_strings.grd
+@@ -294,10 +294,10 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+         </then>
+         <else>
+           <message name="IDS_PRODUCT_NAME" desc="The Chrome application name" translateable="false">
+-            Chromium
++            CloudChromium
+           </message>
+           <message name="IDS_SHORT_PRODUCT_NAME" desc="The Chrome application short name." translateable="false">
+-            Chromium
++            CloudChromium
+           </message>
+         </else>
+       </if>
+@@ -364,7 +364,7 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+       </if>
+       <if expr="not is_macosx and not is_chromeos">
+         <message name="IDS_TASK_MANAGER_TITLE" desc="The title of the Task Manager window">
+-          Task Manager - Chromium
++          Task Manager - CloudChromium
+         </message>
+       </if>
+       <message name="IDS_TASK_MANAGER_SEARCH_PLACEHOLDER" desc="The placeholder text for the Search bar in the Task Manager window">
+@@ -452,7 +452,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+           </then>
+           <else>
+             <message name="IDS_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for titles displayed in tabs and popup windows">
+-              <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Chromium
++              <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - CloudChromium
+             </message>
+           </else>
+         </if>
+@@ -466,7 +466,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+       <if expr="not is_chromeos and not is_macosx">
+         <!-- Captive Portal Browser Window Title Format -->
+         <message name="IDS_CAPTIVE_PORTAL_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for titles displayed in captive portal popup windows">
+-          <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Network Sign-in - Chromium
++          <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Network Sign-in - CloudChromium
+         </message>
+       </if>
+       <if expr="is_chromeos">
+@@ -491,18 +491,18 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+         </then>
+         <else>
+           <message name="IDS_ACCESSIBLE_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for the accessible name of a tabbed browser window">
+-            <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Chromium
++            <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - CloudChromium
+           </message>
+         </else>
+       </if>
+       <message name="IDS_ACCESSIBLE_BETA_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for the accessible name of a tabbed browser window for the beta channel version of the browser">
+-        <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Chromium Beta
++        <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - CloudChromium Beta
+       </message>
+       <message name="IDS_ACCESSIBLE_DEV_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for the accessible name of a tabbed browser window for the developer (dev) channel version of the browser">
+-        <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Chromium Dev
++        <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - CloudChromium Dev
+       </message>
+       <message name="IDS_ACCESSIBLE_CANARY_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for the accessible name of a tabbed browser window for the canary (nightly build) channel version of the browser">
+-        <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - Chromium Canary
++        <ph name="PAGE_TITLE">$1<ex>Google</ex></ph> - CloudChromium Canary
+       </message>
+       <if expr="_is_chrome_for_testing_branded">
+         <then>
+@@ -547,7 +547,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+       </if>
+       <if expr="is_macosx">
+         <message name="IDS_MACOS_OBSOLETE" desc="A message displayed on an at-launch infobar and About (Help) page warning the user that the OS version they are using will soon be or is already unsupported.">
+-          To get future Chromium updates, you'll need macOS 13 or later. This computer is using macOS 12.
++          To get future CloudChromium updates, you'll need macOS 13 or later. This computer is using macOS 12.
+         </message>
+       </if>
+       <if expr="is_win">
+@@ -1147,12 +1147,12 @@ Chromium is unable to recover your settings.
+           </then>
+           <else>
+             <message name="IDS_ABOUT" desc="In Title Case: The text label of the About Chrome menu item">
+-              About &amp;Chromium
++              About &amp;CloudChromium
+             </message>
+           </else>
+         </if>
+         <message name="IDS_RELAUNCH_TO_UPDATE" desc="In Title Case: The text label of the relaunch to update Chrome menu item">
+-          Relaunch to Update &amp;Chromium
++          Relaunch to Update &amp;CloudChromium
+         </message>
+       </if>
+       <if expr="not use_titlecase and not is_chromeos">
+@@ -1164,12 +1164,12 @@ Chromium is unable to recover your settings.
+           </then>
+           <else>
+             <message name="IDS_ABOUT" desc="The text label of the About Chrome menu item">
+-              About &amp;Chromium
++              About &amp;CloudChromium
+             </message>
+           </else>
+         </if>
+         <message name="IDS_RELAUNCH_TO_UPDATE" desc="The text label of the relaunch to update Chrome menu item">
+-          Relaunch to update &amp;Chromium
++          Relaunch to update &amp;CloudChromium
+         </message>
+       </if>
+       <if expr="is_chromeos">
+@@ -1183,13 +1183,13 @@ Chromium is unable to recover your settings.
+ 
+       <if expr="is_macosx">
+         <message name="IDS_APP_MENU_PRODUCT_NAME" desc="The application's short name, used for the Mac's application menu, activity monitor, etc. This should be less than 16 characters. Example: Chrome, not Google Chrome." translateable="false">
+-          Chromium
++          CloudChromium
+         </message>
+         <message name="IDS_HELPER_NAME" desc="The helper application's name.  Should contain the Chrome application name (IDS_PRODUCT_NAME). Example: Google Chrome Helper.">
+-          Chromium Helper
++          CloudChromium Helper
+         </message>
+         <message name="IDS_SHORT_HELPER_NAME" desc="The helper application's short name, used for the Mac's application menu, activity monitor, etc. Example: Chrome Helper, not Google Chrome Helper.">
+-          Chromium Helper
++          CloudChromium Helper
+         </message>
+       </if>
+ 
+@@ -1832,13 +1832,13 @@ Chromium is unable to recover your settings.
+       <!-- Update Recommended dialog -->
+       <if expr="not is_chromeos">
+         <message name="IDS_UPDATE_RECOMMENDED_DIALOG_TITLE" desc="The window title for the Update Recommended dialog.">
+-          Relaunch Chromium
++          Relaunch CloudChromium
+         </message>
+         <message name="IDS_UPDATE_RECOMMENDED" desc="The main text of the Update Recommended dialog with a count of open Incognito windows.">
+           {COUNT, plural,
+-          =0 {A new update for Chromium is available and will be applied as soon as you relaunch.}
+-          =1 {A new update for Chromium is available and will be applied as soon as you relaunch. Your Incognito window won't reopen.}
+-          other {A new update for Chromium is available and will be applied as soon as you relaunch. Your # Incognito windows won't reopen.}}
++          =0 {A new update for CloudChromium is available and will be applied as soon as you relaunch.}
++          =1 {A new update for CloudChromium is available and will be applied as soon as you relaunch. Your Incognito window won't reopen.}
++          other {A new update for CloudChromium is available and will be applied as soon as you relaunch. Your # Incognito windows won't reopen.}}
+         </message>
+         <message name="IDS_RELAUNCH_AND_UPDATE" desc="The button in the Update Recommended dialog which updates and relaunches Chrome.">
+           Relaunch
+@@ -1867,23 +1867,23 @@ Chromium is unable to recover your settings.
+ 
+       <!-- Update bubble -->
+       <message name="IDS_REINSTALL_APP" desc="Text for the button the user clicks to reinstall the app.">
+-        Reinstall Chromium
++        Reinstall CloudChromium
+       </message>
+       <if expr="use_titlecase">
+         <message name="IDS_UPGRADE_BUBBLE_MENU_ITEM" desc="In Title Case: Text for the Chrome menu option replacing Update required.">
+-          Chromium is Out of Date
++          CloudChromium is Out of Date
+         </message>
+       </if>
+       <if expr="not use_titlecase">
+         <message name="IDS_UPGRADE_BUBBLE_MENU_ITEM" desc="Text for the Chrome menu option replacing Update required.">
+-          Chromium is out of date
++          CloudChromium is out of date
+         </message>
+       </if>
+       <message name="IDS_UPGRADE_BUBBLE_TITLE" desc="Text for the title of the upgrade bubble view.">
+-        Can't update Chromium
++        Can't update CloudChromium
+       </message>
+       <message name="IDS_UPGRADE_BUBBLE_TEXT" desc="Text for the upgrade bubble view full description.">
+-        Chromium couldn't update to the latest version, so you're missing out on new features and security fixes.
++        CloudChromium couldn't update to the latest version, so you're missing out on new features and security fixes.
+       </message>
+ 
+       <!-- User menu errors -->
+@@ -1913,16 +1913,16 @@ Chromium is unable to recover your settings.
+ 
+       <!-- Upgrade recovery bubble -->
+       <message name="IDS_RECOVERY_BUBBLE_TITLE" desc="Text for the title of the chrome recovery bubble view.">
+-        Chromium is out of date
++        CloudChromium is out of date
+       </message>
+       <if expr="use_titlecase">
+         <message name="IDS_RUN_RECOVERY" desc="In Title Case: Text for the button the user clicks to recover chromium and its updater.">
+-          Update Chromium
++          Update CloudChromium
+         </message>
+       </if>
+       <if expr="not use_titlecase">
+         <message name="IDS_RUN_RECOVERY" desc="Text for the button the user clicks to recover chromium and its updater.">
+-          Update Chromium
++          Update CloudChromium
+         </message>
+       </if>
+       <message name="IDS_RECOVERY_BUBBLE_TEXT" desc="Text for the chrome recovery bubble view full description.">
+@@ -1931,13 +1931,13 @@ Chromium is unable to recover your settings.
+ 
+       <!-- Critical Notification bubble -->
+       <message name="IDS_CRITICAL_NOTIFICATION_TITLE" desc="The title for a bubble that appears when there is a critical update and Chromium must restart to install it. It counts down a timer and then Chromium automatically restarts.">
+-        Chromium will restart in <ph name="REMAINING_TIME">$1<ex>1 minute, 7 seconds</ex></ph>
++        CloudChromium will restart in <ph name="REMAINING_TIME">$1<ex>1 minute, 7 seconds</ex></ph>
+       </message>
+       <message name="IDS_CRITICAL_NOTIFICATION_TITLE_ALTERNATE" desc="The title for a bubble that appears when there is a critical update and Chromium must restart to install it. The title was previously countng down to an automatic restart and now it has finished. Will only be seen if a web page stops the shutdown process.">
+-        Please restart Chromium now
++        Please restart CloudChromium now
+       </message>
+       <message name="IDS_CRITICAL_NOTIFICATION_TEXT" desc="Explanation text for the bubble that appears when there is a critical update and Chromium must restart to install it.">
+-        A special security update for Chromium was just applied. Restart now and we'll restore your tabs.
++        A special security update for CloudChromium was just applied. Restart now and we'll restore your tabs.
+       </message>
+ 
+       <!-- Desktop Capture -->
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
 index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..1b4c96f898d5489d81854a72861104a2d23d23f3 100644
 --- a/chrome/app/generated_resources.grd
@@ -142,6 +349,73 @@ index 13454227b584ce8b07a857ab7572090c2a7b1655..a1bb91f88f9b4b6bdcc1843489b51409
  	<key>NSUserNotificationAlertStyle</key>
  	<string>alert</string>
  </dict>
+diff --git a/chrome/app/settings_chromium_strings.grdp b/chrome/app/settings_chromium_strings.grdp
+index 237b2a8517c3c1e20595dacbb543a33d758b6c01..310836b16f037befc0c6867214f4736764616b7b 100644
+--- a/chrome/app/settings_chromium_strings.grdp
++++ b/chrome/app/settings_chromium_strings.grdp
+@@ -4,7 +4,7 @@
+   <!-- Shared across multiple page -->
+   <if expr="not is_chromeos">
+     <message name="IDS_RELAUNCH_CONFIRMATION_DIALOG_TITLE" desc="The title of the modal dialog that we show when users click on relaunch and they have open Incognito windows. The dialog serves to warn the users about losing their Incognito windows if they proceed with the relaunch.">
+-      Relaunch Chromium?
++      Relaunch CloudChromium?
+     </message>
+   </if>
+   <!-- About Page -->
+@@ -19,25 +19,25 @@
+     </then>
+     <else>
+       <message name="IDS_SETTINGS_ABOUT_PROGRAM" desc="Menu title for the About Chromium page.">
+-        About Chromium
++        About CloudChromium
+       </message>
+       <message name="IDS_SETTINGS_GET_HELP_USING_CHROME" desc="Text of the button which takes the user to the Chrome help page.">
+-        Get help with Chromium
++        Get help with CloudChromium
+       </message>
+     </else>
+   </if>
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_UPGRADE_UPDATING" desc="Status label: Updating Chromium">
+-      Updating Chromium
++      Updating CloudChromium
+     </message>
+     <message name="IDS_SETTINGS_UPGRADE_UPDATING_PERCENT" desc="Status label: Updating Chromium (90%)">
+-      Updating Chromium (<ph name="PROGRESS_PERCENT">$1<ex>90%</ex></ph>)
++      Updating CloudChromium (<ph name="PROGRESS_PERCENT">$1<ex>90%</ex></ph>)
+     </message>
+     <message name="IDS_SETTINGS_UPGRADE_SUCCESSFUL_RELAUNCH" desc="Status label: Successfully updated Chromium">
+-      Nearly up to date! Relaunch Chromium to finish updating.
++      Nearly up to date! Relaunch CloudChromium to finish updating.
+     </message>
+     <message name="IDS_SETTINGS_UPGRADE_UP_TO_DATE" desc="Status label: Already up to date (Chromium)">
+-      Chromium is up to date
++      CloudChromium is up to date
+     </message>
+   </if>
+   <if expr="is_chromeos">
+@@ -373,17 +373,17 @@
+   </message>
+   <if expr="not is_chromeos">
+     <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_CARD_HEADER_RESTART" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This title of the card is shown when Chrome is not up to date but there is an update available and the user needs to restart their browser to finish the update. Shown above the subtitle 'Relaunch to finish update. Your tabs will reopen'.">
+-      Chromium is out of date
++      CloudChromium is out of date
+     </message>
+     <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_CARD_HEADER_UPDATED" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This title of the card is shown when Chrome is up to date and the user does not need to take any action. Shown above the subtitle that is the Chrome version.">
+-      Chromium is up to date
++      CloudChromium is up to date
+     </message>
+   </if>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_NAVIGATION_ARIA_LABEL" desc="Safety Check settings page (chrome://settings/safetyCheck) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This string is for the accesibility label for the card to call out where to navigation will happen (chrome://settings/help) if the card is clicked.">
+-    Go to About Chromium page
++    Go to About CloudChromium page
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_RELAUNCH_ARIA_LABEL" desc="Safety Check settings page (chrome://settings/safetyCheck) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This string is for the accesibility label for the card to call out the click on card will result restarting the browser.">
+-    Relaunch Chromium
++    Relaunch CloudChromium
+   </message>
+   <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_ONE_PERMISSION_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permission was removed from an unused site and is shown if there is exactly one permission.">
+     You haven't visited recently. Chromium removed <ph name="PERMISSION">$1<ex>location</ex></ph>.
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
 index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..46c5bfd6fac2344f14a019d166e57cd854be6818 100644
 --- a/chrome/app/settings_strings.grdp
@@ -12310,10 +12584,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..5fcfb362daec806d1d5b3f36e31aa1ece0e7275e
+index 0000000000000000000000000000000000000000..1be126a9a290366451c33e60916918c3fd8a6aec
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,362 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -12631,7 +12905,10 @@ index 0000000000000000000000000000000000000000..5fcfb362daec806d1d5b3f36e31aa1ec
 +  source_set("browser_tests") {
 +    testonly = true
 +    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
-+    sources = [ "spaces/space_profile_manager_browsertest.cc" ]
++    sources = [
++      "product_name_browsertest.cc",
++      "spaces/space_profile_manager_browsertest.cc",
++    ]
 +    if (is_mac || is_linux) {
 +      sources += [
 +        "spaces/command_bar_browsertest.cc",
@@ -12652,6 +12929,7 @@ index 0000000000000000000000000000000000000000..5fcfb362daec806d1d5b3f36e31aa1ec
 +      ":command_bar",
 +      ":spaces",
 +      "//base/test:test_support",
++      "//chrome/app:branded_strings",
 +      "//chrome/browser:browser_process",
 +      "//chrome/browser/profiles",
 +      "//chrome/browser/ui",
@@ -30935,6 +31213,87 @@ index 0000000000000000000000000000000000000000..296e609f726dac16778ff26c46873742
 +}
 +
 +}  // namespace cloud_chrome::identity
+diff --git a/chrome/browser/cloud_chrome/product_name_browsertest.cc b/chrome/browser/cloud_chrome/product_name_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f3899db092471ada03a9bb48966c16791ee626f
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/product_name_browsertest.cc
+@@ -0,0 +1,75 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser tests for the CloudChromium product name. The branded resource
++// strings and the title of a normal tabbed window must say CloudChromium, not
++// the upstream "Chromium" product name.
++
++#include <string>
++
++#include "base/test/run_until.h"
++#include "build/build_config.h"
++#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/grit/branded_strings.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "chrome/test/base/ui_test_utils.h"
++#include "content/public/test/browser_test.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "url/gurl.h"
++
++namespace cloud_chrome {
++
++class CloudChromiumProductNameBrowserTest : public InProcessBrowserTest {};
++
++// The product name resources carry the branded name. The macOS helper and app
++// menu names are only compiled into mac builds, so they are guarded.
++IN_PROC_BROWSER_TEST_F(CloudChromiumProductNameBrowserTest,
++                       ProductNameStrings) {
++  EXPECT_EQ(u"CloudChromium", l10n_util::GetStringUTF16(IDS_PRODUCT_NAME));
++  EXPECT_EQ(u"CloudChromium",
++            l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_NAME));
++
++#if BUILDFLAG(IS_MAC)
++  EXPECT_EQ(u"CloudChromium",
++            l10n_util::GetStringUTF16(IDS_APP_MENU_PRODUCT_NAME));
++  EXPECT_EQ(u"CloudChromium Helper",
++            l10n_util::GetStringUTF16(IDS_HELPER_NAME));
++  EXPECT_EQ(u"CloudChromium Helper",
++            l10n_util::GetStringUTF16(IDS_SHORT_HELPER_NAME));
++#endif
++}
++
++// A normal tabbed window title is built from the window title format, so it
++// must end with the product name (on macOS the native title is the page title
++// alone; the product name is in the accessible title instead).
++IN_PROC_BROWSER_TEST_F(CloudChromiumProductNameBrowserTest,
++                       TabbedWindowTitleIncludesProductName) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), GURL("data:text/html,<title>Example page</title>")));
++
++  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser());
++  ASSERT_TRUE(view);
++
++  // The title format itself carries the product name and the page title.
++  const std::u16string formatted =
++      l10n_util::GetStringFUTF16(IDS_BROWSER_WINDOW_TITLE_FORMAT,
++                                 u"Example page");
++  EXPECT_NE(std::u16string::npos, formatted.find(u"CloudChromium"));
++
++  // The real window title of the tabbed window also carries it. Navigating
++  // updates the title asynchronously, so wait for it.
++  ASSERT_TRUE(base::test::RunUntil([&] {
++#if BUILDFLAG(IS_MAC)
++    return view->GetAccessibleWindowTitle().find(u"CloudChromium") !=
++           std::u16string::npos;
++#else
++    return view->GetWindowTitle().find(u"CloudChromium") !=
++           std::u16string::npos;
++#endif
++  })) << "window title never contained CloudChromium";
++}
++
++}  // namespace cloud_chrome
 diff --git a/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59d52d5ddd
