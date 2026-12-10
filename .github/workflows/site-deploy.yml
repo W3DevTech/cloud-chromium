@@ -32,5 +32,6 @@ jobs:
           vercel_org_id: team_bhbVYR6BqVYMXKwAp7F1k5ib
           vercel_project_id: prj_jyWnBtG7JLuC86Wjv0it8VyDBKJe
           package_manager: bun
+          node_version: '24'
           working_directory: apps/site
           environment: production
