@@ -16,6 +16,7 @@ import { PRODUCT_ROUTES, type ProductGateway } from "./auth/product-gateway";
 import type { AuthorizationActor } from "./authorization";
 import { DOCUMENT_JPEG_PROTOCOL } from "./viewer-frame-scope";
 import { framePhaseTimingEnabled, recordFramePhaseEvent } from "./frame-phase-timing";
+import { holdUntilBodyEnds, type WorkerActivity } from "./activity";
 
 /**
  * HTTP adapter for the deterministic command transport.
@@ -375,6 +376,8 @@ export class HttpCommandEndpoint {
 }
 
 export interface BunCommandServerOptions {
+  /** Records use so a launcher can stop an idle sandbox. */
+  activity?: WorkerActivity;
   /** Optional fixed token for the bounded standalone fixture server. */
   authentication?: {
     token: string;
@@ -443,6 +446,7 @@ interface BunServer {
 
 interface BunViewerSocketData {
   grant: ViewerGrant;
+  releaseActivity?: () => void;
   context?: PendingViewerTicket;
   reader?: ReadableStreamDefaultReader<Uint8Array>;
   expirationTimer?: ReturnType<typeof setTimeout>;
@@ -689,6 +693,9 @@ export class BunCommandServer {
       port: this.options.port ?? 0,
       fetch: async (request, websocketServer) => {
         const requestPath = new URL(request.url).pathname;
+        if (requestPath !== healthPath) {
+          this.options.activity?.touch();
+        }
         if (authPrefix !== undefined &&
           (requestPath === authPrefix || requestPath.startsWith(authPrefix + "/"))) {
           try {
@@ -882,7 +889,9 @@ export class BunCommandServer {
         }
         if (requestPath === streamPath) {
           websocketServer.timeout(request, 0);
-          return this.endpoint.handleStream(request);
+          const response = await this.endpoint.handleStream(request);
+          return this.options.activity === undefined || !response.ok
+            ? response : holdUntilBodyEnds(response, this.options.activity.hold());
         }
         if (requestPath === viewerSessionPath) {
           const response = await this.endpoint.handleViewerSession(request, {
@@ -955,6 +964,7 @@ export class BunCommandServer {
         open: (socket) => {
           this.viewerSocketReservations = Math.max(0, this.viewerSocketReservations - 1);
           this.viewerSockets.add(socket);
+          socket.data.releaseActivity = this.options.activity?.hold();
           socket.data.timingConnectionSequence = ++this.viewerSocketSequence;
           socket.data.timingConnectionId = createViewerTimingConnectionId();
           socket.data.expirationTimer = setTimeout(() => {
@@ -1116,6 +1126,7 @@ export class BunCommandServer {
     }
     socket.data.closed = true;
     this.viewerSockets.delete(socket);
+    socket.data.releaseActivity?.();
     if (socket.data.expirationTimer !== undefined) {
       clearTimeout(socket.data.expirationTimer);
       socket.data.expirationTimer = undefined;

@@ -10,9 +10,11 @@ import {
   createProductAuthRoutes,
   createProductBetterAuth,
   DEFAULT_LOOPBACK_REDIRECT,
+  DrizzleLoginFlowStore,
   DrizzleProductSessionStore,
   isAllowedEmail,
   MemoryProductSessionStore,
+  type LoginFlowStore,
   type ProductAuthDatabase,
   type ProductSessionStore
 } from "../src";
@@ -25,9 +27,11 @@ interface Harness {
   routes: ReturnType<typeof createProductAuthRoutes>;
 }
 
-function harness(database: ProductAuthDatabase, sessions: ProductSessionStore, allowlist = ["@example.test"]): Harness {
+function harness(
+  database: ProductAuthDatabase, sessions: ProductSessionStore, allowlist = ["@example.test"], flows?: LoginFlowStore
+): Harness {
   const auth = createProductBetterAuth({ publicOrigin: ORIGIN, secret: SECRET, database, signUpAllowlist: allowlist });
-  const provider = new BetterAuthLoginProvider({ publicOrigin: ORIGIN, sessions });
+  const provider = new BetterAuthLoginProvider({ publicOrigin: ORIGIN, sessions, ...(flows ? { flows } : {}) });
   return { provider, routes: createProductAuthRoutes({ auth, provider, publicOrigin: ORIGIN, signUpOpen: allowlist.length > 0 }) };
 }
 
@@ -65,7 +69,7 @@ async function approve(h: Harness, flowId: string, cookie: string): Promise<URL>
 
 async function fullSignIn(h: Harness, email: string): Promise<{ sessionId: string; subjectId: string }> {
   const cookie = await signUp(h, email);
-  const start = h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
+  const start = await h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
   const callback = await approve(h, start.flowId, cookie);
   expect(callback.origin + callback.pathname).toBe(DEFAULT_LOOPBACK_REDIRECT);
   expect(callback.searchParams.get("state")).toBe(start.state);
@@ -78,9 +82,9 @@ async function fullSignIn(h: Harness, email: string): Promise<{ sessionId: strin
 }
 
 describe("product email/password sign-in", () => {
-  test("authorization URL stays under the issuer path the native browser checks", () => {
+  test("authorization URL stays under the issuer path the native browser checks", async () => {
     const h = memoryHarness();
-    const start = h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
+    const start = await h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
     const url = new URL(start.authorizationUrl);
     expect(h.provider.issuer).toBe(ORIGIN + "/auth");
     expect(url.origin).toBe(ORIGIN);
@@ -102,7 +106,7 @@ describe("product email/password sign-in", () => {
   test("a returning signed-in user sees Continue and can approve without a password", async () => {
     const h = memoryHarness();
     const cookie = await signUp(h, "again@example.test");
-    const start = h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
+    const start = await h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
     const page = await h.routes.handle(new Request(start.authorizationUrl.replace(ORIGIN, "http://127.0.0.1:8787"), {
       headers: { cookie }
     }));
@@ -116,7 +120,7 @@ describe("product email/password sign-in", () => {
   test("codes are single use and bound to state and redirect", async () => {
     const h = memoryHarness();
     const cookie = await signUp(h, "replay@example.test");
-    const start = h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
+    const start = await h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
     const code = (await approve(h, start.flowId, cookie)).searchParams.get("code")!;
     const reapprove = await h.routes.handle(post("/auth/authorize", { flow: start.flowId, decision: "allow" }, { cookie }));
     expect(reapprove.status).toBe(410);
@@ -132,7 +136,7 @@ describe("product email/password sign-in", () => {
   test("a wrong code consumes the flow", async () => {
     const h = memoryHarness();
     const cookie = await signUp(h, "guess@example.test");
-    const start = h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
+    const start = await h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
     const code = (await approve(h, start.flowId, cookie)).searchParams.get("code")!;
     await expect(h.provider.completeLogin({
       flowId: start.flowId, redirectUri: DEFAULT_LOOPBACK_REDIRECT, state: start.state, code: code + "x"
@@ -144,7 +148,7 @@ describe("product email/password sign-in", () => {
 
   test("an unapproved flow cannot be exchanged", async () => {
     const h = memoryHarness();
-    const start = h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
+    const start = await h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
     await expect(h.provider.completeLogin({
       flowId: start.flowId, redirectUri: DEFAULT_LOOPBACK_REDIRECT, state: start.state, code: "anything"
     })).rejects.toBeInstanceOf(IdentityProviderError);
@@ -153,7 +157,7 @@ describe("product email/password sign-in", () => {
   test("approval rejects cross-origin requests and anonymous callers", async () => {
     const h = memoryHarness();
     const cookie = await signUp(h, "csrf@example.test");
-    const start = h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
+    const start = await h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
     const crossOrigin = await h.routes.handle(post("/auth/authorize", { flow: start.flowId, decision: "allow" },
       { cookie, origin: "https://attacker.example" }));
     expect(crossOrigin.status).toBe(403);
@@ -163,17 +167,17 @@ describe("product email/password sign-in", () => {
 
   test("deny reports access_denied to the loopback callback", async () => {
     const h = memoryHarness();
-    const start = h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
+    const start = await h.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
     const response = await h.routes.handle(post("/auth/authorize", { flow: start.flowId, decision: "deny" }));
     const url = new URL((await response.json() as { redirectTo: string }).redirectTo);
     expect(url.searchParams.get("error")).toBe("access_denied");
-    expect(h.provider.describeFlow(start.flowId)).toBeUndefined();
+    expect(await h.provider.describeFlow(start.flowId)).toBeUndefined();
   });
 
-  test("unregistered redirects are refused", () => {
+  test("unregistered redirects are refused", async () => {
     const h = memoryHarness();
-    expect(() => h.provider.beginLogin({ redirectUri: "http://127.0.0.1:1/callback" }))
-      .toThrow(IdentityProviderError);
+    await expect(h.provider.beginLogin({ redirectUri: "http://127.0.0.1:1/callback" }))
+      .rejects.toThrow(IdentityProviderError);
   });
 
   test("sign-up honours the allowlist and is closed when it is empty", async () => {
@@ -235,15 +239,31 @@ describe.skipIf(databaseUrl === undefined)("product sign-in on Postgres", () => 
 
   test("accounts and product sessions persist across provider instances", async () => {
     const database = drizzleAdapter(client.db, { provider: "pg", schema: authSchema });
-    const first = harness(database, new DrizzleProductSessionStore(client.db));
+    const first = harness(database, new DrizzleProductSessionStore(client.db), undefined, new DrizzleLoginFlowStore(client.db));
     const email = "pg-" + crypto.randomUUID() + "@example.test";
     const session = await fullSignIn(first, email);
-    const restarted = harness(database, new DrizzleProductSessionStore(client.db));
+    const restarted = harness(database, new DrizzleProductSessionStore(client.db), undefined, new DrizzleLoginFlowStore(client.db));
     expect((await restarted.provider.getSession(session.sessionId))?.subjectId).toBe(session.subjectId);
     await restarted.provider.revokeSession(session.sessionId);
     expect(await first.provider.getSession(session.sessionId)).toBeUndefined();
     const signIn = await restarted.routes.handle(post("/auth/api/sign-in/email",
       { email, password: "correct horse battery" }));
     expect(signIn.status).toBe(200);
+  }, 30_000);
+
+  test("a sign-in started on one instance completes on another", async () => {
+    const database = drizzleAdapter(client.db, { provider: "pg", schema: authSchema });
+    const a = harness(database, new DrizzleProductSessionStore(client.db), undefined, new DrizzleLoginFlowStore(client.db));
+    const b = harness(database, new DrizzleProductSessionStore(client.db), undefined, new DrizzleLoginFlowStore(client.db));
+    const cookie = await signUp(a, "pg-" + crypto.randomUUID() + "@example.test");
+    const start = await a.provider.beginLogin({ redirectUri: DEFAULT_LOOPBACK_REDIRECT });
+    const callback = await approve(b, start.flowId, cookie);
+    await expect(a.provider.approve(start.flowId, "someone-else")).rejects.toThrow(IdentityProviderError);
+    const input = {
+      flowId: start.flowId, redirectUri: DEFAULT_LOOPBACK_REDIRECT, state: start.state,
+      code: callback.searchParams.get("code")!
+    };
+    const [first, second] = await Promise.allSettled([a.provider.completeLogin(input), b.provider.completeLogin(input)]);
+    expect([first.status, second.status].sort()).toEqual(["fulfilled", "rejected"]);
   }, 30_000);
 });

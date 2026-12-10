@@ -42,7 +42,7 @@ export function createProductAuthRoutes(options: ProductAuthRoutesOptions): Prod
 
 async function authorizePage(request: Request, options: ProductAuthRoutesOptions): Promise<Response> {
   const flowId = new URL(request.url).searchParams.get("flow") ?? "";
-  const flow = flowId ? options.provider.describeFlow(flowId) : undefined;
+  const flow = flowId ? await options.provider.describeFlow(flowId) : undefined;
   const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64");
   if (flow === undefined || flow.approved) {
     return html(renderPage({
@@ -84,7 +84,7 @@ async function authorizeDecision(
   const decision = body.decision;
   try {
     if (decision === "deny") {
-      return json({ redirectTo: options.provider.deny(flowId) });
+      return json({ redirectTo: await options.provider.deny(flowId) });
     }
     if (decision !== "allow") {
       return json({ errorCode: "INVALID_ARGUMENT" }, 400);

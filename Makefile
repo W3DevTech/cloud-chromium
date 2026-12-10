@@ -36,7 +36,7 @@ install: ## Install/link Bun workspace dependencies
 
 test: ## Run the outer scaffold tests without traversing Chromium
 	@cd "$$REPO_ROOT"
-	bun test ./packages/contracts/test ./packages/auth/test ./services/control-plane/test ./tests/integration
+	bun test ./packages/contracts/test ./packages/auth/test ./packages/launcher/test ./services/control-plane/test ./tests/integration
 
 test-integration: ## Run only the SDK/control-plane integration tests
 	@cd "$$REPO_ROOT"

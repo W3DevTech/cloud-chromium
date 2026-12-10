@@ -1,0 +1,21 @@
+{
+  "name": "@cloud-chrome/launcher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "approve": "bun src/approve.ts"
+  },
+  "dependencies": {
+    "@cloud-chrome/auth": "workspace:*",
+    "@cloud-chrome/identity": "workspace:*",
+    "drizzle-orm": "0.45.4"
+  },
+  "devDependencies": {
+    "@cloud-chrome/control-plane": "workspace:*",
+    "better-auth": "1.7.27"
+  }
+}

@@ -5,6 +5,6 @@
       "@cloud-chrome/contracts": ["./packages/contracts/src/index.ts"]
     }
   },
-  "include": ["apps/**/*.ts", "examples/**/*.ts", "packages/**/*.ts", "services/**/*.ts", "tests/**/*.ts", "infra/worker-image/product-https-client.ts", "infra/ci/vnc/**/*.ts"],
+  "include": ["apps/**/*.ts", "examples/**/*.ts", "packages/**/*.ts", "services/**/*.ts", "tests/**/*.ts", "infra/worker-image/product-https-client.ts", "infra/ci/vnc/**/*.ts", "infra/boat/**/*.ts"],
   "exclude": ["apps/site/**"]
 }

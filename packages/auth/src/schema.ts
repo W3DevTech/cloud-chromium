@@ -1,4 +1,4 @@
-import { boolean, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
 // Better Auth core tables. Property names are the field names Better Auth
 // expects; column names follow Postgres snake_case.
@@ -65,4 +65,43 @@ export const productSession = pgTable("product_session", {
   index("product_session_expires_at_idx").on(table.expiresAt)
 ]);
 
-export const authSchema = { user, session, account, verification, productSession };
+/**
+ * Pending product sign-ins. The launcher runs on serverless instances that do
+ * not share memory, so a flow started on one must be readable on another.
+ * Only a digest of the one-time code is stored.
+ */
+export const productLoginFlow = pgTable("product_login_flow", {
+  flowId: text("flow_id").primaryKey(),
+  state: text("state").notNull(),
+  redirectUri: text("redirect_uri").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  codeHash: text("code_hash"),
+  codeUserId: text("code_user_id").references(() => user.id, { onDelete: "cascade" }),
+  codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [index("product_login_flow_expires_at_idx").on(table.expiresAt)]);
+
+/**
+ * One row per account approved for a cloud sandbox. A row exists only after
+ * an operator approves the account; the launcher fills in the boat sandbox.
+ *
+ * status: stopped | starting | running | stopping | error
+ */
+export const cloudSandbox = pgTable("cloud_sandbox", {
+  userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  approvedAt: timestamp("approved_at", { withTimezone: true }).notNull(),
+  sandboxId: text("sandbox_id").unique(),
+  workerOrigin: text("worker_origin"),
+  status: text("status").notNull().default("stopped"),
+  /** Bumped for each new boat sandbox so create requests get a fresh idempotency key. */
+  generation: integer("generation").notNull().default(0),
+  startRequestedAt: timestamp("start_requested_at", { withTimezone: true }),
+  workerStartedAt: timestamp("worker_started_at", { withTimezone: true }),
+  lastActiveAt: timestamp("last_active_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [index("cloud_sandbox_status_idx").on(table.status)]);
+
+export const authSchema = {
+  user, session, account, verification, productSession, productLoginFlow, cloudSandbox
+};

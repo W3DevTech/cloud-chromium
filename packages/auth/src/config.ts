@@ -1,6 +1,7 @@
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createProductBetterAuth, requireOrigin } from "./better-auth";
-import { createAuthDatabaseClient } from "./db";
+import { createAuthDatabaseClient, type AuthDatabase } from "./db";
+import { DrizzleLoginFlowStore } from "./flow-store";
 import { BetterAuthLoginProvider } from "./login-provider";
 import { createProductAuthRoutes, type ProductAuthRoutes } from "./routes";
 import { authSchema } from "./schema";
@@ -9,6 +10,7 @@ import { DrizzleProductSessionStore } from "./session-store";
 export interface ProductAuthService {
   provider: BetterAuthLoginProvider;
   routes: ProductAuthRoutes;
+  database: AuthDatabase;
   close(): Promise<void>;
 }
 
@@ -17,7 +19,8 @@ export interface ProductAuthService {
  * Returns undefined when `CLOUD_CHROME_AUTH_DATABASE_URL` is not set.
  */
 export function productAuthFromEnvironment(
-  environment: Record<string, string | undefined>
+  environment: Record<string, string | undefined>,
+  options: { maxConnections?: number } = {}
 ): ProductAuthService | undefined {
   const databaseUrl = environment.CLOUD_CHROME_AUTH_DATABASE_URL;
   if (databaseUrl === undefined) {
@@ -32,7 +35,7 @@ export function productAuthFromEnvironment(
   const signUpAllowlist = (environment.CLOUD_CHROME_AUTH_SIGNUP_ALLOWLIST ?? "")
     .split(",").map((entry) => entry.trim()).filter(Boolean);
   const ttl = environment.CLOUD_CHROME_PRODUCT_SESSION_TTL_SECONDS;
-  const client = createAuthDatabaseClient(databaseUrl);
+  const client = createAuthDatabaseClient(databaseUrl, options);
   const auth = createProductBetterAuth({
     publicOrigin: origin,
     secret,
@@ -42,11 +45,13 @@ export function productAuthFromEnvironment(
   const provider = new BetterAuthLoginProvider({
     publicOrigin: origin,
     sessions: new DrizzleProductSessionStore(client.db),
+    flows: new DrizzleLoginFlowStore(client.db),
     ...(ttl === undefined ? {} : { sessionTtlMs: Number(ttl) * 1000 })
   });
   return {
     provider,
     routes: createProductAuthRoutes({ auth, provider, publicOrigin: origin, signUpOpen: signUpAllowlist.length > 0 }),
+    database: client.db,
     close: client.close
   };
 }

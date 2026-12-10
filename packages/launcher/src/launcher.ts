@@ -1,0 +1,262 @@
+import { BOOTING_STATES, READY_STATES, type BoatApi } from "./boat";
+import type { SandboxRecord, SandboxRegistry } from "./registry";
+import { sandboxSecret, verifySandboxSecret } from "./secret";
+
+/** What `/api/sandbox` tells the app. The app polls until `running`. */
+export type LaunchStatus =
+  | { state: "waitlist" }
+  | { state: "stopped" }
+  | { state: "busy"; retryAfterSeconds: number }
+  | { state: "starting"; phase: LaunchPhase; retryAfterSeconds: number }
+  | { state: "running"; workerOrigin: string };
+
+export type LaunchPhase = "creating" | "booting" | "resuming" | "stopping" | "hosting" | "worker";
+
+export interface LauncherOptions {
+  registry: SandboxRegistry;
+  boat: BoatApi;
+  /** Signs per-sandbox secrets. At least 32 characters. */
+  launcherSecret: string;
+  /** This launcher's origin, given to workers for introspection. */
+  launcherOrigin: string;
+  /** Saved boat snapshot that new sandboxes are created from. */
+  goldenSnapshot: string;
+  maxRunning?: number;
+  idleStopMs?: number;
+  sandboxType?: "small" | "default" | "large";
+  /** Worker port inside the sandbox. */
+  workerPort?: number;
+  /** Shell command that starts the worker; it reads the CLOUD_CHROME_* variables it is given. */
+  workerStartCommand?: string;
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+export interface IntrospectResult {
+  active: boolean;
+  subjectId?: string;
+  issuedAtMs?: number;
+  expiresAtMs?: number;
+}
+
+export interface HeartbeatResult {
+  action: "continue" | "stop";
+}
+
+export class LauncherError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+    this.name = "LauncherError";
+  }
+}
+
+export const DEFAULT_WORKER_START = "bash $HOME/cc/infra/boat/start-worker.sh";
+const WORKER_RESTART_AFTER_MS = 90_000;
+const START_GIVE_UP_MS = 10 * 60_000;
+const HEARTBEAT_GRACE_MS = 5 * 60_000;
+const BACKSTOP_TTL_SECONDS = 12 * 3600;
+
+/**
+ * Starts, finds and stops one boat sandbox per approved account.
+ *
+ * Every call to `ensure` advances the sandbox by at most one step and returns
+ * at once, so no request waits for a boot. The registry, not this object,
+ * holds all state, so any serverless instance can serve the next poll.
+ */
+export class Launcher {
+  private readonly maxRunning: number;
+  private readonly idleStopMs: number;
+  private readonly workerPort: number;
+  private readonly now: () => number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(private readonly options: LauncherOptions) {
+    if (options.launcherSecret.length < 32) {
+      throw new Error("launcher_secret_too_short");
+    }
+    this.maxRunning = options.maxRunning ?? 3;
+    this.idleStopMs = options.idleStopMs ?? 15 * 60_000;
+    this.workerPort = options.workerPort ?? 8787;
+    this.now = options.now ?? Date.now;
+    this.fetchImpl = options.fetch ?? fetch;
+  }
+
+  /** Current state without changing anything. */
+  async describe(userId: string): Promise<LaunchStatus> {
+    const record = await this.options.registry.get(userId);
+    if (record === undefined) {
+      return { state: "waitlist" };
+    }
+    if (record.status === "running" && record.workerOrigin !== undefined) {
+      return { state: "running", workerOrigin: record.workerOrigin };
+    }
+    if (record.status === "starting") {
+      return { state: "starting", phase: "booting", retryAfterSeconds: 2 };
+    }
+    return { state: "stopped" };
+  }
+
+  /** Make progress towards a running worker for this account. */
+  async ensure(userId: string, subjectId: string): Promise<LaunchStatus> {
+    const registry = this.options.registry;
+    let record = await registry.get(userId);
+    if (record === undefined) {
+      return { state: "waitlist" };
+    }
+    const now = this.now();
+    if (record.status !== "starting" && record.status !== "running") {
+      if (await registry.reserveStart(userId, this.maxRunning, now) === "busy") {
+        return { state: "busy", retryAfterSeconds: 30 };
+      }
+      record = (await registry.get(userId))!;
+    }
+    try {
+      return await this.advance(record, subjectId, now);
+    } catch (error) {
+      await registry.update(userId, { lastError: describeError(error) });
+      throw error;
+    }
+  }
+
+  private async advance(record: SandboxRecord, subjectId: string, now: number): Promise<LaunchStatus> {
+    const { registry, boat } = this.options;
+    const userId = record.userId;
+    if (record.sandboxId === undefined) {
+      const created = await boat.create({
+        from: this.options.goldenSnapshot,
+        idempotencyKey: "cloudchromium-" + userId + "-" + record.generation,
+        type: this.options.sandboxType ?? "small",
+        labels: { app: "cloudchromium", role: "worker", account: userId },
+        ttlSeconds: BACKSTOP_TTL_SECONDS
+      });
+      await registry.update(userId, { sandboxId: created.id, workerOrigin: null, workerStartedAtMs: null });
+      return starting("creating", 2);
+    }
+    const sandbox = await boat.get(record.sandboxId);
+    if (sandbox === undefined) {
+      // Deleted outside the launcher. Start over with a new sandbox and key.
+      await registry.update(userId, {
+        sandboxId: null, workerOrigin: null, workerStartedAtMs: null, generation: record.generation + 1
+      });
+      return starting("creating", 1);
+    }
+    if (sandbox.state === "archived" || sandbox.state === "error") {
+      await boat.resume(sandbox.id);
+      await registry.update(userId, { workerStartedAtMs: null });
+      return starting("resuming", 3);
+    }
+    if (sandbox.state === "archiving") {
+      return starting("stopping", 5);
+    }
+    if (BOOTING_STATES.has(sandbox.state) || !READY_STATES.has(sandbox.state)) {
+      return starting("booting", 2);
+    }
+    let origin = record.workerOrigin;
+    if (origin === undefined) {
+      origin = await boat.host(sandbox.id, this.workerPort);
+      await registry.update(userId, { workerOrigin: origin });
+    }
+    if (await this.healthy(origin)) {
+      if (record.status !== "running") {
+        await registry.update(userId, { status: "running", lastActiveAtMs: now, lastError: null });
+      }
+      return { state: "running", workerOrigin: origin };
+    }
+    if (record.workerStartedAtMs === undefined || now - record.workerStartedAtMs > WORKER_RESTART_AFTER_MS) {
+      await boat.run(sandbox.id, {
+        command: this.options.workerStartCommand ?? DEFAULT_WORKER_START,
+        detached: true,
+        env: {
+          CLOUD_CHROME_LAUNCHER_ORIGIN: this.options.launcherOrigin,
+          CLOUD_CHROME_SANDBOX_ID: sandbox.id,
+          CLOUD_CHROME_SANDBOX_SECRET: await sandboxSecret(this.options.launcherSecret, sandbox.id),
+          CLOUD_CHROME_PRINCIPAL_ID: subjectId
+        }
+      });
+      await registry.update(userId, { workerStartedAtMs: now });
+    }
+    return starting("worker", 2);
+  }
+
+  /** Check a worker's per-sandbox secret and return its registry record. */
+  async authenticateSandbox(sandboxId: string, secret: string): Promise<SandboxRecord> {
+    if (typeof sandboxId !== "string" || typeof secret !== "string" ||
+      !await verifySandboxSecret(this.options.launcherSecret, sandboxId, secret)) {
+      throw new LauncherError(401, "NOT_AUTHORIZED", "Unknown sandbox credential");
+    }
+    const record = await this.options.registry.getBySandbox(sandboxId);
+    if (record === undefined) {
+      throw new LauncherError(401, "NOT_AUTHORIZED", "Sandbox is not registered");
+    }
+    return record;
+  }
+
+  /** A worker reports how long it has had no viewer and no command. */
+  async heartbeat(record: SandboxRecord, idleForMs: number): Promise<HeartbeatResult> {
+    if (!Number.isFinite(idleForMs) || idleForMs < 0) {
+      throw new LauncherError(400, "INVALID_ARGUMENT", "idleForMs must be a non-negative number");
+    }
+    const now = this.now();
+    await this.options.registry.update(record.userId, { lastActiveAtMs: now - Math.min(idleForMs, now) });
+    if (idleForMs >= this.idleStopMs && record.status === "running") {
+      await this.stop(record, "idle");
+      return { action: "stop" };
+    }
+    return { action: "continue" };
+  }
+
+  /**
+   * Stop sandboxes whose worker went quiet (no heartbeat) or never came up.
+   * Run from a scheduler; returns the ids it stopped.
+   */
+  async reap(): Promise<string[]> {
+    const now = this.now();
+    const stopped: string[] = [];
+    for (const record of await this.options.registry.listActive()) {
+      const lastActive = record.lastActiveAtMs ?? record.startRequestedAtMs ?? 0;
+      const stale = record.status === "running" && now - lastActive >= this.idleStopMs + HEARTBEAT_GRACE_MS;
+      const stuck = record.status === "starting" && now - (record.startRequestedAtMs ?? 0) >= START_GIVE_UP_MS;
+      if (stale || stuck) {
+        await this.stop(record, stale ? "idle" : "start timed out");
+        stopped.push(record.sandboxId ?? record.userId);
+      }
+    }
+    return stopped;
+  }
+
+  /** Stop an account's sandbox now, keeping its disk. */
+  async stop(record: SandboxRecord, reason: string): Promise<void> {
+    if (record.sandboxId !== undefined) {
+      const sandbox = await this.options.boat.get(record.sandboxId);
+      if (sandbox !== undefined && sandbox.state !== "archived" && sandbox.state !== "archiving") {
+        await this.options.boat.stop(record.sandboxId);
+      }
+    }
+    await this.options.registry.update(record.userId, {
+      status: "stopped",
+      workerStartedAtMs: null,
+      lastError: reason === "idle" ? null : reason
+    });
+  }
+
+  private async healthy(origin: string): Promise<boolean> {
+    try {
+      const response = await this.fetchImpl(new URL("/healthz", origin), {
+        signal: AbortSignal.timeout(3_000), redirect: "manual"
+      });
+      await response.body?.cancel();
+      return response.status === 200;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function starting(phase: LaunchPhase, retryAfterSeconds: number): LaunchStatus {
+  return { state: "starting", phase, retryAfterSeconds };
+}
+
+function describeError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.slice(0, 500);
+}

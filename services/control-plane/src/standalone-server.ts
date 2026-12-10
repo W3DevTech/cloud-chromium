@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { WorkerActivity } from "./activity";
 import {
   BunCommandServer,
   HttpCommandEndpoint,
@@ -81,6 +82,8 @@ export interface StandaloneControlPlaneConfig {
   productIdentityProvider?: LoginProvider;
   /** Sign-in pages for an account-backed provider; requires productIdentityProvider. */
   productAuthRoutes?: { readonly prefix: string; handle(request: Request): Promise<Response> };
+  /** Use tracking for a launcher-managed sandbox. */
+  activity?: WorkerActivity;
   nativeBridgeToken?: string;
 }
 
@@ -374,6 +377,7 @@ function createStandaloneControlPlaneWithRuntime(
     spacesPath: config.spacesPath,
     transferControl,
     productAuthRoutes: config.productAuthRoutes,
+    activity: config.activity,
     productGateway: config.productIdentityProvider === undefined
       ? undefined : new ProductGateway(config.productIdentityProvider,
         new SpaceAclService(services.authorization), leases, nativeRuntime, nowMs, {

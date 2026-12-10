@@ -10,6 +10,7 @@ import {
   type RevokeSessionInput
 } from "@cloud-chrome/identity";
 import { requireOrigin } from "./better-auth";
+import { MemoryLoginFlowStore, type LoginFlowStore } from "./flow-store";
 import type { ProductSessionStore } from "./session-store";
 
 /** The loopback callback the native browser and CLI listen on. */
@@ -24,16 +25,11 @@ const MAX_PENDING_FLOWS = 512;
 export interface BetterAuthLoginProviderOptions {
   publicOrigin: string;
   sessions: ProductSessionStore;
+  /** Pending sign-ins; in memory unless given. Serverless hosts need a shared store. */
+  flows?: LoginFlowStore;
   redirectUris?: readonly string[];
   sessionTtlMs?: number;
   now?: () => number;
-}
-
-interface PendingFlow {
-  state: string;
-  redirectUri: string;
-  expiresAtMs: number;
-  code?: { hash: string; userId: string; expiresAtMs: number };
 }
 
 export interface FlowSummary {
@@ -59,7 +55,7 @@ export class BetterAuthLoginProvider implements LoginProvider {
   private readonly redirectUris: ReadonlySet<string>;
   private readonly sessionTtlMs: number;
   private readonly now: () => number;
-  private readonly flows = new Map<string, PendingFlow>();
+  private readonly flows: LoginFlowStore;
 
   constructor(private readonly options: BetterAuthLoginProviderOptions) {
     this.origin = requireOrigin(options.publicOrigin);
@@ -74,6 +70,7 @@ export class BetterAuthLoginProvider implements LoginProvider {
       throw new Error("product_session_ttl_out_of_range");
     }
     this.now = options.now ?? Date.now;
+    this.flows = options.flows ?? new MemoryLoginFlowStore();
     this.capabilities = Object.freeze({
       providerId: this.providerId,
       issuer: this.issuer,
@@ -87,13 +84,12 @@ export class BetterAuthLoginProvider implements LoginProvider {
     return { ...this.capabilities };
   }
 
-  beginLogin(input: BeginLoginInput): LoginStart {
+  async beginLogin(input: BeginLoginInput): Promise<LoginStart> {
     if (!this.redirectUris.has(input.redirectUri)) {
       throw new IdentityProviderError("LOGIN_REDIRECT_MISMATCH", "Redirect is not registered");
     }
     const now = this.now();
-    this.prune(now);
-    if (this.flows.size >= MAX_PENDING_FLOWS) {
+    if (await this.flows.prune(now) >= MAX_PENDING_FLOWS) {
       throw new IdentityProviderError("INVALID_ARGUMENT", "Too many pending sign-ins");
     }
     const state = input.state ?? randomToken(24);
@@ -102,15 +98,15 @@ export class BetterAuthLoginProvider implements LoginProvider {
     }
     const flowId = randomToken(24);
     const expiresAtMs = now + LOGIN_TTL_MS;
-    this.flows.set(flowId, { state, redirectUri: input.redirectUri, expiresAtMs });
+    await this.flows.create({ flowId, state, redirectUri: input.redirectUri, expiresAtMs });
     const url = new URL(AUTHORIZE_PATH, this.origin);
     url.searchParams.set("flow", flowId);
     return { flowId, authorizationUrl: url.href, state, expiresAtMs, capabilities: this.getCapabilities() };
   }
 
   /** Describe a pending flow for the sign-in page, or undefined when unusable. */
-  describeFlow(flowId: string): FlowSummary | undefined {
-    const flow = this.liveFlow(flowId);
+  async describeFlow(flowId: string): Promise<FlowSummary | undefined> {
+    const flow = await this.flows.find(flowId, this.now());
     return flow === undefined ? undefined
       : { flowId, expiresAtMs: flow.expiresAtMs, approved: flow.code !== undefined };
   }
@@ -123,7 +119,8 @@ export class BetterAuthLoginProvider implements LoginProvider {
     if (!userId) {
       throw new IdentityProviderError("INVALID_ARGUMENT", "Missing account");
     }
-    const flow = this.liveFlow(flowId);
+    const now = this.now();
+    const flow = await this.flows.find(flowId, now);
     if (flow === undefined) {
       throw new IdentityProviderError("LOGIN_FLOW_NOT_FOUND", "Unknown or expired sign-in");
     }
@@ -131,11 +128,14 @@ export class BetterAuthLoginProvider implements LoginProvider {
       throw new IdentityProviderError("LOGIN_CODE_REUSED", "Sign-in was already approved");
     }
     const code = randomToken(32);
-    flow.code = {
+    const attached = await this.flows.attachCode(flowId, {
       hash: await digest(code),
       userId,
-      expiresAtMs: Math.min(flow.expiresAtMs, this.now() + CODE_TTL_MS)
-    };
+      expiresAtMs: Math.min(flow.expiresAtMs, now + CODE_TTL_MS)
+    }, now);
+    if (!attached) {
+      throw new IdentityProviderError("LOGIN_CODE_REUSED", "Sign-in was already approved");
+    }
     const callback = new URL(flow.redirectUri);
     callback.searchParams.set("code", code);
     callback.searchParams.set("state", flow.state);
@@ -143,12 +143,11 @@ export class BetterAuthLoginProvider implements LoginProvider {
   }
 
   /** Cancel a pending flow and return the loopback URL that reports it. */
-  deny(flowId: string): string {
-    const flow = this.liveFlow(flowId);
-    if (flow === undefined) {
+  async deny(flowId: string): Promise<string> {
+    const flow = await this.flows.take(flowId);
+    if (flow === undefined || flow.expiresAtMs <= this.now()) {
       throw new IdentityProviderError("LOGIN_FLOW_NOT_FOUND", "Unknown or expired sign-in");
     }
-    this.flows.delete(flowId);
     const callback = new URL(flow.redirectUri);
     callback.searchParams.set("error", "access_denied");
     callback.searchParams.set("state", flow.state);
@@ -156,14 +155,10 @@ export class BetterAuthLoginProvider implements LoginProvider {
   }
 
   async completeLogin(input: CompleteLoginInput): Promise<ProductSession> {
-    const flow = this.flows.get(input.flowId);
-    if (flow === undefined) {
-      throw new IdentityProviderError("LOGIN_FLOW_NOT_FOUND", "Unknown or already consumed sign-in");
-    }
     const now = this.now();
-    if (flow.expiresAtMs <= now) {
-      this.flows.delete(input.flowId);
-      throw new IdentityProviderError("LOGIN_EXPIRED", "Sign-in expired");
+    const flow = await this.flows.find(input.flowId, now);
+    if (flow === undefined) {
+      throw new IdentityProviderError("LOGIN_FLOW_NOT_FOUND", "Unknown, expired or already consumed sign-in");
     }
     if (flow.redirectUri !== input.redirectUri) {
       throw new IdentityProviderError("LOGIN_REDIRECT_MISMATCH", "Redirect does not match the sign-in");
@@ -174,9 +169,10 @@ export class BetterAuthLoginProvider implements LoginProvider {
     if (typeof input.code !== "string" || input.code.length === 0 || input.code.length > 256) {
       throw new IdentityProviderError("LOGIN_CODE_INVALID", "Invalid authorization code");
     }
-    const issued = flow.code;
     // Consume on the first exchange attempt so a code cannot be guessed twice.
-    this.flows.delete(input.flowId);
+    // Only the caller that removes the row may use it.
+    const taken = await this.flows.take(input.flowId);
+    const issued = taken?.code;
     if (issued === undefined || issued.expiresAtMs <= now ||
       !constantTimeEqual(issued.hash, await digest(input.code))) {
       throw new IdentityProviderError("LOGIN_CODE_INVALID", "Invalid authorization code");
@@ -230,17 +226,17 @@ export class BetterAuthLoginProvider implements LoginProvider {
     return this.issuer + "#" + encodeURIComponent(userId);
   }
 
-  private liveFlow(flowId: string): PendingFlow | undefined {
-    const now = this.now();
-    this.prune(now);
-    return this.flows.get(flowId);
-  }
-
-  private prune(now: number): void {
-    for (const [id, flow] of this.flows) {
-      if (flow.expiresAtMs <= now) {
-        this.flows.delete(id);
-      }
+  /** The account behind a subject this provider issued, or undefined. */
+  userIdFor(subjectId: string): string | undefined {
+    const prefix = this.issuer + "#";
+    if (!subjectId.startsWith(prefix)) {
+      return undefined;
+    }
+    try {
+      const userId = decodeURIComponent(subjectId.slice(prefix.length));
+      return userId && this.subjectFor(userId) === subjectId ? userId : undefined;
+    } catch {
+      return undefined;
     }
   }
 }
