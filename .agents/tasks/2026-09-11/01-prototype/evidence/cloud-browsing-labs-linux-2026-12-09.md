@@ -51,3 +51,8 @@ xvfb + CDP: chrome://settings/labs
   verified: checksums pass, `CloudChromium 155.0.8052.0`, and under Xvfb/CDP the
   shipped browser renders `chrome://settings/labs` with the
   `cloud_chrome.browsing_enabled` toggle checked **off** by default.
+
+- The same release's [macOS artifact](https://github.com/W3DevTech/cloud-chromium/releases/download/v2026-12-09/cloud-chromium-v2026-12-09-macos-arm64.zip)
+  checksum passed and contains
+  `CloudChromium.app/Contents/MacOS/CloudChromium`; the build log printed
+  `CloudChromium 155.0.8052.0`.
