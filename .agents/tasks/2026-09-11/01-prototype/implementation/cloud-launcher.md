@@ -105,15 +105,19 @@ the Vercel adapter; marketing pages stay prerendered.
 4. **Operations**: golden snapshot rebuild on release, migrations, and alerts on
    spend and failed launches.
 
-## Open decisions
+## Decisions (December 10)
 
-1. **Who gets a sandbox.** Sign-up is open to anyone, and every sandbox costs
-   money. Should sandboxes be automatic for every account, or only for approved
-   accounts (others can sign in but see a waitlist)?
-2. **Idle window** before a sandbox stops (proposed: 15 minutes without a
-   viewer or command).
-3. **Budget guard**: how many sandboxes may run at once (proposed: 3 on the $20
-   plan).
+1. **Approved accounts only.** Anyone can sign up and use local Spaces. The
+   launcher creates a sandbox only for accounts an operator has approved;
+   others get a waitlist response from `/api/sandbox`.
+2. **Idle stop after 15 minutes** without a viewer or command.
+3. **At most 3 sandboxes running at once.** A fourth request gets a "busy"
+   response with a retry hint.
+4. **One sandbox per account, not per Space.** One sandbox holds all of that
+   account's cloud Spaces and their tabs. Each Space is its own Chromium
+   profile and process inside the sandbox. Another sandbox is needed only for
+   another account. On the small size (4 GB) RAM limits how many Spaces can be
+   open at once; the spike measures that number.
 
 ## Risks
 
