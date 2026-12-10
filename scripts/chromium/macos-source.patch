@@ -23023,7 +23023,7 @@ index 0000000000000000000000000000000000000000..a088c185a5245a6b90ef915363b5c567
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_COMMAND_BAR_COMMAND_BAR_ENVIRONMENT_H_
 diff --git a/chrome/browser/cloud_chrome/command_bar/command_bar_features.cc b/chrome/browser/cloud_chrome/command_bar/command_bar_features.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..734152125df7bc23a8cde4ec2df769cca757446d
+index 0000000000000000000000000000000000000000..8b094d0af1bee7b879cdefead5438966eedf1122
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/command_bar_features.cc
 @@ -0,0 +1,14 @@
@@ -23035,18 +23035,18 @@ index 0000000000000000000000000000000000000000..734152125df7bc23a8cde4ec2df769cc
 +
 +namespace cloud_chrome::command_bar {
 +
-+BASE_FEATURE(kCloudChromeCommandBar, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kCloudChromeCommandBar, base::FEATURE_ENABLED_BY_DEFAULT);
 +
 +BASE_FEATURE(kCloudChromeCommandBarCloudRows,
-+             base::FEATURE_DISABLED_BY_DEFAULT);
++             base::FEATURE_ENABLED_BY_DEFAULT);
 +
 +}  // namespace cloud_chrome::command_bar
 diff --git a/chrome/browser/cloud_chrome/command_bar/command_bar_features.h b/chrome/browser/cloud_chrome/command_bar/command_bar_features.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..366f50219502cbfe65637ec67e709a6d8fe6658c
+index 0000000000000000000000000000000000000000..043387caaa56bbabdb1b5368f813ea12ca6d08e1
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/command_bar_features.h
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,33 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -23058,17 +23058,23 @@ index 0000000000000000000000000000000000000000..366f50219502cbfe65637ec67e709a6d
 +
 +namespace cloud_chrome::command_bar {
 +
-+// Gates the whole Space-aware command bar. When disabled (the default) no
-+// CommandBarService is created and the stock new-tab behavior is unchanged.
-+// Enable with --enable-features=CloudChromeCommandBar.
++// Gates the whole Space-aware command bar. On by default: the Labs toggle
++// (`cloud_chrome.browsing_enabled` / --enable-cloud-browsing) is the only
++// user-facing switch, and with it on the bar is available. This flag is a
++// developer override that can force the bar off entirely
++// (--disable-features=CloudChromeCommandBar), for example to compare stock
++// behavior; a developer can also force it on with
++// --enable-features=CloudChromeCommandBar, which does not bypass the Labs
++// toggle.
 +BASE_DECLARE_FEATURE(kCloudChromeCommandBar);
 +
-+// Gates the cloud rows (cloud tabs and their status rows). Requires
-+// kCloudChromeCommandBar. Disabled by default. With it enabled the production
-+// source is still the disabled provider (the browser holds no product session
-+// of its own), so the bar shows an explanation and no cloud data.
-+// Enable with
-+// --enable-features=CloudChromeCommandBar,CloudChromeCommandBarCloudRows.
++// Gates the cloud rows (cloud tabs and their status rows) and the Move rows.
++// On by default: the browser holds no product session of its own, so the
++// source is the disabled provider and the bar shows those rows DISABLED with
++// their stable reasons rather than hiding them or pretending they work.
++// This flag is a developer override that can force the rows off entirely
++// (--disable-features=CloudChromeCommandBarCloudRows); it cannot enable any
++// real cloud data, which needs WP-12 (browser-side product session).
 +BASE_DECLARE_FEATURE(kCloudChromeCommandBarCloudRows);
 +
 +}  // namespace cloud_chrome::command_bar
@@ -30491,10 +30497,10 @@ index 0000000000000000000000000000000000000000..629f588a311eba860b1e4aa9fe9ff716
 +}  // namespace cloud_chrome::command_bar
 diff --git a/chrome/browser/cloud_chrome/command_bar/space_command_bar_environment.cc b/chrome/browser/cloud_chrome/command_bar/space_command_bar_environment.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..dac64e6287723fae9aa85f62db3cd2b57c0d6c80
+index 0000000000000000000000000000000000000000..d7a0d0bb9953732d3f0803bed768dace6174fdd4
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/space_command_bar_environment.cc
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,479 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -30733,10 +30739,12 @@ index 0000000000000000000000000000000000000000..dac64e6287723fae9aa85f62db3cd2b5
 +  }
 +
 +  std::unique_ptr<CloudTabSource> CreateCloudTabSource() override {
-+    // Cloud rows are behind their own flag. With it on, the only source is the
-+    // disabled provider: the browser holds no product session of its own (the
-+    // bearer lives inside each chrome://cloud-chrome-remote page's login
-+    // handler), so there is nothing to read and nothing is faked.
++    // Cloud rows are on by default so their disabled state is shown honestly.
++    // The production source is the disabled provider: the browser holds no
++    // product session of its own (the bearer lives inside each
++    // chrome://cloud-chrome-remote page's login handler), so there is nothing
++    // to read and nothing is faked. A developer can force the rows off with
++    // --disable-features=CloudChromeCommandBarCloudRows.
 +    if (!base::FeatureList::IsEnabled(kCloudChromeCommandBarCloudRows)) {
 +      return nullptr;
 +    }
@@ -30778,11 +30786,13 @@ index 0000000000000000000000000000000000000000..dac64e6287723fae9aa85f62db3cd2b5
 +  }
 +
 +  std::unique_ptr<MoveTabSource> CreateMoveTabSource() override {
-+    // Move is behind the cloud rows flag. With it on, the only source is the
-+    // disabled one: the browser holds no product session of its own (the
-+    // bearer lives inside each chrome://cloud-chrome-remote page's login
-+    // handler, which owns the existing Move machinery), so there is nothing to
-+    // list and nothing is started or faked.
++    // Move rows are on by default so their disabled state is shown honestly.
++    // With them on, the only source is the disabled one: the browser holds no
++    // product session of its own (the bearer lives inside each
++    // chrome://cloud-chrome-remote page's login handler, which owns the
++    // existing Move machinery), so there is nothing to list and nothing is
++    // started or faked. A developer can force the rows off with
++    // --disable-features=CloudChromeCommandBarCloudRows.
 +    if (!base::FeatureList::IsEnabled(kCloudChromeCommandBarCloudRows)) {
 +      return nullptr;
 +    }
@@ -31296,10 +31306,10 @@ index 0000000000000000000000000000000000000000..8f3899db092471ada03a9bb48966c167
 +}  // namespace cloud_chrome
 diff --git a/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59d52d5ddd
+index 0000000000000000000000000000000000000000..9eac1d36637170654df39a50872d26a92b5a9792
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc
-@@ -0,0 +1,1522 @@
+@@ -0,0 +1,1842 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -31329,6 +31339,7 @@ index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59
 +#include <vector>
 +
 +#include "chrome/common/chrome_switches.h"
++#include "chrome/common/pref_names.h"
 +#include "base/command_line.h"
 +#include "base/feature_list.h"
 +#include "base/functional/bind.h"
@@ -31348,6 +31359,8 @@ index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
 +#include "chrome/browser/global_features.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
++#include "components/prefs/pref_service.h"
 +#include "chrome/browser/ui/actions/chrome_action_id.h"
 +#include "chrome/browser/ui/browser.h"
 +#include "chrome/browser/ui/browser_actions.h"
@@ -31355,10 +31368,8 @@ index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/embedder_browser_window_features.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
-+#include "chrome/browser/ui/views/cloud_chrome/space_selector_view.h"
-+#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
 +#include "chrome/browser/ui/views/frame/browser_view.h"
-+#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
++#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 +#include "chrome/grit/generated_resources.h"
 +#include "chrome/test/base/in_process_browser_test.h"
 +#include "content/public/browser/web_contents.h"
@@ -31966,22 +31977,21 @@ index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59
 +
 +  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(window);
 +  ASSERT_NE(browser_view, nullptr);
-+  auto* region = browser_view->vertical_tab_strip_region_view_for_testing();
-+  ASSERT_NE(region, nullptr);
-+  auto* sidebar = static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
-+      region->product_sidebar_view_for_testing());
-+  ASSERT_NE(sidebar, nullptr);
-+  ASSERT_TRUE(base::test::RunUntil([&] {
-+    return sidebar->selector_for_testing()->space_button_for_testing(
-+               space_id) != nullptr;
-+  }));
-+  ::views::View* button =
-+      sidebar->selector_for_testing()->space_button_for_testing(space_id);
++  // The new Spaces layout does not install the Space selector rail (Spaces are
++  // reached from the toolbar button, the overview, Alt+S and the command bar),
++  // so there is no sidebar Space button to focus. Use the omnibox instead: a
++  // real, always-present focus target, and the view that has focus when a user
++  // presses Cmd+T while typing. Esc must still return focus to it.
++  LocationBarView* location_bar = browser_view->GetLocationBarView();
++  ASSERT_NE(location_bar, nullptr);
++  ::views::View* focus_target = location_bar->omnibox_view();
++  ASSERT_NE(focus_target, nullptr);
 +  RunScheduledLayouts();
-+  ::views::FocusManager* focus_manager = button->GetWidget()->GetFocusManager();
++  ::views::FocusManager* focus_manager =
++      focus_target->GetWidget()->GetFocusManager();
 +  ASSERT_NE(focus_manager, nullptr);
-+  button->RequestFocus();
-+  ASSERT_EQ(button, focus_manager->GetFocusedView());
++  focus_target->RequestFocus();
++  ASSERT_EQ(focus_target, focus_manager->GetFocusedView());
 +
 +  OpenBarWithCommand(window);
 +  CommandBarService* bar = GetBar(window);
@@ -32010,7 +32020,7 @@ index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59
 +  EXPECT_GE(recorder->resets(), 1);
 +  EXPECT_EQ(tab_count_before, tabs->count());
 +  ASSERT_TRUE(base::test::RunUntil(
-+      [&] { return focus_manager->GetFocusedView() == button; }));
++      [&] { return focus_manager->GetFocusedView() == focus_target; }));
 +  EXPECT_TRUE(window->GetWindow()->IsActive());
 +
 +  recorder->Stop();
@@ -32153,19 +32163,29 @@ index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59
 +  auto recorder = Record(bar);
 +
 +  // A URL-shaped query is where a human-effect suggestion would appear.
-+  std::optional<CommandBarSnapshot> snapshot =
++  std::optional<CommandBarSnapshot> url_snapshot =
 +      RunQuery(bar, *recorder, "https://example.com/agent-owned");
++  ASSERT_TRUE(url_snapshot.has_value());
++  // The action rows (Take over, Sign in, ...) only match queries they name, so
++  // an empty query lists them; the status row is appended unfiltered either
++  // way. Both snapshots belong to the same show.
++  std::optional<CommandBarSnapshot> snapshot = RunQuery(bar, *recorder, "");
 +  ASSERT_TRUE(snapshot.has_value());
 +
-+  // The explanation row: stable code, disabled, with text for the user.
++  // The explanation row: stable code, disabled, with text for the user. It is
++  // appended regardless of the query, so both snapshots carry it.
 +  const CommandBarItem* status =
-+      FindFirstRow(*snapshot, CommandBarItemKind::kStatus);
++      FindFirstRow(*url_snapshot, CommandBarItemKind::kStatus);
 +  ASSERT_NE(status, nullptr);
 +  EXPECT_FALSE(status->enabled);
 +  EXPECT_EQ(CommandBarDisabledReason::kAgentOwnsSpace, status->disabled_reason);
 +  EXPECT_EQ("AGENT_OWNS_SPACE", DisabledReasonCode(status->disabled_reason));
 +  EXPECT_FALSE(status->title.empty());
 +  EXPECT_FALSE(status->disabled_explanation.empty());
++  const CommandBarItem* status_all_rows =
++      FindFirstRow(*snapshot, CommandBarItemKind::kStatus);
++  ASSERT_NE(status_all_rows, nullptr);
++  EXPECT_EQ(status->disabled_reason, status_all_rows->disabled_reason);
 +
 +  // Take over / hand back are present and disabled with their own stable code:
 +  // there is no native transport to run them.
@@ -32311,7 +32331,20 @@ index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59
 +  auto recorder = Record(bar);
 +  std::optional<CommandBarSnapshot> snapshot = RunQuery(bar, *recorder, "");
 +  ASSERT_TRUE(snapshot.has_value());
-+  EXPECT_EQ(nullptr, FindFirstRow(*snapshot, CommandBarItemKind::kStatus));
++  // No LEASE status row: a human lease at the binding's generation is not a
++  // blocked state. The cloud-rows placeholder (on by default since QA-03) is
++  // the only status row here, and it reports cloud tabs as unavailable, not a
++  // lease block. This keeps the control meaningful: the agent/stale cases
++  // above prove the lease is what produces their status rows.
++  for (const CommandBarItem* status :
++       RowsOfKind(*snapshot, CommandBarItemKind::kStatus)) {
++    EXPECT_NE(CommandBarDisabledReason::kAgentOwnsSpace,
++              status->disabled_reason);
++    EXPECT_NE(CommandBarDisabledReason::kRuntimeReplaced,
++              status->disabled_reason);
++    EXPECT_NE(CommandBarDisabledReason::kLeaseExpired,
++              status->disabled_reason);
++  }
 +  // A paired Space under a human lease offers Hand back, still disabled.
 +  const CommandBarItem* handback =
 +      FindFirstRow(*snapshot, CommandBarItemKind::kSpaceHandback);
@@ -32807,7 +32840,12 @@ index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59
 +  // Nothing about B changed visibly; A kept focus and the bar is untouched.
 +  EXPECT_FALSE(window_b->GetWindow()->IsVisible());
 +  EXPECT_FALSE(window_b->GetWindow()->IsActive());
-+  EXPECT_TRUE(window_a->GetWindow()->IsActive());
++  // Focus stayed inside A's window group. While the bar is open its bubble is
++  // the active widget (it takes activation so Esc and typing reach it), so A's
++  // browser widget itself may report inactive; either way it is A's, never B's.
++  ::views::Widget* bar_widget_a = FindBarWidget(window_a);
++  EXPECT_TRUE(window_a->GetWindow()->IsActive() ||
++              (bar_widget_a && bar_widget_a->IsActive()));
 +  EXPECT_TRUE(bar->IsShowing());
 +  EXPECT_EQ(show_id, bar->show_id());
 +  EXPECT_EQ(CommandBarScope::kAllSpaces, bar->scope());
@@ -32819,6 +32857,298 @@ index 0000000000000000000000000000000000000000..53a2c1ea0ebcc60724ec588e46c0ba59
 +  CloseBrowserSynchronously(window_a);
 +  GetSpaceService()->RemoveLocalSpace(space_b);
 +  GetSpaceService()->RemoveLocalSpace(space_a);
++}
++
++// ---------------------------------------------------------------------------
++// Labs preference only (QA-03). These cases run with NO --enable-features and
++// NO --enable-cloud-browsing: the Labs toggle (the profile preference behind
++// chrome://settings/labs) is the only user switch, and
++// kCloudChromeCommandBar defaults to enabled so only a developer override can
++// force the bar off (covered by CommandBarFlagOffBrowserTest above).
++//
++// A window's CommandBarService is created exactly once, when the window is
++// built, from the profile's Labs pref at that moment. Toggling Labs on
++// therefore behaves like a relaunch for existing windows: new windows get the
++// bar. The tests below set the pref on the Space profile and reopen the
++// Space's window, which is what the user's flow does.
++
++class CommandBarLabsBrowserTest : public InProcessBrowserTest {
++ public:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    // Deliberately no switch and no feature override here.
++  }
++
++ protected:
++  // Creates a persistent local Space and waits for its window. Returns the id,
++  // or an empty string on timeout.
++  std::string CreateLocalSpace() {
++    SpaceBrowserService* service = GetSpaceService();
++    const std::vector<std::string> before = service->registry()->GetSpaceIds();
++    service->CreateLocalSpace();
++    std::string created_id;
++    const bool ready = base::test::RunUntil([&] {
++      for (const std::string& id : service->registry()->GetSpaceIds()) {
++        if (id.starts_with("local-") &&
++            std::ranges::find(before, id) == before.end() &&
++            service->registry()->GetBrowserWindow(id) &&
++            service->registry()->GetProfile(id)) {
++          created_id = id;
++          return true;
++        }
++      }
++      return false;
++    });
++    return ready ? created_id : std::string();
++  }
++
++  BrowserWindowInterface* WindowOf(const std::string& space_id) {
++    return GetSpaceService()->registry()->GetBrowserWindow(space_id);
++  }
++
++  void Activate(BrowserWindowInterface* window) {
++    window->GetWindow()->Show();
++    window->GetWindow()->Activate();
++    ASSERT_TRUE(
++        base::test::RunUntil([&] { return window->GetWindow()->IsActive(); }));
++  }
++
++  // The Labs toggle itself: the profile preference behind
++  // chrome://settings/labs. No switch, no feature flag.
++  static void EnableLabs(Profile* profile) {
++    ASSERT_NE(profile, nullptr);
++    profile->GetPrefs()->SetBoolean(prefs::kCloudChromeBrowsingEnabled, true);
++  }
++
++  // Closes `window`, turns Labs on for its Space profile (kept alive by the
++  // Space service across the close), and reopens the Space. Returns the new
++  // window, which gets a CommandBarService because the pref is now on.
++  BrowserWindowInterface* ReopenSpaceWithLabsOn(
++      const std::string& space_id,
++      BrowserWindowInterface* window) {
++    Profile* profile = window->GetProfile();
++    CloseBrowserSynchronously(window);
++    EXPECT_TRUE(
++        base::test::RunUntil([&] { return WindowOf(space_id) == nullptr; }));
++    EnableLabs(profile);
++    GetSpaceService()->ActivateSpace(space_id);
++    BrowserWindowInterface* reopened = nullptr;
++    EXPECT_TRUE(base::test::RunUntil([&] {
++      reopened = WindowOf(space_id);
++      return reopened != nullptr;
++    }));
++    return reopened;
++  }
++
++  // Starts a bar through IDC_NEW_TAB and waits for its bubble.
++  void OpenBarWithCommand(BrowserWindowInterface* window) {
++    ASSERT_TRUE(chrome::ExecuteCommand(window, IDC_NEW_TAB));
++    ASSERT_NE(GetBar(window), nullptr);
++    ASSERT_TRUE(GetBar(window)->IsShowing());
++    ASSERT_TRUE(base::test::RunUntil(
++        [&] { return FindBarWidget(window) != nullptr; }));
++  }
++
++  // Sends one query as the page would, with a fresh test query id, and returns
++  // the snapshot it published synchronously.
++  std::optional<CommandBarSnapshot> RunQuery(CommandBarService* service,
++                                             SnapshotRecorder& recorder,
++                                             std::string_view text) {
++    const size_t before = recorder.snapshots().size();
++    if (!service->Query(service->show_id(), next_query_id_++, text) ||
++        recorder.snapshots().size() <= before) {
++      return std::nullopt;
++    }
++    return recorder.snapshots()[before];
++  }
++
++  std::unique_ptr<SnapshotRecorder> Record(CommandBarService* service) {
++    return std::make_unique<SnapshotRecorder>(service);
++  }
++
++  // Binds `window`'s local Space to a product Space at `generation`.
++  bool Pair(BrowserWindowInterface* window,
++            const std::string& product_space_id,
++            uint64_t generation) {
++    return GetSpaceService()->BindProductSpaceForWindow(
++        window, product_space_id, "command-bar-test-channel", generation);
++  }
++
++  uint64_t next_query_id_ = kFirstTestQueryId;
++};
++
++// The Labs preference alone (no --enable-features) is enough: IDC_NEW_TAB (the
++// command Cmd+T dispatches) opens the bar in a normal Space window, and the
++// "+" action opens the same bar. The window created before Labs was on keeps
++// the stock new tab until it is reopened, exactly like a relaunch would.
++IN_PROC_BROWSER_TEST_F(CommandBarLabsBrowserTest, LabsPrefAloneOpensBarOnCmdT) {
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  BrowserWindowInterface* window = WindowOf(space_id);
++  ASSERT_NE(window, nullptr);
++  Activate(window);
++
++  // The window was created before Labs was on: no bar model, stock new tab.
++  EXPECT_EQ(nullptr, GetBar(window));
++  TabStripModel* tabs = window->GetTabStripModel();
++  const int tabs_before = tabs->count();
++  ASSERT_TRUE(chrome::ExecuteCommand(window, IDC_NEW_TAB));
++  EXPECT_EQ(tabs_before + 1, tabs->count());
++  EXPECT_EQ(0, CountBarWidgets(window));
++
++  // Toggle Labs on for the Space profile and reopen the Space.
++  BrowserWindowInterface* reopened = ReopenSpaceWithLabsOn(space_id, window);
++  ASSERT_NE(reopened, nullptr);
++  Activate(reopened);
++  ASSERT_NE(GetBar(reopened), nullptr);
++  TabStripModel* reopened_tabs = reopened->GetTabStripModel();
++  const int reopened_tabs_before = reopened_tabs->count();
++
++  // Cmd+T's command opens the bar, no blank tab.
++  OpenBarWithCommand(reopened);
++  CommandBarService* bar = GetBar(reopened);
++  EXPECT_EQ(reopened_tabs_before, reopened_tabs->count());
++  EXPECT_EQ(1, CountBarWidgets(reopened));
++
++  bar->Hide();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return FindBarWidget(reopened) == nullptr; }));
++
++  // The "+" buttons invoke kActionNewTab; the same bar opens.
++  InvokeNewTabAction(reopened);
++  ASSERT_TRUE(GetBar(reopened)->IsShowing());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return FindBarWidget(reopened) != nullptr; }));
++  EXPECT_EQ(reopened_tabs_before, reopened_tabs->count());
++
++  GetBar(reopened)->Hide();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return FindBarWidget(reopened) == nullptr; }));
++  CloseBrowserSynchronously(reopened);
++  GetSpaceService()->RemoveLocalSpace(space_id);
++}
++
++// With Labs on, what cannot work is shown disabled with a reason, not hidden
++// behind a second flag and not pretending to work: the cloud rows report
++// CLOUD_TABS_UNAVAILABLE, the Move row MOVE_UNAVAILABLE, Sign in and Take over
++// with their stable codes, and executing any of them is refused.
++IN_PROC_BROWSER_TEST_F(CommandBarLabsBrowserTest,
++                       LabsOnShowsDisabledCloudAndMoveRowsWithReasons) {
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  BrowserWindowInterface* window = WindowOf(space_id);
++  ASSERT_NE(window, nullptr);
++  Activate(window);
++
++  BrowserWindowInterface* reopened = ReopenSpaceWithLabsOn(space_id, window);
++  ASSERT_NE(reopened, nullptr);
++  Activate(reopened);
++  ASSERT_TRUE(Pair(reopened, "product-space-labs-only", /*generation=*/1));
++
++  OpenBarWithCommand(reopened);
++  CommandBarService* bar = GetBar(reopened);
++  auto recorder = Record(bar);
++  std::optional<CommandBarSnapshot> snapshot = RunQuery(bar, *recorder, "");
++  ASSERT_TRUE(snapshot.has_value());
++
++  // Cloud tabs: one disabled status row with a stable reason and a readable
++  // explanation. No cloud data row is faked.
++  const CommandBarItem* cloud = FindFirstRow(*snapshot, CommandBarItemKind::kStatus);
++  ASSERT_NE(cloud, nullptr);
++  EXPECT_FALSE(cloud->enabled);
++  EXPECT_EQ(CommandBarDisabledReason::kCloudTabsUnavailable,
++            cloud->disabled_reason);
++  EXPECT_EQ("CLOUD_TABS_UNAVAILABLE",
++            DisabledReasonCode(cloud->disabled_reason));
++  EXPECT_FALSE(cloud->disabled_explanation.empty());
++
++  // Move: present, disabled, with the pointer to what exists instead.
++  const CommandBarItem* move =
++      FindRow(*snapshot, CommandBarItemKind::kSpaceMoveTab,
++              "Move this tab to a Cloud Space");
++  ASSERT_NE(move, nullptr);
++  EXPECT_FALSE(move->enabled);
++  EXPECT_EQ(CommandBarDisabledReason::kMoveUnavailable, move->disabled_reason);
++  EXPECT_EQ("MOVE_UNAVAILABLE", DisabledReasonCode(move->disabled_reason));
++  EXPECT_FALSE(move->disabled_explanation.empty());
++
++  // Sign in: disabled with its stable reason.
++  const CommandBarItem* sign_in = FindFirstRow(*snapshot, CommandBarItemKind::kSignIn);
++  ASSERT_NE(sign_in, nullptr);
++  EXPECT_FALSE(sign_in->enabled);
++  EXPECT_EQ(CommandBarDisabledReason::kSignInUnavailable,
++            sign_in->disabled_reason);
++  EXPECT_EQ("SIGN_IN_UNAVAILABLE", DisabledReasonCode(sign_in->disabled_reason));
++
++  // Executing any of them is refused with the row's own reason.
++  const uint64_t show_id = bar->show_id();
++  for (const CommandBarItem* row :
++       std::vector{cloud, move, sign_in}) {
++    SCOPED_TRACE(row->title);
++    const CommandBarService::ExecuteResult result =
++        bar->Execute(show_id, row->id);
++    EXPECT_EQ(CommandBarErrorCode::kRowDisabled, result.error);
++    EXPECT_EQ(row->disabled_reason, result.disabled_reason);
++  }
++  EXPECT_TRUE(bar->IsShowing());
++
++  recorder->Stop();
++  bar->Hide();
++  CloseBrowserSynchronously(reopened);
++  GetSpaceService()->RemoveLocalSpace(space_id);
++}
++
++// Incognito keeps the stock new tab even with the Labs preference on.
++IN_PROC_BROWSER_TEST_F(CommandBarLabsBrowserTest,
++                       IncognitoKeepsStockNewTabWithLabsOn) {
++  EnableLabs(browser()->GetProfile());
++  BrowserWindowInterface* incognito = CreateIncognitoBrowser();
++  ASSERT_NE(incognito, nullptr);
++  ASSERT_TRUE(incognito->GetProfile()->IsOffTheRecord());
++  // No bar exists for an off-the-record window, Labs on or not.
++  EXPECT_EQ(nullptr, GetBar(incognito));
++  TabStripModel* tabs = incognito->GetTabStripModel();
++  const int tabs_before = tabs->count();
++
++  ASSERT_TRUE(chrome::ExecuteCommand(incognito, IDC_NEW_TAB));
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return tabs->count() == tabs_before + 1; }));
++  EXPECT_EQ(0, CountBarWidgets(incognito));
++
++  InvokeNewTabAction(incognito);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return tabs->count() == tabs_before + 2; }));
++  EXPECT_EQ(0, CountBarWidgets(incognito));
++}
++
++// Labs off (the preference untouched, no switch): stock new tab everywhere and
++// no bar model at all, even though the command-bar feature defaults on.
++class CommandBarLabsOffBrowserTest : public CommandBarLabsBrowserTest {};
++
++IN_PROC_BROWSER_TEST_F(CommandBarLabsOffBrowserTest, LabsOffKeepsStockNewTab) {
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  BrowserWindowInterface* window = WindowOf(space_id);
++  ASSERT_NE(window, nullptr);
++  Activate(window);
++  ASSERT_FALSE(window->GetProfile()->IsOffTheRecord());
++  // The model does not exist, so nothing can open a bar.
++  EXPECT_EQ(nullptr, GetBar(window));
++  TabStripModel* tabs = window->GetTabStripModel();
++  const int tabs_before = tabs->count();
++
++  ASSERT_TRUE(chrome::ExecuteCommand(window, IDC_NEW_TAB));
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return tabs->count() == tabs_before + 1; }));
++  EXPECT_EQ(0, CountBarWidgets(window));
++
++  InvokeNewTabAction(window);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return tabs->count() == tabs_before + 2; }));
++  EXPECT_EQ(0, CountBarWidgets(window));
++
++  CloseBrowserSynchronously(window);
++  GetSpaceService()->RemoveLocalSpace(space_id);
 +}
 +
 +}  // namespace cloud_chrome::command_bar
@@ -44404,10 +44734,10 @@ index b56c825a6506e996134bde36b3356adb9f08e078..6def7646458081602943a5a41ffb6903
  
    // Constructed last, out of alphabetical order:
 diff --git a/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc b/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
-index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..1a946bb3873156ac3651b7a3ebe2a19e0f51172c 100644
+index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..981179d9537995109e1c1986c3d4b70cd29eece4 100644
 --- a/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
 +++ b/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
-@@ -4,7 +4,15 @@
+@@ -4,13 +4,22 @@
  
  #include "chrome/browser/ui/browser_window/public/embedder_browser_window_features.h"
  
@@ -44423,7 +44753,15 @@ index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..1a946bb3873156ac3651b7a3ebe2a19e
  #include "chrome/browser/ui/views/frame/browser_view.h"
  
  DEFINE_USER_DATA(EmbedderBrowserWindowFeatures);
-@@ -21,7 +29,18 @@ EmbedderBrowserWindowFeatures* EmbedderBrowserWindowFeatures::From(
+ 
+ EmbedderBrowserWindowFeatures::EmbedderBrowserWindowFeatures(
+-    BrowserWindowInterface* browser) {}
++    BrowserWindowInterface* browser)
++    : scoped_data_holder_(browser->GetUnownedUserDataHost(), *this) {}
+ 
+ EmbedderBrowserWindowFeatures::~EmbedderBrowserWindowFeatures() = default;
+ 
+@@ -21,7 +30,18 @@ EmbedderBrowserWindowFeatures* EmbedderBrowserWindowFeatures::From(
  }
  
  void EmbedderBrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
@@ -44443,7 +44781,7 @@ index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..1a946bb3873156ac3651b7a3ebe2a19e
  }
  
  void EmbedderBrowserWindowFeatures::InitPostWindowConstruction(
-@@ -31,9 +50,24 @@ void EmbedderBrowserWindowFeatures::InitPostWindowConstruction(
+@@ -31,9 +51,24 @@ void EmbedderBrowserWindowFeatures::InitPostWindowConstruction(
  
  void EmbedderBrowserWindowFeatures::InitPostBrowserViewConstruction(
      BrowserView* browser_view) {
@@ -44471,7 +44809,7 @@ index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..1a946bb3873156ac3651b7a3ebe2a19e
 +  browser_ = nullptr;
  }
 diff --git a/chrome/browser/ui/browser_window/public/embedder_browser_window_features.h b/chrome/browser/ui/browser_window/public/embedder_browser_window_features.h
-index 67af5a42c04eec3fec5364b13d7715fac7bf5e68..054d1e94db5a63102e7201a08e26662385e31c56 100644
+index 67af5a42c04eec3fec5364b13d7715fac7bf5e68..660204597c7859b9721888a3bb65f204da23207d 100644
 --- a/chrome/browser/ui/browser_window/public/embedder_browser_window_features.h
 +++ b/chrome/browser/ui/browser_window/public/embedder_browser_window_features.h
 @@ -5,11 +5,22 @@
@@ -44497,7 +44835,7 @@ index 67af5a42c04eec3fec5364b13d7715fac7bf5e68..054d1e94db5a63102e7201a08e266623
  // This class should only be used by Chromium embedders, where it will own
  // embedder-specific browser window features.
  // Chromium features themselves should not be added to this class, rather to
-@@ -42,8 +53,22 @@ class EmbedderBrowserWindowFeatures {
+@@ -42,8 +53,28 @@ class EmbedderBrowserWindowFeatures {
    // Called exactly once to tear down state that depends on the window object.
    void TearDownPreBrowserWindowDestruction();
  
@@ -44509,6 +44847,12 @@ index 67af5a42c04eec3fec5364b13d7715fac7bf5e68..054d1e94db5a63102e7201a08e266623
 +  }
 +
   private:
++  // Registers this instance on the window's unowned user data host, so
++  // EmbedderBrowserWindowFeatures::From() resolves it for this window.
++  // Declared first so it outlives the members below (destroyed last), and the
++  // window never exposes a half-torn-down holder.
++  ui::ScopedUnownedUserData<EmbedderBrowserWindowFeatures>
++      scoped_data_holder_;
    // Embedder-specific feature members:
 +  std::unique_ptr<cloud_chrome::command_bar::CommandBarService>
 +      command_bar_service_;
