@@ -417,10 +417,10 @@ index 237b2a8517c3c1e20595dacbb543a33d758b6c01..310836b16f037befc0c6867214f47367
    <message name="IDS_SETTINGS_SAFETY_HUB_UNUSED_SITE_PERMISSIONS_REMOVED_ONE_PERMISSION_LABEL" desc="'Revoked Permissions' shows the revoked permissions of unused websites. This text describes which permission was removed from an unused site and is shown if there is exactly one permission.">
      You haven't visited recently. Chromium removed <ph name="PERMISSION">$1<ex>location</ex></ph>.
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..46c5bfd6fac2344f14a019d166e57cd854be6818 100644
+index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..4532afd02acf03ff978666b8624d6ad795b03f22 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -1041,6 +1041,17 @@
+@@ -1041,6 +1041,29 @@
        Please enter a shorter URL
      </message>
  
@@ -433,6 +433,18 @@ index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..46c5bfd6fac2344f14a019d166e57cd8
 +    </message>
 +    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION" desc="Description for the cloud browsing toggle on the Labs settings page. Explains what turns on with cloud browsing (Spaces, the full-height sidebar, the Spaces overview and its Option+S quick-switch shortcut, and the Space-aware command bar), and that the change applies after a relaunch.">
 +      Adds Spaces: a full-height sidebar with pinned tiles and vertical tabs, a Spaces overview from the toolbar, Alt (Option) + S to quick-switch Spaces, and the Space-aware command bar. The change takes effect after you relaunch CloudChromium.
++    </message>
++    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_WHAT_ON" desc="Honest list of what turning on cloud browsing actually enables, kept within the verified prototype scope.">
++      What turns on: the Spaces layout (full-height sidebar with pinned tiles and vertical tabs), the Spaces overview from the toolbar, Alt (Option) + S quick switching, one visible window per Space, and the Space-aware command bar on Cmd+T (macOS), Ctrl+T (Linux), or the + button in the sidebar.
++    </message>
++    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_NOT_YET" desc="Honest list of cloud browsing features that do not work yet in this build, so the guide never overpromises.">
++      Not available yet: signing in, cloud-hosted Spaces and cloud tabs. This build has no product sign-in or control plane, so cloud rows in the command bar stay visible but disabled, with an explanation. Spaces are separate local profiles on this device.
++    </message>
++    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_DOCS_LINK" desc="Link text that opens the cloud browsing guide on the product site.">
++      Read the cloud browsing guide
++    </message>
++    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_STATUS_LINK" desc="Link text that opens the in-browser cloud browsing status page (chrome://cloud-chrome-status) to check what works.">
++      Check cloud browsing status
 +    </message>
 +
      <!-- Performance Page -->
@@ -12528,21 +12540,23 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..4efa1d2da8fd15496324f2e5c58e41cc
        "//chrome/browser/ui/views/infobars:impl",
        "//chrome/browser/ui/views/location_bar",
 diff --git a/chrome/browser/chrome_browser_interface_binders_webui.cc b/chrome/browser/chrome_browser_interface_binders_webui.cc
-index fb8a1adba55187e35b717c0a23142d067e6116b1..79cb8392182d8f170ecdfcfd99653fa67e92dae7 100644
+index fb8a1adba55187e35b717c0a23142d067e6116b1..2ac7cfc4ac8eafc81d900d845a6ae68b572c14b0 100644
 --- a/chrome/browser/chrome_browser_interface_binders_webui.cc
 +++ b/chrome/browser/chrome_browser_interface_binders_webui.cc
-@@ -19,6 +19,10 @@
+@@ -19,6 +19,12 @@
  #include "chrome/browser/ui/webui/connectors_internals/connectors_internals_ui.h"
  #include "chrome/browser/ui/webui/content_settings/content_settings_internals.mojom.h"
  #include "chrome/browser/ui/webui/content_settings/content_settings_ui.h"
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
 +#include "chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom.h"
 +#include "chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.h"
++#include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status.mojom.h"
++#include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.h"
 +#endif
  #include "chrome/browser/ui/webui/context_hub/context_hub.mojom.h"
  #include "chrome/browser/ui/webui/context_hub/context_hub_ui.h"
  #include "chrome/browser/ui/webui/data_sharing_internals/data_sharing_internals_ui.h"
-@@ -192,6 +196,12 @@ void PopulateChromeWebUIFrameBindersPartsAllPlatforms(
+@@ -192,6 +198,15 @@ void PopulateChromeWebUIFrameBindersPartsAllPlatforms(
        browser_actuator_internals::mojom::BrowserActuatorInternalsUIFactory,
        browser_actuator::BrowserActuatorInternalsUI>(map);
  
@@ -12550,6 +12564,9 @@ index fb8a1adba55187e35b717c0a23142d067e6116b1..79cb8392182d8f170ecdfcfd99653fa6
 +  RegisterWebUIControllerInterfaceBinder<
 +      cloud_chrome::remote::mojom::PageHandlerFactory,
 +      CloudChromeRemoteUI>(map);
++  RegisterWebUIControllerInterfaceBinder<
++      cloud_chrome::status::mojom::PageHandlerFactory,
++      CloudChromeStatusUI>(map);
 +#endif
 +
    RegisterWebUIControllerInterfaceBinder<::mojom::BluetoothInternalsHandler,
@@ -12584,10 +12601,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..1be126a9a290366451c33e60916918c3fd8a6aec
+index 0000000000000000000000000000000000000000..fb8b81860378e40ab06bfd81b99a73f25be1560c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,410 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -12826,6 +12843,40 @@ index 0000000000000000000000000000000000000000..1be126a9a290366451c33e60916918c3
 +  }
 +}
 +
++# The chrome://cloud-chrome-status checklist. The model is pure (a unit test
++# pins the pass/fail/unknown mapping); the provider reads only existing native
++# state and never invents data for rows the build does not track.
++source_set("cloud_status_model") {
++  sources = [
++    "status/cloud_status_model.cc",
++    "status/cloud_status_model.h",
++  ]
++  public_deps = [
++    "//base",
++    "//url",
++  ]
++}
++
++source_set("cloud_status") {
++  sources = [
++    "status/cloud_status_provider.cc",
++    "status/cloud_status_provider.h",
++  ]
++  public_deps = [
++    ":cloud_browsing",
++    ":cloud_status_model",
++    ":space_control_lease",
++  ]
++  deps = [
++    ":spaces",
++    "//base",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/browser_window",
++    "//url",
++  ]
++}
++
 +if (!is_android) {
 +  test("cloud_chrome_unit_tests") {
 +    sources = [
@@ -12872,6 +12923,19 @@ index 0000000000000000000000000000000000000000..1be126a9a290366451c33e60916918c3
 +    ]
 +  }
 +
++  # The pure checklist state mapping, in a small binary that links only the
++  # model. (The larger cloud_chrome_unit_tests target additionally links the
++  # browser-backed Spaces library.)
++  test("cloud_chrome_status_unittests") {
++    sources = [ "status/cloud_status_model_unittest.cc" ]
++    deps = [
++      ":cloud_status_model",
++      "//base/test:run_all_unittests",
++      "//base/test:test_support",
++      "//testing/gtest",
++    ]
++  }
++
 +  # Fast target for the pure command bar model: it links only :command_bar,
 +  # base and gtest, so it does not need the browser to build. The same sources
 +  # also run in cloud_chrome_unit_tests, which additionally holds the tests that
@@ -12914,6 +12978,7 @@ index 0000000000000000000000000000000000000000..1be126a9a290366451c33e60916918c3
 +        "spaces/command_bar_browsertest.cc",
 +        "spaces/space_layout_browsertest.cc",
 +        "spaces/space_sidebar_browsertest.cc",
++        "status/cloud_status_browsertest.cc",
 +      ]
 +    }
 +    if (is_linux) {
@@ -40228,6 +40293,1053 @@ index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e09378
 +}  // namespace cloud_chrome::spaces
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_WINDOW_SWITCHER_H_
+diff --git a/chrome/browser/cloud_chrome/status/cloud_status_browsertest.cc b/chrome/browser/cloud_chrome/status/cloud_status_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ebadff428421dd94f4aedc95638a30c9299060d
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/status/cloud_status_browsertest.cc
+@@ -0,0 +1,321 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser tests for QA-04: the chrome://cloud-chrome-status checklist and the
++// Space sidebar badge and first-run hint. The status page must load with Labs
++// on, reflect a forced failure (command bar forced off), and not exist at all
++// with Labs off. The badge opens the page; the hint appears once and is
++// dismissed for good.
++
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/base_switches.h"
++#include "base/json/json_reader.h"
++#include "base/test/run_until.h"
++#include "base/test/scoped_feature_list.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_features.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
++#include "chrome/common/chrome_switches.h"
++#include "chrome/common/pref_names.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "chrome/test/base/ui_test_utils.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/webui_config_map.h"
++#include "content/public/test/browser_test.h"
++#include "content/public/test/browser_test_utils.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "ui/views/controls/button/button_controller.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/view_utils.h"
++#include "url/gurl.h"
++
++namespace cloud_chrome::status {
++
++namespace {
++
++constexpr char kStatusUrl[] = "chrome://cloud-chrome-status/";
++
++struct RenderedCheck {
++  std::string label;
++  std::string state;
++  std::string detail;
++  std::string reason;
++};
++
++const RenderedCheck* FindCheck(const std::vector<RenderedCheck>& checks,
++                               std::string_view label) {
++  for (const RenderedCheck& check : checks) {
++    if (check.label == label) {
++      return &check;
++    }
++  }
++  return nullptr;
++}
++
++// Waits for the page to render its first checklist, then returns the rows as
++// the page displays them (the same data attributes a user sees).
++std::vector<RenderedCheck> ReadRenderedChecks(
++    content::WebContents* web_contents) {
++  EXPECT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(
++               web_contents,
++               "String(document.body.dataset.ready || '')")
++               .ExtractString() == "true";
++  }));
++  const std::string json =
++      content::EvalJs(
++          web_contents, R"JS(
++            JSON.stringify(
++                [...document.querySelectorAll('li.check')].map((el) => ({
++                  label: el.dataset.label,
++                  state: el.dataset.state,
++                  detail: el.dataset.detail,
++                  reason: el.dataset.reason,
++                })))
++          )JS")
++          .ExtractString();
++  std::optional<base::ListValue> rows =
++      base::JSONReader::ReadList(json, base::JSON_PARSE_RFC);
++  EXPECT_TRUE(rows.has_value()) << json;
++  std::vector<RenderedCheck> checks;
++  if (!rows) {
++    return checks;
++  }
++  for (const base::Value& item : *rows) {
++    const base::DictValue& dict = item.GetDict();
++    const std::string* label = dict.FindString("label");
++    const std::string* state = dict.FindString("state");
++    const std::string* detail = dict.FindString("detail");
++    const std::string* reason = dict.FindString("reason");
++    checks.push_back(RenderedCheck{
++        .label = label ? *label : "",
++        .state = state ? *state : "",
++        .detail = detail ? *detail : "",
++        .reason = reason ? *reason : "",
++    });
++  }
++  return checks;
++}
++
++class CloudStatusBrowserTest : public InProcessBrowserTest {
++ protected:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
++
++  BrowserView* browser_view() {
++    return BrowserView::GetBrowserViewForBrowser(browser());
++  }
++
++  VerticalTabStripRegionView* region_view() {
++    return browser_view()->vertical_tab_strip_region_view_for_testing();
++  }
++};
++
++// Labs on (forced with --enable-cloud-browsing): the page exists and its rows
++// come from the browser, not from the page.
++IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest, PageLoadsAndShowsChecklist) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kStatusUrl)));
++  content::WebContents* web_contents =
++      browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(web_contents->GetWebUI());
++
++  const std::vector<RenderedCheck> checks = ReadRenderedChecks(web_contents);
++  ASSERT_EQ(7u, checks.size());
++  EXPECT_EQ("Cloud browsing", checks[0].label);
++  EXPECT_EQ("Relaunch", checks[1].label);
++  EXPECT_EQ("Sign-in", checks[2].label);
++  EXPECT_EQ("Control plane", checks[3].label);
++  EXPECT_EQ("Active Space", checks[4].label);
++  EXPECT_EQ("Command bar", checks[5].label);
++  EXPECT_EQ("Last error", checks[6].label);
++  for (const RenderedCheck& check : checks) {
++    EXPECT_FALSE(check.reason.empty()) << check.label;
++  }
++
++  const RenderedCheck* browsing = FindCheck(checks, "Cloud browsing");
++  ASSERT_NE(nullptr, browsing);
++  EXPECT_EQ("pass", browsing->state);
++  EXPECT_EQ("Enabled", browsing->detail);
++
++  const RenderedCheck* command_bar = FindCheck(checks, "Command bar");
++  ASSERT_NE(nullptr, command_bar);
++  EXPECT_EQ("pass", command_bar->state);
++
++  // Rows with no native datum are unknown and say why; they never fake a
++  // pass.
++  for (std::string_view label :
++       {"Relaunch", "Sign-in", "Control plane", "Last error"}) {
++    const RenderedCheck* check = FindCheck(checks, label);
++    ASSERT_NE(nullptr, check) << label;
++    EXPECT_EQ("unknown", check->state) << label;
++  }
++  const RenderedCheck* control_plane = FindCheck(checks, "Control plane");
++  ASSERT_NE(nullptr, control_plane);
++  EXPECT_EQ("Not configured", control_plane->detail);
++
++  // The shell profile is not a registered Space, so this row is honest
++  // about not knowing the runtime rather than inventing a generation.
++  const RenderedCheck* active_space = FindCheck(checks, "Active Space");
++  ASSERT_NE(nullptr, active_space);
++  EXPECT_EQ("unknown", active_space->state);
++}
++
++// A registered local Space window reports its identity and has no fake
++// generation or lease.
++IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest,
++                       RegisteredSpaceRowReportsItsState) {
++  spaces::SpaceBrowserService* service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  service->CreateLocalSpace();
++  BrowserWindowInterface* space = nullptr;
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    space = service->window_switcher()->visible_space();
++    return space && space != browser();
++  }));
++  BrowserWindowInterface* space_browser =
++      BrowserView::GetBrowserViewForBrowser(space)->browser();
++  ASSERT_TRUE(space_browser);
++
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(space_browser, GURL(kStatusUrl)));
++  content::WebContents* web_contents =
++      space_browser->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(web_contents->GetWebUI());
++  const std::vector<RenderedCheck> checks = ReadRenderedChecks(web_contents);
++
++  const RenderedCheck* active_space = FindCheck(checks, "Active Space");
++  ASSERT_NE(nullptr, active_space);
++  EXPECT_EQ("pass", active_space->state);
++  EXPECT_NE(std::string::npos,
++            active_space->detail.find("no cloud runtime yet"));
++  EXPECT_NE(std::string::npos, active_space->detail.find("no active lease"));
++}
++
++// Step 4: the sidebar badge opens the status page in the same window.
++IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest, BadgeOpensStatusPage) {
++  VerticalTabStripRegionView* region = region_view();
++  ASSERT_TRUE(region);
++  EXPECT_TRUE(region->space_layout());
++  ::views::View* badge = region->cloud_status_badge_for_testing();
++  ASSERT_TRUE(badge);
++  EXPECT_TRUE(badge->GetVisible());
++
++  const int tabs_before = browser()->tab_strip_model()->count();
++  ::views::AsViewClass<::views::LabelButton>(badge)
++      ->button_controller()
++      ->NotifyClick();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return browser()->tab_strip_model()->count() == tabs_before + 1 &&
++           browser()->tab_strip_model()
++               ->GetActiveWebContents()
++               ->GetLastCommittedURL() == GURL(kStatusUrl);
++  }));
++  EXPECT_TRUE(
++      browser()->tab_strip_model()->GetActiveWebContents()->GetWebUI());
++}
++
++// Step 5: the first-run hint appears once, then dismissal persists.
++IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest,
++                       FirstTimeHintShowsAndDismissalPersists) {
++  VerticalTabStripRegionView* region = region_view();
++  ASSERT_TRUE(region);
++  ::views::View* hint = region->cloud_status_hint_for_testing();
++  ASSERT_TRUE(hint);
++  EXPECT_TRUE(hint->GetVisible());
++  // Title, three steps and the dismiss button.
++  EXPECT_EQ(5u, hint->children().size());
++  ::views::View* dismiss = region->cloud_status_hint_dismiss_for_testing();
++  ASSERT_TRUE(dismiss);
++
++  ::views::AsViewClass<::views::LabelButton>(dismiss)
++      ->button_controller()
++      ->NotifyClick();
++  EXPECT_FALSE(hint->GetVisible());
++  EXPECT_TRUE(g_browser_process->local_state()->GetBoolean(
++      prefs::kCloudChromeStatusHintDismissed));
++
++  // A newly created Space window reads the same pref, so the hint stays gone.
++  spaces::SpaceBrowserService* service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  service->CreateLocalSpace();
++  BrowserWindowInterface* space = nullptr;
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    space = service->window_switcher()->visible_space();
++    return space && space != browser();
++  }));
++  VerticalTabStripRegionView* new_region =
++      BrowserView::GetBrowserViewForBrowser(space)
++          ->vertical_tab_strip_region_view_for_testing();
++  ASSERT_TRUE(new_region);
++  ASSERT_TRUE(new_region->cloud_status_hint_for_testing());
++  EXPECT_FALSE(new_region->cloud_status_hint_for_testing()->GetVisible());
++  EXPECT_TRUE(new_region->cloud_status_badge_for_testing());
++}
++
++// A forced failure (the command bar feature turned off) is reflected on the
++// page with the failing part and the next action.
++class CloudStatusCommandBarDisabledBrowserTest
++    : public CloudStatusBrowserTest {
++ protected:
++  void SetUpInProcessBrowserTestFixture() override {
++    CloudStatusBrowserTest::SetUpInProcessBrowserTestFixture();
++    scoped_feature_list_.InitAndDisableFeature(
++        cloud_chrome::command_bar::kCloudChromeCommandBar);
++  }
++
++ private:
++  base::test::ScopedFeatureList scoped_feature_list_;
++};
++
++IN_PROC_BROWSER_TEST_F(CloudStatusCommandBarDisabledBrowserTest,
++                       ForcedFailureIsShownOnThePage) {
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kStatusUrl)));
++  content::WebContents* web_contents =
++      browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(web_contents->GetWebUI());
++  const std::vector<RenderedCheck> checks = ReadRenderedChecks(web_contents);
++  ASSERT_EQ(7u, checks.size());
++
++  const RenderedCheck* command_bar = FindCheck(checks, "Command bar");
++  ASSERT_NE(nullptr, command_bar);
++  EXPECT_EQ("fail", command_bar->state);
++  EXPECT_EQ("Unavailable", command_bar->detail);
++  EXPECT_NE(std::string::npos, command_bar->reason.find("CloudChromeCommandBar"));
++}
++
++// With Labs off the page is not registered and the badge and hint do not
++// exist.
++class CloudStatusLabsOffBrowserTest : public InProcessBrowserTest {};
++
++IN_PROC_BROWSER_TEST_F(CloudStatusLabsOffBrowserTest,
++                       PageIsNotRegisteredAndNoBadgeOrHint) {
++  EXPECT_EQ(nullptr, content::WebUIConfigMap::GetInstance().GetConfig(
++                         browser()->GetProfile(), GURL(kStatusUrl)));
++
++  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser());
++  VerticalTabStripRegionView* region =
++      view->vertical_tab_strip_region_view_for_testing();
++  ASSERT_TRUE(region);
++  EXPECT_FALSE(region->space_layout());
++  EXPECT_EQ(nullptr, region->cloud_status_badge_for_testing());
++  EXPECT_EQ(nullptr, region->cloud_status_hint_for_testing());
++}
++
++}  // namespace
++}  // namespace cloud_chrome::status
+diff --git a/chrome/browser/cloud_chrome/status/cloud_status_model.cc b/chrome/browser/cloud_chrome/status/cloud_status_model.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c6f71d55988902b60779e4d0034ebf21e563d90
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/status/cloud_status_model.cc
+@@ -0,0 +1,195 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/status/cloud_status_model.h"
++
++#include <string_view>
++
++#include "base/strings/stringprintf.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace cloud_chrome::status {
++
++namespace {
++
++CloudStatusCheck MakeCheck(std::string_view label,
++                           CloudStatusState state,
++                           std::string_view detail,
++                           std::string_view reason) {
++  CloudStatusCheck check;
++  check.label = std::string(label);
++  check.state = state;
++  check.detail = std::string(detail);
++  check.reason = std::string(reason);
++  return check;
++}
++
++std::string_view HolderLabel(CloudLeaseHolder holder) {
++  switch (holder) {
++    case CloudLeaseHolder::kHuman:
++      return "Human";
++    case CloudLeaseHolder::kAgent:
++      return "Agent";
++    case CloudLeaseHolder::kNone:
++      return "no one";
++  }
++  return "no one";
++}
++
++std::string SpaceDetail(const CloudStatusInputs::ActiveSpace& space) {
++  std::string detail = space.label + " — ";
++  if (space.runtime_generation) {
++    detail += base::StringPrintf(
++        "runtime generation %llu",
++        static_cast<unsigned long long>(*space.runtime_generation));
++  } else {
++    detail += "local Space, no cloud runtime yet";
++  }
++  if (space.lease_holder != CloudLeaseHolder::kNone) {
++    detail += base::StringPrintf(
++        ", %s holds control (epoch %llu%s)",
++        HolderLabel(space.lease_holder).data(),
++        static_cast<unsigned long long>(space.lease_epoch),
++        space.lease_expired ? ", expired" : "");
++  } else {
++    detail += ", no active lease";
++  }
++  return detail;
++}
++
++}  // namespace
++
++std::vector<CloudStatusCheck> ComputeCloudStatusChecks(
++    const CloudStatusInputs& inputs) {
++  std::vector<CloudStatusCheck> checks;
++  checks.reserve(7);
++
++  // 1. Cloud browsing enabled.
++  if (inputs.cloud_browsing_enabled) {
++    checks.push_back(MakeCheck(
++        "Cloud browsing", CloudStatusState::kPass, "Enabled",
++        "Cloud browsing is on. Turn it off in chrome://settings/labs."));
++  } else {
++    checks.push_back(MakeCheck(
++        "Cloud browsing", CloudStatusState::kFail, "Off",
++        "Cloud browsing is off. Turn it on in chrome://settings/labs, then "
++        "relaunch."));
++  }
++
++  // 2. Relaunch pending. No native state exists in this build.
++  if (inputs.relaunch_pending.has_value()) {
++    if (*inputs.relaunch_pending) {
++      checks.push_back(MakeCheck(
++          "Relaunch", CloudStatusState::kFail, "Relaunch needed",
++          "Cloud browsing was just turned on. Relaunch once so every window "
++          "starts with it."));
++    } else {
++      checks.push_back(MakeCheck(
++          "Relaunch", CloudStatusState::kPass, "Up to date",
++          "No relaunch is pending."));
++    }
++  } else {
++    checks.push_back(MakeCheck(
++        "Relaunch", CloudStatusState::kUnknown, "Unknown",
++        "This build has no pending-relaunch state, so it cannot tell. If you "
++        "just changed the Labs toggle, relaunch once."));
++  }
++
++  // 3. Product sign-in. No native product session exists.
++  if (inputs.signed_in.has_value()) {
++    checks.push_back(MakeCheck(
++        "Sign-in", *inputs.signed_in ? CloudStatusState::kPass
++                                     : CloudStatusState::kFail,
++        *inputs.signed_in ? "Signed in" : "Signed out",
++        *inputs.signed_in
++            ? "Signed in with the product auth server."
++            : "Not signed in. Use the Sign in row in the command bar."));
++  } else {
++    checks.push_back(MakeCheck(
++        "Sign-in", CloudStatusState::kUnknown, "Not available",
++        "This build has no product sign-in state yet: sign-in is still a "
++        "disabled placeholder in the command bar (SIGN_IN_UNAVAILABLE)."));
++  }
++
++  // 4. Control plane reachable. No native client exists.
++  if (inputs.control_plane.has_value()) {
++    const std::string endpoint =
++        RedactEndpoint(inputs.control_plane->endpoint);
++    checks.push_back(MakeCheck(
++        "Control plane", CloudStatusState::kPass,
++        endpoint.empty() ? "Reachable" : endpoint,
++        "The control plane answered at the endpoint shown above."));
++  } else {
++    checks.push_back(MakeCheck(
++        "Control plane", CloudStatusState::kUnknown, "Not configured",
++        "This build has no control-plane client or endpoint, so there is "
++        "nothing to reach. The hosted control plane is still scaffolding."));
++  }
++
++  // 5. Active Space, runtime generation and lease owner/epoch.
++  if (!inputs.active_space.has_value()) {
++    checks.push_back(MakeCheck(
++        "Active Space", CloudStatusState::kFail, "No Space window",
++        "This window is not a Space window. With Cloud browsing on, every "
++        "normal window is a Space."));
++  } else if (inputs.active_space->registered) {
++    checks.push_back(MakeCheck(
++        "Active Space", CloudStatusState::kPass,
++        SpaceDetail(*inputs.active_space),
++        "This window's Space is registered, with the runtime generation and "
++        "control lease shown above. A local Space has no cloud runtime until "
++        "it is paired."));
++  } else {
++    checks.push_back(MakeCheck(
++        "Active Space", CloudStatusState::kUnknown,
++        inputs.active_space->label,
++        "This window's profile is not a registered Space, so there is no "
++        "runtime generation or control lease to show. Create a Space from the "
++        "Spaces overview (toolbar Spaces button) for an isolated profile."));
++  }
++
++  // 6. Command bar available (QA-03).
++  if (inputs.command_bar.has_value() && inputs.command_bar->available) {
++    checks.push_back(MakeCheck(
++        "Command bar", CloudStatusState::kPass, "Available",
++        "The command bar of this window is ready. Open it with Cmd+T (macOS), "
++        "Ctrl+T elsewhere, or the + button in the sidebar."));
++  } else {
++    checks.push_back(MakeCheck(
++        "Command bar", CloudStatusState::kFail, "Unavailable",
++        "The command bar of this window is not available, so Cmd+T opens a "
++        "stock tab. Check the Labs toggle and make sure you are not forcing "
++        "the bar off with --disable-features=CloudChromeCommandBar."));
++  }
++
++  // 7. Last error code. Nothing records one yet.
++  if (inputs.last_error.has_value()) {
++    checks.push_back(MakeCheck(
++        "Last error", CloudStatusState::kFail, *inputs.last_error,
++        "The most recent failing action reported the stable code shown "
++        "above."));
++  } else {
++    checks.push_back(MakeCheck(
++        "Last error", CloudStatusState::kUnknown, "None recorded",
++        "This build records no last-error state, so there is no code to show. "
++        "Failing actions report stable codes directly, for example "
++        "LEASE_EXPIRED or AGENT_OWNS_SPACE in the command bar."));
++  }
++
++  return checks;
++}
++
++std::string RedactEndpoint(std::string_view endpoint) {
++  const GURL url(endpoint);
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || !url.has_host()) {
++    return std::string();
++  }
++  // The origin (scheme + host + effective port) drops userinfo, path, query
++  // and fragment; the status page shows only where the service lives, never
++  // any credentials or tenant path.
++  return url::Origin::Create(url).Serialize();
++}
++
++}  // namespace cloud_chrome::status
+diff --git a/chrome/browser/cloud_chrome/status/cloud_status_model.h b/chrome/browser/cloud_chrome/status/cloud_status_model.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..76b13934f4627a60eab708fcec741ec86d5794f1
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/status/cloud_status_model.h
+@@ -0,0 +1,102 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_MODEL_H_
++#define CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_MODEL_H_
++
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <vector>
++
++namespace cloud_chrome::status {
++
++// Result of one checklist row. The status page renders exactly these three
++// states; it does not derive its own.
++enum class CloudStatusState {
++  kPass,
++  kFail,
++  // The browser has no native datum for this row. The reason says why, so the
++  // page never guesses and never invents a second status model.
++  kUnknown,
++};
++
++// One row of chrome://cloud-chrome-status. `label` is stable and used by the
++// page and browser tests. `detail` is the short value (may be empty). `reason`
++// is a plain-language explanation plus the next action, always set.
++struct CloudStatusCheck {
++  std::string label;
++  CloudStatusState state = CloudStatusState::kUnknown;
++  std::string detail;
++  std::string reason;
++};
++
++// Who holds a Space's control lease. Mirrors the Spaces lease contract without
++// depending on the browser-process registry so the mapping stays unit testable.
++enum class CloudLeaseHolder {
++  kNone,
++  kHuman,
++  kAgent,
++};
++
++// Everything the checklist needs for one window. The provider fills this from
++// existing native state; the mapping below is pure.
++struct CloudStatusInputs {
++  // chrome://settings/labs Cloud browsing (or --enable-cloud-browsing).
++  bool cloud_browsing_enabled = false;
++
++  // Relaunch pending. This build has no such native state, so the provider
++  // leaves it empty and the mapping reports unknown.
++  std::optional<bool> relaunch_pending;
++
++  // Product sign-in. This build has no product session, so this stays empty.
++  std::optional<bool> signed_in;
++
++  // Control plane. This build has no control-plane client, so this stays
++  // empty. A non-empty endpoint is shown redacted.
++  struct ControlPlane {
++    std::string endpoint;
++  };
++  std::optional<ControlPlane> control_plane;
++
++  // The Space window the status page is open in.
++  struct ActiveSpace {
++    // Display name of the Space (never a raw Space id).
++    std::string label;
++    // True when the window's profile is a registered local Space.
++    bool registered = false;
++    // Present only when the Space is paired with a product Space, which is
++    // what assigns a runtime generation.
++    std::optional<uint64_t> runtime_generation;
++    CloudLeaseHolder lease_holder = CloudLeaseHolder::kNone;
++    uint64_t lease_epoch = 0;
++    bool lease_active = false;
++    bool lease_expired = false;
++  };
++  // Absent when the embedding window is not a Space window at all.
++  std::optional<ActiveSpace> active_space;
++
++  // The window's Space-aware command bar (QA-03).
++  struct CommandBar {
++    bool available = false;
++  };
++  std::optional<CommandBar> command_bar;
++
++  // Last error code. Nothing in this build records one, so this stays empty.
++  std::optional<std::string> last_error;
++};
++
++// Maps browser state to the status checklist. Pure: no I/O, no globals. This
++// is the single status model; the WebUI only renders the result.
++std::vector<CloudStatusCheck> ComputeCloudStatusChecks(
++    const CloudStatusInputs& inputs);
++
++// Redacts a configured control-plane endpoint for display: keeps the scheme
++// and host, drops userinfo, path, query and fragment. Returns an empty string
++// for anything that is not a parseable absolute URL.
++std::string RedactEndpoint(std::string_view endpoint);
++
++}  // namespace cloud_chrome::status
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_MODEL_H_
+diff --git a/chrome/browser/cloud_chrome/status/cloud_status_model_unittest.cc b/chrome/browser/cloud_chrome/status/cloud_status_model_unittest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..631688113f99a04a6caa8fbe2b44047e9d9e53d0
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/status/cloud_status_model_unittest.cc
+@@ -0,0 +1,249 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Unit tests for the chrome://cloud-chrome-status checklist state mapping.
++// The mapping is the single status model; these tests pin every row's
++// pass/fail/unknown behaviour and the reason text rules.
++
++#include "chrome/browser/cloud_chrome/status/cloud_status_model.h"
++
++#include <string>
++#include <vector>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace cloud_chrome::status {
++namespace {
++
++const CloudStatusCheck* FindRow(const std::vector<CloudStatusCheck>& checks,
++                                std::string_view label) {
++  for (const CloudStatusCheck& check : checks) {
++    if (check.label == label) {
++      return &check;
++    }
++  }
++  return nullptr;
++}
++
++CloudStatusInputs::ActiveSpace BoundSpace() {
++  CloudStatusInputs::ActiveSpace space;
++  space.label = "Space 1";
++  space.registered = true;
++  space.runtime_generation = 3;
++  space.lease_holder = CloudLeaseHolder::kHuman;
++  space.lease_epoch = 2;
++  space.lease_active = true;
++  return space;
++}
++
++CloudStatusInputs FullPassInputs() {
++  CloudStatusInputs inputs;
++  inputs.cloud_browsing_enabled = true;
++  inputs.relaunch_pending = false;
++  inputs.signed_in = true;
++  inputs.control_plane = CloudStatusInputs::ControlPlane{};
++  inputs.active_space = BoundSpace();
++  inputs.command_bar = CloudStatusInputs::CommandBar{.available = true};
++  inputs.last_error = "";
++  return inputs;
++}
++
++}  // namespace
++
++TEST(CloudStatusModelTest, EveryRowPresentInOrder) {
++  const auto checks = ComputeCloudStatusChecks(FullPassInputs());
++  ASSERT_EQ(7u, checks.size());
++  EXPECT_EQ("Cloud browsing", checks[0].label);
++  EXPECT_EQ("Relaunch", checks[1].label);
++  EXPECT_EQ("Sign-in", checks[2].label);
++  EXPECT_EQ("Control plane", checks[3].label);
++  EXPECT_EQ("Active Space", checks[4].label);
++  EXPECT_EQ("Command bar", checks[5].label);
++  EXPECT_EQ("Last error", checks[6].label);
++}
++
++TEST(CloudStatusModelTest, PassRowsMapToPass) {
++  const auto checks = ComputeCloudStatusChecks(FullPassInputs());
++  EXPECT_NE(nullptr, FindRow(checks, "Cloud browsing"));
++  const auto* relaunch = FindRow(checks, "Relaunch");
++  ASSERT_NE(nullptr, relaunch);
++  EXPECT_EQ(CloudStatusState::kPass, relaunch->state);
++  const auto* space = FindRow(checks, "Active Space");
++  ASSERT_NE(nullptr, space);
++  EXPECT_EQ(CloudStatusState::kPass, space->state);
++  EXPECT_EQ("Space 1 — runtime generation 3, Human holds control (epoch 2)",
++            space->detail);
++  const auto* command_bar = FindRow(checks, "Command bar");
++  ASSERT_NE(nullptr, command_bar);
++  EXPECT_EQ(CloudStatusState::kPass, command_bar->state);
++  const auto* sign_in = FindRow(checks, "Sign-in");
++  ASSERT_NE(nullptr, sign_in);
++  EXPECT_EQ(CloudStatusState::kPass, sign_in->state);
++  EXPECT_EQ("Signed in", sign_in->detail);
++}
++
++TEST(CloudStatusModelTest, CloudBrowsingOffFailsWithNextAction) {
++  auto inputs = FullPassInputs();
++  inputs.cloud_browsing_enabled = false;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* browsing = FindRow(checks, "Cloud browsing");
++  ASSERT_NE(nullptr, browsing);
++  EXPECT_EQ(CloudStatusState::kFail, browsing->state);
++  EXPECT_EQ("Off", browsing->detail);
++  EXPECT_NE(std::string::npos,
++            browsing->reason.find("chrome://settings/labs"));
++}
++
++TEST(CloudStatusModelTest, MissingNativeDataAreUnknownWithReasons) {
++  CloudStatusInputs inputs;
++  inputs.cloud_browsing_enabled = true;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  for (std::string_view label :
++       {"Relaunch", "Sign-in", "Control plane", "Last error"}) {
++    const CloudStatusCheck* row = FindRow(checks, label);
++    ASSERT_NE(nullptr, row) << label;
++    EXPECT_EQ(CloudStatusState::kUnknown, row->state) << label;
++    // Unknown rows explain why, naming what the build does not have.
++    EXPECT_NE(std::string::npos, row->reason.find("This build")) << label;
++  }
++  const auto* control_plane = FindRow(checks, "Control plane");
++  ASSERT_NE(nullptr, control_plane);
++  EXPECT_EQ("Not configured", control_plane->detail);
++  const auto* last_error = FindRow(checks, "Last error");
++  ASSERT_NE(nullptr, last_error);
++  EXPECT_EQ("None recorded", last_error->detail);
++}
++
++TEST(CloudStatusModelTest, UnknownRowsNeverClaimUnknownDataWorks) {
++  // The unknown reason must not promise that the part works.
++  CloudStatusInputs inputs;
++  inputs.cloud_browsing_enabled = true;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  for (const CloudStatusCheck& check : checks) {
++    if (check.state != CloudStatusState::kUnknown) {
++      continue;
++    }
++    EXPECT_EQ(std::string::npos, check.reason.find("is on")) << check.label;
++    EXPECT_EQ(std::string::npos, check.reason.find("Reachable"))
++        << check.label;
++  }
++}
++
++TEST(CloudStatusModelTest, UnboundSpaceWindowIsUnknownNotPass) {
++  CloudStatusInputs inputs;
++  inputs.cloud_browsing_enabled = true;
++  CloudStatusInputs::ActiveSpace space;
++  space.label = "Space";
++  inputs.active_space = space;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* row = FindRow(checks, "Active Space");
++  ASSERT_NE(nullptr, row);
++  EXPECT_EQ(CloudStatusState::kUnknown, row->state);
++  EXPECT_NE(std::string::npos, row->reason.find("registered Space"));
++}
++
++TEST(CloudStatusModelTest, RegisteredLocalSpaceWithoutRuntimePassesHonestly) {
++  // An unpaired local Space is a working Space with no cloud runtime; the
++  // row passes and the detail says so instead of showing a fake generation.
++  auto inputs = FullPassInputs();
++  inputs.active_space->runtime_generation = std::nullopt;
++  inputs.active_space->lease_holder = CloudLeaseHolder::kNone;
++  inputs.active_space->lease_epoch = 0;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* row = FindRow(checks, "Active Space");
++  ASSERT_NE(nullptr, row);
++  EXPECT_EQ(CloudStatusState::kPass, row->state);
++  EXPECT_NE(std::string::npos, row->detail.find("no cloud runtime yet"));
++  EXPECT_NE(std::string::npos, row->detail.find("no active lease"));
++}
++
++TEST(CloudStatusModelTest, NoSpaceWindowFails) {
++  CloudStatusInputs inputs;
++  inputs.cloud_browsing_enabled = true;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* row = FindRow(checks, "Active Space");
++  ASSERT_NE(nullptr, row);
++  EXPECT_EQ(CloudStatusState::kFail, row->state);
++  EXPECT_EQ("No Space window", row->detail);
++}
++
++TEST(CloudStatusModelTest, CommandBarUnavailableFailsWithQa03Reason) {
++  CloudStatusInputs inputs;
++  inputs.cloud_browsing_enabled = true;
++  inputs.command_bar = CloudStatusInputs::CommandBar{.available = false};
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* row = FindRow(checks, "Command bar");
++  ASSERT_NE(nullptr, row);
++  EXPECT_EQ(CloudStatusState::kFail, row->state);
++  EXPECT_EQ("Unavailable", row->detail);
++  // Names the failing part and the next action.
++  EXPECT_NE(std::string::npos,
++            row->reason.find("CloudChromeCommandBar"));
++}
++
++TEST(CloudStatusModelTest, NoCommandBarDatumFails) {
++  CloudStatusInputs inputs;
++  inputs.cloud_browsing_enabled = true;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* row = FindRow(checks, "Command bar");
++  ASSERT_NE(nullptr, row);
++  EXPECT_EQ(CloudStatusState::kFail, row->state);
++}
++
++TEST(CloudStatusModelTest, ExpiredLeaseIsShownAsExpired) {
++  auto inputs = FullPassInputs();
++  inputs.active_space->lease_active = false;
++  inputs.active_space->lease_expired = true;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* row = FindRow(checks, "Active Space");
++  ASSERT_NE(nullptr, row);
++  EXPECT_EQ(CloudStatusState::kPass, row->state);
++  EXPECT_NE(std::string::npos, row->detail.find("expired"));
++}
++
++TEST(CloudStatusModelTest, AgentLeaseNamesAgent) {
++  auto inputs = FullPassInputs();
++  inputs.active_space->lease_holder = CloudLeaseHolder::kAgent;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* row = FindRow(checks, "Active Space");
++  ASSERT_NE(nullptr, row);
++  EXPECT_NE(std::string::npos, row->detail.find("Agent holds control"));
++}
++
++TEST(CloudStatusModelTest, LastErrorReportsItsStableCode) {
++  auto inputs = FullPassInputs();
++  inputs.last_error = std::string("LEASE_EXPIRED");
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* row = FindRow(checks, "Last error");
++  ASSERT_NE(nullptr, row);
++  EXPECT_EQ(CloudStatusState::kFail, row->state);
++  EXPECT_EQ("LEASE_EXPIRED", row->detail);
++}
++
++TEST(CloudStatusModelTest, PendingRelaunchFails) {
++  auto inputs = FullPassInputs();
++  inputs.relaunch_pending = true;
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* row = FindRow(checks, "Relaunch");
++  ASSERT_NE(nullptr, row);
++  EXPECT_EQ(CloudStatusState::kFail, row->state);
++  EXPECT_NE(std::string::npos, row->reason.find("Relaunch"));
++}
++
++TEST(CloudStatusModelTest, RedactEndpointDropsPathAndCredentials) {
++  EXPECT_EQ("https://worker.example.com",
++            RedactEndpoint("https://user:pass@worker.example.com/tenant/x"));
++  EXPECT_EQ("https://worker.example.com:8443",
++            RedactEndpoint("https://worker.example.com:8443/?token=z"));
++  EXPECT_EQ("http://127.0.0.1:3000", RedactEndpoint("http://127.0.0.1:3000/"));
++}
++
++TEST(CloudStatusModelTest, RedactEndpointRejectsGarbage) {
++  EXPECT_EQ("", RedactEndpoint(""));
++  EXPECT_EQ("", RedactEndpoint("not a url"));
++  EXPECT_EQ("", RedactEndpoint("chrome://cloud-chrome-status"));
++  EXPECT_EQ("", RedactEndpoint("file:///etc/passwd"));
++}
++
++}  // namespace cloud_chrome::status
+diff --git a/chrome/browser/cloud_chrome/status/cloud_status_provider.cc b/chrome/browser/cloud_chrome/status/cloud_status_provider.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f0734b4c63e3c901ebeb03d6baf13ecd5e05924
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/status/cloud_status_provider.cc
+@@ -0,0 +1,114 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/status/cloud_status_provider.h"
++
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/strings/utf_string_conversions.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/cloud_browsing.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/embedder_browser_window_features.h"
++
++namespace cloud_chrome::status {
++
++namespace {
++
++CloudLeaseHolder ToModelHolder(
++    spaces::SpaceControlLeaseRegistry::Holder holder) {
++  switch (holder) {
++    case spaces::SpaceControlLeaseRegistry::Holder::kHuman:
++      return CloudLeaseHolder::kHuman;
++    case spaces::SpaceControlLeaseRegistry::Holder::kAgent:
++      return CloudLeaseHolder::kAgent;
++    case spaces::SpaceControlLeaseRegistry::Holder::kUnowned:
++      return CloudLeaseHolder::kNone;
++  }
++  return CloudLeaseHolder::kNone;
++}
++
++std::optional<CloudStatusInputs::ActiveSpace> ComputeActiveSpace(
++    BrowserWindowInterface* window,
++    spaces::SpaceBrowserService* service) {
++  if (!window || !service || !IsSpaceLayoutEnabled(window->GetProfile())) {
++    return std::nullopt;
++  }
++  CloudStatusInputs::ActiveSpace space;
++  space.label = base::UTF16ToUTF8(service->window_switcher()->GetName(window));
++
++  const std::optional<std::string> space_id =
++      service->GetLocalSpaceForProfile(window->GetProfile());
++  if (!space_id) {
++    // A Space window whose profile is not a registered local Space (for
++    // example the shell profile). The mapping reports this as unknown and
++    // explains why.
++    return space;
++  }
++  space.registered = true;
++
++  const std::optional<spaces::SpaceBrowserService::NativeSpaceBinding> binding =
++      service->GetNativeSpaceBinding(*space_id);
++  if (binding) {
++    space.runtime_generation = binding->runtime_generation;
++  }
++
++  const std::optional<spaces::SpaceControlLeaseRegistry::Lease> lease =
++      service->control_leases()->GetLease(*space_id);
++  if (lease) {
++    space.lease_holder = ToModelHolder(lease->holder);
++    space.lease_epoch = lease->epoch;
++    space.lease_active = lease->expires_at > base::Time::Now();
++    space.lease_expired = !space.lease_active;
++  }
++  return space;
++}
++
++std::optional<CloudStatusInputs::CommandBar> ComputeCommandBar(
++    BrowserWindowInterface* window) {
++  if (!window) {
++    return std::nullopt;
++  }
++  EmbedderBrowserWindowFeatures* features =
++      EmbedderBrowserWindowFeatures::From(window);
++  CloudStatusInputs::CommandBar command_bar;
++  command_bar.available =
++      features && features->command_bar_service() != nullptr;
++  return command_bar;
++}
++
++}  // namespace
++
++CloudStatusInputs ComputeCloudStatusInputs(BrowserWindowInterface* window) {
++  CloudStatusInputs inputs;
++  Profile* profile = window ? window->GetProfile() : nullptr;
++  inputs.cloud_browsing_enabled = IsCloudBrowsingEnabled(profile);
++
++  spaces::SpaceBrowserService* service =
++      (g_browser_process && g_browser_process->GetFeatures())
++          ? g_browser_process->GetFeatures()->space_browser_service()
++          : nullptr;
++  inputs.active_space = ComputeActiveSpace(window, service);
++  inputs.command_bar = ComputeCommandBar(window);
++
++  // relaunch_pending, signed_in, control_plane and last_error have no native
++  // datum in this build. Leaving them empty is deliberate: the mapping shows
++  // "unknown" with the reason instead of inventing state.
++  return inputs;
++}
++
++std::vector<CloudStatusCheck> BuildCloudStatusChecks(
++    BrowserWindowInterface* window) {
++  return ComputeCloudStatusChecks(ComputeCloudStatusInputs(window));
++}
++
++}  // namespace cloud_chrome::status
+diff --git a/chrome/browser/cloud_chrome/status/cloud_status_provider.h b/chrome/browser/cloud_chrome/status/cloud_status_provider.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e0b73b22eeb8b42252da777abb9dd0ee2587623
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/status/cloud_status_provider.h
+@@ -0,0 +1,30 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
++#define CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
++
++#include <vector>
++
++#include "chrome/browser/cloud_chrome/status/cloud_status_model.h"
++
++class BrowserWindowInterface;
++
++namespace cloud_chrome::status {
++
++// Gathers the checklist inputs for `window` from existing native state only:
++// the Labs preference, the window's command bar service, and the Spaces
++// registry, binding and control-lease registries. Rows without a native datum
++// (relaunch pending, sign-in, control plane, last error) are left empty on
++// purpose; the mapping reports them as unknown. Pure presentation state; this
++// never mutates anything and never contacts any server.
++CloudStatusInputs ComputeCloudStatusInputs(BrowserWindowInterface* window);
++
++// The full checklist for `window`.
++std::vector<CloudStatusCheck> BuildCloudStatusChecks(
++    BrowserWindowInterface* window);
++
++}  // namespace cloud_chrome::status
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
 index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..a939d6305c7ee37e677563ef954119efb5ed95ee 100644
 --- a/chrome/browser/global_features.cc
@@ -40328,7 +41440,7 @@ index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..9d50335becd7ee1b2088c0562f405cf9
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..73f4333701ed203712fe8807f91ca2a5130e89ae 100644
+index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..c64e869cc6e971c4c46c86fac0b7d5126f01eab8 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -24,6 +24,9 @@
@@ -40341,17 +41453,20 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..73f4333701ed203712fe8807f91ca2a5
  #include "chrome/browser/chrome_content_browser_client.h"
  #include "chrome/browser/component_updater/component_updater_prefs.h"
  #include "chrome/browser/context_hub/prefs.h"
-@@ -1418,6 +1421,9 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1418,6 +1421,12 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    autofill::prefs::RegisterLocalStatePrefs(registry);
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
 +#if !BUILDFLAG(IS_ANDROID)
 +  cloud_chrome::spaces::SpaceBrowserService::RegisterLocalStatePrefs(registry);
++  // The first-run Cloud browsing hint in the Space sidebar is shown until the
++  // user dismisses it once, across profiles.
++  registry->RegisterBooleanPref(prefs::kCloudChromeStatusHintDismissed, false);
 +#endif
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -1740,6 +1746,8 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1740,6 +1749,8 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -40390,15 +41505,16 @@ index 5582ae1d0febd9ad2d9ecc9d62c64390b89fb992..267f3b6c410c489d0bffb2445f956f6f
  // LINT.ThenChange(/tools/metrics/histograms/metadata/profile/enums.xml)
  
 diff --git a/chrome/browser/resources/BUILD.gn b/chrome/browser/resources/BUILD.gn
-index c76bba135901cf2ff205e59ffe58a74a4031eae3..715b7d23e22d124efeb3d4d2938365dc32f54497 100644
+index c76bba135901cf2ff205e59ffe58a74a4031eae3..47608667971cc16a9181cb9068a8a4136be3c22d 100644
 --- a/chrome/browser/resources/BUILD.gn
 +++ b/chrome/browser/resources/BUILD.gn
-@@ -57,6 +57,8 @@ group("resources") {
+@@ -57,6 +57,9 @@ group("resources") {
        "autofill_ml_internals:resources",
        "bookmarks:resources",
        "certificate_manager:resources",
 +      "cloud_chrome_command_bar:resources",
 +      "cloud_chrome_remote:resources",
++      "cloud_chrome_status:resources",
        "content_settings:resources",
        "contextual_cueing/internals:resources",
        "data_sharing:resources",
@@ -44412,6 +45528,332 @@ index 0000000000000000000000000000000000000000..3e24a368a9e5672f2818928b2422e0f7
 +    nativePairStatus.textContent = 'Could not load active Spaces.';
 +  }
 +}
+diff --git a/chrome/browser/resources/cloud_chrome_status/BUILD.gn b/chrome/browser/resources/cloud_chrome_status/BUILD.gn
+new file mode 100644
+index 0000000000000000000000000000000000000000..891d86d655971b0e8147b992d76c84432b8fa956
+--- /dev/null
++++ b/chrome/browser/resources/cloud_chrome_status/BUILD.gn
+@@ -0,0 +1,24 @@
++# Copyright 2026 The Cloud Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//ui/webui/resources/tools/build_webui.gni")
++
++assert(!is_android)
++
++build_webui("build") {
++  grd_prefix = "cloud_chrome_status"
++  static_files = [
++    "index.html",
++    "status.css",
++  ]
++  ts_files = [ "status.ts" ]
++  mojo_files_deps = [ "//chrome/browser/ui/webui/cloud_chrome_status:mojo_bindings_ts__generator" ]
++  mojo_files = [ "$root_gen_dir/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status.mojom-webui.ts" ]
++  ts_deps = [
++    "//ui/webui/resources/js:build_ts",
++    "//ui/webui/resources/mojo:build_ts",
++  ]
++  ts_composite = true
++  webui_context_type = "trusted"
++}
+diff --git a/chrome/browser/resources/cloud_chrome_status/index.html b/chrome/browser/resources/cloud_chrome_status/index.html
+new file mode 100644
+index 0000000000000000000000000000000000000000..c8c6deb2d391d239f0c5dd16fcad06c72c7a2fef
+--- /dev/null
++++ b/chrome/browser/resources/cloud_chrome_status/index.html
+@@ -0,0 +1,27 @@
++<!doctype html>
++<!-- Copyright 2026 The Cloud Chromium Authors
++     Use of this source code is governed by a BSD-style license that can be
++     found in the LICENSE file. -->
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <meta name="color-scheme" content="light dark">
++  <title>Cloud browsing status</title>
++  <link rel="stylesheet" href="status.css">
++  <script type="module" src="status.js"></script>
++</head>
++<body>
++  <main class="page">
++    <header class="header">
++      <div>
++        <h1>Cloud browsing status</h1>
++        <p class="subtitle">What works in this window right now. Every row
++          reports a pass, a fail or unknown, with the reason.</p>
++      </div>
++      <button id="refresh" type="button">Refresh</button>
++    </header>
++    <p id="summary" class="summary" role="status" aria-live="polite"></p>
++    <ul id="checks" class="checks" aria-label="Cloud browsing checks"></ul>
++  </main>
++</body>
++</html>
+diff --git a/chrome/browser/resources/cloud_chrome_status/status.css b/chrome/browser/resources/cloud_chrome_status/status.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..99ac7fc9c363ce97dbdf68098d6496cd98beb234
+--- /dev/null
++++ b/chrome/browser/resources/cloud_chrome_status/status.css
+@@ -0,0 +1,137 @@
++/* Copyright 2026 The Cloud Chromium Authors
++   Use of this source code is governed by a BSD-style license that can be
++   found in the LICENSE file. */
++
++:root {
++  color-scheme: light dark;
++}
++
++body {
++  font-family: system-ui, sans-serif;
++  margin: 0;
++  background: Canvas;
++  color: CanvasText;
++}
++
++.page {
++  max-width: 720px;
++  margin: 0 auto;
++  padding: 24px 20px 40px;
++}
++
++.header {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 16px;
++}
++
++h1 {
++  font-size: 20px;
++  margin: 0 0 6px;
++}
++
++.subtitle {
++  margin: 0;
++  color: GrayText;
++  font-size: 13px;
++  max-width: 52ch;
++}
++
++#refresh {
++  flex: none;
++  font: inherit;
++  font-size: 13px;
++  padding: 6px 12px;
++  border-radius: 999px;
++  border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
++  background: transparent;
++  color: inherit;
++  cursor: pointer;
++}
++
++#refresh:hover {
++  background: color-mix(in srgb, CanvasText 8%, transparent);
++}
++
++.summary {
++  margin: 16px 0 8px;
++  font-size: 13px;
++  color: GrayText;
++}
++
++.checks {
++  list-style: none;
++  margin: 0;
++  padding: 0;
++  border-top: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
++}
++
++.check {
++  padding: 14px 0;
++  border-bottom: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
++}
++
++.row {
++  display: flex;
++  align-items: baseline;
++  gap: 10px;
++}
++
++.badge {
++  flex: none;
++  min-width: 62px;
++  text-align: center;
++  font-size: 11px;
++  font-weight: 600;
++  letter-spacing: 0.03em;
++  text-transform: uppercase;
++  padding: 3px 8px;
++  border-radius: 999px;
++}
++
++.check.pass .badge {
++  background: #1e7a3c;
++  color: #fff;
++}
++
++.check.fail .badge {
++  background: #b3261e;
++  color: #fff;
++}
++
++.check.unknown .badge {
++  background: color-mix(in srgb, CanvasText 16%, transparent);
++  color: inherit;
++}
++
++.label {
++  font-weight: 600;
++  font-size: 14px;
++}
++
++.detail {
++  margin-left: auto;
++  color: GrayText;
++  font-size: 13px;
++  text-align: right;
++}
++
++.reason {
++  margin: 6px 0 0;
++  font-size: 13px;
++  line-height: 1.4;
++  color: color-mix(in srgb, CanvasText 76%, transparent);
++}
++
++@media (max-width: 480px) {
++  .row {
++    flex-wrap: wrap;
++  }
++
++  .detail {
++    margin-left: 0;
++    text-align: left;
++    width: 100%;
++  }
++}
+diff --git a/chrome/browser/resources/cloud_chrome_status/status.ts b/chrome/browser/resources/cloud_chrome_status/status.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..69c00951cf4c1d9dab69186a77ff1d8bfdf1b09a
+--- /dev/null
++++ b/chrome/browser/resources/cloud_chrome_status/status.ts
+@@ -0,0 +1,114 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The chrome://cloud-chrome-status page. It renders the checklist the browser
++// computes for the window it is open in; it never derives or supplies status
++// itself, and it talks only to its Mojo handler (no network).
++
++import {CheckState, PageHandlerFactory, PageHandlerRemote} from './cloud_chrome_status.mojom-webui.js';
++import type {StatusCheck} from './cloud_chrome_status.mojom-webui.js';
++
++const handler = new PageHandlerRemote();
++PageHandlerFactory.getRemote().createPageHandler(
++    handler.$.bindNewPipeAndPassReceiver());
++
++const list = document.querySelector<HTMLUListElement>('#checks')!;
++const refresh = document.querySelector<HTMLButtonElement>('#refresh')!;
++const summary = document.querySelector<HTMLParagraphElement>('#summary')!;
++
++function stateClass(state: CheckState): string {
++  switch (state) {
++    case CheckState.kPass:
++      return 'pass';
++    case CheckState.kFail:
++      return 'fail';
++    default:
++      return 'unknown';
++  }
++}
++
++function stateLabel(state: CheckState): string {
++  switch (state) {
++    case CheckState.kPass:
++      return 'Pass';
++    case CheckState.kFail:
++      return 'Fail';
++    default:
++      return 'Unknown';
++  }
++}
++
++function render(checks: StatusCheck[]): void {
++  list.textContent = '';
++  let pass = 0;
++  let fail = 0;
++  let unknown = 0;
++  for (const check of checks) {
++    switch (check.state) {
++      case CheckState.kPass:
++        pass++;
++        break;
++      case CheckState.kFail:
++        fail++;
++        break;
++      default:
++        unknown++;
++        break;
++    }
++    const item = document.createElement('li');
++    item.className = `check ${stateClass(check.state)}`;
++    item.dataset['label'] = check.label;
++    item.dataset['state'] = stateClass(check.state);
++    item.dataset['detail'] = check.detail;
++    item.dataset['reason'] = check.reason;
++
++    const row = document.createElement('div');
++    row.className = 'row';
++    const badge = document.createElement('span');
++    badge.className = 'badge';
++    badge.textContent = stateLabel(check.state);
++    const label = document.createElement('span');
++    label.className = 'label';
++    label.textContent = check.label;
++    const detail = document.createElement('span');
++    detail.className = 'detail';
++    detail.textContent = check.detail;
++    row.append(badge, label, detail);
++
++    const reason = document.createElement('p');
++    reason.className = 'reason';
++    reason.textContent = check.reason;
++
++    item.append(row, reason);
++    list.append(item);
++  }
++  const parts: string[] = [];
++  if (pass > 0) {
++    parts.push(`${pass} pass`);
++  }
++  if (fail > 0) {
++    parts.push(`${fail} fail`);
++  }
++  if (unknown > 0) {
++    parts.push(`${unknown} unknown`);
++  }
++  summary.textContent = parts.length ? parts.join(', ') : 'No checks';
++  // Browser tests and assistive technology wait for this to see the rendered
++  // checklist instead of probing loading state.
++  document.body.dataset['ready'] = 'true';
++}
++
++async function load(): Promise<void> {
++  refresh.disabled = true;
++  document.body.dataset['ready'] = 'false';
++  try {
++    const {snapshot} = await handler.getStatus();
++    render(snapshot.checks);
++  } finally {
++    refresh.disabled = false;
++  }
++}
++
++refresh.addEventListener('click', () => void load());
++void load();
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
 index e685cb690a150862e65c95edeb28fc9b4bdd4741..c3d0af22604d8c029668a0f378d70c0c1172dad7 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
@@ -44427,10 +45869,10 @@ index e685cb690a150862e65c95edeb28fc9b4bdd4741..c3d0af22604d8c029668a0f378d70c0c
        "languages_page/languages.ts",
 diff --git a/chrome/browser/resources/settings/labs_page/labs_page.html.ts b/chrome/browser/resources/settings/labs_page/labs_page.html.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..03c1bfb33023c6ee1ea71dd039a00ce8b5576d51
+index 0000000000000000000000000000000000000000..60c0e1b53f6b6dcbf25f14331cd418fe68e739b8
 --- /dev/null
 +++ b/chrome/browser/resources/settings/labs_page/labs_page.html.ts
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,46 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -44453,6 +45895,27 @@ index 0000000000000000000000000000000000000000..03c1bfb33023c6ee1ea71dd039a00ce8
 +      pref-key="cloud_chrome.browsing_enabled"
 +      label="$i18n{labsCloudBrowsingTitle}">
 +  </settings-toggle-button>
++  <div class="cr-row hr">
++    <div class="flex cr-padded-text">
++      <div class="secondary">$i18n{labsCloudBrowsingWhatOn}</div>
++    </div>
++  </div>
++  <div class="cr-row">
++    <div class="flex cr-padded-text">
++      <div class="secondary">$i18n{labsCloudBrowsingNotYet}</div>
++    </div>
++  </div>
++  <div class="cr-row">
++    <div class="flex cr-padded-text">
++      <div class="secondary">
++        <a href="https://cloudchromium.w3dev.app/get-started/"
++            target="_blank" rel="noopener">$i18n{labsCloudBrowsingDocsLink}</a>
++        &nbsp;&nbsp;
++        <a href="chrome://cloud-chrome-status"
++            >$i18n{labsCloudBrowsingStatusLink}</a>
++      </div>
++    </div>
++  </div>
 +</settings-section>
 +<!--_html_template_end_-->`;
 +}
@@ -48252,10 +49715,10 @@ index 61f74ef8d014086a4f36c05a60eb9807479773fb..90988d4ab1ec215da03700c748488a93
          unclipped_contents_region.Inset(gfx::Insets::TLBR(
              0, horizontal_layout.vertical_tab_strip_width, 0, 0));
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8e5644eb6 100644
+index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5da92dbc39 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -11,6 +11,8 @@
+@@ -11,10 +11,14 @@
  #include "base/functional/bind.h"
  #include "base/i18n/number_formatting.h"
  #include "base/i18n/rtl.h"
@@ -48264,7 +49727,50 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
  #include "base/metrics/histogram_functions.h"
  #include "base/metrics/user_metrics.h"
  #include "base/metrics/user_metrics_action.h"
-@@ -92,6 +94,32 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
+ #include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/animation/browser_animation_controller.h"
+ #include "chrome/browser/ui/animation/browser_animation_types.h"
+@@ -53,13 +57,16 @@
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
++#include "chrome/common/pref_names.h"
+ #include "chrome/grit/generated_resources.h"
++#include "components/prefs/pref_service.h"
+ #include "components/tabs/public/tab_group.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "ui/base/dragdrop/os_exchange_data.h"
+ #include "ui/base/interaction/element_tracker.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/window_open_disposition.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/display/screen.h"
+ #include "ui/events/event.h"
+@@ -67,16 +74,19 @@
+ #include "ui/views/background.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/controls/focus_ring.h"
++#include "ui/views/controls/label.h"
+ #include "ui/views/controls/resize_area.h"
+ #include "ui/views/controls/separator.h"
+ #include "ui/views/focus/focus_manager.h"
+ #include "ui/views/interaction/element_tracker_views.h"
++#include "ui/views/layout/box_layout_view.h"
+ #include "ui/views/layout/flex_layout.h"
+ #include "ui/views/layout/flex_layout_types.h"
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/view.h"
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
++#include "url/gurl.h"
+ 
+ namespace {
+ constexpr int kResizeAreaWidth = 5;
+@@ -92,6 +102,32 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
       .light_ambient = 0.0,
       .dark_key = 0.6,
       .dark_ambient = 0.0});
@@ -48297,7 +49803,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
  }  // namespace
  
  DEFINE_CLASS_CUSTOM_ELEMENT_EVENT_TYPE(VerticalTabStripRegionView,
-@@ -160,7 +188,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -160,7 +196,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
  
    gemini_button_ = AddChildView(std::make_unique<views::View>());
  
@@ -48307,7 +49813,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
    resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
    resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(resize_area_);
-@@ -351,6 +380,55 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
+@@ -351,6 +388,139 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
    return top_button_container_->WillWrapDueToOverflow(available_width);
  }
  
@@ -48322,7 +49828,91 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
 +  // Collapsed, the Space sidebar is hidden entirely (no icon rail): clip the
 +  // children to the region's animating width so nothing paints past it.
 +  layer()->SetMasksToBounds(space_layout);
++  if (space_layout) {
++    EnsureCloudStatusViews();
++  }
 +  InvalidateLayout();
++}
++
++void VerticalTabStripRegionView::EnsureCloudStatusViews() {
++  if (cloud_status_badge_) {
++    return;
++  }
++
++  // First-run hint: shown until dismissed once (local state, so one dismissal
++  // covers every profile), so a user who turns Cloud browsing on sees three
++  // steps the first time. The card only exists in the Space layout, so with
++  // Labs off it never appears.
++  bool hint_dismissed = false;
++  if (g_browser_process && g_browser_process->local_state()) {
++    hint_dismissed = g_browser_process->local_state()->GetBoolean(
++        prefs::kCloudChromeStatusHintDismissed);
++  }
++
++  // First-run hint: shown until dismissed once (profile pref), so a user who
++  // turns Cloud browsing on sees three steps the first time. The card only
++  // exists in the Space layout, so with Labs off it never appears.
++  auto hint = std::make_unique<views::BoxLayoutView>();
++  hint->SetOrientation(views::BoxLayout::Orientation::kVertical);
++  hint->SetBetweenChildSpacing(4);
++  hint->SetProperty(
++      views::kMarginsKey,
++      gfx::Insets::VH(0, GetLayoutConstant(
++                             LayoutConstant::kVerticalTabStripHorizontalPadding)));
++  hint->AddChildView(std::make_unique<views::Label>(u"Cloud browsing is on"));
++  for (const char16_t* step :
++       {u"1. The sidebar holds pinned tiles and vertical tabs.",
++        u"2. Use the toolbar Spaces button, or Alt (Option) + S, to switch "
++        u"Spaces.",
++        u"3. Cmd+T (macOS) or Ctrl+T opens the command bar. Cloud rows stay "
++        u"disabled until sign-in exists."}) {
++    auto* label = hint->AddChildView(std::make_unique<views::Label>(step));
++    label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    label->SetMultiLine(true);
++  }
++  auto dismiss = std::make_unique<views::LabelButton>(
++      base::BindRepeating(&VerticalTabStripRegionView::DismissCloudStatusHint,
++                          base::Unretained(this)),
++      u"Got it");
++  dismiss->GetViewAccessibility().SetName(u"Dismiss Cloud browsing hint");
++  cloud_status_hint_dismiss_ = hint->AddChildView(std::move(dismiss));
++  hint->SetVisible(!hint_dismissed);
++  cloud_status_hint_ = AddChildView(std::move(hint));
++
++  // A small state badge at the bottom of the sidebar that opens the status
++  // page in this window.
++  auto badge = std::make_unique<views::LabelButton>(
++      base::BindRepeating(&VerticalTabStripRegionView::OpenCloudStatusPage,
++                          base::Unretained(this)),
++      u"Cloud browsing: on");
++  badge->GetViewAccessibility().SetName(u"Cloud browsing status");
++  badge->SetTooltipText(u"Open Cloud browsing status");
++  badge->SetProperty(
++      views::kMarginsKey,
++      gfx::Insets::VH(0, GetLayoutConstant(
++                             LayoutConstant::kVerticalTabStripHorizontalPadding)));
++  cloud_status_badge_ = AddChildView(std::move(badge));
++}
++
++void VerticalTabStripRegionView::OpenCloudStatusPage() {
++  BrowserWindowInterface* browser = browser_view()->browser();
++  if (!browser) {
++    return;
++  }
++  // Keep the URL in one place with the WebUI config string. This frame view
++  // cannot depend on the WebUI target, so the literal is duplicated here.
++  browser->OpenGURL(GURL("chrome://cloud-chrome-status/"),
++                    WindowOpenDisposition::NEW_FOREGROUND_TAB);
++}
++
++void VerticalTabStripRegionView::DismissCloudStatusHint() {
++  if (g_browser_process && g_browser_process->local_state()) {
++    g_browser_process->local_state()->SetBoolean(
++        prefs::kCloudChromeStatusHintDismissed, true);
++  }
++  if (cloud_status_hint_) {
++    cloud_status_hint_->SetVisible(false);
++  }
 +}
 +
 +void VerticalTabStripRegionView::SetProductSidebarView(
@@ -48363,7 +49953,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
  void VerticalTabStripRegionView::AddedToWidget() {
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
-@@ -401,7 +479,7 @@ views::View* VerticalTabStripRegionView::GetDefaultFocusableChild() {
+@@ -401,7 +571,7 @@ views::View* VerticalTabStripRegionView::GetDefaultFocusableChild() {
  gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
    auto min_size = BaseTabStripRegionView::GetMinimumSize();
    min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
@@ -48372,7 +49962,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
                           : kUncollapsedMinWidth);
    return min_size;
  }
-@@ -414,11 +492,12 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
+@@ -414,11 +584,12 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
    const auto motion =
        controller->GetCurrentMotion(TabStripAnimations::kVerticalTabStrip);
    const int expand_amount =
@@ -48387,7 +49977,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
                   (motion == TabStripAnimations::kExpand
                        ? std::floor<double>
                        : std::ceil<double>)(expand_amount * expand_percent));
-@@ -438,10 +517,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -438,10 +609,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
      }
  
      if (resize_amount != 0) {
@@ -48411,7 +50001,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
  
        int tab_strip_percentage = (tab_strip_width / total_width) * 100;
        int content_percentage = 100 - tab_strip_percentage;
-@@ -742,7 +830,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
+@@ -742,7 +922,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
  
    std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
@@ -48422,7 +50012,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
  
    OnCollapseStateChanged(state_controller_->GetCollapseState());
  }
-@@ -761,6 +851,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
+@@ -761,6 +943,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
    // Apply padding immediately at the start of the animation by including
    // the collapsing state.
    bool collapsed = state != tabs::VerticalTabStripCollapseState::kExpanded;
@@ -48435,7 +50025,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8
    resize_area_->SetVisible(!collapsed ||
                             !state_controller_->IsExpandOnHoverEnabled() ||
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-index 76f8e997d61b2d606024eb72e6bcaf538265d290..fab38883f89219217397cdcf05f1f0565bba40a8 100644
+index 76f8e997d61b2d606024eb72e6bcaf538265d290..d4ea09189ec42cfa6f2d385692186c2eff7489dd 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 @@ -5,6 +5,7 @@
@@ -48446,7 +50036,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..fab38883f89219217397cdcf05f1f056
  #include <optional>
  
  #include "base/callback_list.h"
-@@ -88,6 +89,24 @@ class VerticalTabStripRegionView final
+@@ -88,6 +89,37 @@ class VerticalTabStripRegionView final
      return bottom_button_container_;
    }
  
@@ -48468,18 +50058,45 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..fab38883f89219217397cdcf05f1f056
 +    return product_sidebar_view_;
 +  }
 +
++  // Cloud Chromium Space layout only. The badge opens the in-window cloud
++  // browsing status page (chrome://cloud-chrome-status); the hint is the
++  // dismissible first-run card shown until dismissed once (profile pref).
++  views::View* cloud_status_badge_for_testing() const {
++    return cloud_status_badge_.get();
++  }
++  views::View* cloud_status_hint_for_testing() const {
++    return cloud_status_hint_.get();
++  }
++  views::View* cloud_status_hint_dismiss_for_testing() const {
++    return cloud_status_hint_dismiss_.get();
++  }
++
    bool IsPositionInWindowCaption(const gfx::Point& point) override;
  
    // These methods provide the toolbar height and exclusion width, before the
-@@ -240,6 +259,8 @@ class VerticalTabStripRegionView final
+@@ -238,10 +270,22 @@ class VerticalTabStripRegionView final
  
+   void OnActiveTabChanged(const tabs::TabInterface* active_tab) override;
+ 
++  // Cloud Chromium Space layout helpers: badge click and hint dismissal.
++  void EnsureCloudStatusViews();
++  void OpenCloudStatusPage();
++  void DismissCloudStatusHint();
++
    raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
    raw_ptr<views::Separator> top_button_separator_ = nullptr;
 +  raw_ptr<views::View> product_sidebar_view_ = nullptr;
 +  bool space_layout_ = false;
    raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
    raw_ptr<views::View> gemini_button_ = nullptr;
++  // Cloud Chromium Space layout only: the status badge and the dismissible
++  // first-run hint card. Created lazily by SetSpaceLayout(true).
++  raw_ptr<views::View> cloud_status_hint_ = nullptr;
++  raw_ptr<views::View> cloud_status_hint_dismiss_ = nullptr;
++  raw_ptr<views::View> cloud_status_badge_ = nullptr;
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
+   raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
+   int resize_area_width_;
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 index 4c53686233f550e3ced7fdf4a75c85301fea17a9..e12798585e607603ec2a1a0dd011279df9f0733b 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
@@ -48887,37 +50504,40 @@ index 13b07c101e40aa20419fa561437d8451648510e8..591e6e442763ce4e5b5616d468678f52
    bool should_show_glic_button_ = false;
    bool should_show_glic_actor_ = false;
 diff --git a/chrome/browser/ui/webui/BUILD.gn b/chrome/browser/ui/webui/BUILD.gn
-index 2a4eae8943e6a1f1ad56a6f9891250ef126632cb..b3db1d1c5c32fd481611a17f0f48a49d76d4a49d 100644
+index 2a4eae8943e6a1f1ad56a6f9891250ef126632cb..47e154d51cceb4b42de35cc9409e0a7cd41e0007 100644
 --- a/chrome/browser/ui/webui/BUILD.gn
 +++ b/chrome/browser/ui/webui/BUILD.gn
-@@ -115,6 +115,8 @@ source_set("configs") {
+@@ -115,6 +115,9 @@ source_set("configs") {
        "//chrome/browser/ui/webui/access_code_cast",
        "//chrome/browser/ui/webui/app_service_internals",
        "//chrome/browser/ui/webui/autofill_ml_internals",
 +      "//chrome/browser/ui/webui/cloud_chrome_command_bar",
 +      "//chrome/browser/ui/webui/cloud_chrome_remote",
++      "//chrome/browser/ui/webui/cloud_chrome_status",
        "//chrome/browser/ui/webui/color_pipeline_internals",
        "//chrome/browser/ui/webui/critical_actions",
        "//chrome/browser/ui/webui/history",
 diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
-index 62b07dca0834562cb0393b09e4754a7d40af68a2..4f40c04dc786deea2b32050678bd5ff29ce2fd47 100644
+index 62b07dca0834562cb0393b09e4754a7d40af68a2..48f8d3f53a4043c26a93076ea733ef83a749536d 100644
 --- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
 +++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
-@@ -95,6 +95,8 @@
+@@ -95,6 +95,9 @@
  #include "chrome/browser/ui/webui/app_service_internals/app_service_internals_ui.h"
  #include "chrome/browser/ui/webui/autofill_ml_internals/autofill_ml_internals_ui.h"
  #include "chrome/browser/ui/webui/bookmarks/bookmarks_ui.h"
 +#include "chrome/browser/ui/webui/cloud_chrome_command_bar/command_bar_ui.h"
 +#include "chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote_ui.h"
++#include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.h"
  #include "chrome/browser/ui/webui/color_pipeline_internals/color_pipeline_internals_ui.h"
  #include "chrome/browser/ui/webui/commerce/shopping_insights_side_panel_ui.h"
  #include "chrome/browser/ui/webui/critical_actions/critical_actions_ui.h"
-@@ -356,6 +358,8 @@ void RegisterChromeWebUIConfigs() {
+@@ -356,6 +359,9 @@ void RegisterChromeWebUIConfigs() {
    map.AddWebUIConfig(std::make_unique<AutofillMlInternalsUIConfig>());
    map.AddWebUIConfig(std::make_unique<BookmarksSidePanelUIConfig>());
    map.AddWebUIConfig(std::make_unique<BookmarksUIConfig>());
 +  map.AddWebUIConfig(std::make_unique<CloudChromeRemoteUIConfig>());
 +  map.AddWebUIConfig(std::make_unique<CloudChromeCommandBarUIConfig>());
++  map.AddWebUIConfig(std::make_unique<CloudChromeStatusUIConfig>());
    map.AddWebUIConfig(std::make_unique<ColorPipelineInternalsUIConfig>());
    map.AddWebUIConfig(std::make_unique<CommentsSidePanelUIConfig>());
    map.AddWebUIConfig(std::make_unique<CustomizeChromeUIConfig>());
@@ -52501,11 +54121,365 @@ index 0000000000000000000000000000000000000000..d98edabba6bda4b25ec25937ae2a347f
 +}  // namespace cloud_chrome::remote
 +
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_WORKER_ORIGIN_H_
+diff --git a/chrome/browser/ui/webui/cloud_chrome_status/BUILD.gn b/chrome/browser/ui/webui/cloud_chrome_status/BUILD.gn
+new file mode 100644
+index 0000000000000000000000000000000000000000..77930eb9915d52f41a1dcdcfa8313ac1936019a2
+--- /dev/null
++++ b/chrome/browser/ui/webui/cloud_chrome_status/BUILD.gn
+@@ -0,0 +1,42 @@
++# Copyright 2026 The Cloud Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++assert(!is_android)
++assert(is_linux || is_mac)
++
++import("//mojo/public/tools/bindings/mojom.gni")
++
++mojom("mojo_bindings") {
++  sources = [ "cloud_chrome_status.mojom" ]
++  webui_module_path = "/"
++}
++
++# Trusted chrome://cloud-chrome-status page. All status policy lives in
++# //chrome/browser/cloud_chrome:cloud_status; this target hosts the page and
++# converts the model to Mojo.
++source_set("cloud_chrome_status") {
++  sources = [
++    "cloud_chrome_status_page_handler.cc",
++    "cloud_chrome_status_page_handler.h",
++    "cloud_chrome_status_ui.cc",
++    "cloud_chrome_status_ui.h",
++  ]
++  public_deps = [
++    ":mojo_bindings",
++    "//chrome/browser/cloud_chrome:cloud_browsing",
++    "//chrome/browser/cloud_chrome:cloud_status",
++    "//chrome/browser/ui/browser_window",
++    "//content/public/browser",
++    "//mojo/public/cpp/bindings",
++  ]
++  deps = [
++    "//base",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/resources/cloud_chrome_status:resources",
++    "//chrome/browser/ui/webui:webui_util",
++    "//content/public/common",
++    "//services/network/public/mojom",
++    "//ui/webui",
++  ]
++}
+diff --git a/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status.mojom b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status.mojom
+new file mode 100644
+index 0000000000000000000000000000000000000000..82174e78ade62ea98b41e5670ebf07d1fa9d98f8
+--- /dev/null
++++ b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status.mojom
+@@ -0,0 +1,36 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++module cloud_chrome.status.mojom;
++
++// The three states of one checklist row. The native model decides these; the
++// page only renders them. Do not add a second status model here.
++enum CheckState {
++  kPass,
++  kFail,
++  kUnknown,
++};
++
++// One row of chrome://cloud-chrome-status. `reason` is always a plain-language
++// explanation, and for failures it names the next action.
++struct StatusCheck {
++  string label;
++  CheckState state;
++  string detail;
++  string reason;
++};
++
++struct StatusSnapshot {
++  array<StatusCheck> checks;
++};
++
++interface PageHandler {
++  // Returns the checklist for the window this page is open in, computed from
++  // existing native state. Called on load and by the Refresh button.
++  GetStatus() => (StatusSnapshot snapshot);
++};
++
++interface PageHandlerFactory {
++  CreatePageHandler(pending_receiver<PageHandler> handler);
++};
+diff --git a/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_page_handler.cc b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_page_handler.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..004ee093abe2911413fa0c596f0ff07504f7433f
+--- /dev/null
++++ b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_page_handler.cc
+@@ -0,0 +1,54 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_page_handler.h"
++
++#include <utility>
++#include <vector>
++
++#include "chrome/browser/cloud_chrome/status/cloud_status_model.h"
++#include "chrome/browser/cloud_chrome/status/cloud_status_provider.h"
++
++namespace cloud_chrome::status {
++
++namespace {
++
++mojom::CheckState ToMojoState(CloudStatusState state) {
++  switch (state) {
++    case CloudStatusState::kPass:
++      return mojom::CheckState::kPass;
++    case CloudStatusState::kFail:
++      return mojom::CheckState::kFail;
++    case CloudStatusState::kUnknown:
++      return mojom::CheckState::kUnknown;
++  }
++  return mojom::CheckState::kUnknown;
++}
++
++mojom::StatusSnapshotPtr ToMojoSnapshot(
++    std::vector<CloudStatusCheck> checks) {
++  auto snapshot = mojom::StatusSnapshot::New();
++  snapshot->checks.reserve(checks.size());
++  for (CloudStatusCheck& check : checks) {
++    snapshot->checks.push_back(mojom::StatusCheck::New(
++        check.label, ToMojoState(check.state), check.detail, check.reason));
++  }
++  return snapshot;
++}
++
++}  // namespace
++
++CloudChromeStatusPageHandler::CloudChromeStatusPageHandler(
++    mojo::PendingReceiver<cloud_chrome::status::mojom::PageHandler> receiver,
++    BrowserWindowInterface* window)
++    : window_(window), receiver_(this, std::move(receiver)) {}
++
++CloudChromeStatusPageHandler::~CloudChromeStatusPageHandler() = default;
++
++void CloudChromeStatusPageHandler::GetStatus(GetStatusCallback callback) {
++  std::move(callback).Run(
++      ToMojoSnapshot(BuildCloudStatusChecks(window_.get())));
++}
++
++}  // namespace cloud_chrome::status
+diff --git a/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_page_handler.h b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_page_handler.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c79b74565a4dba513f4ceb15e530da83364fc12
+--- /dev/null
++++ b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_page_handler.h
+@@ -0,0 +1,41 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_STATUS_CLOUD_CHROME_STATUS_PAGE_HANDLER_H_
++#define CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_STATUS_CLOUD_CHROME_STATUS_PAGE_HANDLER_H_
++
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status.mojom.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++
++class BrowserWindowInterface;
++
++namespace cloud_chrome::status {
++
++// Answers chrome://cloud-chrome-status. Every request recomputes the checklist
++// from existing native state for the window the page is open in; nothing is
++// cached and the page can never supply or alter status.
++class CloudChromeStatusPageHandler
++    : public cloud_chrome::status::mojom::PageHandler {
++ public:
++  CloudChromeStatusPageHandler(
++      mojo::PendingReceiver<cloud_chrome::status::mojom::PageHandler> receiver,
++      BrowserWindowInterface* window);
++  CloudChromeStatusPageHandler(const CloudChromeStatusPageHandler&) = delete;
++  CloudChromeStatusPageHandler& operator=(
++      const CloudChromeStatusPageHandler&) = delete;
++  ~CloudChromeStatusPageHandler() override;
++
++  // cloud_chrome::status::mojom::PageHandler:
++  void GetStatus(GetStatusCallback callback) override;
++
++ private:
++  raw_ptr<BrowserWindowInterface> window_;
++  mojo::Receiver<cloud_chrome::status::mojom::PageHandler> receiver_;
++};
++
++}  // namespace cloud_chrome::status
++
++#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_STATUS_CLOUD_CHROME_STATUS_PAGE_HANDLER_H_
+diff --git a/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.cc b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..1393fabfda97a100dd9dcda88816ff8971e13bf3
+--- /dev/null
++++ b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.cc
+@@ -0,0 +1,76 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "chrome/browser/cloud_chrome/cloud_browsing.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_page_handler.h"
++#include "chrome/browser/ui/webui/webui_embedding_context.h"
++#include "chrome/grit/cloud_chrome_status_resources.h"
++#include "chrome/grit/cloud_chrome_status_resources_map.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/common/url_constants.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
++#include "ui/webui/webui_util.h"
++
++CloudChromeStatusUIConfig::CloudChromeStatusUIConfig()
++    : content::DefaultWebUIConfig<CloudChromeStatusUI>(
++          content::kChromeUIScheme,
++          kCloudChromeStatusHost) {}
++
++bool CloudChromeStatusUIConfig::IsWebUIEnabled(
++    content::BrowserContext* browser_context) {
++  // With Labs off the page is not registered at all: chrome://cloud-chrome-
++  // status is not a chrome:// page for that profile.
++  return !browser_context->IsOffTheRecord() &&
++         cloud_chrome::IsCloudBrowsingEnabled(
++             Profile::FromBrowserContext(browser_context));
++}
++
++CloudChromeStatusUI::CloudChromeStatusUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui) {
++  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
++      Profile::FromWebUI(web_ui), kCloudChromeStatusHost);
++  webui::SetupWebUIDataSource(source, kCloudChromeStatusResources,
++                              IDR_CLOUD_CHROME_STATUS_INDEX_HTML);
++
++  // The page reads status over Mojo and needs nothing from the network.
++  using network::mojom::CSPDirectiveName;
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::ConnectSrc,
++                                        "connect-src 'none';");
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::FrameSrc,
++                                        "frame-src 'none';");
++  source->OverrideContentSecurityPolicy(CSPDirectiveName::FormAction,
++                                        "form-action 'none';");
++}
++
++CloudChromeStatusUI::~CloudChromeStatusUI() = default;
++
++WEB_UI_CONTROLLER_TYPE_IMPL(CloudChromeStatusUI)
++
++void CloudChromeStatusUI::BindInterface(
++    mojo::PendingReceiver<
++        cloud_chrome::status::mojom::PageHandlerFactory> receiver) {
++  factory_receiver_.reset();
++  factory_receiver_.Bind(std::move(receiver));
++}
++
++void CloudChromeStatusUI::CreatePageHandler(
++    mojo::PendingReceiver<cloud_chrome::status::mojom::PageHandler> handler) {
++  // The window the page is open in: the status is always that window's, never
++  // a global merged view, and never anything the page supplies.
++  BrowserWindowInterface* browser =
++      webui::GetBrowserWindowInterface(web_ui()->GetWebContents());
++  page_handler_ =
++      std::make_unique<cloud_chrome::status::CloudChromeStatusPageHandler>(
++          std::move(handler), browser);
++}
+diff --git a/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.h b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..28a447f0386917b2f34f4c1c9f2ea0fec2294ef5
+--- /dev/null
++++ b/chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.h
+@@ -0,0 +1,69 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_STATUS_CLOUD_CHROME_STATUS_UI_H_
++#define CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_STATUS_CLOUD_CHROME_STATUS_UI_H_
++
++#include <memory>
++#include <string_view>
++
++#include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status.mojom.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/browser/web_ui_controller.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
++
++class CloudChromeStatusUI;
++
++namespace cloud_chrome::status {
++class CloudChromeStatusPageHandler;
++}  // namespace cloud_chrome::status
++
++// Host and URL of the cloud browsing status page. Registered only when the
++// Labs Cloud browsing preference (or the --enable-cloud-browsing switch) is
++// on for the profile, so with Labs off the page does not exist at all.
++inline constexpr char kCloudChromeStatusHost[] = "cloud-chrome-status";
++inline constexpr char kCloudChromeStatusURL[] = "chrome://cloud-chrome-status/";
++
++class CloudChromeStatusUIConfig
++    : public content::DefaultWebUIConfig<CloudChromeStatusUI> {
++ public:
++  CloudChromeStatusUIConfig();
++
++  // Only non-off-the-record profiles with Labs Cloud browsing on.
++  bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
++};
++
++class CloudChromeStatusUI : public ui::MojoWebUIController,
++                            public cloud_chrome::status::mojom::PageHandlerFactory {
++ public:
++  explicit CloudChromeStatusUI(content::WebUI* web_ui);
++  CloudChromeStatusUI(const CloudChromeStatusUI&) = delete;
++  CloudChromeStatusUI& operator=(const CloudChromeStatusUI&) = delete;
++  ~CloudChromeStatusUI() override;
++
++  void BindInterface(
++      mojo::PendingReceiver<cloud_chrome::status::mojom::PageHandlerFactory>
++          receiver);
++
++  static constexpr std::string_view GetWebUIName() {
++    return "CloudChromeStatus";
++  }
++
++ private:
++  // cloud_chrome::status::mojom::PageHandlerFactory:
++  void CreatePageHandler(
++      mojo::PendingReceiver<cloud_chrome::status::mojom::PageHandler> handler)
++      override;
++
++  mojo::Receiver<cloud_chrome::status::mojom::PageHandlerFactory>
++      factory_receiver_{this};
++  std::unique_ptr<cloud_chrome::status::CloudChromeStatusPageHandler>
++      page_handler_;
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
++};
++
++#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_STATUS_CLOUD_CHROME_STATUS_UI_H_
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 35b8312c5630ec5d275b24d61d542fd1efa7033c..22bf37223d03b7f2086ee89f43b145563dc7289a 100644
+index 35b8312c5630ec5d275b24d61d542fd1efa7033c..9bfdb9ac8e72749535b1e67f5e7d81f234e96da0 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -1267,6 +1267,10 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1267,6 +1267,16 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
    // UI no longer exists.
    static constexpr webui::LocalizedString kLocalizedStrings[] = {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
@@ -52513,28 +54487,36 @@ index 35b8312c5630ec5d275b24d61d542fd1efa7033c..22bf37223d03b7f2086ee89f43b14556
 +      {"labsCloudBrowsingTitle", IDS_SETTINGS_LABS_CLOUD_BROWSING_TITLE},
 +      {"labsCloudBrowsingDescription",
 +       IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION},
++      {"labsCloudBrowsingWhatOn", IDS_SETTINGS_LABS_CLOUD_BROWSING_WHAT_ON},
++      {"labsCloudBrowsingNotYet", IDS_SETTINGS_LABS_CLOUD_BROWSING_NOT_YET},
++      {"labsCloudBrowsingDocsLink",
++       IDS_SETTINGS_LABS_CLOUD_BROWSING_DOCS_LINK},
++      {"labsCloudBrowsingStatusLink",
++       IDS_SETTINGS_LABS_CLOUD_BROWSING_STATUS_LINK},
        {"generalPageTitle", IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
 diff --git a/chrome/chrome_paks.gni b/chrome/chrome_paks.gni
-index bf4f4183dc28488c6b04370f45f96ae44aefc51f..37e2d0de8f758bed28fc5d5419c50cd3352555f4 100644
+index bf4f4183dc28488c6b04370f45f96ae44aefc51f..5a0fbe42c07c67f792a7e153d0a2c54ce063225f 100644
 --- a/chrome/chrome_paks.gni
 +++ b/chrome/chrome_paks.gni
-@@ -213,6 +213,8 @@ template("chrome_extra_paks") {
+@@ -213,6 +213,9 @@ template("chrome_extra_paks") {
          "$root_gen_dir/chrome/browser/actor/resources/actor_common_resources.pak",
          "$root_gen_dir/chrome/browser/indigo/resources/indigo_browser_resources.pak",
          "$root_gen_dir/chrome/certificate_manager_resources.pak",
 +        "$root_gen_dir/chrome/cloud_chrome_command_bar_resources.pak",
 +        "$root_gen_dir/chrome/cloud_chrome_remote_resources.pak",
++        "$root_gen_dir/chrome/cloud_chrome_status_resources.pak",
          "$root_gen_dir/chrome/contextual_cueing_internals_resources.pak",
          "$root_gen_dir/chrome/data_sharing_resources.pak",
          "$root_gen_dir/chrome/dev_ui_resources.pak",
-@@ -269,6 +271,8 @@ template("chrome_extra_paks") {
+@@ -269,6 +272,9 @@ template("chrome_extra_paks") {
        deps += [
          "//chrome/browser/actor/resources:browser_resources",
          "//chrome/browser/indigo/resources:browser_resources",
 +        "//chrome/browser/resources/cloud_chrome_command_bar:resources",
 +        "//chrome/browser/resources/cloud_chrome_remote:resources",
++        "//chrome/browser/resources/cloud_chrome_status:resources",
          "//chrome/browser/resources/contextual_cueing/internals:resources",
          "//chrome/browser/resources/geic:resources",
          "//components/headless/command_handler",
@@ -52582,10 +54564,10 @@ index 58a7df2b46a1479924464c847d7879d02baa9694..c9441989cce3ffe88faab3a459d0d5cd
  inline constexpr char kEnableBookmarkUndo[] = "enable-bookmark-undo";
  
 diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
-index a4b175a64f5a58eec344df0b38c49df459f16ba7..d19fac2f8ed0a38c6fb9cf1d7a62a12e72ef7632 100644
+index a4b175a64f5a58eec344df0b38c49df459f16ba7..8df2c7668bac7ca1fc3e7572ab413f3b74c74d4a 100644
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
-@@ -3296,6 +3296,12 @@ inline constexpr char kCpuPerformanceTierOverride[] =
+@@ -3296,6 +3296,18 @@ inline constexpr char kCpuPerformanceTierOverride[] =
  // Value indicating that the CPU performance tier has not been overridden.
  inline constexpr int kCpuPerformanceTierOverrideNone = -1;
  
@@ -52594,6 +54576,12 @@ index a4b175a64f5a58eec344df0b38c49df459f16ba7..d19fac2f8ed0a38c6fb9cf1d7a62a12e
 +// user opts in from chrome://settings/labs.
 +inline constexpr char kCloudChromeBrowsingEnabled[] =
 +    "cloud_chrome.browsing_enabled";
++
++// Cloud Chromium: whether the user dismissed the first-run Cloud browsing hint
++// card in the Space sidebar. Persisted so the hint is shown only until it is
++// dismissed once.
++inline constexpr char kCloudChromeStatusHintDismissed[] =
++    "cloud_chrome.status_hint_dismissed";
 +
  }  // namespace prefs
  
@@ -53480,7 +55468,7 @@ index 222ac7602584eaab647ad3841b99ad9dfa735d2e..bf8e674221bacfb651135a72ace16bec
    # channel with browser target.
    #
 diff --git a/tools/gritsettings/resource_ids.spec b/tools/gritsettings/resource_ids.spec
-index 2e760ba9619b95ff1e913b07dd561817d48cfafb..cf593a1dd2158d18ef2132537fad72b772821275 100644
+index 2e760ba9619b95ff1e913b07dd561817d48cfafb..bbc8d7b156be40f67fbe79553f44ba290098d3ab 100644
 --- a/tools/gritsettings/resource_ids.spec
 +++ b/tools/gritsettings/resource_ids.spec
 @@ -432,10 +432,18 @@
@@ -53502,6 +55490,17 @@ index 2e760ba9619b95ff1e913b07dd561817d48cfafb..cf593a1dd2158d18ef2132537fad72b7
    "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/compose/resources.grd": {
      "META": {"sizes": {"includes": [20]}},
      "includes": [3740],
+@@ -476,6 +484,10 @@
+     "META": {"sizes": {"includes": [5],}},
+     "includes": [3820],
+   },
++  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/cloud_chrome_status/resources.grd": {
++    "META": {"sizes": {"includes": [10]}},
++    "includes": [3825],
++  },
+   "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/discards/resources.grd": {
+     "META": {"sizes": {"includes": [30],}},
+     "includes": [3840],
 diff --git a/tools/metrics/histograms/metadata/page/histograms.xml b/tools/metrics/histograms/metadata/page/histograms.xml
 index d4a1269bcb85126323e9c9a60740baad1a6cacbc..dc42cc60e6eea2a03368e47606938e8efefa05ea 100644
 --- a/tools/metrics/histograms/metadata/page/histograms.xml

@@ -24,10 +24,12 @@ while IFS= read -r -d '' path; do
   esac
 done < <(git -C "$fork" ls-files --others --exclude-standard -z -- \
   chrome/browser/cloud_chrome chrome/browser/resources/cloud_chrome_command_bar \
-  chrome/browser/resources/cloud_chrome_remote chrome/browser/resources/settings/labs_page \
+  chrome/browser/resources/cloud_chrome_remote chrome/browser/resources/cloud_chrome_status \
+  chrome/browser/resources/settings/labs_page \
   chrome/browser/ui/views/cloud_chrome \
   chrome/browser/ui/webui/cloud_chrome_command_bar \
-  chrome/browser/ui/webui/cloud_chrome_remote)
+  chrome/browser/ui/webui/cloud_chrome_remote \
+  chrome/browser/ui/webui/cloud_chrome_status)
 if (( ${#product_sources[@]} )); then
   git -C "$fork" add -- "${product_sources[@]}"
 fi
