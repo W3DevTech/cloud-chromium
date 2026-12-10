@@ -32,12 +32,12 @@ The subject used for Space ownership is `<origin>/auth#<user id>`.
 | Variable | Meaning |
 | --- | --- |
 | `CLOUD_CHROME_AUTH_DATABASE_URL` | Postgres URL. Remote hosts must use `sslmode=require` (Neon's default). |
-| `CLOUD_CHROME_PUBLIC_ORIGIN` | Public HTTPS origin, such as `https://app.cloudchromium.w3dev.app`. |
+| `CLOUD_CHROME_PUBLIC_ORIGIN` | Public HTTPS origin. On boat.dev this is the sandbox's hosted-port URL, `https://<subdomain>-<port>.on.boat.dev`. |
 | `CLOUD_CHROME_AUTH_SECRET` | At least 32 random characters, for example `openssl rand -base64 48`. |
-| `CLOUD_CHROME_AUTH_SIGNUP_ALLOWLIST` | Comma-separated emails or `@domain` entries allowed to create accounts. Empty or unset closes sign-up. |
+| `CLOUD_CHROME_AUTH_SIGNUP_ALLOWLIST` | Who may create accounts: `*` for anyone (production), or comma-separated emails and `@domain` entries. Empty or unset closes sign-up. |
 | `CLOUD_CHROME_PRODUCT_SESSION_TTL_SECONDS` | Optional product session lifetime, 60 to 86400. Default 900. |
 
-The control plane must listen on `127.0.0.1` behind a TLS gateway. Start the
+The control plane must listen on `127.0.0.1` behind a TLS gateway (on boat.dev, `boat host <id> <port> --localhost --public`). Start the
 native browser with `--cloud-chrome-product-origin=<origin>/` and
 `--cloud-chrome-product-issuer=<origin>/auth`.
 
@@ -68,4 +68,5 @@ also run it against the real schema and migrations.
 ## Not yet included
 
 Email verification and password reset need an email sender, which is not
-configured. Until then, sign-up is limited by the allowlist.
+configured. zsend.dev is the planned sender. A shared test account is
+described in [.agents/testing](../../.agents/testing/README.md).

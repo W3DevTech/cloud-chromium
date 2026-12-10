@@ -10,8 +10,9 @@ export interface ProductBetterAuthOptions {
   secret: string;
   database: ProductAuthDatabase;
   /**
-   * Who may create an account. Entries are exact emails or `@domain`.
-   * An empty list disables sign-up; existing accounts can still sign in.
+   * Who may create an account. Entries are exact emails, `@domain`, or `*`
+   * for anyone. An empty list disables sign-up; existing accounts can still
+   * sign in.
    */
   signUpAllowlist: readonly string[];
 }
@@ -81,7 +82,7 @@ export function isAllowedEmail(email: string, allowlist: readonly string[]): boo
     return false;
   }
   const domain = normalized.slice(at);
-  return allowlist.some((entry) => entry === normalized || entry === domain);
+  return allowlist.some((entry) => entry === "*" || entry === normalized || entry === domain);
 }
 
 export function requireOrigin(value: string): string {

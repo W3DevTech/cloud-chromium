@@ -148,9 +148,11 @@ mount the Postgres URL and signing secret as files rather than environment
 variables, so Chromium child processes never inherit them:
 `/run/secrets/cloud_chrome_auth_database_url` and
 `/run/secrets/cloud_chrome_auth_secret`. Set `CLOUD_CHROME_PUBLIC_ORIGIN`,
-`CLOUD_CHROME_CONTROL_HOST=127.0.0.1` and, to allow sign-up,
-`CLOUD_CHROME_AUTH_SIGNUP_ALLOWLIST`. Share the TLS gateway's network namespace
-as in the smoke above. Apply the account migrations before starting a new image.
+`CLOUD_CHROME_CONTROL_HOST=127.0.0.1` and `CLOUD_CHROME_AUTH_SIGNUP_ALLOWLIST=*`
+to let anyone sign up. On boat.dev, boat terminates TLS and relays to the
+loopback listener (`boat host <id> <port> --localhost --public`); elsewhere,
+share a TLS gateway's network namespace as in the smoke above. Apply the
+account migrations before starting a new image.
 
 ## Start a local worker
 

@@ -59,13 +59,17 @@ as stock Chromium does.
 
 On December 10 the user settled **D1** and **D2**:
 
-- **D2:** host the worker on one boat.dev VM, with a plain Debian VM as the
-  fallback, within a $20/month budget. Any region is acceptable. The plan and
-  spike gates are in [deployment-strategy.md](deployment-strategy.md).
-- **D1:** the product domain is `cloudchromium.w3dev.app`. Product accounts are
-  email/password accounts managed by Better Auth, stored in a Neon Postgres
-  database through Drizzle. This replaces Dex for production; Dex remains the
-  local and CI integration issuer. See [packages/auth](../../../../packages/auth/README.md).
+- **D2:** host the worker on one boat.dev sandbox, within a $20/month budget,
+  in any region. No separate VM. The product origin is the sandbox's
+  `on.boat.dev` hosted-port URL, because boat.dev does not support custom
+  domains. The plan and spike gates are in
+  [deployment-strategy.md](deployment-strategy.md).
+- **D1:** product accounts are email/password accounts managed by Better Auth,
+  stored in a Neon Postgres database through Drizzle. Anyone can sign up.
+  Email (verification, password reset) will use zsend.dev, configured later.
+  This replaces Dex for production; Dex remains the local and CI integration
+  issuer. `cloudchromium.w3dev.app` remains the product site. See
+  [packages/auth](../../../../packages/auth/README.md).
 
 ## Open decisions
 

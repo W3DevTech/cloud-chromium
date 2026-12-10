@@ -190,6 +190,12 @@ describe("product email/password sign-in", () => {
     expect(none.status).toBeGreaterThanOrEqual(400);
     expect(isAllowedEmail("A@Example.Test", ["@example.test"])).toBe(true);
     expect(isAllowedEmail("a@example.test.evil", ["@example.test"])).toBe(false);
+    expect(isAllowedEmail("anyone@anywhere.test", ["*"])).toBe(true);
+    expect(isAllowedEmail("not-an-email", ["*"])).toBe(false);
+    const open = memoryHarness(["*"]);
+    const anyone = await open.routes.handle(post("/auth/api/sign-up/email",
+      { email: "anyone@anywhere.test", password: "correct horse battery", name: "A" }));
+    expect(anyone.status).toBe(200);
   });
 
   test("short passwords and wrong passwords are rejected", async () => {
