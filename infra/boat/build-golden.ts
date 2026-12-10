@@ -66,17 +66,18 @@ try {
   if (workingTree) {
     const root = fileURLToPath(new URL("../..", import.meta.url));
     const tar = Bun.spawnSync(["tar", "czf", "-", "--exclude=node_modules", "--exclude=*.local.md", "--exclude=.env*",
-      "package.json", "tsconfig.base.json", "tsconfig.json", "SKILL.md", "packages", "services", "infra"], { cwd: root });
+      "package.json", "tsconfig.base.json", "tsconfig.json", "SKILL.md", "apps/site/package.json",
+      "packages", "services", "infra"], { cwd: root });
     if (tar.exitCode !== 0) throw new Error("tar failed: " + tar.stderr.toString());
     await run(id, "set -e; rm -rf ~/cc; mkdir -p ~/cc; base64 -d | tar xzf - -C ~/cc", tar.stdout.toString("base64"));
   } else {
     await run(id, "set -e; rm -rf ~/cc; git init -q ~/cc; cd ~/cc; git remote add origin " + repository +
       "; git fetch -q --depth 1 origin " + revision + "; git checkout -q FETCH_HEAD");
   }
-  await run(id, "set -e; cd ~/cc; bun install --production >/dev/null; test -x infra/boat/start-worker.sh");
+  await run(id, "set -e; cd ~/cc; bun install --production --filter @cloud-chrome/control-plane >/dev/null; test -x infra/boat/start-worker.sh");
   log("repository");
   // The snapshot must hold no worker, profiles or secrets.
-  await run(id, "pkill -f worker-entry.ts || true; rm -rf ~/state; google-chrome --version");
+  await run(id, "pkill -f '[w]orker-entry[.]ts' || true; rm -rf ~/state; google-chrome --version");
   const saved = await boat("POST", "/saved-snapshots", { sandboxId: id, name });
   log("saving " + (saved?.snapshot?.status ?? ""));
   for (let i = 0; ; i += 1) {

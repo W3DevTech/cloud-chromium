@@ -1,7 +1,9 @@
 # WP-13 — Cloud launcher (on-demand boat.dev sandboxes)
 
-Status: design, December 10. Nothing here is built. The user chose this
-"Option 2" over a single always-on sandbox on December 10.
+Status: phase 2 (launcher backend) built and tested end to end on December 10
+([evidence](../evidence/launcher-e2e-2026-12-10.md)); not yet deployed to
+Vercel. The user chose this "Option 2" over a single always-on sandbox on
+December 10.
 
 ## Goal
 
@@ -126,7 +128,8 @@ these changes:
    or must be started with `exec`; which key preset allows fork, resume, exec,
    host and stop; `/stream` and WebSockets through `on.boat.dev`;
    `X-Forwarded-For`; and what a stopped sandbox's URL returns.
-2. **Launcher backend**: sign-in on the site, login flows and sandbox registry
+2. **Launcher backend** — built December 10 (`packages/launcher`, mounted in
+   `apps/site` under `/api` and `/auth`; `infra/boat`): sign-in on the site, login flows and sandbox registry
    in Neon, `/api/sandbox`, introspection, verify-only worker, idle reaper,
    limits. This can be tested end to end with the CLI loopback sign-in, before
    any native change.
@@ -156,3 +159,33 @@ these changes:
   experience. If it is slow, keep a small warm pool.
 - The launcher becomes the critical path for sign-in. Vercel and Neon outages
   block new sessions; running sessions continue until expiry.
+
+## Phase 2 as built
+
+- `packages/auth`: login flows in `product_login_flow`; `cloud_sandbox` holds
+  approvals and each account's sandbox (`drizzle/0001_launcher.sql`).
+- `packages/launcher`: `Launcher` advances a sandbox one step per
+  `POST /api/sandbox` (create from the golden snapshot with an idempotency key,
+  resume, host port 8787 once, start the worker, check `/healthz`) and returns
+  `waitlist`, `busy` (503), `starting` with a phase and retry hint, or
+  `running` with `workerOrigin`. The cap uses a Postgres advisory lock.
+- Workers get `CLOUD_CHROME_SANDBOX_SECRET = HMAC(launcher secret, sandbox id)`
+  for this command only; `start-worker.sh` writes it to a 0600 file. The worker's
+  `LauncherSessionProvider` introspects bearers (30 s cache, fails closed) and
+  forwards logout. `WorkerActivity` counts requests, viewer sockets and streams;
+  a heartbeat each minute reports idle time and the launcher stops the sandbox
+  at the window. `/api/cron/reap` stops running sandboxes with no heartbeat for
+  window + 5 minutes and starts stuck over 10 minutes.
+- Operator tools: `approve.ts <email> [--revoke]`, `build-golden.ts`, `cli.ts`.
+- Deploy needs these Vercel environment variables: `CLOUD_CHROME_AUTH_DATABASE_URL`
+  (Neon pooled URL), `CLOUD_CHROME_PUBLIC_ORIGIN=https://cloudchromium.w3dev.app`,
+  `CLOUD_CHROME_AUTH_SECRET`, `CLOUD_CHROME_AUTH_SIGNUP_ALLOWLIST=*`,
+  `BOAT_API_KEY`, `CLOUD_CHROME_GOLDEN_SNAPSHOT=cloudchromium-golden`,
+  `CLOUD_CHROME_LAUNCHER_SECRET`, `CRON_SECRET`. Without them `/api/*` and
+  `/auth/*` return 503 and the pages are unaffected.
+- The reaper needs a scheduler every 5–15 minutes (a GitHub Actions schedule
+  calling `/api/cron/reap` with `CRON_SECRET`); worker heartbeats do the
+  normal idle stop without it.
+- Known limits: pending sign-ins are capped at 512 globally with no per-IP limit
+  on `login/start`; the site's trailing-slash policy makes `/api/x` a 308 to
+  `/api/x/` (method and body kept).

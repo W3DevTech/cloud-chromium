@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.7",
+    "@astrojs/vercel": "11.0.22",
+    "@cloud-chrome/launcher": "workspace:*",
     "astro": "^7.4.14"
   },
   "devDependencies": {
