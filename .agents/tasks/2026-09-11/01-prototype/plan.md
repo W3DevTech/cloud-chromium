@@ -6,6 +6,7 @@ Build a macOS-first team browser using `W3Dev/chromium`, with primary Arc-like s
 
 - [status.md](status.md) is the single implementation tracker: module state, key-result evidence, next action, and blockers.
 - [goal.md](goal.md) is the Codex execution contract; [decisions.md](decisions.md) separates accepted requirements from open choices.
+- [deployment-strategy.md](deployment-strategy.md) records the approved hosting plan, product origin and account storage (D1, D2).
 - [research/repos.md](research/repos.md) records inspected repositories, source revisions, and integration boundaries.
 - [Cloud-tab precedents](research/cloud-tab-precedents.md) informs the transport/viewer-lifecycle gate within WP-07; no vendor is selected by this research.
 - [Implementation assignments](implementation/index.md) maps requirements to concrete work packages, source seams, contracts and tests.

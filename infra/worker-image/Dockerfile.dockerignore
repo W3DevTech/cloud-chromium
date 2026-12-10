@@ -3,6 +3,12 @@
 !package.json
 !bun.lock
 !packages/
+!packages/auth/
+!packages/auth/package.json
+!packages/auth/src/
+!packages/auth/src/**
+!packages/auth/drizzle/
+!packages/auth/drizzle/**
 !packages/contracts/
 !packages/contracts/package.json
 !packages/contracts/src/

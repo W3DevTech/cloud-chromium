@@ -143,6 +143,15 @@ logout revocation across all three credentials. It publishes no host ports.
 bun infra/worker-image/product-https-smoke.ts cloud-chromium-worker:local "$worker_seccomp"
 ```
 
+For production email/password accounts ([packages/auth](../../packages/auth/README.md)),
+mount the Postgres URL and signing secret as files rather than environment
+variables, so Chromium child processes never inherit them:
+`/run/secrets/cloud_chrome_auth_database_url` and
+`/run/secrets/cloud_chrome_auth_secret`. Set `CLOUD_CHROME_PUBLIC_ORIGIN`,
+`CLOUD_CHROME_CONTROL_HOST=127.0.0.1` and, to allow sign-up,
+`CLOUD_CHROME_AUTH_SIGNUP_ALLOWLIST`. Share the TLS gateway's network namespace
+as in the smoke above. Apply the account migrations before starting a new image.
+
 ## Start a local worker
 
 Prepare an absolute path to a token file readable by UID 1000 in the

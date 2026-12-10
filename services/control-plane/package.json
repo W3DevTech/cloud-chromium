@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@cloud-chrome/auth": "workspace:*",
     "@cloud-chrome/contracts": "workspace:*",
     "@cloud-chrome/identity": "workspace:*"
   }

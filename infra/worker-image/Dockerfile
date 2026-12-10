@@ -12,6 +12,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY SKILL.md ./
 COPY package.json bun.lock ./
+COPY packages/auth/package.json packages/auth/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/identity/package.json packages/identity/
 COPY packages/sdk/package.json packages/sdk/
@@ -19,6 +20,8 @@ COPY services/control-plane/package.json services/control-plane/
 COPY services/worker/package.json services/worker/
 RUN bun install --production --frozen-lockfile
 
+COPY packages/auth/src/ packages/auth/src/
+COPY packages/auth/drizzle/ packages/auth/drizzle/
 COPY packages/contracts/src/ packages/contracts/src/
 COPY packages/identity/src/ packages/identity/src/
 COPY services/control-plane/src/ services/control-plane/src/

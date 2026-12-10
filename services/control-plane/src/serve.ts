@@ -2,6 +2,7 @@ import {
   createStandaloneControlPlaneAsync,
   standaloneConfigFromEnvironment
 } from "./standalone-server";
+import { productAuthFromEnvironment } from "@cloud-chrome/auth";
 import { OpenIdLoginProvider } from "@cloud-chrome/identity";
 
 export async function runStandaloneServer(
@@ -11,7 +12,17 @@ export async function runStandaloneServer(
   const issuer = environment.CLOUD_CHROME_OIDC_ISSUER;
   const clientId = environment.CLOUD_CHROME_OIDC_CLIENT_ID;
   const redirect = environment.CLOUD_CHROME_OIDC_REDIRECT_URI;
-  if (issuer !== undefined || clientId !== undefined || redirect !== undefined) {
+  const accounts = productAuthFromEnvironment(environment);
+  if (accounts !== undefined) {
+    if (issuer !== undefined || clientId !== undefined || redirect !== undefined) {
+      throw new Error("product_identity_accepts_either_accounts_or_oidc");
+    }
+    if (config.hostname !== "127.0.0.1") {
+      throw new Error("product_identity_requires_loopback_listener_behind_tls_gateway");
+    }
+    config.productIdentityProvider = accounts.provider;
+    config.productAuthRoutes = accounts.routes;
+  } else if (issuer !== undefined || clientId !== undefined || redirect !== undefined) {
     if (!issuer || !clientId || !redirect || config.hostname !== "127.0.0.1") {
       throw new Error("product_identity_requires_issuer_client_redirect_and_loopback_listener");
     }
@@ -49,7 +60,8 @@ export async function runStandaloneServer(
     pageId: instance.pageId,
     epoch: instance.epoch,
     runtimeGeneration: instance.runtimeGeneration,
-    auth: "Bearer token from CLOUD_CHROME_AUTH_TOKEN"
+    auth: "Bearer token from CLOUD_CHROME_AUTH_TOKEN",
+    productIssuer: accounts?.provider.issuer
   }));
 
   let stopping = false;
@@ -60,6 +72,7 @@ export async function runStandaloneServer(
     stopping = true;
     console.log(JSON.stringify({ service: "cloud-chrome-control-plane", signal, status: "stopping" }));
     await instance.stop();
+    await accounts?.close();
   };
 
   const runtimeProcess = (globalThis as {

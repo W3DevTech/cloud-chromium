@@ -402,6 +402,11 @@ export interface BunCommandServerOptions {
   };
   spacesPath?: string;
   productGateway?: ProductGateway;
+  /** Product sign-in pages and account API, served under one path prefix. */
+  productAuthRoutes?: {
+    readonly prefix: string;
+    handle(request: Request): Promise<Response>;
+  };
   transferControl?: {
     submit(input: unknown, resolveAuthority?: ProductTransferAuthority): Promise<unknown>;
     read(id: string, resolveAuthority?: ProductTransferAuthority): unknown | Promise<unknown>;
@@ -666,6 +671,12 @@ export class BunCommandServer {
     if (new Set(exactPaths).size !== exactPaths.length) {
       throw new Error("command_server_paths_conflict");
     }
+    const authPrefix = this.options.productAuthRoutes === undefined
+      ? undefined : normalizePath(this.options.productAuthRoutes.prefix);
+    if (authPrefix !== undefined && (this.options.productGateway === undefined ||
+      exactPaths.some((entry) => entry === authPrefix || entry.startsWith(authPrefix + "/")))) {
+      throw new Error("command_server_paths_conflict");
+    }
     if (transferPath !== undefined && exactPaths.some((entry) => entry.startsWith(transferPath + "/"))) {
       throw new Error("command_server_paths_conflict");
     }
@@ -678,6 +689,14 @@ export class BunCommandServer {
       port: this.options.port ?? 0,
       fetch: async (request, websocketServer) => {
         const requestPath = new URL(request.url).pathname;
+        if (authPrefix !== undefined &&
+          (requestPath === authPrefix || requestPath.startsWith(authPrefix + "/"))) {
+          try {
+            return await this.options.productAuthRoutes!.handle(request);
+          } catch {
+            return jsonResponse({ errorCode: "RUNTIME_UNAVAILABLE" }, 503);
+          }
+        }
         const nativeOrigin = request.headers.get("origin") === NATIVE_VIEWER_ORIGIN;
         const productMethod = this.options.productGateway === undefined
           ? undefined : PRODUCT_ROUTES.get(requestPath);

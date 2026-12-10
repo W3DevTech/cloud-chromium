@@ -79,6 +79,8 @@ export interface StandaloneControlPlaneConfig {
   skillDocument?: string;
   nowMs?: () => number;
   productIdentityProvider?: LoginProvider;
+  /** Sign-in pages for an account-backed provider; requires productIdentityProvider. */
+  productAuthRoutes?: { readonly prefix: string; handle(request: Request): Promise<Response> };
   nativeBridgeToken?: string;
 }
 
@@ -371,6 +373,7 @@ function createStandaloneControlPlaneWithRuntime(
     skillPath: config.skillPath,
     spacesPath: config.spacesPath,
     transferControl,
+    productAuthRoutes: config.productAuthRoutes,
     productGateway: config.productIdentityProvider === undefined
       ? undefined : new ProductGateway(config.productIdentityProvider,
         new SpaceAclService(services.authorization), leases, nativeRuntime, nowMs, {

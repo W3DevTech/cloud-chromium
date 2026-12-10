@@ -57,12 +57,20 @@ rendering when another Space is swapped in, so the agent always sees the live
 page. It still appears in the overview. Ordinary hidden Spaces stop rendering
 as stock Chromium does.
 
+On December 10 the user settled **D1** and **D2**:
+
+- **D2:** host the worker on one boat.dev VM, with a plain Debian VM as the
+  fallback, within a $20/month budget. Any region is acceptable. The plan and
+  spike gates are in [deployment-strategy.md](deployment-strategy.md).
+- **D1:** the product domain is `cloudchromium.w3dev.app`. Product accounts are
+  email/password accounts managed by Better Auth, stored in a Neon Postgres
+  database through Drizzle. This replaces Dex for production; Dex remains the
+  local and CI integration issuer. See [packages/auth](../../../../packages/auth/README.md).
+
 ## Open decisions
 
 | ID | Missing input / evidence | Work that can proceed |
 | --- | --- | --- |
-| D1 | Production issuer hostname, account directory and durable storage | Dex integration issuer and real public-client PKCE smoke |
-| D2 | Production deployment provider, region and budget | GitHub-hosted Mac and Ubuntu worker connected through the approved Linux relay for acceptance |
 | D3 | macOS signing/team-distribution identity | Unsigned development build; packaging design |
 | D4 | Exact supported session export categories | URL-only move with explicit login fallback |
 | D5 | Team Space sharing policy: personal by default vs shared sessions | Deny-by-default membership ACL; explicit grants |

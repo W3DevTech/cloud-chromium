@@ -1,5 +1,9 @@
 # Local product identity
 
+Production product accounts use email/password sign-in from
+[packages/auth](../../packages/auth/README.md). This Dex setup remains the local
+and CI integration issuer.
+
 Cloud Chromium uses Dex for the Linux integration issuer. Dex is a Go binary,
 with one container and a public OIDC client. This local configuration uses
 memory storage and two generated fixture accounts. It requires Docker,
