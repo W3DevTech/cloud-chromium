@@ -1,0 +1,58 @@
+---
+import { MAC_ASSET, LINUX_ASSET, RELEASES_URL } from "../data/capabilities";
+
+interface Props {
+  compact?: boolean;
+}
+
+const { compact = false } = Astro.props;
+---
+
+<div class="dl-grid">
+  <div class="dl-card">
+    <div class="dl-top">
+      <div class="platform">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="12" rx="2" />
+          <path d="M2 19h20" stroke-linecap="round" />
+        </svg>
+        macOS
+      </div>
+      <span class="arch">arm64</span>
+    </div>
+    {!compact && <p class="note">Apple Silicon build. Unpack the <code>CloudChromium.app</code> bundle and move it to <code>/Applications</code>.</p>}
+    <p class="file">{MAC_ASSET}</p>
+    <a class="btn btn-primary" href={RELEASES_URL} rel="noopener">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <path d="M12 3v11m0 0 4.5-4.5M12 14l-4.5-4.5M4 18.5V20h16v-1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      Open latest release
+    </a>
+    <p class="note">Unsigned and not notarized &mdash; Gatekeeper may ask you to approve it on first launch.</p>
+  </div>
+  <div class="dl-card">
+    <div class="dl-top">
+      <div class="platform">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="m7 9 3 3-3 3M12.5 15h4.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        Linux
+      </div>
+      <span class="arch">x86_64</span>
+    </div>
+    {!compact && <p class="note">Runtime tarball (not a distro package). Extract it and run <code>./CloudChromium</code>. Verified on Ubuntu 24.04.</p>}
+    <p class="file">{LINUX_ASSET}</p>
+    <a class="btn btn-primary" href={RELEASES_URL} rel="noopener">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <path d="M12 3v11m0 0 4.5-4.5M12 14l-4.5-4.5M4 18.5V20h16v-1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      Open latest release
+    </a>
+    <p class="note">SHA256SUMS-linux.txt is published next to the archive.</p>
+  </div>
+</div>
+<p class="note mono" style="margin-top: 0.9rem; font-size: 0.76rem; color: var(--ink-faint);">
+  Buttons open github.com/W3DevTech/cloud-chromium/releases/latest. Asset filenames change every
+  release; the release page also has SHA256SUMS-macos.txt, SHA256SUMS-linux.txt and BUILD-INFO.txt.
+</p>

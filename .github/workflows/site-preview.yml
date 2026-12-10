@@ -1,0 +1,39 @@
+name: Site preview deploy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "apps/site/**"
+      - "package.json"
+      - ".github/workflows/site-preview.yml"
+
+concurrency:
+  group: site-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  preview:
+    name: Vercel preview deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # W3Dev/vercel-deploy pinned to HEAD of its default branch (main),
+      # verified 2026-12-10 via `gh api repos/W3Dev/vercel-deploy/commits/HEAD`.
+      - name: Deploy to Vercel
+        uses: W3Dev/vercel-deploy@e8541a6bbd5de7a4beee5e6ce08846e2364a6c50
+        with:
+          vercel_token: ${{ secrets.VERCEL_TOKEN }}
+          vercel_org_id: team_bhbVYR6BqVYMXKwAp7F1k5ib
+          vercel_project_id: prj_jyWnBtG7JLuC86Wjv0it8VyDBKJe
+          package_manager: bun
+          working_directory: apps/site
+          alias_prefix: cloudchromium
+          environment: preview

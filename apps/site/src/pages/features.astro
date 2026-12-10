@@ -1,0 +1,120 @@
+---
+import Base from "../layouts/Base.astro";
+import CapCard from "../components/CapCard.astro";
+import CopyChip from "../components/CopyChip.astro";
+import Badge from "../components/Badge.astro";
+import { capabilities, STATUS_MD_URL } from "../data/capabilities";
+
+const notHere = [
+  { what: "Command bar (Cmd+T)", why: "In development; sources port cleanly and unit tests pass, but it has never been shown in a running browser and does nothing in the current release." },
+  { what: "Built-in status page (chrome://cloud-chrome-status)", why: "Recorded as a QA follow-up; will show a plain-language checklist of what is working." },
+  { what: "Durable cloud storage", why: "Cloud Spaces keep per-Space volumes on the worker, but nothing is promised to survive a discarded worker yet." },
+  { what: "Signed and notarized builds", why: "Development builds are unsigned; macOS Gatekeeper may require explicit approval. Not on the roadmap for these builds." },
+  { what: "Live page-state or login migration on Move", why: "Move reopens the URL in the destination Space under its own account. Page state and sign-ins are not transferred, and this site will not claim otherwise." },
+];
+---
+
+<Base
+  title="Features and limits"
+  description="What CloudChromium gives you today, what is experimental, and what is planned — each claim mapped to the prototype status file with a works / experimental / planned badge."
+>
+  <section class="page-head">
+    <div class="wrap">
+      <p class="eyebrow">Features</p>
+      <h1>What you get &mdash; and what you don't (yet)</h1>
+      <p class="lede">
+        Every claim on this page carries a status badge and maps to a line in the
+        prototype's <a href={STATUS_MD_URL} rel="noopener">status file</a>. If something is not
+        recorded as verified, this page says so.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="card-grid">
+        {capabilities.map((capability) => <CapCard capability={capability} />)}
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Experimental &middot; behind Labs</p>
+        <h2>The Spaces layout</h2>
+        <p class="lede">
+          With Cloud browsing on, windows switch to the Spaces layout. It is experimental,
+          off by default, and needs a relaunch after you flip the toggle:
+        </p>
+        <CopyChip value="chrome://settings/labs" />
+      </div>
+      <div class="split">
+        <ul class="checklist">
+          <li><span><b>Spaces sidebar.</b> A full-height sidebar with pinned Space tiles and vertical tabs.</span></li>
+          <li><span><b>Spaces overview.</b> A toolbar button opens an in-window overview of every Space across profiles.</span></li>
+          <li><span><b>Alt+S / Option+S.</b> Quick switching between Spaces without touching the pointer.</span></li>
+          <li><span><b>One window per Space.</b> Selecting a Space swaps in its own window and profile, seamlessly.</span></li>
+        </ul>
+        <div class="callout">
+          <p class="label">Before you rely on it</p>
+          <p>
+            The layout ships behind the Cloud browsing toggle; with Labs off the browser
+            behaves like stock Chromium. Ten new Linux browser tests pass, but macOS
+            behaviour is not yet verified on hardware. Expect rough edges.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Limits</p>
+        <h2>Not here yet</h2>
+        <p class="lede">Stated plainly, so you can plan around it.</p>
+      </div>
+      <ul class="checklist">
+        {notHere.map((item) => (
+          <li class="off"><span><b>{item.what}.</b> {item.why}</span></li>
+        ))}
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Reviewer reference</p>
+        <h2>Claim &rarr; status mapping</h2>
+        <p class="lede">
+          The table behind the badges: each claim on this site and the line of the
+          <a href={STATUS_MD_URL} rel="noopener">status file</a> it stands on.
+        </p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Claim</th>
+              <th scope="col">Badge</th>
+              <th scope="col">status.md</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              capabilities.map((capability) => (
+                <tr>
+                  <td>{capability.name}</td>
+                  <td><Badge status={capability.status} /></td>
+                  <td class="ref">{capability.statusRef}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</Base>

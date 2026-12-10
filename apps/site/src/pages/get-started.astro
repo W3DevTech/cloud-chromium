@@ -1,0 +1,98 @@
+---
+import Base from "../layouts/Base.astro";
+import DownloadCards from "../components/DownloadCards.astro";
+import CopyChip from "../components/CopyChip.astro";
+import Badge from "../components/Badge.astro";
+import { REPO_URL } from "../data/capabilities";
+---
+
+<Base
+  title="Get started"
+  description="Install CloudChromium, turn on Cloud browsing from chrome://settings/labs, relaunch, and confirm the Spaces layout is running."
+>
+  <section class="page-head">
+    <div class="wrap">
+      <p class="eyebrow">Get started</p>
+      <h1>Install, flip Labs, relaunch</h1>
+      <p class="lede">
+        CloudChromium installs like a browser and behaves like stock Chromium until you
+        turn Cloud browsing on. Five steps, five minutes.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <ol class="steps">
+        <li>
+          <h3>Install the build for your machine</h3>
+          <p>
+            macOS Apple Silicon or Linux x86_64, from the latest GitHub release. Both are
+            unsigned development builds &mdash; on macOS, Gatekeeper may ask you to approve the
+            app on first launch. Verify the archive with the published
+            <code>SHA256SUMS-&lt;platform&gt;.txt</code>.
+          </p>
+          <DownloadCards compact />
+        </li>
+        <li>
+          <h3>Launch CloudChromium</h3>
+          <p>
+            On first launch it looks and acts like stock Chromium. Spaces, the product
+            sidebar and the Spaces layout are all off until you enable Cloud browsing
+            &mdash; that is deliberate.
+          </p>
+        </li>
+        <li>
+          <h3>Turn on Cloud browsing</h3>
+          <p>
+            Type the address below into the address bar (it is text, not a link &mdash; the
+            browser will not follow it from a web page), find <b>Cloud browsing</b> under
+            Labs, and switch it on. The page explains what turns on and what does not work
+            yet. Relaunch when asked.
+          </p>
+          <CopyChip value="chrome://settings/labs" />
+          <p>
+            For tests and automation there is an equivalent command-line flag,
+            <code>--enable-cloud-browsing</code>.
+          </p>
+        </li>
+        <li>
+          <h3>Confirm it worked</h3>
+          <p>
+            After the relaunch, windows use the Spaces layout: a full-height sidebar with
+            pinned Space tiles and vertical tabs, a toolbar button that opens the Spaces
+            overview, and <code>Alt+S</code> (<code>Option+S</code> on macOS) to jump between
+            Spaces. If the sidebar is missing, the toggle did not stick &mdash; reopen Labs and
+            relaunch again.
+          </p>
+          <p>
+            <Badge status="planned" /> A built-in status page at
+            <code>chrome://cloud-chrome-status</code> will report signed-in state, the
+            control plane, your active Space and its lease. It ships in an upcoming build
+            and is not present in the current release.
+          </p>
+          <CopyChip value="chrome://cloud-chrome-status" />
+        </li>
+        <li>
+          <h3>Try a cloud Space, then take it back</h3>
+          <p>
+            Sign in where the product asks, open a cloud tab from the sidebar, and watch it
+            render and accept your input. Then hand the Space to an agent through the
+            <a href={REPO_URL} rel="noopener">SDK or CLI</a>, take it back with the sidebar,
+            and watch the agent's queued commands get fenced. That round trip &mdash; agent at
+            work, human in control &mdash; is the whole idea.
+          </p>
+        </li>
+      </ol>
+      <div class="callout" style="margin-top: 1.6rem;">
+        <p class="label">Know before you go</p>
+        <p>
+          This is an experimental, unsigned prototype. Cloud Spaces run on a worker you
+          control; there is no durable cloud storage yet, and moving a tab reopens its URL
+          under the destination Space's account rather than migrating page state or logins.
+          The <a href="/faq/">FAQ</a> has the details.
+        </p>
+      </div>
+    </div>
+  </section>
+</Base>

@@ -1,0 +1,52 @@
+---
+const path = Astro.url.pathname;
+const nav = [
+  { href: "/features/", label: "Features" },
+  { href: "/get-started/", label: "Get started" },
+  { href: "/faq/", label: "FAQ" },
+];
+const isCurrent = (href: string) => path === href || (href !== "/" && path.startsWith(href));
+---
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="CloudChromium home">
+      <img src="/favicon.png" width="28" height="28" alt="" />
+      <span>Cloud<b>Chromium</b></span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      {
+        nav.map((item) => (
+          <a href={item.href} aria-current={isCurrent(item.href) ? "page" : undefined}>
+            {item.label}
+          </a>
+        ))
+      }
+      <a
+        class="nav-github"
+        href="https://github.com/W3DevTech/cloud-chromium"
+        rel="noopener"
+      >
+        GitHub&nbsp;&#8599;
+      </a>
+    </nav>
+    <div class="header-tools">
+      <button
+        class="icon-btn"
+        type="button"
+        data-theme-toggle
+        aria-label="Switch theme"
+        aria-pressed="false"
+        title="Switch light/dark theme"
+      >
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" stroke-linejoin="round" />
+        </svg>
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <circle cx="12" cy="12" r="4.2" />
+          <path d="M12 2v2.4M12 19.6V22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M2 12h2.4M19.6 12H22M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
+  </div>
+</header>

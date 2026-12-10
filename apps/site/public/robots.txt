@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://cloudchromium.w3dev.app/sitemap-index.xml

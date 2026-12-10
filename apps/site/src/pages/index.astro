@@ -1,0 +1,118 @@
+---
+import Base from "../layouts/Base.astro";
+import CapCard from "../components/CapCard.astro";
+import DownloadCards from "../components/DownloadCards.astro";
+import { capabilities, STATUS_MD_URL, RELEASE_TAG } from "../data/capabilities";
+
+const works = capabilities.filter((c) => c.status === "works");
+const experimental = capabilities.filter((c) => c.status === "experimental").map((c) => c.name);
+const planned = capabilities.filter((c) => c.status === "planned").map((c) => c.name);
+---
+
+<Base
+  title="A browser of isolated Spaces"
+  description="CloudChromium is an open-source Chromium fork with isolated Spaces, per-Space human/agent takeover, cloud Spaces and cloud tabs, and an SDK for agents. Development builds for macOS arm64 and Linux x86_64."
+>
+  <section class="hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <p class="eyebrow">Open-source prototype &middot; a Chromium fork</p>
+        <h1>One browser. <em>Many isolated Spaces.</em></h1>
+        <p class="lede">
+          CloudChromium gives people and agents who share a machine a cleaner deal: every
+          Space keeps its own profile, sign-ins and tabs. Take a Space back from an agent
+          mid-task, run Spaces on a cloud worker you can watch, and move tabs between
+          Spaces &mdash; without one Space ever seeing another.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="/get-started/">Get started</a>
+          <a class="btn btn-ghost" href="/features/">See what works</a>
+        </div>
+        <p class="release-strip">
+          <span>release {RELEASE_TAG}</span><i class="dot"></i>
+          <span>macOS arm64 &middot; Linux x86_64</span><i class="dot"></i>
+          <span>unsigned development build</span>
+        </p>
+      </div>
+      <div class="stack" role="img" aria-label="Three stacked browser windows representing isolated Spaces, with the front window tagged as Space B under human control">
+        <div class="stack-window w1">
+          <div class="bar"><i></i><i></i><i></i><span>Space A &mdash; work</span></div>
+          <div class="body"><i></i><i class="mid"></i><i></i><i class="short"></i></div>
+        </div>
+        <div class="stack-window w3">
+          <div class="bar"><i></i><i></i><i></i><span>Space C &mdash; cloud tab</span></div>
+          <div class="body"><i class="mid"></i><i></i><i class="short"></i></div>
+        </div>
+        <div class="stack-window w2">
+          <div class="bar"><i></i><i></i><i></i><span>Space B &mdash; agent</span></div>
+          <div class="body"><i></i><i class="short"></i><i class="mid"></i></div>
+        </div>
+        <div class="stack-tag"><span class="pulse"></span><span><b>Space B</b> taken over by you</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Download</p>
+        <h2>Grab the latest build</h2>
+        <p class="lede">
+          Releases are built and published by continuous integration to GitHub. These are
+          development builds: unsigned, not notarized, and expected to change.
+        </p>
+      </div>
+      <DownloadCards />
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">What you get</p>
+        <h2>Verified in hosted test runs</h2>
+        <p class="lede">
+          Every capability below passed its prototype acceptance run. Each claim maps to a
+          line in the project's status file &mdash; the reference is on each card.
+        </p>
+      </div>
+      <div class="card-grid">
+        {works.map((capability) => <CapCard capability={capability} />)}
+      </div>
+      <div class="honesty" style="margin-top: 1.4rem;">
+        <p class="eyebrow" style="margin: 0;">Also here, honestly</p>
+        <p>
+          Experimental today: {experimental.join(", ")}. Planned: {planned.join(", ")}.
+          See the <a href="/features/">full feature list with status badges</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="split">
+        <div class="section-head" style="margin-bottom: 0;">
+          <p class="eyebrow">The short version</p>
+          <h2>What that means in practice</h2>
+          <ul class="checklist">
+            <li><span><b>Two accounts, one browser.</b> Space A and Space B sign in to the same site as different people, and stay signed in across restarts.</span></li>
+            <li><span><b>Agents on a leash.</b> A script drives its own Space through the SDK; taking over fences its queued commands and revokes its access.</span></li>
+            <li><span><b>Cloud when you want it.</b> A Space can run on a private cloud worker; you watch and control it from your own machine.</span></li>
+            <li><span><b>Move, not migrate.</b> Moving a tab reopens its URL in the destination Space under that Space's account &mdash; it does not carry page state or logins.</span></li>
+          </ul>
+        </div>
+        <div class="honesty" style="align-self: start;">
+          <p class="eyebrow" style="margin: 0;">How this page stays honest</p>
+          <p>
+            This site is generated from a fixed list of claims. Each claim is either
+            recorded as verified in the prototype's <a href={STATUS_MD_URL} rel="noopener">status file</a>
+            or carries an experimental / planned badge. Nothing here promises live page-state
+            migration, universal login transfer, or signed and notarized builds &mdash; none of
+            those exist.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+</Base>

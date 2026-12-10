@@ -1,0 +1,43 @@
+---
+import { REPO_URL, STATUS_MD_URL } from "../data/capabilities";
+---
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="/">
+          <img src="/favicon.png" width="28" height="28" alt="" />
+          <span>Cloud<b>Chromium</b></span>
+        </a>
+        <p>
+          An independent open-source Chromium fork for isolated Spaces, per-Space
+          human/agent control, and cloud-hosted browser sessions. A prototype.
+        </p>
+      </div>
+      <div class="footer-col">
+        <h2>Product</h2>
+        <a href="/features/">Features</a>
+        <a href="/get-started/">Get started</a>
+        <a href="/faq/">FAQ &amp; limits</a>
+      </div>
+      <div class="footer-col">
+        <h2>Project</h2>
+        <a href={REPO_URL} rel="noopener">GitHub repository</a>
+        <a href={`${REPO_URL}/releases/latest`} rel="noopener">Latest release</a>
+        <a href={STATUS_MD_URL} rel="noopener">Prototype status file</a>
+      </div>
+      <div class="footer-col">
+        <h2>Legal</h2>
+        <a href={`${REPO_URL}/blob/main/LICENSE`} rel="noopener">BSD-3-Clause license</a>
+        <span class="mono" style="font-size: 0.78rem; color: var(--ink-faint);">
+          Not affiliated with Google.
+        </span>
+      </div>
+    </div>
+    <div class="footer-base">
+      <span>CloudChromium &middot; development builds, unsigned</span>
+      <span>Static site &middot; no analytics &middot; no trackers</span>
+    </div>
+  </div>
+</footer>

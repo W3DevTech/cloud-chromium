@@ -1,0 +1,48 @@
+---
+import Base from "../layouts/Base.astro";
+import { faq, STATUS_MD_URL, REPO_URL } from "../data/capabilities";
+---
+
+<Base
+  title="FAQ and limits"
+  description="Is CloudChromium stable, are builds signed, what is local versus cloud, and what moving a tab does and does not carry with it."
+>
+  <section class="page-head">
+    <div class="wrap">
+      <p class="eyebrow">FAQ &amp; limits</p>
+      <h1>Questions, answered plainly</h1>
+      <p class="lede">
+        CloudChromium is an experiment you can actually use. These are the questions worth
+        asking before you do.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="faq-list">
+        {
+          faq.map((entry) => (
+            <details>
+              <summary>{entry.q}</summary>
+              <div class="answer">
+                {entry.a.map((paragraph) => (
+                  <p>{paragraph}</p>
+                ))}
+              </div>
+            </details>
+          ))
+        }
+      </div>
+      <div class="honesty" style="margin-top: 1.6rem;">
+        <p class="eyebrow" style="margin: 0;">Deeper reading</p>
+        <p>
+          The full implementation record &mdash; every verified key result and every open
+          item &mdash; lives in the prototype's
+          <a href={STATUS_MD_URL} rel="noopener">status file</a>. Bugs and gaps go to
+          <a href={`${REPO_URL}/issues`} rel="noopener">GitHub issues</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+</Base>

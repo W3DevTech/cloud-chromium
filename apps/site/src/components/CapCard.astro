@@ -1,0 +1,20 @@
+---
+import type { Capability } from "../data/capabilities";
+import Badge from "./Badge.astro";
+
+interface Props {
+  capability: Capability;
+}
+
+const { capability } = Astro.props;
+---
+
+<article class="card">
+  <div class="card-top">
+    <h3>{capability.name}</h3>
+    <Badge status={capability.status} />
+  </div>
+  <p>{capability.blurb}</p>
+  <p class="detail">{capability.detail}</p>
+  <p class="ref">{capability.statusRef}</p>
+</article>
