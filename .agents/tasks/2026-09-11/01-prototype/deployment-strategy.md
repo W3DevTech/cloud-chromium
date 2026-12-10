@@ -6,6 +6,11 @@ and D2 in [decisions.md](decisions.md)). Nothing is deployed yet;
 
 ## Decisions
 
+On December 10 the user chose on-demand sandboxes started by a launcher on
+`cloudchromium.w3dev.app` ("Option 2"). The design is
+[WP-13 Cloud launcher](implementation/cloud-launcher.md). It supersedes the
+single-sandbox topology below, which remains the shape of each user's sandbox.
+
 | Topic | Decision |
 | --- | --- |
 | Hosting | One boat.dev sandbox runs the worker. No separate VM or fallback host. Serverless runtimes are rejected for the worker. |

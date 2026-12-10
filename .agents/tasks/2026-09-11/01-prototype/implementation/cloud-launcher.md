@@ -1,0 +1,124 @@
+# WP-13 — Cloud launcher (on-demand boat.dev sandboxes)
+
+Status: design, December 10. Nothing here is built. The user chose this
+"Option 2" over a single always-on sandbox on December 10.
+
+## Goal
+
+A user installs CloudChromium, signs in, and gets a cloud sandbox without any
+operator step. The sandbox starts when the user needs it and stops when idle.
+Nobody hand-configures server addresses or launch switches.
+
+## Why the current design cannot do this
+
+- The worker hosts the sign-in page, so a stopped sandbox means the user
+  cannot even sign in, and nothing can wake it.
+- The native app reads its addresses once, from launch switches:
+  `--cloud-chrome-product-origin`, `--cloud-chrome-product-issuer` and
+  `--cloud-chrome-remote-worker-origin`
+  (`cloud_chrome_login_handler.cc`, `cloud_chrome_remote_ui.cc`). The viewer's
+  CSP `connect-src` is built from the worker origin when the WebUI is created.
+  A released app launched normally has none of these switches.
+- Starting a boat sandbox needs a boat API key, which must never ship in the
+  desktop app.
+
+## Shape
+
+```
+CloudChromium (macOS)
+  |-- sign-in, launch ------> cloudchromium.w3dev.app (Vercel, stateless)
+  |                             /auth/*        Better Auth (moved from the worker)
+  |                             /api/product/login/{start,complete}
+  |                             /api/sandbox   ensure the user's sandbox is running
+  |                             /api/sessions/introspect   (for workers)
+  |                             cron: stop idle sandboxes
+  |                             holds BOAT_API_KEY, Neon URL, auth secret
+  |                                   |
+  |                                   |-- boat API: fork / resume / exec / host / stop
+  |                                   `-- Neon: accounts, product sessions, login flows, sandbox registry
+  |
+  `-- Spaces, viewer, commands --> https://<user-sandbox>-<port>.on.boat.dev
+                                     worker (control plane + Chromium), owner = that user
+                                     validates sessions through the launcher; holds no database credentials
+```
+
+### Launcher (apps/site on Vercel)
+
+The launcher is stateless request handling, which suits serverless even though
+the worker does not. It adds on-demand routes to the existing Astro site with
+the Vercel adapter; marketing pages stay prerendered.
+
+- **Sign-in moves here.** Issuer becomes `https://cloudchromium.w3dev.app/auth`.
+  `@cloud-chrome/auth` is reused. Pending login flows move from process memory
+  to a Neon table, because serverless instances do not share memory.
+- **`POST /api/sandbox`** (product session bearer): look up the user's sandbox
+  in the registry. Create it by forking the golden snapshot, or resume it,
+  start the worker, wait for `/healthz`, and return
+  `{ state, workerOrigin }`. It returns `starting` with a retry hint while
+  boot is in progress, so the app can show progress instead of a long request.
+- **`POST /api/sessions/introspect`**: workers send a product session token
+  with their per-sandbox secret and get back the subject and expiry. Logout
+  is effective immediately and sandboxes never hold the Neon URL.
+- **Idle reaper** (Vercel cron): stop sandboxes with no viewer or command
+  activity for the idle window. Workers report activity to the launcher.
+- **Limits** protect the budget: a cap on running sandboxes and on sandboxes
+  created per day, and a size (small: 2 vCPU, 4 GB).
+
+### Sandbox (one per user)
+
+- Created by `boat fork` from a golden sandbox that holds the worker image
+  and Chromium build, so creation does not download a browser.
+- The worker runs with `CLOUD_CHROME_PRINCIPAL_ID` set to the user's subject,
+  so the user owns every Space in it. The port is hosted with
+  `--localhost --public`; boat terminates TLS.
+- The worker's `LoginProvider` becomes verify-only: it introspects tokens
+  through the launcher (with a short cache) and disables its own login routes.
+- Per-user sandboxes keep one user's browser profiles in one VM and match the
+  existing single-writer model, so no worker-side multi-tenancy is needed.
+
+### Native app (Chromium patch; needs a new build)
+
+- Compile in the launcher origin `https://cloudchromium.w3dev.app`, which a
+  switch can still override for tests. Existing switches keep working.
+- Sign-in posts `login/start` and `login/complete` to the launcher, not the worker.
+- After sign-in, call `/api/sandbox`, show "Starting your cloud browser…"
+  until it is `running`, then use the returned origin as product and worker
+  origin for this session.
+- The viewer CSP cannot be fixed at WebUI creation. Either recreate the WebUI
+  after the origin is known, or allow `https://*.on.boat.dev` and
+  `wss://*.on.boat.dev` and check the exact origin in the handler. Decide
+  during implementation; the second is simpler.
+
+## Phases and gates
+
+1. **boat spike** (needs a boat API key). Go/no-go on: fork time from a golden
+   snapshot; resume time; whether the worker can start on its own after resume
+   or must be started with `exec`; which key preset allows fork, resume, exec,
+   host and stop; `/stream` and WebSockets through `on.boat.dev`;
+   `X-Forwarded-For`; and what a stopped sandbox's URL returns.
+2. **Launcher backend**: sign-in on the site, login flows and sandbox registry
+   in Neon, `/api/sandbox`, introspection, verify-only worker, idle reaper,
+   limits. This can be tested end to end with the CLI loopback sign-in, before
+   any native change.
+3. **Native app**: launcher discovery, start-up progress UI, dynamic origin and
+   CSP. Ship through the macOS CI build and the hosted-Mac acceptance run.
+4. **Operations**: golden snapshot rebuild on release, migrations, and alerts on
+   spend and failed launches.
+
+## Open decisions
+
+1. **Who gets a sandbox.** Sign-up is open to anyone, and every sandbox costs
+   money. Should sandboxes be automatic for every account, or only for approved
+   accounts (others can sign in but see a waitlist)?
+2. **Idle window** before a sandbox stops (proposed: 15 minutes without a
+   viewer or command).
+3. **Budget guard**: how many sandboxes may run at once (proposed: 3 on the $20
+   plan).
+
+## Risks
+
+- boat facts come from docs, not tests; phase 1 can change the design.
+- Cold start (fork or resume plus worker and Chromium start) sets the first
+  experience. If it is slow, keep a small warm pool.
+- The launcher becomes the critical path for sign-in. Vercel and Neon outages
+  block new sessions; running sessions continue until expiry.

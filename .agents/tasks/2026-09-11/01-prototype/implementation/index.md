@@ -17,6 +17,7 @@ Paths under `deps/chromium/` refer to the future fork checkout. Paths marked **n
 | [WP-09 Integration](verification.md) | Cross-package suites, build wiring, source-pinned handoff | F1–F3, V1–V3 | All; native work after deferred M01 |
 | [WP-10 Sidebar](sidebar.md) | Primary Arc-like Space/tab navigation using vertical tabs | S2, S4, S5, R1, V1 | WP-02; later M01; D6 shell proof |
 | [WP-11 Command bar](command-bar.md) | Flagged Cmd+T / sidebar "+" Space-aware command bar: current-Space tabs, Space actions, allowlisted autocomplete, All Spaces toggle; cloud and Move rows are modeled but disabled | S2, S5, R1, R3, V1 | WP-02/07/08/10; policy P1 and the other open decisions are resolved (2026-12-06); real cloud rows, Take over and Move are blocked by WP-12 (browser-side product session, not started) |
+| [WP-13 Cloud launcher](cloud-launcher.md) | Sign-in and on-demand per-user boat.dev sandboxes from `cloudchromium.w3dev.app`; native launcher discovery | C1–C4, I1, R1 | WP-05/06/07; boat spike; Option 2 chosen 2026-12-10 |
 
 ## Assignment completion rule
 
