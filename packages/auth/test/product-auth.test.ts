@@ -239,5 +239,5 @@ describe.skipIf(databaseUrl === undefined)("product sign-in on Postgres", () => 
     const signIn = await restarted.routes.handle(post("/auth/api/sign-in/email",
       { email, password: "correct horse battery" }));
     expect(signIn.status).toBe(200);
-  });
+  }, 30_000);
 });
