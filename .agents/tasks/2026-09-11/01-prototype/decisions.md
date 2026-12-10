@@ -35,6 +35,17 @@ On December 1 the user selected **one profile window per Space** for D6.
 Explicit sidebar selection must show and activate the chosen Space's existing
 window. Background agent work and lease changes must preserve human focus.
 
+On December 10 the user refined this for the Labs Space layout: **a Space is
+one browser window owned by one profile, and a profile may own many Spaces.**
+Switching to another profile's Space is a seamless window swap (the target
+window takes the same frame; the previous one is hidden), so only one Space
+window is on screen. The full-height sidebar shows that Space's pinned tabs as
+a 4-column grid; extensions and the app menu stay; the Space selector rail is
+removed in favour of the toolbar Spaces button, its overview and Alt+S quick
+switching. The profile-keyed `SpaceRegistry` (cloud, lease and command-bar
+bindings) is kept as is; the window-level model sits on top of it in
+`SpaceWindowSwitcher`. Rekeying the registry by window is a follow-up.
+
 ## Open decisions
 
 | ID | Missing input / evidence | Work that can proceed |

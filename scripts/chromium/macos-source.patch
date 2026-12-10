@@ -81,7 +81,7 @@ index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..1b4c96f898d5489d81854a72861104a2
            New &amp;Incognito window
          </message>
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..762c175f2b6187a37d6e1ee7a4a8ada0158a3325 100644
+index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..46c5bfd6fac2344f14a019d166e57cd854be6818 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -1041,6 +1041,17 @@
@@ -95,8 +95,8 @@ index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..762c175f2b6187a37d6e1ee7a4a8ada0
 +    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_TITLE" desc="Label for the cloud browsing toggle on the Labs settings page.">
 +      Cloud browsing
 +    </message>
-+    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION" desc="Description for the cloud browsing toggle on the Labs settings page. Explains that Spaces, the product sidebar and the Space-aware command bar stay off until enabled, and that the change applies after a relaunch.">
-+      Spaces, the product sidebar and the Space-aware command bar stay off until you enable cloud browsing. The change takes effect after you relaunch CloudChromium.
++    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION" desc="Description for the cloud browsing toggle on the Labs settings page. Explains what turns on with cloud browsing (Spaces, the full-height sidebar, the Spaces overview and its Option+S quick-switch shortcut, and the Space-aware command bar), and that the change applies after a relaunch.">
++      Adds Spaces: a full-height sidebar with pinned tiles and vertical tabs, a Spaces overview from the toolbar, Alt (Option) + S to quick-switch Spaces, and the Space-aware command bar. The change takes effect after you relaunch CloudChromium.
 +    </message>
 +
      <!-- Performance Page -->
@@ -215,10 +215,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..47ee0220ed2a8884f1f77162392430170cbbf214
+index 0000000000000000000000000000000000000000..2dac076d0548bccaaf588423eb1255c2ec056206
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,356 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -401,6 +401,8 @@ index 0000000000000000000000000000000000000000..47ee0220ed2a8884f1f7716239243017
 +    "spaces/space_registry.h",
 +    "spaces/space_sidebar_controller.cc",
 +    "spaces/space_sidebar_controller.h",
++    "spaces/space_window_switcher.cc",
++    "spaces/space_window_switcher.h",
 +  ]
 +
 +  public_deps = [
@@ -413,9 +415,13 @@ index 0000000000000000000000000000000000000000..47ee0220ed2a8884f1f7716239243017
 +    "//components/prefs:prefs",
 +  ]
 +  deps = [
++    ":cloud_browsing",
 +    "//chrome/browser:browser_process",
++    "//chrome/browser/lifetime",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/profiles/keep_alive",
++    "//ui/base",
++    "//ui/gfx",
 +    "//chrome/browser/tab_list",
 +    "//crypto",
 +  ]
@@ -532,6 +538,7 @@ index 0000000000000000000000000000000000000000..47ee0220ed2a8884f1f7716239243017
 +    if (is_mac || is_linux) {
 +      sources += [
 +        "spaces/command_bar_browsertest.cc",
++        "spaces/space_layout_browsertest.cc",
 +        "spaces/space_sidebar_browsertest.cc",
 +      ]
 +    }
@@ -6998,10 +7005,10 @@ index 0000000000000000000000000000000000000000..cca530b35e8035dab8545ee14d3499e1
 +}  // namespace cloud_chrome::automation
 diff --git a/chrome/browser/cloud_chrome/cloud_browsing.cc b/chrome/browser/cloud_chrome/cloud_browsing.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..d514ded0f962d2c97c817609d2f4c3412b5edbee
+index 0000000000000000000000000000000000000000..df7647afa740f681d18dac395a764511bf7bf616
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/cloud_browsing.cc
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,30 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -7026,13 +7033,18 @@ index 0000000000000000000000000000000000000000..d514ded0f962d2c97c817609d2f4c341
 +             prefs::kCloudChromeBrowsingEnabled);
 +}
 +
++bool IsSpaceLayoutEnabled(const Profile* profile) {
++  return profile && !profile->IsOffTheRecord() &&
++         IsCloudBrowsingEnabled(profile);
++}
++
 +}  // namespace cloud_chrome
 diff --git a/chrome/browser/cloud_chrome/cloud_browsing.h b/chrome/browser/cloud_chrome/cloud_browsing.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6dc254fba17b72191ebb2d38b199d47e7c3defc8
+index 0000000000000000000000000000000000000000..f0ebb59cce75bb97a5515ff07afd96f6410002c5
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/cloud_browsing.h
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,25 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -7049,6 +7061,11 @@ index 0000000000000000000000000000000000000000..6dc254fba17b72191ebb2d38b199d47e
 +// preference; the --enable-cloud-browsing switch force-enables it for tests
 +// and automation.
 +bool IsCloudBrowsingEnabled(const Profile* profile);
++
++// Whether a normal tabbed window of `profile` uses the Space layout: the
++// full-height sidebar, the Spaces button and overview, and one visible window
++// per Space. Off-the-record profiles keep the stock window.
++bool IsSpaceLayoutEnabled(const Profile* profile);
 +
 +}  // namespace cloud_chrome
 +
@@ -20549,10 +20566,10 @@ index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c067
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..7759e008f5de00783036b60ebcc50f702c340dd7
+index 0000000000000000000000000000000000000000..4d7a2a6917e05f1d1ce2bb02cbc8c2e81586ebba
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,507 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -20568,6 +20585,7 @@ index 0000000000000000000000000000000000000000..7759e008f5de00783036b60ebcc50f70
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_profile_manager.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
 +#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
@@ -20603,6 +20621,13 @@ index 0000000000000000000000000000000000000000..7759e008f5de00783036b60ebcc50f70
 +
 +SpaceBrowserService::~SpaceBrowserService() {
 +  weak_ptr_factory_.InvalidateWeakPtrs();
++}
++
++SpaceWindowSwitcher* SpaceBrowserService::window_switcher() {
++  if (!window_switcher_) {
++    window_switcher_ = std::make_unique<SpaceWindowSwitcher>();
++  }
++  return window_switcher_.get();
 +}
 +
 +base::WeakPtr<SpaceBrowserService> SpaceBrowserService::GetWeakPtr() {
@@ -21054,10 +21079,10 @@ index 0000000000000000000000000000000000000000..7759e008f5de00783036b60ebcc50f70
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.h b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6911fbc285cfa270d1ecab9ef9e18fdaa5c01f4
+index 0000000000000000000000000000000000000000..7b20aa286aa263e8dec61f003c24d7af713bb42a
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,139 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -21086,6 +21111,7 @@ index 0000000000000000000000000000000000000000..d6911fbc285cfa270d1ecab9ef9e18fd
 +namespace cloud_chrome::spaces {
 +
 +class SpaceSidebarController;
++class SpaceWindowSwitcher;
 +class SpaceProfileManager;
 +
 +// Browser-process-owned Space state shared by all BrowserViews. Runtime
@@ -21107,6 +21133,10 @@ index 0000000000000000000000000000000000000000..d6911fbc285cfa270d1ecab9ef9e18fd
 +  SpaceControlLeaseRegistry* control_leases() { return &control_leases_; }
 +  SpaceRegistry* registry() { return &registry_; }
 +  SpaceBrowserController* browser_controller() { return &browser_controller_; }
++
++  // Space layout (Labs -> Cloud browsing): one visible window per Space and
++  // frame-matched swaps between Spaces of any profile. Created on first use.
++  SpaceWindowSwitcher* window_switcher();
 +
 +  // Creates a controller whose registry and lease state are shared with the
 +  // browser process, while selection state is local to the caller/window.
@@ -21170,6 +21200,7 @@ index 0000000000000000000000000000000000000000..d6911fbc285cfa270d1ecab9ef9e18fd
 +  SpaceBrowserController browser_controller_;
 +  const std::string native_instance_id_;
 +  std::unique_ptr<SpaceProfileManager> profile_manager_;
++  std::unique_ptr<SpaceWindowSwitcher> window_switcher_;
 +  std::map<std::string, std::string, std::less<>> native_command_consumers_;
 +  std::map<std::string, std::unique_ptr<ScopedProfileKeepAlive>, std::less<>>
 +      local_space_keep_alives_;
@@ -21922,10 +21953,10 @@ index 0000000000000000000000000000000000000000..c557dd7f411dacb0d40075839e7c1082
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_EVENT_HANDLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b732f50b3e611eba4e06926f078c079cbbd8586d
+index 0000000000000000000000000000000000000000..6774545ae94ab37f44ae0ef37b95ef0ce4c5b2ff
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_input_event_handler_browsertest.cc
-@@ -0,0 +1,831 @@
+@@ -0,0 +1,845 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -21958,6 +21989,8 @@ index 0000000000000000000000000000000000000000..b732f50b3e611eba4e06926f078c079c
 +#include "chrome/browser/cloud_chrome/spaces/space_profile_manager.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
++#include "base/functional/bind.h"
 +#include "chrome/browser/global_features.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
@@ -22147,6 +22180,18 @@ index 0000000000000000000000000000000000000000..b732f50b3e611eba4e06926f078c079c
 +  void SetUpCommandLine(base::CommandLine* command_line) override {
 +    InProcessBrowserTest::SetUpCommandLine(command_line);
 +    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
++
++  void SetUpOnMainThread() override {
++    InProcessBrowserTest::SetUpOnMainThread();
++    // These tests drive several Space windows side by side to check input
++    // fencing. Keep the one-visible-Space window switcher out of the way; it
++    // is covered by space_layout_browsertest.cc.
++    g_browser_process->GetFeatures()
++        ->space_browser_service()
++        ->window_switcher()
++        ->SetEligibilityForTesting(base::BindRepeating(
++            [](BrowserWindowInterface*) { return false; }));
 +  }
 +};
 +
@@ -23148,6 +23193,460 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +}  // namespace cloud_chrome::spaces
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
+diff --git a/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0e432ad7d6a3d805306fca2603634e2fd2ddf4e
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
+@@ -0,0 +1,448 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser tests for the Cloud Chromium Space layout (Labs -> Cloud browsing):
++// the full-height sidebar, the collapsed state, the toolbar Spaces button and
++// overview, cross-profile Space switching, new Spaces and Alt+S quick switch.
++//
++// Set CC_SPACE_TEST_PAUSE_MS to hold each visible step on screen so a screen
++// recorder (for example ffmpeg x11grab under Xvfb) can capture it.
++
++#include <set>
++#include <string>
++#include <vector>
++
++#include "base/command_line.h"
++#include "base/environment.h"
++#include "base/files/file_path.h"
++#include "base/run_loop.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/test/run_until.h"
++#include "base/test/test_future.h"
++#include "base/threading/thread_restrictions.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_test_util.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "chrome/browser/ui/views/cloud_chrome/space_overview_view.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
++#include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_button.h"
++#include "chrome/browser/ui/view_ids.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
++#include "chrome/common/chrome_switches.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "chrome/test/base/ui_test_utils.h"
++#include "content/public/test/browser_test.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "ui/base/accelerators/accelerator.h"
++#include "ui/base/base_window.h"
++#include "ui/compositor/layer.h"
++#include "ui/events/event.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/views/layout/proposed_layout.h"
++#include "ui/views/view_utils.h"
++#include "url/gurl.h"
++
++namespace cloud_chrome::spaces {
++
++namespace {
++
++using ::cloud_chrome::views::SpaceOverviewView;
++
++// Holds the current state on screen for CC_SPACE_TEST_PAUSE_MS milliseconds
++// so recordings show each step. A no-op by default.
++void PauseForRecording() {
++  std::unique_ptr<base::Environment> env = base::Environment::Create();
++  std::optional<std::string> value = env->GetVar("CC_SPACE_TEST_PAUSE_MS");
++  int ms = 0;
++  if (!value || !base::StringToInt(*value, &ms) || ms <= 0) {
++    return;
++  }
++  base::RunLoop loop;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE, loop.QuitClosure(), base::Milliseconds(ms));
++  loop.Run();
++}
++
++PinnedTabContainerView* FindPinnedContainer(::views::View* root) {
++  if (auto* container = ::views::AsViewClass<PinnedTabContainerView>(root)) {
++    return container;
++  }
++  for (::views::View* child : root->children()) {
++    if (PinnedTabContainerView* found = FindPinnedContainer(child)) {
++      return found;
++    }
++  }
++  return nullptr;
++}
++
++}  // namespace
++
++// Labs off: the stock window. No forced vertical tabs, no Space buttons.
++class SpaceLayoutLabsOffBrowserTest : public InProcessBrowserTest {};
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutLabsOffBrowserTest, WindowIsStock) {
++  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser());
++  PauseForRecording();
++  EXPECT_FALSE(view->IsSpaceLayout());
++  auto* controller = tabs::VerticalTabStripStateController::From(browser());
++  ASSERT_TRUE(controller);
++  EXPECT_FALSE(controller->IsSpaceLayout());
++  EXPECT_FALSE(controller->ShouldDisplayVerticalTabs());
++  EXPECT_FALSE(view->toolbar()->spaces_button_for_testing());
++  EXPECT_FALSE(view->toolbar()->space_sidebar_toggle_for_testing());
++
++  // The Space shortcuts are not registered: Alt+S is left alone.
++  EXPECT_FALSE(view->HandleSpaceLayoutAccelerator(
++      ui::Accelerator(ui::VKEY_S, ui::EF_ALT_DOWN)));
++  EXPECT_FALSE(view->IsSpacesOverviewOpen());
++}
++
++class SpaceLayoutBrowserTest : public InProcessBrowserTest {
++ protected:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
++
++  SpaceWindowSwitcher* switcher() {
++    return g_browser_process->GetFeatures()
++        ->space_browser_service()
++        ->window_switcher();
++  }
++
++  BrowserView* view_for(BrowserWindowInterface* window) {
++    return BrowserView::GetBrowserViewForBrowser(window);
++  }
++
++  // Creates a Space in `profile` and waits until it is the visible Space.
++  BrowserWindowInterface* CreateSpace(Profile* profile) {
++    base::test::TestFuture<BrowserWindowInterface*> created;
++    switcher()->CreateSpace(profile, created.GetCallback());
++    BrowserWindowInterface* window = created.Get();
++    EXPECT_TRUE(window);
++    EXPECT_TRUE(base::test::RunUntil(
++        [&] { return switcher()->visible_space() == window; }));
++    return window;
++  }
++
++  SpaceOverviewView* OpenOverview(BrowserWindowInterface* window) {
++    BrowserView* view = view_for(window);
++    view->ToggleSpacesOverview();
++    EXPECT_TRUE(base::test::RunUntil([&] {
++      SpaceOverviewView* overview = view->spaces_overview_for_testing();
++      return overview && overview->GetVisible() &&
++             !overview->is_animating_for_testing();
++    }));
++    return view->spaces_overview_for_testing();
++  }
++
++  void WaitForOverviewClosed(BrowserWindowInterface* window) {
++    BrowserView* view = view_for(window);
++    EXPECT_TRUE(
++        base::test::RunUntil([&] { return !view->IsSpacesOverviewOpen(); }));
++  }
++
++  // Exactly one Space window is on screen.
++  int VisibleSpaceCount() {
++    int visible = 0;
++    for (BrowserWindowInterface* space : switcher()->GetSpaces()) {
++      if (space->GetWindow()->IsVisible()) {
++        ++visible;
++      }
++    }
++    return visible;
++  }
++};
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, ExpandedSidebarAndToolbar) {
++  BrowserView* view = view_for(browser());
++  PauseForRecording();
++  ASSERT_TRUE(view->IsSpaceLayout());
++  auto* controller = tabs::VerticalTabStripStateController::From(browser());
++  EXPECT_TRUE(controller->IsSpaceLayout());
++  EXPECT_TRUE(controller->ShouldDisplayVerticalTabs());
++  EXPECT_FALSE(controller->IsCollapsed());
++
++  // The sidebar is full height: it starts at the top of the window, beside the
++  // toolbar rather than below it.
++  VerticalTabStripRegionView* sidebar = view->vertical_tab_strip_region_view_for_testing();
++  ASSERT_TRUE(sidebar);
++  EXPECT_TRUE(sidebar->space_layout());
++  EXPECT_GT(sidebar->width(), 0);
++  const gfx::Rect toolbar_bounds =
++      ::views::View::ConvertRectToTarget(view->toolbar()->parent(), view,
++                                         view->toolbar()->bounds());
++  EXPECT_LE(sidebar->y(), toolbar_bounds.y());
++  EXPECT_GE(toolbar_bounds.x(), sidebar->bounds().right() - 1);
++
++  // The toolbar keeps the app menu and ends with the round Spaces button.
++  ToolbarButton* spaces = view->toolbar()->spaces_button_for_testing();
++  ASSERT_TRUE(spaces);
++  EXPECT_TRUE(spaces->GetVisible());
++  for (::views::View* child : view->toolbar()->children()) {
++    if (child != spaces && child->GetVisible()) {
++      EXPECT_LE(child->bounds().right(), spaces->x()) << child->GetClassName();
++    }
++  }
++  ::views::View* app_menu = view->toolbar()->GetViewByID(VIEW_ID_APP_MENU);
++  ASSERT_TRUE(app_menu);
++  EXPECT_LT(app_menu->x(), spaces->x());
++
++  // The sidebar toggle in the toolbar only shows while collapsed.
++  ToolbarButton* toggle = view->toolbar()->space_sidebar_toggle_for_testing();
++  ASSERT_TRUE(toggle);
++  EXPECT_FALSE(toggle->GetVisible());
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       CollapseHidesSidebarAndShowsToolbarToggle) {
++  BrowserView* view = view_for(browser());
++  auto* controller = tabs::VerticalTabStripStateController::From(browser());
++  ToolbarButton* toggle = view->toolbar()->space_sidebar_toggle_for_testing();
++  ASSERT_TRUE(toggle);
++
++#if !BUILDFLAG(IS_MAC)
++  // Ctrl+Alt+B collapses.
++  EXPECT_TRUE(view->HandleSpaceLayoutAccelerator(
++      ui::Accelerator(ui::VKEY_B, ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN)));
++#else
++  controller->RequestCollapse(true);
++#endif
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return controller->IsCollapsed() &&
++           view->vertical_tab_strip_region_view_for_testing()->width() == 0;
++  }));
++  // No icon rail: nothing of the sidebar remains visible or clickable.
++  VerticalTabStripRegionView* sidebar =
++      view->vertical_tab_strip_region_view_for_testing();
++  EXPECT_EQ(0, sidebar->GetCollapsedWidth());
++  ASSERT_TRUE(sidebar->layer());
++  EXPECT_TRUE(sidebar->layer()->GetMasksToBounds());
++  EXPECT_FALSE(sidebar->GetCanProcessEventsWithinSubtree());
++  EXPECT_TRUE(toggle->GetVisible());
++  view->toolbar()->DeprecatedLayoutImmediately();
++  EXPECT_LT(toggle->x(), view->toolbar()->width() / 4);
++  PauseForRecording();
++
++  // The toolbar toggle brings the sidebar back.
++  toggle->button_controller()->NotifyClick();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !controller->IsCollapsed() &&
++           view->vertical_tab_strip_region_view_for_testing()->width() > 0;
++  }));
++  EXPECT_FALSE(toggle->GetVisible());
++  PauseForRecording();
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, PinnedTabsUseFourColumnGrid) {
++  // Five pinned tabs: four tiles on the first row, one on the second.
++  for (int i = 0; i < 5; ++i) {
++    ASSERT_TRUE(AddTabAtIndex(0, GURL("about:blank"),
++                              ui::PAGE_TRANSITION_TYPED));
++  }
++  TabStripModel* model = browser()->tab_strip_model();
++  for (int i = 0; i < 5; ++i) {
++    model->SetTabPinned(i, true);
++  }
++  BrowserView* view = view_for(browser());
++  view->GetWidget()->LayoutRootViewIfNecessary();
++  PinnedTabContainerView* pinned =
++      FindPinnedContainer(view->vertical_tab_strip_region_view_for_testing());
++  ASSERT_TRUE(pinned);
++  PauseForRecording();
++
++  const ::views::ProposedLayout layout = pinned->CalculateProposedLayout(
++      ::views::SizeBounds(pinned->width(), {}));
++  std::set<int> first_row_x;
++  std::set<int> rows;
++  int first_row_y = -1;
++  for (const auto& child : layout.child_layouts) {
++    if (!child.visible) {
++      continue;
++    }
++    rows.insert(child.bounds.y());
++    if (first_row_y < 0 || child.bounds.y() < first_row_y) {
++      first_row_y = child.bounds.y();
++    }
++  }
++  for (const auto& child : layout.child_layouts) {
++    if (child.visible && child.bounds.y() == first_row_y) {
++      first_row_x.insert(child.bounds.x());
++    }
++  }
++  EXPECT_EQ(4u, first_row_x.size());
++  EXPECT_EQ(2u, rows.size());
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, OverviewOpensAndCloses) {
++  SpaceOverviewView* overview = OpenOverview(browser());
++  ASSERT_TRUE(overview);
++  EXPECT_EQ(1u, overview->tile_count_for_testing());
++  EXPECT_EQ(browser(), overview->tile_window_for_testing(0));
++  EXPECT_EQ(u"1 Space", overview->header_for_testing()->GetText());
++  ASSERT_TRUE(overview->add_tile_for_testing());
++  EXPECT_EQ(view_for(browser())->GetLocalBounds(), overview->bounds());
++  PauseForRecording();
++
++  // Esc zooms back into the current Space.
++  overview->OnKeyPressed(ui::KeyEvent(ui::EventType::kKeyPressed,
++                                      ui::VKEY_ESCAPE, ui::EF_NONE));
++  WaitForOverviewClosed(browser());
++  EXPECT_EQ(browser(), switcher()->visible_space());
++
++  // The toolbar Spaces button toggles it too.
++  OpenOverview(browser());
++  view_for(browser())->ToggleSpacesOverview();
++  WaitForOverviewClosed(browser());
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       PlusTileCreatesSpaceAndSwapsWindow) {
++  BrowserWindowInterface* first = browser();
++  const gfx::Rect first_bounds = first->GetWindow()->GetBounds();
++  SpaceOverviewView* overview = OpenOverview(first);
++  ASSERT_TRUE(overview);
++  PauseForRecording();
++
++  overview->CreateSpaceInProfile(nullptr);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return switcher()->GetSpaces().size() == 2u &&
++           switcher()->visible_space() != first;
++  }));
++  BrowserWindowInterface* second = switcher()->visible_space();
++  WaitForOverviewClosed(first);
++  EXPECT_EQ(first->GetProfile(), second->GetProfile());
++  EXPECT_EQ(1, second->GetTabStripModel()->count());
++  EXPECT_TRUE(base::test::RunUntil([&] { return VisibleSpaceCount() == 1; }));
++  EXPECT_FALSE(first->GetWindow()->IsVisible());
++  EXPECT_EQ(first_bounds, second->GetWindow()->GetBounds());
++  PauseForRecording();
++
++  // The overview from the new Space lists both, in creation order.
++  overview = OpenOverview(second);
++  ASSERT_TRUE(overview);
++  ASSERT_EQ(2u, overview->tile_count_for_testing());
++  EXPECT_EQ(first, overview->tile_window_for_testing(0));
++  EXPECT_EQ(second, overview->tile_window_for_testing(1));
++  PauseForRecording();
++  overview->Pick(first);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == first; }));
++  EXPECT_TRUE(base::test::RunUntil([&] { return VisibleSpaceCount() == 1; }));
++  EXPECT_FALSE(second->GetWindow()->IsVisible());
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, CrossProfileSpaceSwitch) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  base::FilePath path = profile_manager->GenerateNextProfileDirectoryPath();
++  Profile& work = profiles::testing::CreateProfileSync(profile_manager, path);
++
++  BrowserWindowInterface* personal_space = browser();
++  const gfx::Rect frame = personal_space->GetWindow()->GetBounds();
++
++  // The "Create Space with" menu lists every profile.
++  SpaceOverviewView* overview = OpenOverview(personal_space);
++  ASSERT_TRUE(overview);
++  EXPECT_GE(overview->GetCreateMenuProfileNamesForTesting().size(), 2u);
++  PauseForRecording();
++  overview->CreateSpaceForProfilePath(path);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    BrowserWindowInterface* visible = switcher()->visible_space();
++    return visible && visible->GetProfile() == &work;
++  }));
++  BrowserWindowInterface* work_space = switcher()->visible_space();
++  WaitForOverviewClosed(personal_space);
++
++  // One window on screen, at the same frame.
++  EXPECT_TRUE(base::test::RunUntil([&] { return VisibleSpaceCount() == 1; }));
++  EXPECT_FALSE(personal_space->GetWindow()->IsVisible());
++  EXPECT_EQ(frame, work_space->GetWindow()->GetBounds());
++  PauseForRecording();
++
++  // The overview lists Spaces from both profiles.
++  overview = OpenOverview(work_space);
++  ASSERT_TRUE(overview);
++  ASSERT_EQ(2u, overview->tile_count_for_testing());
++  std::set<Profile*> profiles;
++  for (size_t i = 0; i < overview->tile_count_for_testing(); ++i) {
++    profiles.insert(overview->tile_window_for_testing(i)->GetProfile());
++  }
++  EXPECT_EQ(2u, profiles.size());
++  PauseForRecording();
++
++  // Switching back swaps the windows again.
++  overview->Pick(personal_space);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return switcher()->visible_space() == personal_space; }));
++  EXPECT_TRUE(base::test::RunUntil([&] { return VisibleSpaceCount() == 1; }));
++  EXPECT_FALSE(work_space->GetWindow()->IsVisible());
++  EXPECT_EQ(frame, personal_space->GetWindow()->GetBounds());
++  PauseForRecording();
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, AltSQuickSwitch) {
++  BrowserWindowInterface* a = browser();
++  BrowserWindowInterface* b = CreateSpace(a->GetProfile());
++  BrowserWindowInterface* c = CreateSpace(a->GetProfile());
++  switcher()->SwitchTo(a);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == a; }));
++
++  BrowserView* view = view_for(a);
++  const ui::Accelerator alt_s(ui::VKEY_S, ui::EF_ALT_DOWN);
++  const ui::Accelerator alt_shift_s(ui::VKEY_S,
++                                    ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN);
++
++  // Alt+S opens the overview with the next Space highlighted.
++  ASSERT_TRUE(view->HandleSpaceLayoutAccelerator(alt_s));
++  SpaceOverviewView* overview = view->spaces_overview_for_testing();
++  ASSERT_TRUE(overview);
++  EXPECT_TRUE(overview->in_quick_switch());
++  ASSERT_EQ(3u, overview->tile_count_for_testing());
++  EXPECT_EQ(1u, overview->highlighted_index_for_testing());
++  PauseForRecording();
++
++  // S again moves on; Shift+S goes back; it wraps around.
++  overview->OnKeyPressed(
++      ui::KeyEvent(ui::EventType::kKeyPressed, ui::VKEY_S, ui::EF_ALT_DOWN));
++  EXPECT_EQ(2u, overview->highlighted_index_for_testing());
++  overview->OnKeyPressed(
++      ui::KeyEvent(ui::EventType::kKeyPressed, ui::VKEY_S, ui::EF_ALT_DOWN));
++  EXPECT_EQ(0u, overview->highlighted_index_for_testing());
++  ASSERT_TRUE(view->HandleSpaceLayoutAccelerator(alt_shift_s));
++  EXPECT_EQ(2u, overview->highlighted_index_for_testing());
++  PauseForRecording();
++
++  // Releasing Alt switches to the highlighted Space.
++  overview->OnKeyReleased(
++      ui::KeyEvent(ui::EventType::kKeyReleased, ui::VKEY_MENU, ui::EF_NONE));
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == c; }));
++  WaitForOverviewClosed(a);
++  EXPECT_TRUE(base::test::RunUntil([&] { return VisibleSpaceCount() == 1; }));
++  PauseForRecording();
++
++  // Esc cancels a quick switch and stays put.
++  BrowserView* c_view = view_for(c);
++  ASSERT_TRUE(c_view->HandleSpaceLayoutAccelerator(alt_s));
++  overview = c_view->spaces_overview_for_testing();
++  ASSERT_TRUE(overview);
++  overview->OnKeyPressed(ui::KeyEvent(ui::EventType::kKeyPressed,
++                                      ui::VKEY_ESCAPE, ui::EF_NONE));
++  WaitForOverviewClosed(c);
++  EXPECT_EQ(c, switcher()->visible_space());
++  EXPECT_NE(b, switcher()->visible_space());
++}
++
++}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_profile_manager.cc b/chrome/browser/cloud_chrome/spaces/space_profile_manager.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..69547cc4ea766ac1ae434047a9f0a516ef70ca4e
@@ -24837,10 +25336,10 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..37277a3b00cbd908e04fa1c32e79d239bafa0345
+index 0000000000000000000000000000000000000000..9598d75a73ca3cfd3d3481717f583e2ba3854dd3
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
-@@ -0,0 +1,1079 @@
+@@ -0,0 +1,1093 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -25003,21 +25502,29 @@ index 0000000000000000000000000000000000000000..37277a3b00cbd908e04fa1c32e79d239
 +  }
 +};
 +
++// Disabled with the Space layout (Labs -> Cloud browsing): this covers the
++// former Space selector rail, which the full-height sidebar and the Spaces
++// overview replace. See space_layout_browsertest.cc for the new layout.
 +IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
-+                       PRE_RestoresPerSpaceSidebarPresentation) {
++                       DISABLED_PRE_RestoresPerSpaceSidebarPresentation) {
 +  CheckSpacePresentation("sidebar-restore-a", 254, true, true);
 +  CheckSpacePresentation("sidebar-restore-b", 310, false, true);
 +}
 +
++// Disabled with the Space layout (Labs -> Cloud browsing): this covers the
++// former Space selector rail, which the full-height sidebar and the Spaces
++// overview replace. See space_layout_browsertest.cc for the new layout.
 +IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
-+                       RestoresPerSpaceSidebarPresentation) {
++                       DISABLED_RestoresPerSpaceSidebarPresentation) {
 +  CheckSpacePresentation("sidebar-restore-b", 310, false, false);
 +  CheckSpacePresentation("sidebar-restore-a", 254, true, false);
 +}
 +
-+IN_PROC_BROWSER_TEST_F(
-+    SpaceSidebarBrowserTest,
-+    SpaceWindowsUseVerticalTabNavigationByDefault) {
++// Disabled with the Space layout (Labs -> Cloud browsing): this covers the
++// former Space selector rail, which the full-height sidebar and the Spaces
++// overview replace. See space_layout_browsertest.cc for the new layout.
++IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
++                       DISABLED_SpaceWindowsUseVerticalTabNavigationByDefault) {
 +  ui_controls::EnableUIControls();
 +  base::ScopedClosureRunner reset_ui_controls(
 +      base::BindOnce(&ui_controls::ResetUIControlsIfEnabled));
@@ -25554,8 +26061,11 @@ index 0000000000000000000000000000000000000000..37277a3b00cbd908e04fa1c32e79d239
 +}
 +#endif  // BUILDFLAG(IS_MAC)
 +
++// Disabled with the Space layout (Labs -> Cloud browsing): this covers the
++// former Space selector rail, which the full-height sidebar and the Spaces
++// overview replace. See space_layout_browsertest.cc for the new layout.
 +IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
-+                       SidebarCreatesAndReopensPersistentLocalSpace) {
++                       DISABLED_SidebarCreatesAndReopensPersistentLocalSpace) {
 +  auto* service = g_browser_process->GetFeatures()->space_browser_service();
 +  ASSERT_NE(service, nullptr);
 +  const int original_tab_count = browser()->GetTabStripModel()->count();
@@ -25680,8 +26190,11 @@ index 0000000000000000000000000000000000000000..37277a3b00cbd908e04fa1c32e79d239
 +  service->RemoveLocalSpace(created_id);
 +}
 +
++// Disabled with the Space layout (Labs -> Cloud browsing): this covers the
++// former Space selector rail, which the full-height sidebar and the Spaces
++// overview replace. See space_layout_browsertest.cc for the new layout.
 +IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
-+                       CrossSpaceDropRequestsUrlReopenWithoutAdoptingTab) {
++                       DISABLED_CrossSpaceDropRequestsUrlReopenWithoutAdoptingTab) {
 +  auto* service = g_browser_process->GetFeatures()->space_browser_service();
 +  ASSERT_NE(service, nullptr);
 +  auto create_local_space = [&]() {
@@ -26218,6 +26731,489 @@ index 0000000000000000000000000000000000000000..29412881d03df383f57f98c0dd25a340
 +}  // namespace cloud_chrome::spaces
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_SIDEBAR_CONTROLLER_H_
+diff --git a/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc b/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..1bc7877eb730020381cb3b00aee41c3be07cd265
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc
+@@ -0,0 +1,341 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/auto_reset.h"
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/task/single_thread_task_runner.h"
++#include "chrome/browser/cloud_chrome/cloud_browsing.h"
++#include "chrome/browser/lifetime/browser_shutdown.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/tab_list/tab_list_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "ui/base/base_window.h"
++#include "url/gurl.h"
++
++namespace cloud_chrome::spaces {
++
++namespace {
++
++constexpr char16_t kDefaultSpaceName[] = u"Space";
++
++bool IsOnScreen(BrowserWindowInterface* window) {
++  return window && window->GetWindow() && window->GetWindow()->IsVisible() &&
++         !window->GetWindow()->IsMinimized();
++}
++
++}  // namespace
++
++SpaceWindowSwitcher::SpaceWindowSwitcher()
++    : eligibility_(base::BindRepeating(&SpaceWindowSwitcher::IsEligibleWindow)) {
++  browser_collection_observation_.Observe(
++      GlobalBrowserCollection::GetInstance());
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [this](BrowserWindowInterface* window) {
++        if (IsEligible(window)) {
++          Track(window);
++        }
++        return true;
++      });
++}
++
++SpaceWindowSwitcher::~SpaceWindowSwitcher() = default;
++
++// static
++bool SpaceWindowSwitcher::IsEligibleWindow(BrowserWindowInterface* window) {
++  return window && window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++         IsSpaceLayoutEnabled(window->GetProfile());
++}
++
++void SpaceWindowSwitcher::SetEligibilityForTesting(
++    EligibilityCallback eligibility) {
++  eligibility_ = std::move(eligibility);
++}
++
++bool SpaceWindowSwitcher::IsEligible(BrowserWindowInterface* window) const {
++  return window && !window->IsDeleteScheduled() && eligibility_.Run(window);
++}
++
++std::vector<BrowserWindowInterface*> SpaceWindowSwitcher::GetSpaces() const {
++  std::vector<BrowserWindowInterface*> spaces;
++  for (BrowserWindowInterface* window : order_) {
++    spaces.push_back(window);
++  }
++  return spaces;
++}
++
++bool SpaceWindowSwitcher::IsSpace(BrowserWindowInterface* window) const {
++  return state_.contains(window);
++}
++
++std::vector<BrowserWindowInterface*> SpaceWindowSwitcher::GetSpacesByRecency()
++    const {
++  std::vector<BrowserWindowInterface*> spaces = GetSpaces();
++  std::stable_sort(spaces.begin(), spaces.end(),
++                   [this](BrowserWindowInterface* a, BrowserWindowInterface* b) {
++                     return state_.at(a).last_used > state_.at(b).last_used;
++                   });
++  return spaces;
++}
++
++void SpaceWindowSwitcher::Track(BrowserWindowInterface* window) {
++  if (state_.contains(window)) {
++    return;
++  }
++  order_.push_back(window);
++  state_[window];
++  if (!visible_space_ && IsOnScreen(window)) {
++    visible_space_ = window;
++    MarkUsed(window);
++  }
++  NotifyChanged();
++}
++
++void SpaceWindowSwitcher::MarkUsed(BrowserWindowInterface* window) {
++  auto it = state_.find(window);
++  if (it != state_.end()) {
++    it->second.last_used = ++use_counter_;
++  }
++}
++
++void SpaceWindowSwitcher::SwitchTo(BrowserWindowInterface* target) {
++  if (!IsSpace(target) || target->IsDeleteScheduled()) {
++    return;
++  }
++  if (target == visible_space_ && IsOnScreen(target)) {
++    target->GetWindow()->Activate();
++    return;
++  }
++  Adopt(target, /*match_frame=*/true);
++}
++
++void SpaceWindowSwitcher::Adopt(BrowserWindowInterface* target,
++                                bool match_frame) {
++  base::AutoReset<bool> switching(&switching_, true);
++  BrowserWindowInterface* previous =
++      visible_space_ && visible_space_ != target && IsOnScreen(visible_space_)
++          ? visible_space_.get()
++          : nullptr;
++
++  ui::BaseWindow* target_window = target->GetWindow();
++  if (previous && match_frame) {
++    if (will_hide_callback_) {
++      will_hide_callback_.Run(previous);
++    }
++    ui::BaseWindow* previous_window = previous->GetWindow();
++    if (previous_window->IsMaximized()) {
++      target_window->SetBounds(previous_window->GetRestoredBounds());
++      target_window->Maximize();
++    } else {
++      if (target_window->IsMaximized()) {
++        target_window->Restore();
++      }
++      target_window->SetBounds(previous_window->GetBounds());
++    }
++  }
++
++  if (!IsOnScreen(target)) {
++    target_window->Show();
++  }
++  if (!target->IsActive()) {
++    target_window->Activate();
++  }
++
++  visible_space_ = target;
++  MarkUsed(target);
++
++  // Hide every other on-screen Space window so only one is presented.
++  for (BrowserWindowInterface* window : GetSpaces()) {
++    if (window != target && IsOnScreen(window)) {
++      window->GetWindow()->Hide();
++    }
++  }
++  NotifyChanged();
++}
++
++void SpaceWindowSwitcher::EnforceSingleVisibleSpace() {
++  if (browser_shutdown::IsTryingToQuit() ||
++      browser_shutdown::HasShutdownStarted() ||
++      (adoption_veto_ && adoption_veto_.Run())) {
++    return;
++  }
++  BrowserWindowInterface* keep = visible_space_;
++  if (!keep || !IsOnScreen(keep)) {
++    keep = nullptr;
++    for (BrowserWindowInterface* window : GetSpacesByRecency()) {
++      if (IsOnScreen(window)) {
++        keep = window;
++        break;
++      }
++    }
++  }
++  if (!keep) {
++    return;
++  }
++  bool others_visible = false;
++  for (BrowserWindowInterface* window : GetSpaces()) {
++    others_visible |= window != keep && IsOnScreen(window);
++  }
++  if (others_visible || keep != visible_space_) {
++    Adopt(keep, /*match_frame=*/false);
++  }
++}
++
++void SpaceWindowSwitcher::CreateSpace(Profile* profile,
++                                      CreateCallback callback) {
++  if (!profile || !IsSpaceLayoutEnabled(profile)) {
++    if (callback) {
++      std::move(callback).Run(nullptr);
++    }
++    return;
++  }
++  BrowserWindowCreateParams create_params(*profile,
++                                           /*from_user_gesture=*/true);
++  create_params.should_trigger_session_restore = false;
++  CreateBrowserWindow(
++      std::move(create_params),
++      base::BindOnce(
++          [](base::WeakPtr<SpaceWindowSwitcher> switcher,
++             CreateCallback callback, BrowserWindowInterface* window) {
++            if (switcher && window) {
++              if (TabListInterface* tab_list =
++                      TabListInterface::From(window);
++                  tab_list && tab_list->GetTabCount() == 0) {
++                tab_list->OpenTab(GURL(), /*index=*/-1, /*foreground=*/true);
++              }
++              switcher->Track(window);
++              switcher->SwitchTo(window);
++            }
++            if (callback) {
++              std::move(callback).Run(switcher ? window : nullptr);
++            }
++          },
++          weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void SpaceWindowSwitcher::CloseSpace(BrowserWindowInterface* window) {
++  if (IsSpace(window) && window->GetWindow()) {
++    window->GetWindow()->Close();
++  }
++}
++
++std::u16string SpaceWindowSwitcher::GetName(
++    BrowserWindowInterface* window) const {
++  auto it = state_.find(window);
++  if (it == state_.end() || it->second.name.empty()) {
++    return kDefaultSpaceName;
++  }
++  return it->second.name;
++}
++
++void SpaceWindowSwitcher::SetName(BrowserWindowInterface* window,
++                                  std::u16string name) {
++  auto it = state_.find(window);
++  if (it == state_.end()) {
++    return;
++  }
++  it->second.name = std::move(name);
++  NotifyChanged();
++}
++
++gfx::ImageSkia SpaceWindowSwitcher::GetThumbnail(
++    BrowserWindowInterface* window) const {
++  auto it = state_.find(window);
++  return it == state_.end() ? gfx::ImageSkia() : it->second.thumbnail;
++}
++
++void SpaceWindowSwitcher::SetThumbnail(BrowserWindowInterface* window,
++                                       gfx::ImageSkia image) {
++  auto it = state_.find(window);
++  if (it != state_.end()) {
++    it->second.thumbnail = std::move(image);
++  }
++}
++
++void SpaceWindowSwitcher::SetWillHideCallback(WillHideCallback callback) {
++  will_hide_callback_ = std::move(callback);
++}
++
++void SpaceWindowSwitcher::SetAdoptionVetoCallback(
++    base::RepeatingCallback<bool()> veto) {
++  adoption_veto_ = std::move(veto);
++}
++
++base::CallbackListSubscription SpaceWindowSwitcher::RegisterOnChanged(
++    base::RepeatingClosure callback) {
++  return change_callbacks_.Add(std::move(callback));
++}
++
++void SpaceWindowSwitcher::NotifyChanged() {
++  change_callbacks_.Notify();
++}
++
++void SpaceWindowSwitcher::OnBrowserCreated(BrowserWindowInterface* browser) {
++  if (!IsEligible(browser)) {
++    return;
++  }
++  Track(browser);
++  // Restored and newly opened windows may be shown without activation; settle
++  // on one visible Space once the creating task has finished.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&SpaceWindowSwitcher::EnforceSingleVisibleSpace,
++                     weak_ptr_factory_.GetWeakPtr()));
++}
++
++void SpaceWindowSwitcher::OnBrowserActivated(BrowserWindowInterface* browser) {
++  if (switching_ || !IsSpace(browser) || browser->IsDeleteScheduled() ||
++      (adoption_veto_ && adoption_veto_.Run())) {
++    return;
++  }
++  if (browser == visible_space_) {
++    MarkUsed(browser);
++    return;
++  }
++  Adopt(browser, /*match_frame=*/IsOnScreen(visible_space_));
++}
++
++void SpaceWindowSwitcher::OnBrowserClosed(BrowserWindowInterface* browser) {
++  auto it = state_.find(browser);
++  if (it == state_.end()) {
++    return;
++  }
++  const bool was_visible = browser == visible_space_;
++  state_.erase(it);
++  std::erase(order_, browser);
++  if (was_visible) {
++    visible_space_ = nullptr;
++  }
++  NotifyChanged();
++  if (!was_visible || browser_shutdown::IsTryingToQuit() ||
++      browser_shutdown::HasShutdownStarted()) {
++    return;
++  }
++  // Reveal the most recently used Space where the closed one was.
++  const gfx::Rect frame =
++      browser->GetWindow() ? browser->GetWindow()->GetBounds() : gfx::Rect();
++  for (BrowserWindowInterface* window : GetSpacesByRecency()) {
++    if (window->IsDeleteScheduled() || !window->GetWindow()) {
++      continue;
++    }
++    base::AutoReset<bool> switching(&switching_, true);
++    if (!frame.IsEmpty() && !IsOnScreen(window)) {
++      window->GetWindow()->SetBounds(frame);
++    }
++    window->GetWindow()->Show();
++    window->GetWindow()->Activate();
++    visible_space_ = window;
++    MarkUsed(window);
++    NotifyChanged();
++    return;
++  }
++}
++
++}  // namespace cloud_chrome::spaces
+diff --git a/chrome/browser/cloud_chrome/spaces/space_window_switcher.h b/chrome/browser/cloud_chrome/spaces/space_window_switcher.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c77a67006ae1038e9b60595f4fe7e8b59cbe5db1
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/spaces/space_window_switcher.h
+@@ -0,0 +1,130 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_WINDOW_SWITCHER_H_
++#define CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_WINDOW_SWITCHER_H_
++
++#include <map>
++#include <string>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "ui/gfx/image/image_skia.h"
++
++class BrowserWindowInterface;
++class Profile;
++
++namespace cloud_chrome::spaces {
++
++// Space layout window model (Labs -> Cloud browsing).
++//
++// A Space is one normal tabbed browser window owned by one profile; a profile
++// may own any number of Spaces. Exactly one Space window is on screen at a
++// time. Switching gives the target window the current window's frame, shows
++// and activates it, then hides the previous one, so the swap reads as one
++// window. Hidden Space windows stay alive with their tabs.
++//
++// Any Space window that becomes active (Cmd/Ctrl+N, session restore, a Dock
++// click) is adopted the same way, so new and restored windows never stack.
++class SpaceWindowSwitcher : public BrowserCollectionObserver {
++ public:
++  using CreateCallback = base::OnceCallback<void(BrowserWindowInterface*)>;
++  using EligibilityCallback =
++      base::RepeatingCallback<bool(BrowserWindowInterface*)>;
++
++  SpaceWindowSwitcher();
++  SpaceWindowSwitcher(const SpaceWindowSwitcher&) = delete;
++  SpaceWindowSwitcher& operator=(const SpaceWindowSwitcher&) = delete;
++  ~SpaceWindowSwitcher() override;
++
++  // Default eligibility: normal tabbed windows whose profile has the Space
++  // layout enabled. Tests may narrow it.
++  static bool IsEligibleWindow(BrowserWindowInterface* window);
++  void SetEligibilityForTesting(EligibilityCallback eligibility);
++
++  // Space windows in creation order (the overview order).
++  std::vector<BrowserWindowInterface*> GetSpaces() const;
++  bool IsSpace(BrowserWindowInterface* window) const;
++  // The Space window currently on screen, if any.
++  BrowserWindowInterface* visible_space() const { return visible_space_; }
++  // Most recently used first.
++  std::vector<BrowserWindowInterface*> GetSpacesByRecency() const;
++
++  // Swaps `target` in at the frame of the visible Space. No-op for a window
++  // that is not a Space or is already visible.
++  void SwitchTo(BrowserWindowInterface* target);
++
++  // Opens a new Space window for `profile` with one new tab and switches to
++  // it. `callback` receives the window, or null on failure.
++  void CreateSpace(Profile* profile, CreateCallback callback);
++
++  // Closes a Space window (and its tabs). Closing the visible Space reveals the
++  // most recently used remaining one.
++  void CloseSpace(BrowserWindowInterface* window);
++
++  // Display name; "Space" unless renamed. Names live for the session.
++  std::u16string GetName(BrowserWindowInterface* window) const;
++  void SetName(BrowserWindowInterface* window, std::u16string name);
++
++  // Last captured frame of a Space, used for overview thumbnails of hidden
++  // Spaces. Empty until a frame has been captured.
++  gfx::ImageSkia GetThumbnail(BrowserWindowInterface* window) const;
++  void SetThumbnail(BrowserWindowInterface* window, gfx::ImageSkia image);
++
++  // Called just before a Space is swapped away from, while it is still on
++  // screen, so the presentation layer can capture its thumbnail.
++  using WillHideCallback =
++      base::RepeatingCallback<void(BrowserWindowInterface*)>;
++  void SetWillHideCallback(WillHideCallback callback);
++
++  // While this returns true (for example during a tab drag that creates a
++  // window), activations are not adopted as Space switches.
++  void SetAdoptionVetoCallback(base::RepeatingCallback<bool()> veto);
++
++  [[nodiscard]] base::CallbackListSubscription RegisterOnChanged(
++      base::RepeatingClosure callback);
++
++  // BrowserCollectionObserver:
++  void OnBrowserCreated(BrowserWindowInterface* browser) override;
++  void OnBrowserClosed(BrowserWindowInterface* browser) override;
++  void OnBrowserActivated(BrowserWindowInterface* browser) override;
++
++ private:
++  struct SpaceState {
++    std::u16string name;
++    gfx::ImageSkia thumbnail;
++    uint64_t last_used = 0;
++  };
++
++  bool IsEligible(BrowserWindowInterface* window) const;
++  void Track(BrowserWindowInterface* window);
++  // Makes `target` the only visible Space window.
++  void Adopt(BrowserWindowInterface* target, bool match_frame);
++  void EnforceSingleVisibleSpace();
++  void MarkUsed(BrowserWindowInterface* window);
++  void NotifyChanged();
++
++  std::vector<raw_ptr<BrowserWindowInterface>> order_;
++  std::map<BrowserWindowInterface*, SpaceState> state_;
++  raw_ptr<BrowserWindowInterface> visible_space_ = nullptr;
++  uint64_t use_counter_ = 0;
++  bool switching_ = false;
++  EligibilityCallback eligibility_;
++  WillHideCallback will_hide_callback_;
++  base::RepeatingCallback<bool()> adoption_veto_;
++  base::RepeatingClosureList change_callbacks_;
++  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
++      browser_collection_observation_{this};
++  base::WeakPtrFactory<SpaceWindowSwitcher> weak_ptr_factory_{this};
++};
++
++}  // namespace cloud_chrome::spaces
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_WINDOW_SWITCHER_H_
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
 index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..a939d6305c7ee37e677563ef954119efb5ed95ee 100644
 --- a/chrome/browser/global_features.cc
@@ -30698,6 +31694,31 @@ index d7e13688cae63ebb6a60ff18b3949d87b2747882..268fa052669a08ef8e85c15e595369a5
        "//chrome/browser/collaboration",
        "//chrome/browser/contextual_tasks:ui",
        "//chrome/browser/devtools",
+diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+index b56c825a6506e996134bde36b3356adb9f08e078..6def7646458081602943a5a41ffb6903d7295464 100644
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -108,6 +108,7 @@
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_iph_controller.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "chrome/browser/cloud_chrome/cloud_browsing.h"
+ #include "chrome/browser/ui/toasts/toast_features.h"
+ #include "chrome/browser/ui/toasts/toast_service.h"
+ #include "chrome/browser/ui/toolbar/chrome_labs/chrome_labs_utils.h"
+@@ -649,6 +650,12 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
+                 SessionServiceFactory::GetForProfile(browser_->GetProfile()),
+                 browser_->GetSessionID(), restored_state_collapsed,
+                 restored_state_uncollapsed_width);
++    // Cloud Chromium: the Space layout replaces the stock tab strip with a
++    // full-height vertical sidebar while Labs -> Cloud browsing is on.
++    if (browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++        cloud_chrome::IsSpaceLayoutEnabled(profile)) {
++      vertical_tab_strip_state_controller_->ForceVerticalTabsForSpaceLayout();
++    }
+   }
+ 
+   // Constructed last, out of alphabetical order:
 diff --git a/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc b/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
 index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..1a946bb3873156ac3651b7a3ebe2a19e0f51172c 100644
 --- a/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
@@ -30915,21 +31936,85 @@ index b51d7b38feb71bc80d249eb006272c0c42011676..a89751a49d6c6e086478a83a97679aa8
    // The WebContents that was discarded is returned and its ownership returns
    // to the caller.
 diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
-index ca0afc6fd02f5124a956e145bdfec3f2bea12c81..50a93a93840a73aef85db655b1392f2990da0469 100644
+index ca0afc6fd02f5124a956e145bdfec3f2bea12c81..21fa65abe233141ac7b1749b011f8803347deab7 100644
 --- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
-@@ -24,7 +24,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+@@ -24,6 +24,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
    registry->RegisterBooleanPref(prefs::kOrganizerPanelPinnedToTabstrip, true);
    registry->RegisterBooleanPref(prefs::kEverythingMenuPinnedToTabstrip, true);
    registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
--  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, false);
-+  // Cloud Chromium's primary navigation is the vertical Space sidebar. A
-+  // stored false remains an explicit horizontal-tabs choice; only profiles
-+  // without a user value take this product default.
-+  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, true);
++  // Stock default. Cloud Chromium forces vertical tabs per window only while
++  // chrome://settings/labs -> Cloud browsing is on (see
++  // VerticalTabStripStateController::ForceVerticalTabsForSpaceLayout), so a
++  // Labs-off browser keeps the stock horizontal tab strip.
+   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, false);
    registry->RegisterBooleanPref(
        prefs::kVerticalTabsExpandOnHoverEnabled,
-       tabs::kVerticalTabsExpandOnHoverDefaultEnabled.Get());
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
+index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..6938edfc798199a519f760087eada537a4d27359 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
+@@ -182,7 +182,16 @@ bool VerticalTabStripStateController::ShouldDisplayVerticalTabs() const {
+   return is_vertical_tabs_enabled_;
+ }
+ 
++void VerticalTabStripStateController::ForceVerticalTabsForSpaceLayout() {
++  space_layout_ = true;
++  is_vertical_tabs_enabled_ = true;
++  is_expand_on_hover_enabled_ = false;
++}
++
+ void VerticalTabStripStateController::SetVerticalTabsEnabled(bool enabled) {
++  if (space_layout_) {
++    return;
++  }
+   // If the user already has a pending mode switch, but tries to change tab
+   // strip mode again, ensure the toast is displayed.
+   if (enable_state_lock_count_ > 0 && enabled != is_vertical_tabs_enabled_ &&
+@@ -243,7 +252,7 @@ void VerticalTabStripStateController::SetUncollapsedWidth(int width) {
+ }
+ 
+ bool VerticalTabStripStateController::IsExpandOnHoverEnabled() const {
+-  return is_expand_on_hover_enabled_;
++  return is_expand_on_hover_enabled_ && !space_layout_;
+ }
+ 
+ void VerticalTabStripStateController::SetExpandOnHoverEnabled(bool enabled) {
+@@ -310,6 +319,9 @@ void VerticalTabStripStateController::NotifyModeChanged() {
+ }
+ 
+ void VerticalTabStripStateController::OnModeChanged() {
++  if (space_layout_) {
++    return;
++  }
+   const bool new_enabled =
+       pref_service_->GetBoolean(prefs::kVerticalTabsEnabled);
+   if (new_enabled &&
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
+index f6ed0cbec397c92379a7ec9669226d99ab5f70e1..0f6c0c466188ab161f124851ab1c62ef861fcd39 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
+@@ -88,6 +88,12 @@ class VerticalTabStripStateController : public SessionServiceBaseObserver,
+   bool ShouldDisplayVerticalTabs() const;
+   void SetVerticalTabsEnabled(bool enabled);
+ 
++  // Cloud Chromium Space layout: keeps vertical tabs on for this window
++  // regardless of the profile's tab-strip preference, ignores mode switches,
++  // and disables expand-on-hover (a collapsed Space sidebar is fully hidden).
++  void ForceVerticalTabsForSpaceLayout();
++  bool IsSpaceLayout() const { return space_layout_; }
++
+   std::unique_ptr<ScopedEnableStateLock> GetEnableStateLock();
+ 
+   bool IsCollapsed() const;
+@@ -202,6 +208,7 @@ class VerticalTabStripStateController : public SessionServiceBaseObserver,
+   base::CallbackListSubscription did_become_active_subscription_;
+ 
+   bool is_vertical_tabs_enabled_ = false;
++  bool space_layout_ = false;
+   int enable_state_lock_count_ = 0;
+ 
+   bool is_expand_on_hover_enabled_ = false;
 diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
 index db347f77e3a81db72be78c8ac4ce7323825343eb..af7f823623dbcd94f0df0a84c37fe5d953071a0e 100644
 --- a/chrome/browser/ui/toolbar/BUILD.gn
@@ -31017,10 +32102,10 @@ index 201af07cf7cbe30e3032783cee1f6f7f9bfbc432..41909b8dce4f69bf0c0357b7a47fde8d
  
 diff --git a/chrome/browser/ui/views/cloud_chrome/BUILD.gn b/chrome/browser/ui/views/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..818bafce9519e7b6b7694875d16dbdafa0d5c612
+index 0000000000000000000000000000000000000000..65bd85e0aac2caebf936709c319b803ee1a5926d
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/BUILD.gn
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,58 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -31030,6 +32115,7 @@ index 0000000000000000000000000000000000000000..818bafce9519e7b6b7694875d16dbdaf
 +    "command_bar_host.h",
 +    "space_control_indicator.h",
 +    "space_sidebar_host_view.h",
++    "space_overview_view.h",
 +    "space_selector_view.h",
 +  ]
 +
@@ -31040,6 +32126,8 @@ index 0000000000000000000000000000000000000000..818bafce9519e7b6b7694875d16dbdaf
 +    "space_control_indicator.h",
 +    "space_sidebar_host_view.cc",
 +    "space_sidebar_host_view.h",
++    "space_overview_view.cc",
++    "space_overview_view.h",
 +    "space_selector_view.cc",
 +    "space_selector_view.h",
 +  ]
@@ -31067,6 +32155,13 @@ index 0000000000000000000000000000000000000000..818bafce9519e7b6b7694875d16dbdaf
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/ui/views/tabs/dragging:dragging",
 +    "//content/public/browser",
++    "//chrome/app/vector_icons",
++    "//components/vector_icons",
++    "//components/viz/common",
++    "//skia",
++    "//ui/color",
++    "//ui/compositor",
++    "//ui/menus",
 +  ]
 +}
 diff --git a/chrome/browser/ui/views/cloud_chrome/command_bar_host.cc b/chrome/browser/ui/views/cloud_chrome/command_bar_host.cc
@@ -31640,6 +32735,1250 @@ index 0000000000000000000000000000000000000000..a44342f53862c6b8ac4c28a405174782
 +}  // namespace cloud_chrome::views
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_CONTROL_INDICATOR_H_
+diff --git a/chrome/browser/ui/views/cloud_chrome/space_overview_view.cc b/chrome/browser/ui/views/cloud_chrome/space_overview_view.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115df5d67f6
+--- /dev/null
++++ b/chrome/browser/ui/views/cloud_chrome/space_overview_view.cc
+@@ -0,0 +1,1066 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/cloud_chrome/space_overview_view.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/i18n/rtl.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "build/build_config.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "components/tabs/public/tab_interface.h"
++#include "components/vector_icons/vector_icons.h"
++#include "components/viz/common/frame_sinks/copy_output_request.h"
++#include "components/viz/common/frame_sinks/copy_output_result.h"
++#include "content/public/browser/web_contents.h"
++#include "skia/ext/image_operations.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkRRect.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/compositor/layer.h"
++#include "ui/events/event.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/animation/animation.h"
++#include "ui/gfx/animation/tween.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/rect_conversions.h"
++#include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/geometry/transform.h"
++#include "ui/gfx/image/image.h"
++#include "ui/gfx/paint_vector_icon.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/animation/animation_builder.h"
++#include "ui/views/background.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/controls/button/image_button.h"
++#include "ui/views/controls/button/image_button_factory.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/view_class_properties.h"
++#include "ui/views/widget/widget.h"
++
++namespace cloud_chrome::views {
++
++namespace {
++
++constexpr int kGridSideInset = 44;
++constexpr int kGridTop = 56;
++constexpr int kColumnGap = 22;
++constexpr int kRowGap = 26;
++constexpr int kLabelHeight = 28;
++constexpr int kThumbRadius = 10;
++constexpr int kMaxThumbnailWidthPx = 960;
++constexpr base::TimeDelta kZoomDuration = base::Milliseconds(400);
++constexpr base::TimeDelta kFadeDuration = base::Milliseconds(250);
++constexpr float kTileStartScale = 0.94f;
++
++std::u16string ProfileDisplayName(Profile* profile) {
++  if (!profile) {
++    return std::u16string();
++  }
++  if (ProfileManager* manager = g_browser_process->profile_manager()) {
++    if (ProfileAttributesEntry* entry =
++            manager->GetProfileAttributesStorage()
++                .GetProfileAttributesWithPath(profile->GetPath())) {
++      return entry->GetName();
++    }
++  }
++  return base::UTF8ToUTF16(profile->GetProfileUserName());
++}
++
++std::u16string ActiveTabTitle(BrowserWindowInterface* window) {
++  tabs::TabInterface* tab = window ? window->GetActiveTabInterface() : nullptr;
++  if (!tab || !tab->GetContents()) {
++    return std::u16string();
++  }
++  return tab->GetContents()->GetTitle();
++}
++
++gfx::Transform TransformFromTo(const gfx::Rect& from, const gfx::Rect& to) {
++  gfx::Transform transform;
++  if (from.IsEmpty()) {
++    return transform;
++  }
++  transform.Translate(to.x() - from.x(), to.y() - from.y());
++  transform.Scale(static_cast<float>(to.width()) / from.width(),
++                  static_cast<float>(to.height()) / from.height());
++  return transform;
++}
++
++std::u16string QuickSwitchHint() {
++#if BUILDFLAG(IS_MAC)
++  return u"Hold ⌥ and press S repeatedly to quick-switch Spaces.";
++#else
++  return u"Hold Alt and press S repeatedly to quick-switch Spaces.";
++#endif
++}
++
++bool IsAltKey(ui::KeyboardCode code) {
++  return code == ui::VKEY_MENU || code == ui::VKEY_LMENU ||
++         code == ui::VKEY_RMENU;
++}
++
++}  // namespace
++
++void CaptureWidgetFrame(::views::Widget* widget,
++                        base::OnceCallback<void(gfx::ImageSkia)> callback) {
++  ui::Layer* layer = widget ? widget->GetLayer() : nullptr;
++  if (!layer || layer->bounds().IsEmpty()) {
++    std::move(callback).Run(gfx::ImageSkia());
++    return;
++  }
++  auto request = std::make_unique<viz::CopyOutputRequest>(
++      viz::CopyOutputRequest::ResultFormat::RGBA,
++      viz::CopyOutputRequest::ResultDestination::kSystemMemory,
++      base::BindOnce(
++          [](base::OnceCallback<void(gfx::ImageSkia)> callback,
++             std::unique_ptr<viz::CopyOutputResult> result) {
++            if (!result || result->IsEmpty()) {
++              std::move(callback).Run(gfx::ImageSkia());
++              return;
++            }
++            auto scoped_bitmap = result->ScopedAccessSkBitmap();
++            SkBitmap bitmap = scoped_bitmap.GetOutScopedBitmap();
++            if (bitmap.drawsNothing()) {
++              std::move(callback).Run(gfx::ImageSkia());
++              return;
++            }
++            if (bitmap.width() > kMaxThumbnailWidthPx) {
++              const int height =
++                  bitmap.height() * kMaxThumbnailWidthPx / bitmap.width();
++              bitmap = skia::ImageOperations::Resize(
++                  bitmap, skia::ImageOperations::RESIZE_GOOD,
++                  kMaxThumbnailWidthPx, std::max(1, height));
++            }
++            bitmap.setImmutable();
++            std::move(callback).Run(
++                gfx::ImageSkia::CreateFromBitmap(bitmap, 1.0f));
++          },
++          std::move(callback)));
++  request->set_result_task_runner(
++      base::SequencedTaskRunner::GetCurrentDefault());
++  layer->RequestCopyOfOutput(std::move(request));
++}
++
++// Paints a Space frame (or a placeholder) clipped to rounded corners, with an
++// optional outline ring.
++class SpaceOverviewView::ThumbnailView : public ::views::View {
++  METADATA_HEADER(ThumbnailView, ::views::View)
++
++ public:
++  ThumbnailView() = default;
++  ~ThumbnailView() override = default;
++
++  void SetImage(gfx::ImageSkia image) {
++    image_ = std::move(image);
++    SchedulePaint();
++  }
++  const gfx::ImageSkia& image() const { return image_; }
++  void SetPlaceholderText(std::u16string text) {
++    placeholder_text_ = std::move(text);
++    SchedulePaint();
++  }
++  void SetRing(std::optional<ui::ColorId> color, int thickness) {
++    ring_color_ = color;
++    ring_thickness_ = thickness;
++    SchedulePaint();
++  }
++  void SetDrawPlus(bool draw_plus) { draw_plus_ = draw_plus; }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    const ui::ColorProvider* colors = GetColorProvider();
++    const gfx::Rect bounds = GetLocalBounds();
++    SkPath clip = SkPath::RRect(
++        SkRRect::MakeRectXY(gfx::RectToSkRect(bounds), kThumbRadius,
++                            kThumbRadius));
++    canvas->Save();
++    canvas->ClipPath(clip, /*do_anti_alias=*/true);
++    if (!image_.isNull()) {
++      canvas->DrawImageInt(image_, 0, 0, image_.width(), image_.height(),
++                           bounds.x(), bounds.y(), bounds.width(),
++                           bounds.height(), /*filter=*/true);
++    } else if (colors) {
++      canvas->DrawColor(colors->GetColor(ui::kColorSysSurface3));
++      if (draw_plus_) {
++        const int size = std::min(48, bounds.height() / 2);
++        const gfx::ImageSkia plus = gfx::CreateVectorIcon(
++            vector_icons::kAdd2Icon, size,
++            colors->GetColor(ui::kColorSysOnSurfaceSubtle));
++        canvas->DrawImageInt(plus, bounds.CenterPoint().x() - size / 2,
++                             bounds.CenterPoint().y() - size / 2);
++      } else if (!placeholder_text_.empty()) {
++        canvas->DrawStringRectWithFlags(
++            placeholder_text_, gfx::FontList().DeriveWithSizeDelta(1),
++            colors->GetColor(ui::kColorSysOnSurfaceSubtle),
++            gfx::Rect(bounds.x() + 12, bounds.y(), bounds.width() - 24,
++                      bounds.height()),
++            gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::MULTI_LINE);
++      }
++    }
++    canvas->Restore();
++
++    if (ring_color_ && colors && ring_thickness_ > 0) {
++      cc::PaintFlags flags;
++      flags.setAntiAlias(true);
++      flags.setStyle(cc::PaintFlags::kStroke_Style);
++      flags.setStrokeWidth(ring_thickness_);
++      flags.setColor(colors->GetColor(*ring_color_));
++      gfx::RectF ring(bounds);
++      ring.Inset(ring_thickness_ / 2.0f);
++      canvas->DrawRoundRect(ring, kThumbRadius, flags);
++    }
++  }
++
++ private:
++  gfx::ImageSkia image_;
++  std::u16string placeholder_text_;
++  std::optional<ui::ColorId> ring_color_;
++  int ring_thickness_ = 0;
++  bool draw_plus_ = false;
++};
++
++BEGIN_METADATA(SpaceOverviewView, ThumbnailView)
++END_METADATA
++
++// One Space: live or captured frame, its name and its profile.
++class SpaceOverviewView::TileView : public ::views::Button,
++                                    public ::views::TextfieldController {
++  METADATA_HEADER(TileView, ::views::Button)
++
++ public:
++  TileView(SpaceOverviewView* overview, BrowserWindowInterface* window)
++      : ::views::Button(base::BindRepeating(&TileView::OnPressed,
++                                            base::Unretained(this))),
++        overview_(overview),
++        window_(window) {
++    thumbnail_ = AddChildView(std::make_unique<ThumbnailView>());
++    thumbnail_->SetCanProcessEventsWithinSubtree(false);
++    name_ = AddChildView(std::make_unique<::views::Label>());
++    name_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    name_->SetEnabledColor(ui::kColorSysOnSurface);
++    name_->SetFontList(gfx::FontList().DeriveWithWeight(gfx::Font::Weight::MEDIUM));
++    // The grid animates on its own transparent layer.
++    name_->SetSubpixelRenderingEnabled(false);
++    profile_ = AddChildView(std::make_unique<::views::Label>());
++    profile_->SetHorizontalAlignment(gfx::ALIGN_RIGHT);
++    profile_->SetEnabledColor(ui::kColorSysOnSurfaceSubtle);
++    profile_->SetSubpixelRenderingEnabled(false);
++    name_field_ = AddChildView(std::make_unique<::views::Textfield>());
++    name_field_->set_controller(this);
++    name_field_->SetVisible(false);
++    name_field_->GetViewAccessibility().SetName(u"Space name");
++    close_ = AddChildView(::views::CreateVectorImageButtonWithNativeTheme(
++        base::BindRepeating(&TileView::OnClosePressed,
++                            base::Unretained(this)),
++        vector_icons::kCloseIcon, 14));
++    close_->SetTooltipText(u"Close Space");
++    close_->GetViewAccessibility().SetName(u"Close Space");
++    close_->SetVisible(false);
++    Refresh();
++  }
++  ~TileView() override = default;
++
++  BrowserWindowInterface* window() const { return window_; }
++  ThumbnailView* thumbnail() const { return thumbnail_; }
++
++  void Refresh() {
++    spaces::SpaceWindowSwitcher* switcher = overview_->switcher_;
++    const std::u16string name = switcher->GetName(window_);
++    name_->SetText(name);
++    profile_->SetText(ProfileDisplayName(window_->GetProfile()));
++    thumbnail_->SetImage(switcher->GetThumbnail(window_));
++    thumbnail_->SetPlaceholderText(ActiveTabTitle(window_));
++    GetViewAccessibility().SetName(name + u", " +
++                                   std::u16string(profile_->GetText()));
++  }
++
++  void SetRingState(bool current, bool highlighted) {
++    current_ = current;
++    highlighted_ = highlighted;
++    UpdateRing();
++  }
++
++  void SetEditMode(bool edit_mode) {
++    if (!edit_mode && name_field_->GetVisible()) {
++      CommitName();
++    }
++    close_->SetVisible(edit_mode);
++    name_field_->SetVisible(edit_mode);
++    name_->SetVisible(!edit_mode);
++    if (edit_mode) {
++      name_field_->SetText(overview_->switcher_->GetName(window_));
++    }
++    InvalidateLayout();
++  }
++
++  void CommitName() {
++    std::u16string text(name_field_->GetText());
++    overview_->switcher_->SetName(window_, std::move(text));
++    name_->SetText(overview_->switcher_->GetName(window_));
++  }
++
++  // views::Button:
++  void Layout(PassKey) override {
++    const gfx::Rect bounds = GetLocalBounds();
++    const int thumb_height = std::max(0, bounds.height() - kLabelHeight);
++    thumbnail_->SetBounds(0, 0, bounds.width(), thumb_height);
++    const int label_y = thumb_height + 6;
++    const int half = bounds.width() / 2;
++    name_->SetBounds(4, label_y, half - 4, kLabelHeight - 8);
++    name_field_->SetBounds(0, label_y - 2, half + 20, kLabelHeight - 4);
++    profile_->SetBounds(half, label_y, bounds.width() - half - 4,
++                        kLabelHeight - 8);
++    close_->SetBounds(bounds.width() - 30, 6, 24, 24);
++  }
++
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    hovered_ = true;
++    UpdateRing();
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    hovered_ = false;
++    UpdateRing();
++  }
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    if (event.GetClickCount() == 2 &&
++        event.y() >= thumbnail_->bounds().bottom()) {
++      overview_->SetEditMode(true);
++      name_field_->RequestFocus();
++      name_field_->SelectAll(false);
++      return true;
++    }
++    return ::views::Button::OnMousePressed(event);
++  }
++
++  // views::TextfieldController:
++  bool HandleKeyEvent(::views::Textfield* sender,
++                      const ui::KeyEvent& key_event) override {
++    if (key_event.type() == ui::EventType::kKeyPressed &&
++        key_event.key_code() == ui::VKEY_RETURN) {
++      CommitName();
++      overview_->RequestFocus();
++      return true;
++    }
++    return false;
++  }
++
++ private:
++  void OnPressed(const ui::Event& event) {
++    if (overview_->edit_mode()) {
++      return;
++    }
++    overview_->Pick(window_);
++  }
++  void OnClosePressed() { overview_->switcher_->CloseSpace(window_); }
++
++  void UpdateRing() {
++    if (highlighted_) {
++      thumbnail_->SetRing(ui::kColorSysPrimary, 3);
++    } else if (current_) {
++      thumbnail_->SetRing(hovered_ ? ui::kColorSysOnSurfaceSubtle
++                                   : ui::kColorSysNeutralOutline,
++                          3);
++    } else if (hovered_) {
++      thumbnail_->SetRing(ui::kColorSysOnSurfaceSubtle, 2);
++    } else {
++      thumbnail_->SetRing(ui::kColorSysTonalOutline, 1);
++    }
++  }
++
++  raw_ptr<SpaceOverviewView> overview_;
++  raw_ptr<BrowserWindowInterface> window_;
++  raw_ptr<ThumbnailView> thumbnail_ = nullptr;
++  raw_ptr<::views::Label> name_ = nullptr;
++  raw_ptr<::views::Label> profile_ = nullptr;
++  raw_ptr<::views::Textfield> name_field_ = nullptr;
++  raw_ptr<::views::ImageButton> close_ = nullptr;
++  bool current_ = false;
++  bool highlighted_ = false;
++  bool hovered_ = false;
++};
++
++BEGIN_METADATA(SpaceOverviewView, TileView)
++END_METADATA
++
++// The trailing "+" tile. Clicking it creates a Space in the current profile;
++// hovering shows the profile pill that opens "Create Space with".
++class SpaceOverviewView::AddTileView : public ::views::Button {
++  METADATA_HEADER(AddTileView, ::views::Button)
++
++ public:
++  explicit AddTileView(SpaceOverviewView* overview)
++      : ::views::Button(base::BindRepeating(
++            [](SpaceOverviewView* overview) {
++              overview->CreateSpaceInProfile(nullptr);
++            },
++            base::Unretained(overview))),
++        overview_(overview) {
++    thumbnail_ = AddChildView(std::make_unique<ThumbnailView>());
++    thumbnail_->SetDrawPlus(true);
++    thumbnail_->SetCanProcessEventsWithinSubtree(false);
++    thumbnail_->SetRing(ui::kColorSysTonalOutline, 1);
++    GetViewAccessibility().SetName(u"New Space");
++    SetTooltipText(u"New Space");
++  }
++  ~AddTileView() override = default;
++
++  void Layout(PassKey) override {
++    thumbnail_->SetBounds(0, 0, width(),
++                          std::max(0, height() - kLabelHeight));
++  }
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    overview_->profile_pill_->SetVisible(true);
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](base::WeakPtr<SpaceOverviewView> overview) {
++              if (!overview || overview->menu_runner_) {
++                return;
++              }
++              const bool keep = overview->add_tile_->IsMouseHovered() ||
++                                overview->profile_pill_->IsMouseHovered();
++              overview->profile_pill_->SetVisible(keep);
++            },
++            overview_->weak_ptr_factory_.GetWeakPtr()));
++  }
++
++ private:
++  raw_ptr<SpaceOverviewView> overview_;
++  raw_ptr<ThumbnailView> thumbnail_ = nullptr;
++};
++
++BEGIN_METADATA(SpaceOverviewView, AddTileView)
++END_METADATA
++
++SpaceOverviewView::SpaceOverviewView(BrowserWindowInterface* browser,
++                                     spaces::SpaceWindowSwitcher* switcher,
++                                     ClosedCallback closed_callback)
++    : browser_(browser),
++      switcher_(switcher),
++      closed_callback_(std::move(closed_callback)) {
++  SetFocusBehavior(FocusBehavior::ALWAYS);
++  SetProperty(::views::kViewIgnoredByLayoutKey, true);
++  SetPaintToLayer();
++  layer()->SetFillsBoundsOpaquely(true);
++  SetBackground(::views::CreateSolidBackground(ui::kColorSysBase));
++  GetViewAccessibility().SetRole(ax::mojom::Role::kDialog);
++  GetViewAccessibility().SetName(u"Spaces");
++
++  header_ = AddChildView(std::make_unique<::views::Label>());
++  header_->SetEnabledColor(ui::kColorSysOnSurfaceSubtle);
++  header_->SetFontList(
++      gfx::FontList().DeriveWithSizeDelta(1).DeriveWithWeight(
++          gfx::Font::Weight::SEMIBOLD));
++
++  auto edit = ::views::CreateVectorImageButtonWithNativeTheme(
++      base::BindRepeating(
++          [](SpaceOverviewView* overview) {
++            overview->SetEditMode(!overview->edit_mode());
++          },
++          base::Unretained(this)),
++      vector_icons::kEditIcon, 14);
++  edit->SetTooltipText(u"Edit Spaces");
++  edit->GetViewAccessibility().SetName(u"Edit Spaces");
++  edit_button_ = AddChildView(std::move(edit));
++
++  auto close = ::views::CreateVectorImageButtonWithNativeTheme(
++      base::BindRepeating(&SpaceOverviewView::Cancel, base::Unretained(this)),
++      kGridViewIcon, 18);
++  close->SetTooltipText(u"Close Spaces");
++  close->GetViewAccessibility().SetName(u"Close Spaces");
++  close_button_ = AddChildView(std::move(close));
++
++  grid_ = AddChildView(std::make_unique<::views::View>());
++  grid_->SetPaintToLayer();
++  grid_->layer()->SetFillsBoundsOpaquely(false);
++
++  auto hint = std::make_unique<::views::LabelButton>(
++      ::views::Button::PressedCallback(), QuickSwitchHint());
++  hint->SetImageModel(::views::Button::STATE_NORMAL,
++                      ui::ImageModel::FromVectorIcon(
++                          vector_icons::kKeyboardIcon,
++                          ui::kColorSysOnSurfaceSubtle, 20));
++  hint->SetEnabledTextColors(ui::kColorSysOnSurfaceSubtle);
++  hint->SetBackground(::views::CreateRoundedRectBackground(
++      ui::kColorSysSurface2, 12));
++  hint->SetBorder(::views::CreateEmptyBorder(gfx::Insets::VH(12, 18)));
++  hint->SetFocusBehavior(FocusBehavior::NEVER);
++  hint->SetCanProcessEventsWithinSubtree(false);
++  hint_ = AddChildView(std::move(hint));
++
++  auto pill = std::make_unique<::views::LabelButton>(
++      base::BindRepeating(&SpaceOverviewView::ShowCreateMenu,
++                          base::Unretained(this)),
++      std::u16string());
++  pill->SetBackground(::views::CreateRoundedRectBackground(
++      ui::kColorSysSurface4, 999));
++  pill->SetBorder(::views::CreateEmptyBorder(gfx::Insets::VH(5, 10)));
++  pill->SetEnabledTextColors(ui::kColorSysOnSurface);
++  pill->SetVisible(false);
++  pill->GetViewAccessibility().SetName(u"Create Space with");
++  profile_pill_ = AddChildView(std::move(pill));
++
++  switcher_subscription_ = switcher_->RegisterOnChanged(base::BindRepeating(
++      [](SpaceOverviewView* overview) {
++        if (!overview->animating_ && !overview->closing_) {
++          overview->Rebuild();
++        }
++      },
++      base::Unretained(this)));
++}
++
++SpaceOverviewView::~SpaceOverviewView() = default;
++
++BrowserWindowInterface* SpaceOverviewView::tile_window_for_testing(
++    size_t index) const {
++  return index < tiles_.size() ? tiles_[index]->window() : nullptr;
++}
++
++::views::View* SpaceOverviewView::add_tile_for_testing() const {
++  return add_tile_;
++}
++
++void SpaceOverviewView::Rebuild() {
++  // Drop the raw pointers before the views they point to are destroyed.
++  tiles_.clear();
++  add_tile_ = nullptr;
++  grid_->RemoveAllChildViews();
++  for (BrowserWindowInterface* window : switcher_->GetSpaces()) {
++    tiles_.push_back(
++        grid_->AddChildView(std::make_unique<TileView>(this, window)));
++    tiles_.back()->SetEditMode(edit_mode_);
++  }
++  add_tile_ = grid_->AddChildView(std::make_unique<AddTileView>(this));
++
++  Profile* profile = browser_->GetProfile();
++  profile_pill_->SetText(ProfileDisplayName(profile) + u" ⌄");
++  if (ProfileManager* manager = g_browser_process->profile_manager()) {
++    if (ProfileAttributesEntry* entry =
++            manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
++                profile->GetPath())) {
++      profile_pill_->SetImageModel(
++          ::views::Button::STATE_NORMAL,
++          ui::ImageModel::FromImage(entry->GetAvatarIcon(16)));
++    }
++  }
++  if (highlighted_index_ && *highlighted_index_ >= tiles_.size()) {
++    highlighted_index_.reset();
++  }
++  UpdateHeader();
++  UpdateHighlight();
++  InvalidateLayout();
++}
++
++void SpaceOverviewView::UpdateHeader() {
++  const size_t count = tiles_.size();
++  header_->SetText(base::NumberToString16(count) +
++                   (count == 1 ? u" Space" : u" Spaces"));
++}
++
++size_t SpaceOverviewView::CurrentIndex() const {
++  for (size_t i = 0; i < tiles_.size(); ++i) {
++    if (tiles_[i]->window() == browser_) {
++      return i;
++    }
++  }
++  return 0;
++}
++
++void SpaceOverviewView::UpdateHighlight() {
++  const size_t current = CurrentIndex();
++  for (size_t i = 0; i < tiles_.size(); ++i) {
++    tiles_[i]->SetRingState(i == current, highlighted_index_ == i);
++  }
++}
++
++int SpaceOverviewView::GetColumnCount() const {
++  if (width() >= 1000) {
++    return 4;
++  }
++  if (width() >= 760) {
++    return 3;
++  }
++  return 2;
++}
++
++gfx::Rect SpaceOverviewView::GetTileThumbBoundsInOverview(size_t index) const {
++  ::views::View* tile =
++      index < tiles_.size() ? static_cast<::views::View*>(tiles_[index].get())
++                            : static_cast<::views::View*>(add_tile_.get());
++  if (!tile) {
++    return gfx::Rect();
++  }
++  gfx::Rect thumb(tile->width(), std::max(0, tile->height() - kLabelHeight));
++  thumb.Offset(tile->x() + grid_->x(), tile->y() + grid_->y());
++  return thumb;
++}
++
++void SpaceOverviewView::Layout(PassKey) {
++  const gfx::Rect bounds = GetLocalBounds();
++  const gfx::Size header_size = header_->GetPreferredSize();
++  const int header_x = (bounds.width() - header_size.width()) / 2 - 12;
++  header_->SetBounds(header_x, 16, header_size.width(), header_size.height());
++  edit_button_->SetBounds(header_->bounds().right() + 6, 14, 24, 24);
++  if (close_button_anchor_ && !close_button_anchor_->IsEmpty()) {
++    close_button_->SetBoundsRect(*close_button_anchor_);
++  } else {
++    close_button_->SetBounds(bounds.width() - 46, 8, 34, 34);
++  }
++
++  const int columns = GetColumnCount();
++  const int grid_width = std::max(0, bounds.width() - 2 * kGridSideInset);
++  grid_->SetBounds(kGridSideInset, kGridTop, grid_width,
++                   std::max(0, bounds.height() - kGridTop));
++  const int tile_width =
++      std::max(1, (grid_width - kColumnGap * (columns - 1)) / columns);
++  const float aspect = bounds.width() > 0
++                           ? static_cast<float>(bounds.height()) / bounds.width()
++                           : 0.62f;
++  const int thumb_height = static_cast<int>(tile_width * aspect);
++  const int tile_height = thumb_height + kLabelHeight;
++  int index = 0;
++  for (::views::View* child : grid_->children()) {
++    const int row = index / columns;
++    int column = index % columns;
++    if (base::i18n::IsRTL()) {
++      column = columns - 1 - column;
++    }
++    child->SetBounds(column * (tile_width + kColumnGap),
++                     row * (tile_height + kRowGap), tile_width, tile_height);
++    ++index;
++  }
++
++  if (add_tile_) {
++    const gfx::Rect add_thumb = GetTileThumbBoundsInOverview(tiles_.size());
++    const gfx::Size pill_size = profile_pill_->GetPreferredSize();
++    profile_pill_->SetBounds(add_thumb.right() - pill_size.width() + 28,
++                             add_thumb.bottom() - pill_size.height() / 2,
++                             pill_size.width(), pill_size.height());
++  }
++
++  const gfx::Size hint_size = hint_->GetPreferredSize();
++  hint_->SetBounds((bounds.width() - hint_size.width()) / 2,
++                   bounds.height() - hint_size.height() - 22,
++                   hint_size.width(), hint_size.height());
++}
++
++void SpaceOverviewView::Open(bool animate) {
++  Rebuild();
++  // Capture the live window before the overlay is painted over it.
++  SetVisible(false);
++  CaptureWidgetFrame(
++      browser_->GetWindow() ? GetWidget() : nullptr,
++      base::BindOnce(&SpaceOverviewView::OnCurrentFrameCaptured,
++                     weak_ptr_factory_.GetWeakPtr(), animate));
++}
++
++void SpaceOverviewView::OnCurrentFrameCaptured(bool animate,
++                                               gfx::ImageSkia frame) {
++  if (closing_) {
++    return;
++  }
++  if (!frame.isNull()) {
++    current_frame_ = frame;
++    switcher_->SetThumbnail(browser_, frame);
++  }
++  Rebuild();
++  SetVisible(true);
++  DeprecatedLayoutImmediately();
++  RequestFocus();
++  if (animate && !frame.isNull() && !gfx::Animation::PrefersReducedMotion()) {
++    AnimateOpen(frame);
++  }
++}
++
++void SpaceOverviewView::AnimateOpen(const gfx::ImageSkia& frame) {
++  const size_t current = CurrentIndex();
++  if (current >= tiles_.size()) {
++    return;
++  }
++  animating_ = true;
++  zoom_view_ = AddChildView(std::make_unique<ThumbnailView>());
++  zoom_view_->SetImage(frame);
++  zoom_view_->SetBoundsRect(GetLocalBounds());
++  zoom_view_->SetPaintToLayer();
++  zoom_view_->SetCanProcessEventsWithinSubtree(false);
++  tiles_[current]->thumbnail()->SetVisible(false);
++
++  gfx::Transform start_grid;
++  const gfx::PointF center(grid_->width() / 2.0f, grid_->height() / 2.0f);
++  start_grid.Translate(center.x() * (1 - kTileStartScale),
++                       center.y() * (1 - kTileStartScale));
++  start_grid.Scale(kTileStartScale, kTileStartScale);
++  grid_->layer()->SetTransform(start_grid);
++  grid_->layer()->SetOpacity(0.0f);
++
++  const gfx::Transform zoom_to = TransformFromTo(
++      zoom_view_->bounds(), GetTileThumbBoundsInOverview(current));
++  ::views::AnimationBuilder()
++      .OnEnded(base::BindOnce(
++          [](base::WeakPtr<SpaceOverviewView> overview, size_t current) {
++            if (!overview) {
++              return;
++            }
++            if (overview->zoom_view_) {
++              overview->RemoveChildViewT(overview->zoom_view_.ExtractAsDangling());
++            }
++            if (current < overview->tiles_.size()) {
++              overview->tiles_[current]->thumbnail()->SetVisible(true);
++            }
++            overview->animating_ = false;
++          },
++          weak_ptr_factory_.GetWeakPtr(), current))
++      .Once()
++      .SetDuration(kZoomDuration)
++      .SetTransform(zoom_view_.get(), zoom_to, gfx::Tween::FAST_OUT_SLOW_IN)
++      .At(base::TimeDelta())
++      .SetDuration(kFadeDuration)
++      .SetOpacity(grid_.get(), 1.0f, gfx::Tween::EASE_OUT)
++      .SetTransform(grid_.get(), gfx::Transform(), gfx::Tween::EASE_OUT);
++}
++
++void SpaceOverviewView::ZoomIntoAndFinish(size_t index,
++                                          base::OnceClosure finish) {
++  if (index >= tiles_.size() || gfx::Animation::PrefersReducedMotion()) {
++    std::move(finish).Run();
++    return;
++  }
++  animating_ = true;
++  gfx::ImageSkia image = tiles_[index]->thumbnail()->image();
++  zoom_view_ = AddChildView(std::make_unique<ThumbnailView>());
++  zoom_view_->SetImage(image);
++  zoom_view_->SetPlaceholderText(ActiveTabTitle(tiles_[index]->window()));
++  zoom_view_->SetBoundsRect(GetLocalBounds());
++  zoom_view_->SetPaintToLayer();
++  zoom_view_->SetCanProcessEventsWithinSubtree(false);
++  zoom_view_->layer()->SetTransform(TransformFromTo(
++      zoom_view_->bounds(), GetTileThumbBoundsInOverview(index)));
++  tiles_[index]->thumbnail()->SetVisible(false);
++
++  ::views::AnimationBuilder()
++      .OnEnded(std::move(finish))
++      .Once()
++      .SetDuration(kZoomDuration)
++      .SetTransform(zoom_view_.get(), gfx::Transform(),
++                    gfx::Tween::FAST_OUT_SLOW_IN)
++      .At(base::TimeDelta())
++      .SetDuration(kFadeDuration)
++      .SetOpacity(grid_.get(), 0.0f, gfx::Tween::EASE_OUT);
++}
++
++void SpaceOverviewView::Pick(BrowserWindowInterface* window) {
++  if (animating_ || closing_) {
++    return;
++  }
++  size_t index = tiles_.size();
++  for (size_t i = 0; i < tiles_.size(); ++i) {
++    if (tiles_[i]->window() == window) {
++      index = i;
++    }
++  }
++  if (index == tiles_.size()) {
++    return;
++  }
++  in_quick_switch_ = false;
++  base::WeakPtr<BrowserWindowInterface> target =
++      window == browser_ ? base::WeakPtr<BrowserWindowInterface>()
++                         : window->GetWeakPtr();
++  ZoomIntoAndFinish(
++      index, base::BindOnce(
++                 [](base::WeakPtr<SpaceOverviewView> overview,
++                    base::WeakPtr<BrowserWindowInterface> target) {
++                   if (overview) {
++                     overview->FinishClose(target.get());
++                   }
++                 },
++                 weak_ptr_factory_.GetWeakPtr(), std::move(target)));
++}
++
++void SpaceOverviewView::FinishClose(BrowserWindowInterface* target) {
++  if (closing_) {
++    return;
++  }
++  closing_ = true;
++  animating_ = false;
++  if (edit_mode_) {
++    SetEditMode(false);
++  }
++  if (target) {
++    // Swap first so this window is hidden before the overlay is removed.
++    switcher_->SwitchTo(target);
++  }
++  if (closed_callback_) {
++    std::move(closed_callback_).Run();
++  }
++}
++
++void SpaceOverviewView::Cancel() {
++  if (closing_) {
++    return;
++  }
++  if (animating_) {
++    return;
++  }
++  in_quick_switch_ = false;
++  Pick(browser_);
++}
++
++void SpaceOverviewView::StartOrAdvanceQuickSwitch(bool reverse) {
++  if (closing_ || animating_) {
++    return;
++  }
++  if (!in_quick_switch_) {
++    in_quick_switch_ = true;
++    if (!GetVisible() || tiles_.empty()) {
++      Rebuild();
++      SetVisible(true);
++      DeprecatedLayoutImmediately();
++    }
++    RequestFocus();
++    highlighted_index_ = CurrentIndex();
++  }
++  if (tiles_.empty()) {
++    return;
++  }
++  const size_t count = tiles_.size();
++  const size_t from = highlighted_index_.value_or(CurrentIndex());
++  highlighted_index_ = reverse ? (from + count - 1) % count : (from + 1) % count;
++  UpdateHighlight();
++}
++
++void SpaceOverviewView::CreateSpaceInProfile(Profile* profile) {
++  if (closing_) {
++    return;
++  }
++  if (!profile) {
++    profile = browser_->GetProfile();
++  }
++  closing_ = true;
++  switcher_->CreateSpace(profile, base::DoNothing());
++  if (closed_callback_) {
++    std::move(closed_callback_).Run();
++  }
++}
++
++void SpaceOverviewView::CreateSpaceForProfilePath(const base::FilePath& path) {
++  ProfileManager* manager = g_browser_process->profile_manager();
++  if (!manager) {
++    return;
++  }
++  if (Profile* profile = manager->GetProfileByPath(path)) {
++    CreateSpaceInProfile(profile);
++    return;
++  }
++  manager->LoadProfileByPath(
++      path, /*incognito=*/false,
++      base::BindOnce(
++          [](base::WeakPtr<SpaceOverviewView> overview, Profile* profile) {
++            if (overview && profile) {
++              overview->CreateSpaceInProfile(profile);
++            }
++          },
++          weak_ptr_factory_.GetWeakPtr()));
++}
++
++std::vector<base::FilePath> SpaceOverviewView::GetProfilePaths() const {
++  std::vector<base::FilePath> paths;
++  ProfileManager* manager = g_browser_process->profile_manager();
++  if (!manager) {
++    return paths;
++  }
++  for (ProfileAttributesEntry* entry :
++       manager->GetProfileAttributesStorage()
++           .GetAllProfilesAttributesSortedForDisplay()) {
++    paths.push_back(entry->GetPath());
++  }
++  return paths;
++}
++
++std::vector<std::u16string>
++SpaceOverviewView::GetCreateMenuProfileNamesForTesting() const {
++  std::vector<std::u16string> names;
++  ProfileManager* manager = g_browser_process->profile_manager();
++  for (const base::FilePath& path : GetProfilePaths()) {
++    if (ProfileAttributesEntry* entry =
++            manager->GetProfileAttributesStorage()
++                .GetProfileAttributesWithPath(path)) {
++      names.push_back(entry->GetName());
++    }
++  }
++  return names;
++}
++
++namespace {
++
++class CreateSpaceMenuModel : public ui::SimpleMenuModel,
++                             public ui::SimpleMenuModel::Delegate {
++ public:
++  explicit CreateSpaceMenuModel(
++      base::RepeatingCallback<void(int)> on_command)
++      : ui::SimpleMenuModel(this), on_command_(std::move(on_command)) {}
++
++  void ExecuteCommand(int command_id, int event_flags) override {
++    on_command_.Run(command_id);
++  }
++
++ private:
++  base::RepeatingCallback<void(int)> on_command_;
++};
++
++}  // namespace
++
++void SpaceOverviewView::ShowCreateMenu() {
++  menu_profile_paths_ = GetProfilePaths();
++  auto model = std::make_unique<CreateSpaceMenuModel>(
++      base::BindRepeating(&SpaceOverviewView::OnCreateMenuCommand,
++                          weak_ptr_factory_.GetWeakPtr()));
++  model->AddTitle(u"Create Space with");
++  ProfileManager* manager = g_browser_process->profile_manager();
++  for (size_t i = 0; i < menu_profile_paths_.size(); ++i) {
++    ProfileAttributesEntry* entry =
++        manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
++            menu_profile_paths_[i]);
++    if (!entry) {
++      continue;
++    }
++    model->AddItemWithIcon(static_cast<int>(i), entry->GetName(),
++                           ui::ImageModel::FromImage(entry->GetAvatarIcon(16)));
++  }
++  ui::SimpleMenuModel* model_ptr = model.get();
++  menu_runner_ = std::make_unique<::views::MenuRunner>(
++      model_ptr, ::views::MenuRunner::HAS_MNEMONICS,
++      base::BindRepeating(
++          [](base::WeakPtr<SpaceOverviewView> overview) {
++            if (overview) {
++              overview->menu_runner_.reset();
++            }
++          },
++          weak_ptr_factory_.GetWeakPtr()));
++  // The model must outlive the runner; keep it alive with the runner.
++  model_ptr = model.release();
++  menu_model_holder_.reset(model_ptr);
++  menu_runner_->RunMenuAt(GetWidget(), nullptr,
++                          profile_pill_->GetAnchorBoundsInScreen(),
++                          ::views::MenuAnchorPosition::kTopLeft,
++                          ui::mojom::MenuSourceType::kMouse);
++}
++
++void SpaceOverviewView::ShowCreateMenuForTesting() {
++  ShowCreateMenu();
++}
++
++void SpaceOverviewView::OnCreateMenuCommand(int command_id) {
++  if (command_id < 0 ||
++      static_cast<size_t>(command_id) >= menu_profile_paths_.size()) {
++    return;
++  }
++  CreateSpaceForProfilePath(menu_profile_paths_[command_id]);
++}
++
++void SpaceOverviewView::SetCloseButtonAnchor(const gfx::Rect& bounds) {
++  close_button_anchor_ = bounds;
++  InvalidateLayout();
++}
++
++void SpaceOverviewView::SetEditMode(bool edit_mode) {
++  edit_mode_ = edit_mode;
++  for (TileView* tile : tiles_) {
++    tile->SetEditMode(edit_mode);
++  }
++}
++
++bool SpaceOverviewView::OnKeyPressed(const ui::KeyEvent& event) {
++  const bool reverse = event.IsShiftDown();
++  switch (event.key_code()) {
++    case ui::VKEY_S:
++      if (event.IsAltDown()) {
++        StartOrAdvanceQuickSwitch(reverse);
++        return true;
++      }
++      return false;
++    case ui::VKEY_ESCAPE:
++      if (edit_mode_) {
++        SetEditMode(false);
++        return true;
++      }
++      highlighted_index_.reset();
++      Cancel();
++      return true;
++    case ui::VKEY_RIGHT:
++    case ui::VKEY_LEFT: {
++      if (tiles_.empty()) {
++        return true;
++      }
++      const bool forward = (event.key_code() == ui::VKEY_RIGHT) !=
++                           base::i18n::IsRTL();
++      const size_t count = tiles_.size();
++      const size_t from = highlighted_index_.value_or(CurrentIndex());
++      highlighted_index_ =
++          forward ? (from + 1) % count : (from + count - 1) % count;
++      UpdateHighlight();
++      return true;
++    }
++    case ui::VKEY_RETURN:
++      if (highlighted_index_ && *highlighted_index_ < tiles_.size()) {
++        Pick(tiles_[*highlighted_index_]->window());
++        return true;
++      }
++      return false;
++    default:
++      return false;
++  }
++}
++
++bool SpaceOverviewView::OnKeyReleased(const ui::KeyEvent& event) {
++  if (in_quick_switch_ && IsAltKey(event.key_code())) {
++    if (highlighted_index_ && *highlighted_index_ < tiles_.size()) {
++      Pick(tiles_[*highlighted_index_]->window());
++    } else {
++      Cancel();
++    }
++    return true;
++  }
++  return false;
++}
++
++bool SpaceOverviewView::OnMousePressed(const ui::MouseEvent& event) {
++  // Swallow clicks on the backdrop so they never reach the page below.
++  return true;
++}
++
++void SpaceOverviewView::OnThemeChanged() {
++  ::views::View::OnThemeChanged();
++  SchedulePaint();
++}
++
++BEGIN_METADATA(SpaceOverviewView)
++END_METADATA
++
++}  // namespace cloud_chrome::views
+diff --git a/chrome/browser/ui/views/cloud_chrome/space_overview_view.h b/chrome/browser/ui/views/cloud_chrome/space_overview_view.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8f9469dbb8d4320d5d06715c83d8139cdd3ba42
+--- /dev/null
++++ b/chrome/browser/ui/views/cloud_chrome/space_overview_view.h
+@@ -0,0 +1,166 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_OVERVIEW_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_OVERVIEW_VIEW_H_
++
++#include <memory>
++#include <optional>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/gfx/image/image_skia.h"
++#include "ui/views/view.h"
++
++class BrowserWindowInterface;
++class Profile;
++
++namespace base {
++class FilePath;
++}
++
++namespace ui {
++class SimpleMenuModel;
++}
++
++namespace views {
++class Label;
++class LabelButton;
++class MenuRunner;
++class Widget;
++}  // namespace views
++
++namespace cloud_chrome::spaces {
++class SpaceWindowSwitcher;
++}
++
++namespace cloud_chrome::views {
++
++// Captures the current contents of `widget` (browser chrome and web contents)
++// as an image. Runs `callback` with an empty image on failure.
++void CaptureWidgetFrame(::views::Widget* widget,
++                        base::OnceCallback<void(gfx::ImageSkia)> callback);
++
++// In-window, Safari-style overview of every Space window across all loaded
++// profiles. It is drawn over the whole browser window that opened it and never
++// opens a window of its own. Picking a tile zooms it to fill the window and
++// swaps that Space's window in at the same frame.
++class SpaceOverviewView : public ::views::View {
++  METADATA_HEADER(SpaceOverviewView, ::views::View)
++
++ public:
++  using ClosedCallback = base::OnceClosure;
++
++  SpaceOverviewView(BrowserWindowInterface* browser,
++                    spaces::SpaceWindowSwitcher* switcher,
++                    ClosedCallback closed_callback);
++  SpaceOverviewView(const SpaceOverviewView&) = delete;
++  SpaceOverviewView& operator=(const SpaceOverviewView&) = delete;
++  ~SpaceOverviewView() override;
++
++  // Opens the overview. With `animate`, the live window shrinks into its tile
++  // while the other tiles fade and scale in.
++  void Open(bool animate);
++
++  // Alt+S quick switch: opens without the zoom and moves the highlight to the
++  // next (or previous) Space. Releasing Alt switches; Esc cancels.
++  void StartOrAdvanceQuickSwitch(bool reverse);
++  bool in_quick_switch() const { return in_quick_switch_; }
++
++  // Closes by zooming back into the current Space.
++  void Cancel();
++
++  // Zooms `window`'s tile to fill the window, then swaps it in.
++  void Pick(BrowserWindowInterface* window);
++
++  // Creates a Space in `profile` (the current Space's profile when null) and
++  // zooms into it.
++  void CreateSpaceInProfile(Profile* profile);
++  void CreateSpaceForProfilePath(const base::FilePath& path);
++
++  // Places the overview's Spaces (close) button over `bounds`, in this view's
++  // coordinates: where the toolbar Spaces button that opened it sits, so it
++  // never covers the window's caption buttons.
++  void SetCloseButtonAnchor(const gfx::Rect& bounds);
++
++  void SetEditMode(bool edit_mode);
++  bool edit_mode() const { return edit_mode_; }
++
++  // Testing accessors.
++  size_t tile_count_for_testing() const { return tiles_.size(); }
++  std::optional<size_t> highlighted_index_for_testing() const {
++    return highlighted_index_;
++  }
++  BrowserWindowInterface* tile_window_for_testing(size_t index) const;
++  ::views::View* add_tile_for_testing() const;
++  ::views::LabelButton* profile_pill_for_testing() const {
++    return profile_pill_;
++  }
++  ::views::Label* header_for_testing() const { return header_; }
++  bool is_animating_for_testing() const { return animating_; }
++  void ShowCreateMenuForTesting();
++  std::vector<std::u16string> GetCreateMenuProfileNamesForTesting() const;
++
++  // views::View:
++  void Layout(PassKey) override;
++  bool OnKeyPressed(const ui::KeyEvent& event) override;
++  bool OnKeyReleased(const ui::KeyEvent& event) override;
++  void OnThemeChanged() override;
++  bool OnMousePressed(const ui::MouseEvent& event) override;
++
++ private:
++  class TileView;
++  class ThumbnailView;
++  class AddTileView;
++
++  void Rebuild();
++  void UpdateHeader();
++  void UpdateHighlight();
++  int GetColumnCount() const;
++  gfx::Rect GetTileThumbBoundsInOverview(size_t index) const;
++  size_t CurrentIndex() const;
++  void OnCurrentFrameCaptured(bool animate, gfx::ImageSkia frame);
++  void AnimateOpen(const gfx::ImageSkia& frame);
++  void ZoomIntoAndFinish(size_t index, base::OnceClosure finish);
++  void FinishClose(BrowserWindowInterface* target);
++  void ShowCreateMenu();
++  void OnCreateMenuCommand(int command_id);
++  std::vector<base::FilePath> GetProfilePaths() const;
++
++  raw_ptr<BrowserWindowInterface> browser_;
++  raw_ptr<spaces::SpaceWindowSwitcher> switcher_;
++  ClosedCallback closed_callback_;
++
++  raw_ptr<::views::Label> header_ = nullptr;
++  raw_ptr<::views::View> edit_button_ = nullptr;
++  raw_ptr<::views::View> close_button_ = nullptr;
++  raw_ptr<::views::View> grid_ = nullptr;
++  raw_ptr<::views::View> hint_ = nullptr;
++  raw_ptr<ThumbnailView> zoom_view_ = nullptr;
++  std::vector<raw_ptr<TileView>> tiles_;
++  raw_ptr<AddTileView> add_tile_ = nullptr;
++  raw_ptr<::views::LabelButton> profile_pill_ = nullptr;
++
++  std::vector<base::FilePath> menu_profile_paths_;
++  std::unique_ptr<ui::SimpleMenuModel> menu_model_holder_;
++  std::unique_ptr<::views::MenuRunner> menu_runner_;
++
++  std::optional<gfx::Rect> close_button_anchor_;
++  gfx::ImageSkia current_frame_;
++  std::optional<size_t> highlighted_index_;
++  bool in_quick_switch_ = false;
++  bool edit_mode_ = false;
++  bool animating_ = false;
++  bool closing_ = false;
++  base::CallbackListSubscription switcher_subscription_;
++  base::WeakPtrFactory<SpaceOverviewView> weak_ptr_factory_{this};
++};
++
++}  // namespace cloud_chrome::views
++
++#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_OVERVIEW_VIEW_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_selector_view.cc b/chrome/browser/ui/views/cloud_chrome/space_selector_view.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..02889d1986d78d9ead839ed6792c77d39f91466c
@@ -32417,7 +34756,7 @@ index 0000000000000000000000000000000000000000..ff3ae747e6bf4492bc58b7b3b717ca70
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..12348dc4bb4d34d5441cd93cf50282621ae76100 100644
+index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909890ed4a5 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -34,6 +34,7 @@
@@ -32458,128 +34797,69 @@ index b0638c8e9df147e651c7e335a151834fcb652782..12348dc4bb4d34d5441cd93cf5028262
  #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
  #include "chrome/browser/ui/tabs/features.h"
  #include "chrome/browser/ui/tabs/organizer/organizer_panel_state_controller.h"
-@@ -149,6 +159,9 @@
+@@ -149,6 +159,14 @@
  #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
  #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
  #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
 +#if !BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/ui/views/cloud_chrome/space_overview_view.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
++#include "ui/base/ime/input_method.h"
++#include "ui/base/ime/text_input_client.h"
 +#endif
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
  #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
-@@ -654,6 +667,56 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
-   return dst->HitTestPoint(*point);
- }
- 
-+void ConfirmOpenCrossSpaceUrl(
-+    base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService> service,
-+    std::string destination_space_id,
-+    GURL url,
-+    std::u16string source_title) {
-+  if (!service || !destination_space_id.starts_with("local-") ||
-+      !url.SchemeIsHTTPOrHTTPS() || url.has_username() || url.has_password()) {
-+    return;
-+  }
-+  BrowserWindowInterface* destination =
-+      service->registry()->GetBrowserWindow(destination_space_id);
-+  if (!destination || !destination->GetWindow() ||
-+      service->registry()->GetProfile(destination_space_id) !=
-+          destination->GetProfile()) {
-+    return;
-+  }
-+  destination->GetWindow()->Show();
-+  destination->GetWindow()->Activate();
-+  if (source_title.empty()) {
-+    source_title = u"this tab";
-+  }
-+  const std::u16string message =
-+      u"Reopen the URL from " + source_title +
-+      u" in the selected Space? The source tab will stay here.\n\n" +
-+      base::UTF8ToUTF16(url.spec());
-+  const auto destination_weak = destination->GetWeakPtr();
-+  Profile* const expected_profile = destination->GetProfile();
-+  chrome::ShowQuestionMessageBoxAsync(
-+      destination->GetWindow()->GetNativeWindow(),
-+      u"Open tab in another Space?", message,
-+      base::BindOnce(
-+          [](base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService> service,
-+             base::WeakPtr<BrowserWindowInterface> destination,
-+             std::string space_id, Profile* expected_profile, GURL url,
-+             chrome::MessageBoxResult result) {
-+            if (!service || !destination ||
-+                result != chrome::MESSAGE_BOX_RESULT_YES ||
-+                service->registry()->GetProfile(space_id) != expected_profile ||
-+                service->registry()->GetBrowserWindow(space_id) !=
-+                    destination.get() ||
-+                destination->IsDeleteScheduled()) {
-+              return;
-+            }
-+            destination->OpenGURL(url,
-+                                  WindowOpenDisposition::NEW_FOREGROUND_TAB);
-+          },
-+          service, destination_weak, std::move(destination_space_id),
-+          expected_profile, std::move(url)));
-+}
-+
- }  // namespace
- 
- // Implements the exclusive access context and bubble context.
-@@ -987,6 +1050,53 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -987,6 +1005,46 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
 +#if !BUILDFLAG(IS_ANDROID)
++    // Cloud Chromium Space layout (Labs -> Cloud browsing): the vertical tab
++    // strip becomes the full-height Space sidebar. The former Space selector
++    // rail is not installed; Spaces are reached through the toolbar Spaces
++    // button, its overview, Alt+S quick switching and the command bar.
 +    if (g_browser_process && g_browser_process->GetFeatures() &&
 +        g_browser_process->GetFeatures()->space_browser_service() &&
-+        cloud_chrome::IsCloudBrowsingEnabled(browser_->GetProfile())) {
++        browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++        cloud_chrome::IsSpaceLayoutEnabled(browser_->GetProfile())) {
 +      auto* const space_service =
 +          g_browser_process->GetFeatures()->space_browser_service();
 +      space_sidebar_controller_ = space_service->CreateSidebarController();
-+      vertical_tab_strip_region_view_->SetProductSidebarView(
-+          std::make_unique<cloud_chrome::views::SpaceSidebarHostView>(
-+              space_sidebar_controller_.get(),
-+              base::BindRepeating(
-+                  [](base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService>
-+                         service,
-+                     std::string space_id) {
-+                    if (service) {
-+                      service->ActivateSpace(space_id);
-+                    }
-+                  },
-+                  space_service->GetWeakPtr()),
-+              base::RepeatingClosure(), vertical_tab_strip_state_controller,
-+              browser_->GetProfile()->IsOffTheRecord()
-+                  ? cloud_chrome::views::SpaceSelectorView::CreateCallback()
-+                  : base::BindRepeating(
-+                        [](base::WeakPtr<
-+                            cloud_chrome::spaces::SpaceBrowserService>
-+                               service) {
-+                          if (service) {
-+                            service->CreateLocalSpace();
-+                          }
-+                        },
-+                        space_service->GetWeakPtr()),
-+              base::BindRepeating(
-+                  [](base::WeakPtr<cloud_chrome::spaces::SpaceBrowserService>
-+                         service,
-+                     Profile* profile) -> std::optional<std::string> {
-+                    return service ? service->GetLocalSpaceForProfile(profile)
-+                                   : std::nullopt;
-+                  },
-+                  space_service->GetWeakPtr()),
-+              base::BindRepeating(&ConfirmOpenCrossSpaceUrl,
-+                                  space_service->GetWeakPtr()),
-+              base::BindRepeating(&BaseTabStripRegionView::GetTabStripView,
-+                                  base::Unretained(
-+                                      vertical_tab_strip_region_view_.get()))));
++      vertical_tab_strip_region_view_->SetSpaceLayout(true);
++      cloud_chrome::spaces::SpaceWindowSwitcher* switcher =
++          space_service->window_switcher();
++      switcher->SetAdoptionVetoCallback(
++          base::BindRepeating(&TabDragController::IsActive));
++      switcher->SetWillHideCallback(base::BindRepeating(
++          [](cloud_chrome::spaces::SpaceWindowSwitcher* switcher,
++             BrowserWindowInterface* window) {
++            BrowserView* view = BrowserView::GetBrowserViewForBrowser(window);
++            if (!view || !view->GetWidget()) {
++              return;
++            }
++            cloud_chrome::views::CaptureWidgetFrame(
++                view->GetWidget(),
++                base::BindOnce(
++                    [](cloud_chrome::spaces::SpaceWindowSwitcher* switcher,
++                       base::WeakPtr<BrowserWindowInterface> window,
++                       gfx::ImageSkia image) {
++                      if (window && !image.isNull()) {
++                        switcher->SetThumbnail(window.get(), image);
++                      }
++                    },
++                    base::Unretained(switcher), window->GetWeakPtr()));
++          },
++          base::Unretained(switcher)));
 +    }
 +#endif
 +
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -2495,6 +2605,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2495,6 +2553,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -32661,7 +34941,21 @@ index b0638c8e9df147e651c7e335a151834fcb652782..12348dc4bb4d34d5441cd93cf5028262
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -4148,6 +4333,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -3245,6 +3378,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+   }
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
++#if !BUILDFLAG(IS_ANDROID)
++  if (event.GetType() == blink::WebInputEvent::Type::kRawKeyDown &&
++      HandleSpaceLayoutAccelerator(accelerator)) {
++    return content::KeyboardEventProcessingResult::HANDLED;
++  }
++#endif
++
+   content::KeyboardEventProcessingResult result =
+       browser_widget_->PreHandleKeyboardEvent(event);
+   if (result != content::KeyboardEventProcessingResult::NOT_HANDLED) {
+@@ -4148,6 +4288,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -32673,11 +34967,181 @@ index b0638c8e9df147e651c7e335a151834fcb652782..12348dc4bb4d34d5441cd93cf5028262
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
+@@ -4832,6 +4977,16 @@ void BrowserView::Layout(PassKey) {
+   }
+ 
+   LayoutSuperclass<views::View>(this);
++#if !BUILDFLAG(IS_ANDROID)
++  if (spaces_overview_) {
++    spaces_overview_->SetBoundsRect(GetLocalBounds());
++    if (views::View* spaces_button =
++            toolbar_ ? toolbar_->spaces_button() : nullptr) {
++      spaces_overview_->SetCloseButtonAnchor(views::View::ConvertRectToTarget(
++          spaces_button->parent(), spaces_overview_, spaces_button->bounds()));
++    }
++  }
++#endif
+ 
+   // TODO(jamescook): Why was this in the middle of layout code?
+   toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
+@@ -5191,6 +5346,11 @@ const views::View* BrowserView::GetViewByElementId(
+ // BrowserView, ui::AcceleratorTarget overrides:
+ 
+ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
++#if !BUILDFLAG(IS_ANDROID)
++  if (HandleSpaceLayoutAccelerator(accelerator)) {
++    return true;
++  }
++#endif
+   NativeWebKeyboardEvent native_event(accelerator.ToKeyEvent());
+   if (ExclusiveAccessManager::From(browser_)->HandleUserKeyEvent(
+           native_event)) {
+@@ -5624,6 +5784,28 @@ void BrowserView::LoadAccelerators() {
+         accelerator, ui::AcceleratorManager::kNormalPriority, this);
+   }
+ 
++#if !BUILDFLAG(IS_ANDROID)
++  // Cloud Chromium Space layout shortcuts, only while Cloud browsing is on.
++  if (IsSpaceLayout()) {
++    std::vector<ui::Accelerator> space_accelerators = {
++        ui::Accelerator(ui::VKEY_S, ui::EF_ALT_DOWN),
++        ui::Accelerator(ui::VKEY_S, ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN),
++    };
++#if !BUILDFLAG(IS_MAC)
++    // Ctrl+Alt+B toggles the sidebar. On macOS Cmd+Opt+B stays Bookmark
++    // Manager; the upstream Cmd+Shift+L collapse shortcut applies there.
++    space_accelerators.emplace_back(ui::VKEY_B,
++                                    ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN);
++#endif
++    for (const ui::Accelerator& accelerator : space_accelerators) {
++      if (!accelerator_table_.contains(accelerator)) {
++        focus_manager->RegisterAccelerator(
++            accelerator, ui::AcceleratorManager::kNormalPriority, this);
++      }
++    }
++  }
++#endif
++
+   // Register the Esc accelerators (both press and release) to ensure they are
+   // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
+   ui::Accelerator escape_pressed(ui::VKEY_ESCAPE, ui::EF_NONE,
+@@ -5641,6 +5823,111 @@ void BrowserView::LoadAccelerators() {
+   }
+ }
+ 
++#if !BUILDFLAG(IS_ANDROID)
++bool BrowserView::IsSpaceLayout() const {
++  return vertical_tab_strip_region_view_ &&
++         vertical_tab_strip_region_view_->space_layout();
++}
++
++void BrowserView::EnsureSpacesOverview() {
++  if (spaces_overview_ || !IsSpaceLayout()) {
++    return;
++  }
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  if (!service) {
++    return;
++  }
++  spaces_overview_ = AddChildView(
++      std::make_unique<cloud_chrome::views::SpaceOverviewView>(
++          browser_.get(), service->window_switcher(),
++          base::BindOnce(&BrowserView::CloseSpacesOverview,
++                         weak_ptr_factory_.GetWeakPtr())));
++  spaces_overview_->SetBoundsRect(GetLocalBounds());
++  if (views::View* spaces_button =
++          toolbar_ ? toolbar_->spaces_button() : nullptr) {
++    spaces_overview_->SetCloseButtonAnchor(views::View::ConvertRectToTarget(
++        spaces_button->parent(), spaces_overview_, spaces_button->bounds()));
++  }
++}
++
++void BrowserView::CloseSpacesOverview() {
++  if (!spaces_overview_) {
++    return;
++  }
++  // Removed asynchronously: this runs from inside the overview's own
++  // callbacks.
++  views::View* overview = spaces_overview_.get();
++  spaces_overview_ = nullptr;
++  overview->SetVisible(false);
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](base::WeakPtr<BrowserView> view, views::View* overview) {
++                       if (view && overview->parent() == view.get()) {
++                         view->RemoveChildViewT(overview);
++                       }
++                     },
++                     weak_ptr_factory_.GetWeakPtr(), overview));
++  if (contents_web_view() && GetWidget() && GetWidget()->IsActive()) {
++    contents_web_view()->RequestFocus();
++  }
++}
++
++void BrowserView::ToggleSpacesOverview() {
++  if (spaces_overview_) {
++    spaces_overview_->Cancel();
++    return;
++  }
++  EnsureSpacesOverview();
++  if (spaces_overview_) {
++    spaces_overview_->Open(/*animate=*/true);
++  }
++}
++
++bool BrowserView::HandleSpaceLayoutAccelerator(
++    const ui::Accelerator& accelerator) {
++  if (!IsSpaceLayout() ||
++      accelerator.key_state() != ui::Accelerator::KeyState::PRESSED) {
++    return false;
++  }
++  const int modifiers = accelerator.modifiers() &
++                        (ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN |
++                         ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN);
++  if (accelerator.key_code() == ui::VKEY_S &&
++      (modifiers == ui::EF_ALT_DOWN ||
++       modifiers == (ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN))) {
++#if BUILDFLAG(IS_MAC)
++    // Option+S types a character on macOS. Leave it to a focused text field
++    // unless a quick switch is already running.
++    if (!spaces_overview_ && GetWidget() && GetWidget()->GetInputMethod()) {
++      ui::TextInputClient* client =
++          GetWidget()->GetInputMethod()->GetTextInputClient();
++      if (client && client->GetTextInputType() != ui::TEXT_INPUT_TYPE_NONE) {
++        return false;
++      }
++    }
++#endif
++    EnsureSpacesOverview();
++    if (!spaces_overview_) {
++      return false;
++    }
++    spaces_overview_->StartOrAdvanceQuickSwitch(
++        (modifiers & ui::EF_SHIFT_DOWN) != 0);
++    return true;
++  }
++#if !BUILDFLAG(IS_MAC)
++  if (accelerator.key_code() == ui::VKEY_B &&
++      modifiers == (ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN)) {
++    if (auto* controller =
++            tabs::VerticalTabStripStateController::From(browser_.get())) {
++      controller->RequestCollapse(!controller->IsCollapsed());
++      return true;
++    }
++  }
++#endif
++  return false;
++}
++#endif  // !BUILDFLAG(IS_ANDROID)
++
+ int BrowserView::GetCommandIDForAppCommandID(int app_command_id) const {
+ #if BUILDFLAG(IS_WIN)
+   switch (app_command_id) {
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 9bee7422f6811cd80a6c70c469704b8e5061feb3..3f0e2792ead1e82dae163c7fe96a4a6f6c3afdbd 100644
+index 9bee7422f6811cd80a6c70c469704b8e5061feb3..48f26bfe3bd83a48709bf65a73c213d3237cd9a4 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
-@@ -107,6 +107,12 @@ namespace tabs {
+@@ -107,6 +107,15 @@ namespace tabs {
  class VerticalTabStripStateController;
  }  // namespace tabs
  
@@ -32685,12 +35149,36 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..3f0e2792ead1e82dae163c7fe96a4a6f
 +namespace cloud_chrome::spaces {
 +class SpaceSidebarController;
 +}  // namespace cloud_chrome::spaces
++namespace cloud_chrome::views {
++class SpaceOverviewView;
++}  // namespace cloud_chrome::views
 +#endif
 +
  namespace ui {
  class NativeTheme;
  }  // namespace ui
-@@ -796,6 +802,14 @@ class BrowserView : public BrowserWindow,
+@@ -724,6 +733,20 @@ class BrowserView : public BrowserWindow,
+   // ui::AcceleratorTarget:
+   bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
+ 
++#if !BUILDFLAG(IS_ANDROID)
++  // Cloud Chromium Space layout (Labs -> Cloud browsing).
++  bool IsSpaceLayout() const;
++  // Opens the in-window Spaces overview, or closes it when it is open.
++  void ToggleSpacesOverview();
++  bool IsSpacesOverviewOpen() const { return !!spaces_overview_; }
++  cloud_chrome::views::SpaceOverviewView* spaces_overview_for_testing() {
++    return spaces_overview_;
++  }
++  // Handles Alt+S / Alt+Shift+S quick switch and the sidebar toggle. Returns
++  // true when `accelerator` was consumed.
++  bool HandleSpaceLayoutAccelerator(const ui::Accelerator& accelerator);
++#endif
++
+   // ImmersiveModeController::Observer:
+   void OnImmersiveFullscreenEntered() override;
+   void OnImmersiveFullscreenExited() override;
+@@ -796,6 +819,14 @@ class BrowserView : public BrowserWindow,
  
    // Returns a `TabDragHandler`, if any available, to handle a tab drag.
    TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
@@ -32705,7 +35193,7 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..3f0e2792ead1e82dae163c7fe96a4a6f
  
  #if BUILDFLAG(IS_CHROMEOS)
    // This is used only for SWA/PWA scenario.
-@@ -1208,6 +1222,12 @@ class BrowserView : public BrowserWindow,
+@@ -1208,6 +1239,15 @@ class BrowserView : public BrowserWindow,
  
    // The view responsible for housing the contents of the vertical tab strip.
    raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
@@ -32714,23 +35202,41 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..3f0e2792ead1e82dae163c7fe96a4a6f
 +  // the browser-process Space service.
 +  std::unique_ptr<cloud_chrome::spaces::SpaceSidebarController>
 +      space_sidebar_controller_;
++  raw_ptr<cloud_chrome::views::SpaceOverviewView> spaces_overview_ = nullptr;
++  void EnsureSpacesOverview();
++  void CloseSpacesOverview();
 +#endif
    raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
        vertical_tab_strip_background_blur_backdrop_ = nullptr;
  
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 61f74ef8d014086a4f36c05a60eb9807479773fb..90988d4ab1ec215da03700c748488a932bec6e99 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -829,7 +829,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+             vertical_tab_strip_animation.current_motion ==
+                 TabStripAnimations::kCollapse;
+         unclipped_contents_region.Inset(gfx::Insets::TLBR(
+-            0, VerticalTabStripRegionView::kCollapsedWidth, 0, 0));
++            0, views().vertical_tab_strip_region_view->GetCollapsedWidth(), 0,
++            0));
+       } else {
+         unclipped_contents_region.Inset(gfx::Insets::TLBR(
+             0, horizontal_layout.vertical_tab_strip_width, 0, 0));
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fdb8dc4524a4d489aa6da2ecbb9bc325f4cb5757 100644
+index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6bdd1b1186de3582cc6c3bda5d3506c8e5644eb6 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,8 @@
  #include "base/functional/bind.h"
  #include "base/i18n/number_formatting.h"
  #include "base/i18n/rtl.h"
 +#include "base/memory/raw_ptr.h"
++#include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
  #include "base/metrics/histogram_functions.h"
  #include "base/metrics/user_metrics.h"
  #include "base/metrics/user_metrics_action.h"
-@@ -92,6 +93,32 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
+@@ -92,6 +94,32 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
       .light_ambient = 0.0,
       .dark_key = 0.6,
       .dark_ambient = 0.0});
@@ -32763,7 +35269,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fdb8dc4524a4d489aa6da2ecbb9bc325
  }  // namespace
  
  DEFINE_CLASS_CUSTOM_ELEMENT_EVENT_TYPE(VerticalTabStripRegionView,
-@@ -160,7 +187,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -160,7 +188,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
  
    gemini_button_ = AddChildView(std::make_unique<views::View>());
  
@@ -32773,10 +35279,24 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fdb8dc4524a4d489aa6da2ecbb9bc325
    resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
    resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(resize_area_);
-@@ -351,6 +379,41 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
+@@ -351,6 +380,55 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
    return top_button_container_->WillWrapDueToOverflow(available_width);
  }
  
++void VerticalTabStripRegionView::SetSpaceLayout(bool space_layout) {
++  if (space_layout_ == space_layout) {
++    return;
++  }
++  space_layout_ = space_layout;
++  SetProperty(kPinnedTabsFourColumnGridKey, space_layout);
++  // The stock divider under the top row is replaced by the pinned tile grid.
++  top_button_separator_->SetVisible(!space_layout);
++  // Collapsed, the Space sidebar is hidden entirely (no icon rail): clip the
++  // children to the region's animating width so nothing paints past it.
++  layer()->SetMasksToBounds(space_layout);
++  InvalidateLayout();
++}
++
 +void VerticalTabStripRegionView::SetProductSidebarView(
 +    std::unique_ptr<views::View> view) {
 +  // Product Space windows expose the resize handle as part of their keyboard
@@ -32815,7 +35335,31 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fdb8dc4524a4d489aa6da2ecbb9bc325
  void VerticalTabStripRegionView::AddedToWidget() {
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
-@@ -438,10 +501,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -401,7 +479,7 @@ views::View* VerticalTabStripRegionView::GetDefaultFocusableChild() {
+ gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
+   auto min_size = BaseTabStripRegionView::GetMinimumSize();
+   min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
+-                         ? kCollapsedWidth
++                         ? GetCollapsedWidth()
+                          : kUncollapsedMinWidth);
+   return min_size;
+ }
+@@ -414,11 +492,12 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
+   const auto motion =
+       controller->GetCurrentMotion(TabStripAnimations::kVerticalTabStrip);
+   const int expand_amount =
+-      std::max(0, target_collapse_state_.uncollapsed_width - kCollapsedWidth);
++      std::max(0, target_collapse_state_.uncollapsed_width -
++                      GetCollapsedWidth());
+   const double expand_percent =
+       *controller->GetCurrentValue(TabStripAnimations::kVerticalTabStrip,
+                                    TabStripAnimations::kTabStripWidth);
+-  size.set_width(kCollapsedWidth +
++  size.set_width(GetCollapsedWidth() +
+                  (motion == TabStripAnimations::kExpand
+                       ? std::floor<double>
+                       : std::ceil<double>)(expand_amount * expand_percent));
+@@ -438,10 +517,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
      }
  
      if (resize_amount != 0) {
@@ -32833,13 +35377,13 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fdb8dc4524a4d489aa6da2ecbb9bc325
 +      OnResize(requested_width - drag_origin, /*done_resizing=*/true);
 +
 +      const float tab_strip_width =
-+          target_collapse_state_.collapsed ? kCollapsedWidth
++          target_collapse_state_.collapsed ? GetCollapsedWidth()
 +                                           : state_controller_->GetUncollapsedWidth();
 +      const float total_width = GetWidget()->GetRootView()->width();
  
        int tab_strip_percentage = (tab_strip_width / total_width) * 100;
        int content_percentage = 100 - tab_strip_percentage;
-@@ -742,7 +814,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
+@@ -742,7 +830,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
  
    std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
@@ -32850,8 +35394,20 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fdb8dc4524a4d489aa6da2ecbb9bc325
  
    OnCollapseStateChanged(state_controller_->GetCollapseState());
  }
+@@ -761,6 +851,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
+   // Apply padding immediately at the start of the animation by including
+   // the collapsing state.
+   bool collapsed = state != tabs::VerticalTabStripCollapseState::kExpanded;
++  if (space_layout_) {
++    // Nothing of a collapsed Space sidebar may be clicked.
++    SetCanProcessEventsWithinSubtree(
++        state != tabs::VerticalTabStripCollapseState::kCollapsed);
++  }
+ 
+   resize_area_->SetVisible(!collapsed ||
+                            !state_controller_->IsExpandOnHoverEnabled() ||
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-index 76f8e997d61b2d606024eb72e6bcaf538265d290..2aeb60e03572730295081b85bf67751260b87616 100644
+index 76f8e997d61b2d606024eb72e6bcaf538265d290..fab38883f89219217397cdcf05f1f0565bba40a8 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 @@ -5,6 +5,7 @@
@@ -32862,7 +35418,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..2aeb60e03572730295081b85bf677512
  #include <optional>
  
  #include "base/callback_list.h"
-@@ -88,6 +89,18 @@ class VerticalTabStripRegionView final
+@@ -88,6 +89,24 @@ class VerticalTabStripRegionView final
      return bottom_button_container_;
    }
  
@@ -32871,6 +35427,12 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..2aeb60e03572730295081b85bf677512
 +  // it. Product ownership and Space/window activation remain outside this
 +  // generic vertical-tab container.
 +  void SetProductSidebarView(std::unique_ptr<views::View> view);
++
++  // Cloud Chromium Space layout: a collapsed sidebar is hidden entirely
++  // (zero width, no icon rail) and pinned tabs form a 4-column tile grid.
++  void SetSpaceLayout(bool space_layout);
++  bool space_layout() const { return space_layout_; }
++  int GetCollapsedWidth() const { return space_layout_ ? 0 : kCollapsedWidth; }
 +
 +  // Returns the installed product-owned view, if any.
 +  views::View* product_sidebar_view() const { return product_sidebar_view_; }
@@ -32881,14 +35443,106 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..2aeb60e03572730295081b85bf677512
    bool IsPositionInWindowCaption(const gfx::Point& point) override;
  
    // These methods provide the toolbar height and exclusion width, before the
-@@ -240,6 +253,7 @@ class VerticalTabStripRegionView final
+@@ -240,6 +259,8 @@ class VerticalTabStripRegionView final
  
    raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
    raw_ptr<views::Separator> top_button_separator_ = nullptr;
 +  raw_ptr<views::View> product_sidebar_view_ = nullptr;
++  bool space_layout_ = false;
    raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
    raw_ptr<views::View> gemini_button_ = nullptr;
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+index 4c53686233f550e3ced7fdf4a75c85301fea17a9..e12798585e607603ec2a1a0dd011279df9f0733b 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+@@ -26,6 +26,8 @@
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
+ 
++DEFINE_UI_CLASS_PROPERTY_KEY(bool, kPinnedTabsFourColumnGridKey, false)
++
+ namespace {
+ constexpr int kTabPadding = 4;
+ }  // namespace
+@@ -371,6 +373,15 @@ views::ProposedLayout PinnedTabContainerView::CalculateHorizontalLayout(
+   return layouts;
+ }
+ 
++bool PinnedTabContainerView::UsesFourColumnGrid() const {
++  for (const views::View* view = this; view; view = view->parent()) {
++    if (view->GetProperty(kPinnedTabsFourColumnGridKey)) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ views::ProposedLayout PinnedTabContainerView::CalculateVerticalLayout(
+     const views::SizeBounds& size_bounds) const {
+   views::ProposedLayout layouts;
+@@ -430,11 +441,30 @@ views::ProposedLayout PinnedTabContainerView::CalculateVerticalLayout(
+     child_width += std::floor(available_width / children_on_row);
+   }
+ 
++  // Cloud Chromium Space layout: four equal columns of favicon tiles,
++  // regardless of how many pinned tabs there are.
++  constexpr int kGridColumns = 4;
++  constexpr int kGridTileHeight = 42;
++  const bool four_column_grid = UsesFourColumnGrid() &&
++                                size_bounds.width().is_bounded() &&
++                                size_bounds.width().value() > 0;
++  if (four_column_grid) {
++    const int available_width =
++        size_bounds.width().value() -
++        GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
++    children_on_row = kGridColumns;
++    child_width = std::max(
++        1, (available_width - kTabPadding * (kGridColumns - 1)) / kGridColumns);
++  }
++
+   int row_index = 0;
+   for (auto* child : children) {
+     gfx::Rect bounds =
+         gfx::Rect(child->GetPreferredSize(views::SizeBounds(child_width, {})));
+     bounds.set_width(child_width);
++    if (four_column_grid) {
++      bounds.set_height(kGridTileHeight);
++    }
+ 
+     auto drag_data = GetVisualDataForDraggedView(*child);
+     const bool should_show_child = !(drag_data && drag_data->should_hide);
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+index 0c0aa68e467c01b5ae4aeaa3f56a5ffff8c5644a..4bdc80f1c0f30f93198aff8c9d8a1e10141a2ba5 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+@@ -10,10 +10,16 @@
+ #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_z_order_manager.h"
++#include "ui/base/class_property.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/views/layout/delegating_layout_manager.h"
+ #include "ui/views/view.h"
+ 
++// Cloud Chromium Space layout: set on an ancestor (the vertical tab strip
++// region) to lay vertical pinned tabs out as a fixed four-column grid of
++// favicon tiles instead of the stock width-fitted rows.
++extern const ui::ClassProperty<bool>* const kPinnedTabsFourColumnGridKey;
++
+ class TabCollectionNode;
+ 
+ // The view class that represents the pinned tab region for the
+@@ -58,6 +64,9 @@ class PinnedTabContainerView
+   const TabCollectionNode* GetCollectionNodeFromView(
+       const views::View& view) const override;
+ 
++  // Whether an ancestor requested the Cloud Chromium four-column tile grid.
++  bool UsesFourColumnGrid() const;
++
+   views::ProposedLayout CalculateHorizontalLayout(
+       const views::SizeBounds& size_bounds) const;
+   views::ProposedLayout CalculateVerticalLayout(
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
 index cc16ff231e9376213c81a219a2e9e790b8c26f23..070953825d0aaff7b69a9bbe14532752bc509601 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
@@ -33083,6 +35737,127 @@ index 3bd8c25ee8f32b95c2c61324c64d8e32d272f079..722ee33fcb2e8cc74251a11a7f6519cf
    // Handles a drop that occurred while this delegate is targeted.
    // This is only invoked if `CanDropTab` returned `true`.
    virtual void HandleTabDrop(DragController& controller) = 0;
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 59bce8b57571ef054cb1237bb25f59de8f3603db..b25ccfdf7d746655c808286037c43b976bb3aaa4 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -12,6 +12,7 @@
+ #include "base/containers/fixed_flat_map.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/i18n/number_formatting.h"
+ #include "base/i18n/rtl.h"
+ #include "base/metrics/histogram_functions.h"
+@@ -76,6 +77,7 @@
+ #include "chrome/browser/ui/views/extensions/extensions_toolbar_coordinator.h"
+ #include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/views/frame/custom_corners_background.h"
+ #include "chrome/browser/ui/views/frame/top_container_view.h"
+ #include "chrome/browser/ui/views/glic/glic_button_interface.h"
+@@ -411,6 +413,24 @@ void ToolbarView::Init() {
+ #endif
+ 
+   // Always add children in order from left to right, for accessibility.
++  auto* space_state_controller =
++      tabs::VerticalTabStripStateController::From(browser_);
++  const bool space_layout =
++      space_state_controller && space_state_controller->IsSpaceLayout();
++  if (space_layout) {
++    auto toggle = std::make_unique<ToolbarButton>(base::BindRepeating(
++        [](BrowserWindowInterface* browser) {
++          if (auto* controller =
++                  tabs::VerticalTabStripStateController::From(browser)) {
++            controller->RequestCollapse(false);
++          }
++        },
++        base::Unretained(browser_.get())));
++    toggle->SetVectorIcon(kDockToLeftIcon);
++    toggle->SetTooltipText(u"Show sidebar");
++    toggle->GetViewAccessibility().SetName(u"Show sidebar");
++    space_sidebar_toggle_ = AddChildView(std::move(toggle));
++  }
+   if (!features::IsWebUIBackForwardButtonEnabled()) {
+     back_ = AddChildView(std::make_unique<BackForwardButton>(
+         BackForwardButton::Direction::kBack,
+@@ -606,6 +626,16 @@ void ToolbarView::Init() {
+     app_menu_button_ = AddChildView(std::move(app_menu_button));
+   }
+ 
++  if (space_layout) {
++    auto spaces = std::make_unique<ToolbarButton>(base::BindRepeating(
++        [](BrowserView* view) { view->ToggleSpacesOverview(); },
++        base::Unretained(browser_view_.get())));
++    spaces->SetVectorIcon(kGridViewIcon);
++    spaces->SetTooltipText(u"Spaces");
++    spaces->GetViewAccessibility().SetName(u"Spaces");
++    spaces_button_ = AddChildView(std::move(spaces));
++  }
++
+   if (base::FeatureList::IsEnabled(contextual_tasks::kContextualTasks) &&
+       contextual_tasks::GetExpandButtonOption() ==
+           contextual_tasks::ExpandButtonOption::kToolbarCloseButton) {
+@@ -643,6 +673,15 @@ void ToolbarView::Init() {
+ 
+   auto* vertical_tab_strip_state_controller =
+       tabs::VerticalTabStripStateController::From(browser_view_->browser());
++  if (vertical_tab_strip_state_controller && space_sidebar_toggle_) {
++    space_collapse_subscription_ =
++        vertical_tab_strip_state_controller->RegisterOnCollapseChanged(
++            base::IgnoreArgs<tabs::VerticalTabStripCollapseState>(
++                base::BindRepeating(
++                    &ToolbarView::UpdateSpaceSidebarToggleVisibility,
++                    base::Unretained(this))));
++    UpdateSpaceSidebarToggleVisibility();
++  }
+   if (vertical_tab_strip_state_controller) {
+     vertical_tab_subscription_ =
+         vertical_tab_strip_state_controller->RegisterOnModeChanged(
+@@ -1492,6 +1531,14 @@ views::View* ToolbarView::GetDefaultFocusableChild() {
+   return location_bar_view_;
+ }
+ 
++void ToolbarView::UpdateSpaceSidebarToggleVisibility() {
++  if (!space_sidebar_toggle_) {
++    return;
++  }
++  auto* controller = tabs::VerticalTabStripStateController::From(browser_);
++  space_sidebar_toggle_->SetVisible(controller && controller->IsCollapsed());
++}
++
+ void ToolbarView::InitLayout() {
+   const int default_margin =
+       GetLayoutConstant(LayoutConstant::kToolbarIconDefaultMargin);
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.h b/chrome/browser/ui/views/toolbar/toolbar_view.h
+index 13b07c101e40aa20419fa561437d8451648510e8..591e6e442763ce4e5b5616d468678f52b8741bea 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.h
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
+@@ -469,6 +469,23 @@ class ToolbarView : public views::AccessiblePaneView,
+   // Subscription for when tab strip mode changes
+   base::CallbackListSubscription vertical_tab_subscription_;
+ 
++  // Cloud Chromium Space layout (Labs -> Cloud browsing): the sidebar toggle
++  // shown at the leading edge while the sidebar is collapsed, and the round
++  // Spaces button at the trailing edge.
++  void UpdateSpaceSidebarToggleVisibility();
++  raw_ptr<ToolbarButton> space_sidebar_toggle_ = nullptr;
++  raw_ptr<ToolbarButton> spaces_button_ = nullptr;
++  base::CallbackListSubscription space_collapse_subscription_;
++
++ public:
++  ToolbarButton* space_sidebar_toggle_for_testing() {
++    return space_sidebar_toggle_;
++  }
++  ToolbarButton* spaces_button() { return spaces_button_; }
++  ToolbarButton* spaces_button_for_testing() { return spaces_button_; }
++
++ private:
++
+   bool should_display_vertical_tabs_ = false;
+   bool should_show_glic_button_ = false;
+   bool should_show_glic_actor_ = false;
 diff --git a/chrome/browser/ui/webui/BUILD.gn b/chrome/browser/ui/webui/BUILD.gn
 index 2a4eae8943e6a1f1ad56a6f9891250ef126632cb..b3db1d1c5c32fd481611a17f0f48a49d76d4a49d 100644
 --- a/chrome/browser/ui/webui/BUILD.gn
