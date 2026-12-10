@@ -46,6 +46,12 @@ switching. The profile-keyed `SpaceRegistry` (cloud, lease and command-bar
 bindings) is kept as is; the window-level model sits on top of it in
 `SpaceWindowSwitcher`. Rekeying the registry by window is a follow-up.
 
+Also on December 10 the user chose to **keep agent and cloud Spaces live while
+hidden**: a Space that is cloud-paired or held by an active agent lease keeps
+rendering when another Space is swapped in, so the agent always sees the live
+page. It still appears in the overview. Ordinary hidden Spaces stop rendering
+as stock Chromium does.
+
 ## Open decisions
 
 | ID | Missing input / evidence | Work that can proceed |

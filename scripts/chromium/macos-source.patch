@@ -215,10 +215,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..2dac076d0548bccaaf588423eb1255c2ec056206
+index 0000000000000000000000000000000000000000..5fcfb362daec806d1d5b3f36e31aa1ece0e7275e
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,358 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -423,6 +423,8 @@ index 0000000000000000000000000000000000000000..2dac076d0548bccaaf588423eb1255c2
 +    "//ui/base",
 +    "//ui/gfx",
 +    "//chrome/browser/tab_list",
++    "//components/tabs:public",
++    "//content/public/browser",
 +    "//crypto",
 +  ]
 +
@@ -20566,10 +20568,10 @@ index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c067
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d7a2a6917e05f1d1ce2bb02cbc8c2e81586ebba
+index 0000000000000000000000000000000000000000..f89defa21e7722e2a542c7b25a7e655b324e57a0
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
-@@ -0,0 +1,507 @@
+@@ -0,0 +1,536 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -20626,8 +20628,37 @@ index 0000000000000000000000000000000000000000..4d7a2a6917e05f1d1ce2bb02cbc8c2e8
 +SpaceWindowSwitcher* SpaceBrowserService::window_switcher() {
 +  if (!window_switcher_) {
 +    window_switcher_ = std::make_unique<SpaceWindowSwitcher>();
++    // Agent and cloud Spaces stay live off screen (user decision,
++    // 2026-12-10): a hidden window would otherwise stop rendering and an agent
++    // would act on stale frames.
++    window_switcher_->SetKeepLiveCallback(base::BindRepeating(
++        &SpaceBrowserService::ShouldKeepSpaceLive, base::Unretained(this)));
++    keep_live_lease_subscription_ =
++        control_leases_.RegisterOnChanged(base::BindRepeating(
++            &SpaceWindowSwitcher::UpdateKeepLive,
++            base::Unretained(window_switcher_.get())));
 +  }
 +  return window_switcher_.get();
++}
++
++bool SpaceBrowserService::ShouldKeepSpaceLive(
++    BrowserWindowInterface* window) const {
++  if (!window || !window->GetProfile()) {
++    return false;
++  }
++  const std::optional<std::string> local_space_id =
++      GetLocalSpaceForProfile(window->GetProfile());
++  if (!local_space_id) {
++    return false;
++  }
++  if (native_bindings_.contains(*local_space_id)) {
++    return true;
++  }
++  const std::optional<SpaceControlLeaseRegistry::Lease> lease =
++      control_leases_.GetLease(*local_space_id);
++  return lease &&
++         lease->holder == SpaceControlLeaseRegistry::Holder::kAgent &&
++         lease->expires_at > base::Time::Now();
 +}
 +
 +base::WeakPtr<SpaceBrowserService> SpaceBrowserService::GetWeakPtr() {
@@ -21079,10 +21110,10 @@ index 0000000000000000000000000000000000000000..4d7a2a6917e05f1d1ce2bb02cbc8c2e8
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.h b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b20aa286aa263e8dec61f003c24d7af713bb42a
+index 0000000000000000000000000000000000000000..b041c0a34734abaea962a25286fcce47037a16ff
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,145 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -21137,6 +21168,10 @@ index 0000000000000000000000000000000000000000..7b20aa286aa263e8dec61f003c24d7af
 +  // Space layout (Labs -> Cloud browsing): one visible window per Space and
 +  // frame-matched swaps between Spaces of any profile. Created on first use.
 +  SpaceWindowSwitcher* window_switcher();
++
++  // Whether `window`'s Space keeps rendering while hidden: it is paired with a
++  // cloud Space, or an agent currently holds its control lease.
++  bool ShouldKeepSpaceLive(BrowserWindowInterface* window) const;
 +
 +  // Creates a controller whose registry and lease state are shared with the
 +  // browser process, while selection state is local to the caller/window.
@@ -21207,6 +21242,8 @@ index 0000000000000000000000000000000000000000..7b20aa286aa263e8dec61f003c24d7af
 +  std::vector<std::pair<std::string, std::string>> local_spaces_;
 +  std::map<std::string, NativeSpaceBinding, std::less<>> native_bindings_;
 +  size_t next_local_space_number_ = 1;
++  // Declared last so it is released before `control_leases_`.
++  base::CallbackListSubscription keep_live_lease_subscription_;
 +
 +  void LoadLocalSpaces();
 +  void LoadNativeSpaceBindings();
@@ -23195,10 +23232,10 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0e432ad7d6a3d805306fca2603634e2fd2ddf4e
+index 0000000000000000000000000000000000000000..700cdda6bd7435c14ed14be70cacea09b2e07dfd
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,556 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -23216,6 +23253,7 @@ index 0000000000000000000000000000000000000000..d0e432ad7d6a3d805306fca2603634e2
 +
 +#include "base/command_line.h"
 +#include "base/environment.h"
++#include "base/functional/bind.h"
 +#include "base/files/file_path.h"
 +#include "base/run_loop.h"
 +#include "base/strings/string_number_conversions.h"
@@ -23225,6 +23263,7 @@ index 0000000000000000000000000000000000000000..d0e432ad7d6a3d805306fca2603634e2
 +#include "base/threading/thread_restrictions.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
 +#include "chrome/browser/global_features.h"
 +#include "chrome/browser/profiles/profile.h"
@@ -23243,10 +23282,13 @@ index 0000000000000000000000000000000000000000..d0e432ad7d6a3d805306fca2603634e2
 +#include "chrome/common/chrome_switches.h"
 +#include "chrome/test/base/in_process_browser_test.h"
 +#include "chrome/test/base/ui_test_utils.h"
++#include "content/public/browser/web_contents.h"
 +#include "content/public/test/browser_test.h"
++#include "content/public/test/browser_test_utils.h"
 +#include "testing/gtest/include/gtest/gtest.h"
 +#include "ui/base/accelerators/accelerator.h"
 +#include "ui/base/base_window.h"
++#include "ui/base/page_transition_types.h"
 +#include "ui/compositor/layer.h"
 +#include "ui/events/event.h"
 +#include "ui/events/keycodes/keyboard_codes.h"
@@ -23644,6 +23686,109 @@ index 0000000000000000000000000000000000000000..d0e432ad7d6a3d805306fca2603634e2
 +  WaitForOverviewClosed(c);
 +  EXPECT_EQ(c, switcher()->visible_space());
 +  EXPECT_NE(b, switcher()->visible_space());
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, AgentSpaceStaysLiveWhileHidden) {
++  BrowserWindowInterface* agent_space = browser();
++  // An ordinary local Space is not kept live by the production policy.
++  EXPECT_FALSE(g_browser_process->GetFeatures()
++                   ->space_browser_service()
++                   ->ShouldKeepSpaceLive(agent_space));
++
++  // Treat the first Space as one an agent works in.
++  switcher()->SetKeepLiveCallback(base::BindRepeating(
++      [](BrowserWindowInterface* agent, BrowserWindowInterface* window) {
++        return window == agent;
++      },
++      base::Unretained(agent_space)));
++  content::WebContents* agent_page =
++      agent_space->GetTabStripModel()->GetActiveWebContents();
++  ASSERT_TRUE(agent_page);
++  EXPECT_FALSE(agent_page->IsBeingVisiblyCaptured());
++
++  // Swapping it away hides the window but keeps its page rendering.
++  BrowserWindowInterface* other_space = CreateSpace(agent_space->GetProfile());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !agent_space->GetWindow()->IsVisible(); }));
++  EXPECT_TRUE(switcher()->IsKeptLive(agent_space));
++  EXPECT_TRUE(agent_page->IsBeingVisiblyCaptured());
++  // The page itself still sees a visible document while its window is hidden.
++  EXPECT_EQ("visible", content::EvalJs(agent_page, "document.visibilityState"));
++
++  // A tab the agent opens while hidden is kept live too.
++  ASSERT_TRUE(AddTabAtIndexToBrowser(agent_space, 1, GURL("about:blank"),
++                                     ui::PAGE_TRANSITION_TYPED));
++  content::WebContents* second_page =
++      agent_space->GetTabStripModel()->GetWebContentsAt(1);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return second_page->IsBeingVisiblyCaptured(); }));
++
++  // An ordinary Space hidden behind it is not kept live.
++  switcher()->SwitchTo(agent_space);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return switcher()->visible_space() == agent_space; }));
++  EXPECT_FALSE(switcher()->IsKeptLive(agent_space));
++  EXPECT_FALSE(agent_page->IsBeingVisiblyCaptured());
++  EXPECT_FALSE(switcher()->IsKeptLive(other_space));
++  content::WebContents* other_page =
++      other_space->GetTabStripModel()->GetActiveWebContents();
++  EXPECT_FALSE(other_page->IsBeingVisiblyCaptured());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(other_page, "document.visibilityState") == "hidden";
++  }));
++}
++
++// The production policy: a local Space held by an agent lease stays live while
++// hidden and stops being kept live once the lease runs out.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, AgentLeaseKeepsLocalSpaceLive) {
++  SpaceBrowserService* service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  switcher();  // Installs the production keep-live policy.
++  const size_t before = switcher()->GetSpaces().size();
++  service->CreateLocalSpace();
++  BrowserWindowInterface* agent_space = nullptr;
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    for (BrowserWindowInterface* space : switcher()->GetSpaces()) {
++      if (service->GetLocalSpaceForProfile(space->GetProfile())) {
++        agent_space = space;
++      }
++    }
++    return agent_space && switcher()->GetSpaces().size() > before &&
++           switcher()->visible_space() == agent_space;
++  }));
++  const std::string space_id =
++      *service->GetLocalSpaceForProfile(agent_space->GetProfile());
++  EXPECT_FALSE(service->ShouldKeepSpaceLive(agent_space));
++
++  ASSERT_EQ(SpaceControlLeaseRegistry::ApplyResult::kApplied,
++            service->control_leases()->ApplyAuthoritativeLease({
++                .space_id = space_id,
++                .holder = SpaceControlLeaseRegistry::Holder::kAgent,
++                .principal_id = "space-layout-test-agent",
++                .epoch = 1,
++                .expires_at = base::Time::Now() + base::Seconds(6),
++                .runtime_generation = 1,
++            }));
++  EXPECT_TRUE(service->ShouldKeepSpaceLive(agent_space));
++
++  // Swap the agent's Space out: it keeps rendering behind the visible one.
++  switcher()->SwitchTo(browser());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return switcher()->visible_space() == browser(); }));
++  content::WebContents* agent_page =
++      agent_space->GetTabStripModel()->GetActiveWebContents();
++  ASSERT_TRUE(agent_page);
++  EXPECT_TRUE(switcher()->IsKeptLive(agent_space));
++  EXPECT_TRUE(agent_page->IsBeingVisiblyCaptured());
++  EXPECT_EQ("visible", content::EvalJs(agent_page, "document.visibilityState"));
++
++  // When the lease expires the periodic refresh lets the Space go to sleep.
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !switcher()->IsKeptLive(agent_space); }));
++  EXPECT_FALSE(agent_page->IsBeingVisiblyCaptured());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(agent_page, "document.visibilityState") == "hidden";
++  }));
 +}
 +
 +}  // namespace cloud_chrome::spaces
@@ -26733,10 +26878,10 @@ index 0000000000000000000000000000000000000000..29412881d03df383f57f98c0dd25a340
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_SIDEBAR_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc b/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..1bc7877eb730020381cb3b00aee41c3be07cd265
+index 0000000000000000000000000000000000000000..26dc3d0e641d3979dc8679be99eb48d896e6c0b1
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,404 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -26754,6 +26899,8 @@ index 0000000000000000000000000000000000000000..1bc7877eb730020381cb3b00aee41c3b
 +#include "chrome/browser/lifetime/browser_shutdown.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/tab_list/tab_list_interface.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "ui/base/base_window.h"
@@ -26764,6 +26911,7 @@ index 0000000000000000000000000000000000000000..1bc7877eb730020381cb3b00aee41c3b
 +namespace {
 +
 +constexpr char16_t kDefaultSpaceName[] = u"Space";
++constexpr base::TimeDelta kKeepLiveRefresh = base::Seconds(2);
 +
 +bool IsOnScreen(BrowserWindowInterface* window) {
 +  return window && window->GetWindow() && window->GetWindow()->IsVisible() &&
@@ -26896,6 +27044,7 @@ index 0000000000000000000000000000000000000000..1bc7877eb730020381cb3b00aee41c3b
 +      window->GetWindow()->Hide();
 +    }
 +  }
++  UpdateKeepLive();
 +  NotifyChanged();
 +}
 +
@@ -27047,6 +27196,8 @@ index 0000000000000000000000000000000000000000..1bc7877eb730020381cb3b00aee41c3b
 +    return;
 +  }
 +  const bool was_visible = browser == visible_space_;
++  // Release capture holds before the window's tabs go away.
++  it->second.live_holds.clear();
 +  state_.erase(it);
 +  std::erase(order_, browser);
 +  if (was_visible) {
@@ -27072,18 +27223,75 @@ index 0000000000000000000000000000000000000000..1bc7877eb730020381cb3b00aee41c3b
 +    window->GetWindow()->Activate();
 +    visible_space_ = window;
 +    MarkUsed(window);
++    UpdateKeepLive();
 +    NotifyChanged();
 +    return;
++  }
++}
++
++void SpaceWindowSwitcher::SetKeepLiveCallback(KeepLiveCallback callback) {
++  keep_live_ = std::move(callback);
++  UpdateKeepLive();
++}
++
++bool SpaceWindowSwitcher::IsKeptLive(BrowserWindowInterface* window) const {
++  auto it = state_.find(window);
++  return it != state_.end() && !it->second.live_holds.empty();
++}
++
++void SpaceWindowSwitcher::UpdateKeepLive() {
++  bool any_kept_live = false;
++  for (auto& [window, state] : state_) {
++    const bool keep = keep_live_ && !window->IsDeleteScheduled() &&
++                      window->GetWindow() && !IsOnScreen(window) &&
++                      keep_live_.Run(window);
++    if (!keep) {
++      state.live_holds.clear();
++      continue;
++    }
++    any_kept_live = true;
++    TabListInterface* tabs = TabListInterface::From(window);
++    if (!tabs) {
++      continue;
++    }
++    std::map<content::WebContents*, base::ScopedClosureRunner> holds;
++    for (int i = 0; i < tabs->GetTabCount(); ++i) {
++      tabs::TabInterface* tab = tabs->GetTab(i);
++      content::WebContents* contents = tab ? tab->GetContents() : nullptr;
++      if (!contents) {
++        continue;
++      }
++      auto existing = state.live_holds.find(contents);
++      if (existing != state.live_holds.end()) {
++        holds.emplace(contents, std::move(existing->second));
++      } else {
++        // Rendered as if visible, so the page and its frames stay current.
++        holds.emplace(contents, contents->IncrementCapturerCount(
++                                    gfx::Size(), /*stay_hidden=*/false,
++                                    /*stay_awake=*/true,
++                                    /*is_activity=*/false));
++      }
++    }
++    // Holds of tabs that left the window are released here.
++    state.live_holds = std::move(holds);
++  }
++  if (any_kept_live && !keep_live_timer_.IsRunning()) {
++    keep_live_timer_.Start(FROM_HERE, kKeepLiveRefresh,
++                           base::BindRepeating(
++                               &SpaceWindowSwitcher::UpdateKeepLive,
++                               base::Unretained(this)));
++  } else if (!any_kept_live) {
++    keep_live_timer_.Stop();
 +  }
 +}
 +
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_window_switcher.h b/chrome/browser/cloud_chrome/spaces/space_window_switcher.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c77a67006ae1038e9b60595f4fe7e8b59cbe5db1
+index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e093788b551439
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_window_switcher.h
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,152 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -27096,16 +27304,22 @@ index 0000000000000000000000000000000000000000..c77a67006ae1038e9b60595f4fe7e8b5
 +#include <vector>
 +
 +#include "base/callback_list.h"
++#include "base/functional/callback_helpers.h"
 +#include "base/functional/callback.h"
 +#include "base/memory/raw_ptr.h"
 +#include "base/memory/weak_ptr.h"
 +#include "base/scoped_observation.h"
++#include "base/timer/timer.h"
 +#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 +#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 +#include "ui/gfx/image/image_skia.h"
 +
 +class BrowserWindowInterface;
 +class Profile;
++
++namespace content {
++class WebContents;
++}
 +
 +namespace cloud_chrome::spaces {
 +
@@ -27174,6 +27388,17 @@ index 0000000000000000000000000000000000000000..c77a67006ae1038e9b60595f4fe7e8b5
 +  // window), activations are not adopted as Space switches.
 +  void SetAdoptionVetoCallback(base::RepeatingCallback<bool()> veto);
 +
++  // Decides which Spaces keep rendering while their window is hidden (Spaces
++  // an agent works in, or that are paired with a cloud Space). Their tabs are
++  // held as captured so the page stays live off screen.
++  using KeepLiveCallback =
++      base::RepeatingCallback<bool(BrowserWindowInterface*)>;
++  void SetKeepLiveCallback(KeepLiveCallback callback);
++  // Re-evaluates which hidden Spaces are kept live, for example after a
++  // control lease changes.
++  void UpdateKeepLive();
++  bool IsKeptLive(BrowserWindowInterface* window) const;
++
 +  [[nodiscard]] base::CallbackListSubscription RegisterOnChanged(
 +      base::RepeatingClosure callback);
 +
@@ -27187,6 +27412,8 @@ index 0000000000000000000000000000000000000000..c77a67006ae1038e9b60595f4fe7e8b5
 +    std::u16string name;
 +    gfx::ImageSkia thumbnail;
 +    uint64_t last_used = 0;
++    // Capture holds on the tabs of a hidden, kept-live Space.
++    std::map<content::WebContents*, base::ScopedClosureRunner> live_holds;
 +  };
 +
 +  bool IsEligible(BrowserWindowInterface* window) const;
@@ -27205,6 +27432,9 @@ index 0000000000000000000000000000000000000000..c77a67006ae1038e9b60595f4fe7e8b5
 +  EligibilityCallback eligibility_;
 +  WillHideCallback will_hide_callback_;
 +  base::RepeatingCallback<bool()> adoption_veto_;
++  KeepLiveCallback keep_live_;
++  // Picks up tabs opened in a kept-live Space while it is hidden.
++  base::RepeatingTimer keep_live_timer_;
 +  base::RepeatingClosureList change_callbacks_;
 +  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
 +      browser_collection_observation_{this};

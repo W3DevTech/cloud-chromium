@@ -44,6 +44,15 @@ stock Chromium.
   previous window's frame (or maximized state), shows and activates it, and
   hides the other Space windows. Closing the visible Space reveals the most
   recently used one. A tab drag that creates a window is not adopted as a switch.
+- **Agent and cloud Spaces stay live while hidden** (user decision, December
+  10). A hidden window normally stops rendering. When a hidden Space is
+  cloud-paired (it has a native Space binding) or held by an unexpired agent
+  lease, the switcher takes a visible capture hold on every tab
+  (`WebContents::IncrementCapturerCount`), so its pages keep painting and
+  report `document.visibilityState == "visible"`. The holds are released when
+  the Space comes back on screen, when the lease ends (lease changes and a 2 s
+  refresh re-check) or when the window closes. Such Spaces still appear in the
+  overview like any other.
 - **Labs description** now mentions the sidebar, the overview and Alt/Option+S.
 
 ## Commands and results
@@ -51,10 +60,10 @@ stock Chromium.
 ```
 autoninja -C out/WP07-R1-Coherent chrome browser_tests          # exit 0
 xvfb-run browser_tests --no-sandbox --gtest_filter='SpaceLayout*' \
-  --test-launcher-jobs=1 --test-launcher-retry-limit=0          # 8/8 passed
+  --test-launcher-jobs=1 --test-launcher-retry-limit=0          # 10/10 passed
 xvfb-run browser_tests --no-sandbox --gtest_filter='SpaceLayout*:CommandBar*:\
 SpaceProfile*:SpaceInput*:SpaceSidebar*:DevToolsActionExecutor*:\
-NativePageRuntime*:SnapshotRefs*' --test-launcher-jobs=1        # 44 run; 17 fail (all CommandBarBrowserTest, pre-existing)
+NativePageRuntime*:SnapshotRefs*' --test-launcher-jobs=1        # 46 run: 28 pass, 1 skipped (needs the isolated-X11 XTest helper), 17 fail (all CommandBarBrowserTest, pre-existing)
 ```
 
 `--no-sandbox` is required because the container runs as root (as in earlier
@@ -72,6 +81,12 @@ New tests (`chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc`):
 | `SpaceLayoutBrowserTest.PlusTileCreatesSpaceAndSwapsWindow` | pass |
 | `SpaceLayoutBrowserTest.CrossProfileSpaceSwitch` | pass |
 | `SpaceLayoutBrowserTest.AltSQuickSwitch` | pass |
+| `SpaceLayoutBrowserTest.AgentSpaceStaysLiveWhileHidden` | pass |
+| `SpaceLayoutBrowserTest.AgentLeaseKeepsLocalSpaceLive` | pass |
+
+The two keep-live tests check both sides: a hidden agent Space reports
+`visible` and is being captured, an ordinary hidden Space reports `hidden`, and
+an agent Space goes back to `hidden` once its lease expires.
 
 ### Command bar failures are pre-existing (A/B)
 
@@ -103,7 +118,9 @@ inactive) in `.agents/tasks/2026-12-10/01-qa-followups/`.
 - [Labs on: collapsed, no rail](labs-on-collapsed.png)
 - [Overview listing Spaces from two profiles](overview-two-profiles.png)
 - [New Space swapped in at the same frame](new-space-swapped-in.png)
-- [Recording of the 8 layout tests](space-layout-browsertests.mp4)
+- [Recording of the first 8 layout tests](space-layout-browsertests.mp4); the
+  two keep-live tests were added after it and are checked through page state,
+  not pixels
   (`CC_SPACE_TEST_PAUSE_MS=1800`, `--enable-pixel-output-in-tests`, ffmpeg
   x11grab at 15 fps)
 
@@ -128,10 +145,9 @@ strip past its zero width (now clipped, and asserted in the collapse test).
 
 ## Not done / follow-ups
 
-- **Agent and cloud Spaces under the one-visible rule (decision needed).**
-  Hidden windows stop rendering, so an agent driving a Space that is not on
-  screen gets stale frames. Options: exempt agent/cloud Spaces from the swap, or
-  keep the rule for all Spaces.
+- Keep-live is verified on Linux only. The cloud-paired path (native Space
+  binding) is covered by the same code as the lease path but has no dedicated
+  test. Kept-live Spaces use GPU and CPU while hidden.
 - `SpaceRegistry` stays profile-keyed; the window-level model sits on top in
   `SpaceWindowSwitcher`. Rekeying the registry by window is a follow-up.
 - Web contents are not yet inset in a rounded card.
