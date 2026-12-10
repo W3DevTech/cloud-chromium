@@ -174,3 +174,11 @@ Chromium trademarks (independent BSD-3-Clause prototype, not affiliated with Goo
   (Safari/Firefox) — only Chromium-based rendering was checked.
 - macOS-specific presentation of the site was not separately verified (CSS-level
   only; no macOS hardware involved).
+
+## Production deploy (added by the orchestrator, 2026-12-10)
+
+- First deploy run [48527659834](https://github.com/W3DevTech/cloud-chromium/actions/runs/48527659834) failed: `Error: Found invalid or discontinued Node.js Version: "26.x"` (the Vercel project setting). Fix in `f275265`: `"engines": {"node": "24.x"}` in `apps/site/package.json` and `node_version: '24'` for `W3Dev/vercel-deploy`.
+- Second run [48527869161](https://github.com/W3DevTech/cloud-chromium/actions/runs/48527869161): success.
+- `curl` against https://cloudchromium.w3dev.app/ (server: Vercel, HSTS on): `200` for `/`, `/features/`, `/get-started/`, `/faq/`, `/robots.txt`, `/sitemap-index.xml`, `/og.png`. GitHub links on the home page (repo, latest release, status.md, licence) return 200.
+- The per-deployment `*.vercel.app` URL returns `302` to Vercel login (deployment protection); the public domain is unaffected.
+- Download buttons link to the latest-release page, not to individual assets.

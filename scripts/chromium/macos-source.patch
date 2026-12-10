@@ -31476,10 +31476,10 @@ index 0000000000000000000000000000000000000000..8f3899db092471ada03a9bb48966c167
 +}  // namespace cloud_chrome
 diff --git a/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..9eac1d36637170654df39a50872d26a92b5a9792
+index 0000000000000000000000000000000000000000..641fafb94b9c450857b2e0943fb65fc386c2e4f7
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc
-@@ -0,0 +1,1842 @@
+@@ -0,0 +1,1853 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -31542,6 +31542,7 @@ index 0000000000000000000000000000000000000000..9eac1d36637170654df39a50872d26a9
 +#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 +#include "chrome/grit/generated_resources.h"
 +#include "chrome/test/base/in_process_browser_test.h"
++#include "content/public/browser/render_widget_host_view.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/test/browser_test.h"
 +#include "content/public/test/browser_test_utils.h"
@@ -32177,6 +32178,16 @@ index 0000000000000000000000000000000000000000..9eac1d36637170654df39a50872d26a9
 +  content::WebContents* bar_contents = FindWebContents(bar_widget->GetRootView());
 +  ASSERT_NE(bar_contents, nullptr);
 +  ASSERT_TRUE(content::WaitForLoadStop(bar_contents));
++  // Wait until the bar's page has focus and has answered a script round trip
++  // before pressing Esc. A key sent right after the bubble appears could be
++  // dropped before the bar's input path was live (about two runs in five on
++  // Linux); a user sees the bar first, and a second Esc closes it.
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    content::RenderWidgetHostView* view =
++        bar_contents->GetRenderWidgetHostView();
++    return view && view->HasFocus();
++  }));
++  ASSERT_TRUE(content::ExecJs(bar_contents, "true"));
 +  content::SimulateKeyPress(bar_contents, ui::DomKey::ESCAPE,
 +                            ui::DomCode::ESCAPE, ui::VKEY_ESCAPE,
 +                            /*control=*/false, /*shift=*/false, /*alt=*/false,

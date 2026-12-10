@@ -1,6 +1,15 @@
 # QA follow-ups after release v2026-12-09
 
-Status: **recorded, not started.** Nothing here is implemented. Start only when the user says so, using the [workflow](workflow.md).
+Status: **implemented on Linux, macOS pending CI.** The user started the [workflow](workflow.md) on 2026-12-10. Each item was coded by an opencode `aistack/coding-go` run launched by a haiku agent, checked by the orchestrator's scripts (patch regenerated and applying at `f1f1c8b`, outer tests and typecheck, Linux build, the item's browser tests), then committed to `main` and pushed.
+
+| ID | Commit | Evidence | Verified | Not verified |
+| --- | --- | --- | --- | --- |
+| QA-01 | `244ed58`, `43bc3a6` | [QA-01-icon.md](evidence/QA-01-icon.md) | patch carries `app.icns`, plist edits, bundle id; applies; Linux build | Dock/Finder icon and bundle plist on a macOS build |
+| QA-02 | `26189d9` | [QA-02-product-name.md](evidence/QA-02-product-name.md) | product-name strings and tabbed window title (browser tests) | macOS menu bar, About dialog, helper names |
+| QA-03 | `c65b83a` | [QA-03-command-bar.md](evidence/QA-03-command-bar.md) | Labs-only Cmd+T opens the bar; 19/19 `CommandBarBrowserTest` pass (was 17 broken) | Cmd+T on a Mac |
+| QA-04 | `7da423a` | [QA-04-guide-status.md](evidence/QA-04-guide-status.md) | Labs guide, `chrome://cloud-chrome-status`, sidebar badge, first-time hint | self-test button (not built), macOS |
+| QA-05 | `ea088f3` | [QA-05-first-run.md](evidence/QA-05-first-run.md) | first-run tab with override, not on second launch (browser tests) | macOS first launch |
+| QA-06 | `f9f9051`, `f275265` | [QA-06-site.md](evidence/QA-06-site.md) | https://cloudchromium.w3dev.app/ serves all four pages over HTTPS (deployed by `site-deploy.yml`) | — |
 
 Source: the user's manual QA of the published macOS build (`v2026-12-09`, tag commit `71fb60d` on `origin/main`). Findings below were verified by reading the repository on 2026-12-10; nothing was launched on macOS. Treat each "Cause" as a diagnosis to re-check at implementation time, not proven fact.
 
@@ -10,7 +19,13 @@ Source: the user's manual QA of the published macOS build (`v2026-12-09`, tag co
 - The user starts the workflow explicitly; nothing runs before that.
 - Open PRs were reviewed first. PR #1 ("Prepare workspace and Linux image for Chromium builds", stale since 2026-10-01, conflicting, partly superseded) was reviewed and closed on 2026-12-10. No PRs remain open.
 
-## Prerequisite: reconcile local `main` with `origin/main` (needs a user decision)
+Combined Linux regression on the final tree (2026-12-10): 61 tests across SpaceLayout, CommandBar, CloudStatus, product name, SpaceProfile, SpaceInput, SpaceSidebar, DevToolsActionExecutor, NativePageRuntime and SnapshotRefs: 59 passed, 2 skipped (need the isolated-X11 XTest helper), 1 flaky (`CommandBarBrowserTest.EscapeClosesBarAndRestoresFocus`, about 2 runs in 5). The test was fixed (see the QA-03 evidence); after the fix it passed 10 of 10 alone, and `CommandBar*:SpaceLayout*:CloudStatus*:CloudChromiumProductName*` passed 45 of 45.
+
+The macOS build of the final patch runs in CI (`macos-fork-build.yml` on push to `main`); macOS acceptance for QA-01 to QA-05 depends on it.
+
+## Prerequisite: reconcile local `main` with `origin/main` (resolved 2026-12-10)
+
+Resolved: local `main` was synced to `origin/main`; the old local-only work is kept in `refs/archive/stale-main-2026-12-06`, and QA-01 ported the branding from `47cb349`. The original note follows.
 
 "Work on main" is ambiguous today because the checkout at `/data/code/cloud-chromium` has a diverged `main`:
 
@@ -53,8 +68,8 @@ Answered by the user on 2026-12-10:
 2. **Command bar flag (QA-03):** the Labs toggle is the only user-facing switch. The feature flags stay only as developer overrides.
 3. **Vercel target (QA-06):** team id `team_bhbVYR6BqVYMXKwAp7F1k5ib`, project id `prj_jyWnBtG7JLuC86Wjv0it8VyDBKJe`. The token is collected through the secure input and stored as the repository secret `VERCEL_TOKEN`; never put it in a file or prompt. The two ids are not secret and go in the workflow files.
 
-Still open:
+Resolved during the run:
 
-4. **Deploy action name (QA-06):** you wrote `W3Dev/deploy-vercel`; the repository that exists is `W3Dev/vercel-deploy`. Using `W3Dev/vercel-deploy` unless told otherwise.
-5. **DNS (QA-06):** the `cloudchromium.w3dev.app` domain must be attached to the Vercel project and its DNS record created; who owns that step is not yet stated.
+4. **Deploy action name (QA-06):** `W3Dev/vercel-deploy`, pinned to a commit.
+5. **DNS (QA-06):** attached by the user; the domain served the site on 2026-12-10. The Vercel project's Node.js setting is 26.x, which Vercel rejects; the site pins Node 24 in `engines`.
 6. **Site content scope (QA-06):** which features the site may claim. Default: only what `status.md` records as verified, with experimental and unsigned caveats stated.
