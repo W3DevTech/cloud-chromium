@@ -12601,10 +12601,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb8b81860378e40ab06bfd81b99a73f25be1560c
+index 0000000000000000000000000000000000000000..c3d2f3b50a9a47f1591e665b4fb8e5fc7e434016
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,427 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -12630,6 +12630,21 @@ index 0000000000000000000000000000000000000000..fb8b81860378e40ab06bfd81b99a73f2
 +    "//chrome/common:constants",
 +    "//chrome/common:non_code_constants",
 +    "//components/prefs",
++  ]
++}
++
++# The first-run landing page: a single URL constant, the test override switch
++# and the first-run gate. Opened by the startup tab machinery on the first
++# launch of a user data dir.
++source_set("first_run_landing") {
++  sources = [
++    "first_run_landing.cc",
++    "first_run_landing.h",
++  ]
++  public_deps = [ "//url" ]
++  deps = [
++    "//base",
++    "//chrome/common:non_code_constants",
 +  ]
 +}
 +
@@ -12996,9 +13011,11 @@ index 0000000000000000000000000000000000000000..fb8b81860378e40ab06bfd81b99a73f2
 +      "//base/test:test_support",
 +      "//chrome/app:branded_strings",
 +      "//chrome/browser:browser_process",
++      "//chrome/browser/first_run",
 +      "//chrome/browser/profiles",
 +      "//chrome/browser/ui",
 +      "//chrome/browser/ui:browser_actions",
++      "//chrome/browser/ui/startup:startup",
 +      "//chrome/browser/ui/tabs:tabs",
 +      "//chrome/browser/ui/tabs:tab_model",
 +      "//chrome/browser/ui/views/cloud_chrome",
@@ -31088,6 +31105,94 @@ index 0000000000000000000000000000000000000000..b247b513196fb9b1e32e3516ee2f7d0e
 +}  // namespace cloud_chrome::command_bar
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_COMMAND_BAR_SPACE_COMMAND_BAR_ENVIRONMENT_H_
+diff --git a/chrome/browser/cloud_chrome/first_run_landing.cc b/chrome/browser/cloud_chrome/first_run_landing.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ccdcc53c1ad8f41db37e9963e2e1047244a9a88
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/first_run_landing.cc
+@@ -0,0 +1,41 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/first_run_landing.h"
++
++#include "base/command_line.h"
++#include "chrome/common/chrome_switches.h"
++
++namespace cloud_chrome {
++
++GURL GetFirstRunLandingUrl() {
++  const base::CommandLine* command_line =
++      base::CommandLine::ForCurrentProcess();
++  if (command_line->HasSwitch(switches::kCloudChromeFirstRunUrl)) {
++    GURL url(
++        command_line->GetSwitchValueASCII(switches::kCloudChromeFirstRunUrl));
++    if (url.is_valid()) {
++      return url;
++    }
++  }
++  return GURL(kFirstRunLandingUrl);
++}
++
++bool ShouldAddFirstRunLandingTab(bool is_first_run) {
++  if (!is_first_run) {
++    return false;
++  }
++  const base::CommandLine* command_line =
++      base::CommandLine::ForCurrentProcess();
++  // An explicit --cloudchromium-first-run-url opts a run (including a forced
++  // one) into the landing tab, so tests can exercise it against a local page.
++  if (command_line->HasSwitch(switches::kCloudChromeFirstRunUrl)) {
++    return true;
++  }
++  // --force-first-run replays the first-run machinery for browser tests; their
++  // assertions (and automation) must not get the product landing page.
++  return !command_line->HasSwitch(switches::kForceFirstRun);
++}
++
++}  // namespace cloud_chrome
+diff --git a/chrome/browser/cloud_chrome/first_run_landing.h b/chrome/browser/cloud_chrome/first_run_landing.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9346c933e03b52d2acb01f4b6b357a2a2bbae007
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/first_run_landing.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_FIRST_RUN_LANDING_H_
++#define CHROME_BROWSER_CLOUD_CHROME_FIRST_RUN_LANDING_H_
++
++#include "url/gurl.h"
++
++namespace cloud_chrome {
++
++// The page Cloud Chromium opens as the first tab of the very first launch of a
++// user data dir, so a new user learns what the browser adds over stock
++// Chromium. It is shown once per user data dir, regardless of the Labs state.
++// A release that ships this tab must wait until the site is live at this URL.
++inline constexpr char kFirstRunLandingUrl[] = "https://cloudchromium.w3dev.app/";
++
++// Returns the URL to open as the first-run landing tab: the value of the
++// --cloudchromium-first-run-url command-line override when it holds a valid
++// URL (used by tests to point the tab at a local page), otherwise
++// kFirstRunLandingUrl.
++GURL GetFirstRunLandingUrl();
++
++// Whether this launch should add GetFirstRunLandingUrl() as its first tab.
++// `is_first_run` comes from first_run::IsChromeFirstRun(): true only on the
++// first launch of a user data dir, so later launches and --no-first-run (tests,
++// automation, headless and CDP launches) never see the page. The page is also
++// skipped under --force-first-run, which browser tests use to replay the
++// first-run machinery and which must not open a product page; an explicit
++// --cloudchromium-first-run-url opts a run back in.
++bool ShouldAddFirstRunLandingTab(bool is_first_run);
++
++}  // namespace cloud_chrome
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_FIRST_RUN_LANDING_H_
 diff --git a/chrome/browser/cloud_chrome/identity/login_callback.cc b/chrome/browser/cloud_chrome/identity/login_callback.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..b0621a1f6034c73cbfe7721fb9345b20d2713222
@@ -36081,17 +36186,18 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..700cdda6bd7435c14ed14be70cacea09b2e07dfd
+index 0000000000000000000000000000000000000000..c54bffccc3834cd2788642b5eb87163d4ce93fb9
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,686 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +// Browser tests for the Cloud Chromium Space layout (Labs -> Cloud browsing):
 +// the full-height sidebar, the collapsed state, the toolbar Spaces button and
-+// overview, cross-profile Space switching, new Spaces and Alt+S quick switch.
++// overview, cross-profile Space switching, new Spaces, Alt+S quick switch, and
++// the first-run landing page.
 +//
 +// Set CC_SPACE_TEST_PAUSE_MS to hold each visible step on screen so a screen
 +// recorder (for example ffmpeg x11grab under Xvfb) can capture it.
@@ -36114,11 +36220,15 @@ index 0000000000000000000000000000000000000000..700cdda6bd7435c14ed14be70cacea09
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
++#include "chrome/browser/first_run/first_run.h"
 +#include "chrome/browser/global_features.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/profiles/profile_test_util.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/startup/startup_browser_creator.h"
++#include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
++#include "chrome/browser/ui/startup/startup_types.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_overview_view.h"
@@ -36638,6 +36748,131 @@ index 0000000000000000000000000000000000000000..700cdda6bd7435c14ed14be70cacea09
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    return content::EvalJs(agent_page, "document.visibilityState") == "hidden";
 +  }));
++}
++
++// ---------------------------------------------------------------------------
++// QA-05: the first launch of a user data dir opens the Cloud Chromium landing
++// page (chrome/browser/cloud_chrome/first_run_landing.h) as the first tab of a
++// normal window; later launches of the same user data dir do not.
++
++namespace {
++
++// Runs one browser launch through the real startup-tab machinery, the way a
++// fresh process launch would, and returns the window it opened.
++BrowserWindowInterface* RunStartupLaunch(
++    BrowserWindowInterface* existing_window,
++    chrome::startup::IsFirstRun is_first_run) {
++  StartupBrowserCreator browser_creator;
++  base::CommandLine launch_command_line(base::CommandLine::NO_PROGRAM);
++  StartupBrowserCreatorImpl launch(base::FilePath(), launch_command_line,
++                                   &browser_creator, is_first_run);
++  launch.Launch(existing_window->GetProfile(),
++                chrome::startup::IsProcessStartup::kYes,
++                /*restore_tabbed_browser=*/true);
++  return ui_test_utils::GetBrowserNotInSet({existing_window});
++}
++
++// Re-reads the first-run sentinel/switch state for a simulated launch. The
++// sentinel lookup does blocking file IO, which a browser test body must wrap.
++void ResetFirstRunStateForSimulatedLaunch() {
++  base::ScopedAllowBlockingForTesting allow_blocking;
++  first_run::ResetCachedSentinelDataForTesting();
++}
++
++// Warms and reports the first-run state for the next simulated launch. The
++// cache is populated here, in an allow-blocking scope, so the launch itself
++// stays free of blocking IO.
++bool IsSimulatedLaunchFirstRun() {
++  base::ScopedAllowBlockingForTesting allow_blocking;
++  return first_run::IsChromeFirstRun();
++}
++
++}  // namespace
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       FirstRunOpensLandingPageAsFirstTab) {
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const GURL landing =
++      embedded_test_server()->GetURL("/first-run-landing.html");
++  base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
++  // Force the first run the way the upstream first-run tests do
++  // (--force-first-run) and point the landing tab at the embedded test server
++  // so the test needs no network. The override also opts this forced run into
++  // the landing page, which --force-first-run alone suppresses.
++  command_line->AppendSwitch(switches::kForceFirstRun);
++  command_line->AppendSwitchASCII(switches::kCloudChromeFirstRunUrl,
++                                  landing.spec());
++  ResetFirstRunStateForSimulatedLaunch();
++  ASSERT_TRUE(IsSimulatedLaunchFirstRun());
++
++  BrowserWindowInterface* launched =
++      RunStartupLaunch(browser(), chrome::startup::IsFirstRun::kYes);
++  ASSERT_TRUE(launched);
++  EXPECT_EQ(BrowserWindowInterface::TYPE_NORMAL, launched->GetType());
++  TabStripModel* tabs = launched->GetTabStripModel();
++  ASSERT_EQ(1, tabs->count());
++  EXPECT_EQ(landing, tabs->GetWebContentsAt(0)->GetVisibleURL());
++
++  // Restore the test harness state.
++  command_line->RemoveSwitch(switches::kForceFirstRun);
++  command_line->RemoveSwitch(switches::kCloudChromeFirstRunUrl);
++  ResetFirstRunStateForSimulatedLaunch();
++}
++
++// The landing page is shown once per user data dir: the first launch records
++// the first-run sentinel and a second launch must not open the page again.
++// PRE_ and the paired test share the test user data dir.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       PRE_SecondLaunchKeepsLandingPageClosed) {
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const GURL landing =
++      embedded_test_server()->GetURL("/first-run-landing.html");
++  base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
++  command_line->AppendSwitch(switches::kForceFirstRun);
++  command_line->AppendSwitchASCII(switches::kCloudChromeFirstRunUrl,
++                                  landing.spec());
++  ResetFirstRunStateForSimulatedLaunch();
++  ASSERT_TRUE(IsSimulatedLaunchFirstRun());
++  // The first launch itself records the sentinel, as the browser main does
++  // (ChromeBrowserMainParts: first_run::CreateSentinelIfNeeded()).
++  {
++    base::ScopedAllowBlockingForTesting allow_blocking;
++    first_run::CreateSentinelIfNeeded();
++  }
++
++  BrowserWindowInterface* launched =
++      RunStartupLaunch(browser(), chrome::startup::IsFirstRun::kYes);
++  ASSERT_TRUE(launched);
++  TabStripModel* tabs = launched->GetTabStripModel();
++  ASSERT_EQ(1, tabs->count());
++  EXPECT_EQ(landing, tabs->GetWebContentsAt(0)->GetVisibleURL());
++
++  command_line->RemoveSwitch(switches::kForceFirstRun);
++  command_line->RemoveSwitch(switches::kCloudChromeFirstRunUrl);
++  ResetFirstRunStateForSimulatedLaunch();
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       SecondLaunchKeepsLandingPageClosed) {
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const GURL landing =
++      embedded_test_server()->GetURL("/first-run-landing.html");
++  base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
++  // Keep the override pointed at the test server so a failure never touches
++  // the network; the landing page must simply not open.
++  command_line->AppendSwitchASCII(switches::kCloudChromeFirstRunUrl,
++                                  landing.spec());
++  // The PRE_ launch created the first-run sentinel: this is a later launch.
++  ResetFirstRunStateForSimulatedLaunch();
++  ASSERT_FALSE(IsSimulatedLaunchFirstRun());
++
++  BrowserWindowInterface* launched =
++      RunStartupLaunch(browser(), chrome::startup::IsFirstRun::kNo);
++  ASSERT_TRUE(launched);
++  TabStripModel* tabs = launched->GetTabStripModel();
++  ASSERT_EQ(1, tabs->count());
++  EXPECT_NE(landing, tabs->GetWebContentsAt(0)->GetVisibleURL());
++  command_line->RemoveSwitch(switches::kCloudChromeFirstRunUrl);
 +}
 +
 +}  // namespace cloud_chrome::spaces
@@ -46327,6 +46562,47 @@ index 67af5a42c04eec3fec5364b13d7715fac7bf5e68..660204597c7859b9721888a3bb65f204
  };
  
  #endif  // CHROME_BROWSER_UI_BROWSER_WINDOW_PUBLIC_EMBEDDER_BROWSER_WINDOW_FEATURES_H_
+diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
+index 8b593031e4160c7c8a26943abe46b7f442b6d263..ba5f1c0e4a6f9cf2726c3dfa9c14cf20c6ac28d8 100644
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -139,6 +139,7 @@ source_set("impl") {
+     "//chrome/browser:browser_process",
+     "//chrome/browser:defaults",
+     "//chrome/browser/actor",
++    "//chrome/browser/cloud_chrome:first_run_landing",
+     "//chrome/browser/devtools",
+     "//chrome/browser/first_run",
+     "//chrome/browser/headless",
+diff --git a/chrome/browser/ui/startup/startup_tab_provider.cc b/chrome/browser/ui/startup/startup_tab_provider.cc
+index 0ce9c1210619b1cc1a6fca001c978ebf50519435..6e226bd13b1d890bba2d71dcdfe15fc5848790c6 100644
+--- a/chrome/browser/ui/startup/startup_tab_provider.cc
++++ b/chrome/browser/ui/startup/startup_tab_provider.cc
+@@ -16,6 +16,7 @@
+ #include "base/strings/string_util.h"
+ #include "base/threading/thread_restrictions.h"
+ #include "build/build_config.h"
++#include "chrome/browser/cloud_chrome/first_run_landing.h"
+ #include "chrome/browser/first_run/first_run.h"
+ #include "chrome/browser/prefs/session_startup_pref.h"
+ #include "chrome/browser/profile_resetter/triggered_profile_resetter.h"
+@@ -107,9 +108,15 @@ StartupTabs StartupTabProviderImpl::GetDistributionFirstRunTabs(
+   if (!browser_creator) {
+     return StartupTabs();
+   }
++  const bool is_first_run = first_run::IsChromeFirstRun();
+   StartupTabs tabs = GetInitialPrefsTabsForState(
+-      first_run::IsChromeFirstRun(), browser_creator->first_run_tabs_);
++      is_first_run, browser_creator->first_run_tabs_);
+   browser_creator->first_run_tabs_.clear();
++  // Cloud Chromium opens its landing page as the first tab of the first launch
++  // of a user data dir, regardless of the Labs state; see first_run_landing.h.
++  if (cloud_chrome::ShouldAddFirstRunLandingTab(is_first_run)) {
++    tabs.insert(tabs.begin(), StartupTab(cloud_chrome::GetFirstRunLandingUrl()));
++  }
+   return tabs;
+ }
+ 
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
 index 4c885cba778e7d8823127d36b1afe355a4cee346..b002705d49483d7e983bb0e9d249cb4ac88b5542 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
@@ -54548,10 +54824,22 @@ index 1a6b899b4bc3a35a53ca99d9b8b6d8cf25e7ea6a..adcaf359b82fe4fef6f2cd7a2b236397
  
  #if BUILDFLAG(IS_MAC)
 diff --git a/chrome/common/chrome_switches.h b/chrome/common/chrome_switches.h
-index 58a7df2b46a1479924464c847d7879d02baa9694..c9441989cce3ffe88faab3a459d0d5cdfa2a3887 100644
+index 58a7df2b46a1479924464c847d7879d02baa9694..f00a0beb346777983f77c096296c349b9cee7ae8 100644
 --- a/chrome/common/chrome_switches.h
 +++ b/chrome/common/chrome_switches.h
-@@ -309,6 +309,11 @@ inline constexpr char kEnableAudioDebugRecordingsFromExtension[] =
+@@ -181,6 +181,11 @@ inline constexpr char kCheckForUpdateIntervalSec[] =
+ // Comma-separated list of SSL cipher suites to disable.
+ inline constexpr char kCipherSuiteBlacklist[] = "cipher-suite-blacklist";
+ 
++// Overrides the page Cloud Chromium opens as the first tab of the first launch
++// of a user data dir (see chrome/browser/cloud_chrome/first_run_landing.h).
++// Used by tests to point the landing tab at a local page.
++inline constexpr char kCloudChromeFirstRunUrl[] = "cloudchromium-first-run-url";
++
+ // Prints licensing information (same content as found in about:credits) and
+ // quits.
+ inline constexpr char kCredits[] = "credits";
+@@ -309,6 +314,11 @@ inline constexpr char kEnableAudioDebugRecordingsFromExtension[] =
  // Enable auto-reload of pages on top-level error.
  inline constexpr char kEnableAutoReload[] = "enable-auto-reload";
  
