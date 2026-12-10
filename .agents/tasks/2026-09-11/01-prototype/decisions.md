@@ -11,6 +11,11 @@
 - Authenticate the browser product with our auth server, not Google browser sign-in.
 - Cloud Spaces run fully in the cloud and appear in the macOS browser through remote tab surfaces.
 - A local tab can reopen in a Cloud Space; loss of unsaved page state is accepted.
+- CloudChromium uses the macOS bundle identifier `dev.cloudchromium.CloudChromium`
+  and a dedicated cloud-and-browser icon. Both ship through the single
+  [native source patch](../../../../scripts/chromium/macos-source.patch) that CI
+  applies; do not apply a separate branding patch. Retain the identifier when
+  selecting a signing team under D3.
 
 ## Proposed implementation defaults (not additional user promises)
 
