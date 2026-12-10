@@ -89,9 +89,39 @@ the Vercel adapter; marketing pages stay prerendered.
   `wss://*.on.boat.dev` and check the exact origin in the handler. Decide
   during implementation; the second is simpler.
 
+## Spike results (December 10)
+
+Phase 1 ran on a small sandbox with stock Chrome; details in
+[the evidence](../evidence/boat-spike-2026-12-10.md). The design holds, with
+these changes:
+
+- **A stopped sandbox's URL does not answer and is not woken by a request.**
+  The launcher is required, and the native app needs a short request timeout
+  that sends the user back to the launcher.
+- **Every start sets a fixed hostname** (`sudo hostname cloudchromium-worker`)
+  before the worker starts. Fork, create-from-snapshot and a resume after
+  about 10 minutes land on a new machine with a new hostname, and Chrome's
+  profile locks embed the hostname. With it, all Spaces reopened after an
+  unclean stop.
+- **The launcher starts the worker itself** with a detached command after
+  create, fork or cold resume; a quick resume (same machine) keeps it running.
+  The launcher checks `/healthz` first and starts the worker only if needed.
+- **New users are created from a saved golden snapshot** (`POST /sandboxes`
+  with `from`) and `noEnv: true`. The golden sandbox must be saved with the
+  worker stopped and no user profiles. Cold start measured: about 10 s to a
+  public `/healthz`.
+- **Re-hosting is not needed after resume**; the URL kept working. Host once
+  at creation with `public: true, localhost: true`.
+- **Capacity:** about 250 MB per open Space; 6–8 open Spaces per small sandbox.
+- **Rate limits** can key on `X-Forwarded-For` (first entry) or
+  `CF-Connecting-IP`; boat sends both.
+- Still open: which key preset the launcher needs (the spike used
+  `full-sandbox`), the W3Dev fork build in a sandbox, and `exact` snapshots for
+  profile consistency on stop.
+
 ## Phases and gates
 
-1. **boat spike** (needs a boat API key). Go/no-go on: fork time from a golden
+1. **boat spike** — done December 10 (see results above). It checked: fork time from a golden
    snapshot; resume time; whether the worker can start on its own after resume
    or must be started with `exec`; which key preset allows fork, resume, exec,
    host and stop; `/stream` and WebSockets through `on.boat.dev`;
