@@ -12601,10 +12601,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3d2f3b50a9a47f1591e665b4fb8e5fc7e434016
+index 0000000000000000000000000000000000000000..bf3de7fa743c74b1ab6ba40fa76a3b6bba8f6606
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,428 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -12992,6 +12992,7 @@ index 0000000000000000000000000000000000000000..c3d2f3b50a9a47f1591e665b4fb8e5fc
 +      sources += [
 +        "spaces/command_bar_browsertest.cc",
 +        "spaces/space_layout_browsertest.cc",
++        "spaces/space_restore_browsertest.cc",
 +        "spaces/space_sidebar_browsertest.cc",
 +        "status/cloud_status_browsertest.cc",
 +      ]
@@ -38774,6 +38775,333 @@ index 0000000000000000000000000000000000000000..32429d5ef2abc1d825ff4e65c207fae6
 +}  // namespace cloud_chrome::spaces
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_REGISTRY_H_
+diff --git a/chrome/browser/cloud_chrome/spaces/space_restore_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_restore_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b7880999c5ce07d517caa95ec89564b8306263d
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/spaces/space_restore_browsertest.cc
+@@ -0,0 +1,321 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser tests for per-Space sidebar state and restart restore in the Cloud
++// Chromium Space layout (Labs -> Cloud browsing).
++//
++// Each feature runs as a PRE_/main pair. The PRE_ test configures Spaces and
++// leaves the profile so the next test's startup restores the session ("Continue
++// where you left off", SessionStartupPref::LAST). The main test inspects the
++// restored windows. Only the Space layout is covered here; Labs off stays stock
++// Chromium (see space_layout_browsertest.cc).
++
++#include <vector>
++
++#include "base/command_line.h"
++#include "base/test/run_until.h"
++#include "base/test/test_future.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/browser/prefs/session_startup_pref.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
++#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
++#include "chrome/common/chrome_switches.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/test/browser_test.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "ui/base/base_window.h"
++#include "ui/base/page_transition_types.h"
++#include "url/gurl.h"
++
++namespace cloud_chrome::spaces {
++
++namespace {
++
++// Distinct, local URLs for the pinned tabs. chrome:// URLs need no network and
++// are restored across the restart like ordinary tabs.
++constexpr char kSpaceAPinOne[] = "chrome://version/";
++constexpr char kSpaceAPinTwo[] = "chrome://credits/";
++constexpr char kSpaceBPinOne[] = "chrome://terms/";
++
++}  // namespace
++
++class SpaceRestoreBrowserTest : public InProcessBrowserTest {
++ protected:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
++
++  SpaceWindowSwitcher* switcher() {
++    return g_browser_process->GetFeatures()
++        ->space_browser_service()
++        ->window_switcher();
++  }
++
++  // Creates a Space in `profile` and waits until it is the visible Space.
++  BrowserWindowInterface* CreateSpace(Profile* profile) {
++    base::test::TestFuture<BrowserWindowInterface*> created;
++    switcher()->CreateSpace(profile, created.GetCallback());
++    BrowserWindowInterface* window = created.Get();
++    EXPECT_TRUE(window);
++    EXPECT_TRUE(base::test::RunUntil(
++        [&] { return switcher()->visible_space() == window; }));
++    return window;
++  }
++
++  // Exactly one Space window is on screen.
++  int VisibleSpaceCount() {
++    int visible = 0;
++    for (BrowserWindowInterface* space : switcher()->GetSpaces()) {
++      if (space->GetWindow()->IsVisible()) {
++        ++visible;
++      }
++    }
++    return visible;
++  }
++
++  // Makes "Continue where you left off" the startup behavior, persisted to the
++  // profile so the next (main) test restores these windows.
++  static void RestoreLastSessionOnRestart(Profile* profile) {
++    SessionStartupPref::SetStartupPref(
++        profile, SessionStartupPref(SessionStartupPref::LAST));
++  }
++
++  static void WaitUntilSettled(SpaceWindowSwitcher* switcher,
++                               size_t expected_spaces) {
++    EXPECT_TRUE(base::test::RunUntil([&] {
++      int visible = 0;
++      for (BrowserWindowInterface* space : switcher->GetSpaces()) {
++        if (space->GetWindow()->IsVisible()) {
++          ++visible;
++        }
++      }
++      return switcher->GetSpaces().size() == expected_spaces && visible == 1;
++    }));
++  }
++};
++
++// The Space sidebar width can be dragged only between 200 and 360 px, and the
++// clamp is persisted for the Space window (spaces layout spec §1).
++IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest, SidebarWidthClampsToSpaceBounds) {
++  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser());
++  VerticalTabStripRegionView* sidebar =
++      view->vertical_tab_strip_region_view_for_testing();
++  auto* controller = tabs::VerticalTabStripStateController::From(browser());
++  ASSERT_TRUE(sidebar);
++  ASSERT_TRUE(controller);
++  ASSERT_TRUE(view->IsSpaceLayout());
++  view->GetWidget()->LayoutRootViewIfNecessary();
++
++  // Dragging past the maximum clamps to 360 and stays expanded.
++  sidebar->OnResize(/*resize_amount=*/500, /*done_resizing=*/true);
++  EXPECT_FALSE(controller->IsCollapsed());
++  EXPECT_EQ(tabs::kSpaceSidebarMaxWidth, controller->GetUncollapsedWidth());
++
++  // Dragging below the minimum (but above the collapse snap) clamps to 200.
++  const int narrow_amount =
++      (tabs::kSpaceSidebarMinWidth - 30) - sidebar->width();
++  sidebar->OnResize(narrow_amount, /*done_resizing=*/true);
++  EXPECT_FALSE(controller->IsCollapsed());
++  EXPECT_EQ(tabs::kSpaceSidebarMinWidth, controller->GetUncollapsedWidth());
++}
++
++// Two Spaces with different sidebar widths and collapsed states. The widths are
++// deliberately outside 200-360 so restart also proves the per-window value is
++// clamped into the Space range.
++IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
++                       PRE_WidthAndCollapsedStateSurviveRestart) {
++  RestoreLastSessionOnRestart(browser()->GetProfile());
++
++  BrowserWindowInterface* expanded = browser();
++  BrowserWindowInterface* collapsed = CreateSpace(expanded->GetProfile());
++
++  auto* expanded_controller =
++      tabs::VerticalTabStripStateController::From(expanded);
++  auto* collapsed_controller =
++      tabs::VerticalTabStripStateController::From(collapsed);
++  ASSERT_TRUE(expanded_controller);
++  ASSERT_TRUE(collapsed_controller);
++
++  expanded_controller->SetUncollapsedWidth(500);
++  collapsed_controller->SetUncollapsedWidth(150);
++  collapsed_controller->RequestCollapse(true);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return collapsed_controller->IsCollapsed() &&
++           expanded_controller->GetUncollapsedWidth() == 500 &&
++           collapsed_controller->GetUncollapsedWidth() == 150;
++  }));
++
++  // End with the expanded Space active, so it is the one restored visible.
++  switcher()->SwitchTo(expanded);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return switcher()->visible_space() == expanded && expanded->IsActive();
++  }));
++  ASSERT_EQ(2u, switcher()->GetSpaces().size());
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
++                       WidthAndCollapsedStateSurviveRestart) {
++  WaitUntilSettled(switcher(), /*expected_spaces=*/2);
++
++  BrowserWindowInterface* expanded = nullptr;
++  BrowserWindowInterface* collapsed = nullptr;
++  for (BrowserWindowInterface* space : switcher()->GetSpaces()) {
++    auto* controller = tabs::VerticalTabStripStateController::From(space);
++    ASSERT_TRUE(controller);
++    ASSERT_TRUE(controller->IsSpaceLayout());
++    if (controller->IsCollapsed()) {
++      collapsed = space;
++    } else {
++      expanded = space;
++    }
++  }
++  ASSERT_TRUE(expanded);
++  ASSERT_TRUE(collapsed);
++  ASSERT_NE(expanded, collapsed);
++
++  // Each Space restored its own width, clamped into 200-360, and its own
++  // collapsed state.
++  auto* expanded_controller =
++      tabs::VerticalTabStripStateController::From(expanded);
++  auto* collapsed_controller =
++      tabs::VerticalTabStripStateController::From(collapsed);
++  EXPECT_FALSE(expanded_controller->IsCollapsed());
++  EXPECT_EQ(tabs::kSpaceSidebarMaxWidth,
++            expanded_controller->GetUncollapsedWidth());
++  EXPECT_TRUE(collapsed_controller->IsCollapsed());
++  EXPECT_EQ(tabs::kSpaceSidebarMinWidth,
++            collapsed_controller->GetUncollapsedWidth());
++
++  // The last active Space is the only visible one.
++  EXPECT_EQ(expanded, switcher()->visible_space());
++  EXPECT_TRUE(expanded->GetWindow()->IsVisible());
++  EXPECT_FALSE(collapsed->GetWindow()->IsVisible());
++}
++
++// Every restored Space is adopted by the switcher; the last active Space is the
++// visible one and the others are restored hidden (spaces layout spec §5).
++IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
++                       PRE_LastActiveSpaceRestoresVisible) {
++  RestoreLastSessionOnRestart(browser()->GetProfile());
++
++  BrowserWindowInterface* first = browser();
++  BrowserWindowInterface* last_active = CreateSpace(first->GetProfile());
++
++  // Visit the first Space again and then the new one, so the *second* created
++  // window is the last active Space at quit. This distinguishes "last active"
++  // from "first restored window".
++  switcher()->SwitchTo(first);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return switcher()->visible_space() == first && first->IsActive();
++  }));
++  switcher()->SwitchTo(last_active);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return switcher()->visible_space() == last_active && last_active->IsActive();
++  }));
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest, LastActiveSpaceRestoresVisible) {
++  WaitUntilSettled(switcher(), /*expected_spaces=*/2);
++  std::vector<BrowserWindowInterface*> spaces = switcher()->GetSpaces();
++  ASSERT_EQ(2u, spaces.size());
++
++  // Both windows are Spaces (restored hidden ones are adopted too).
++  EXPECT_TRUE(switcher()->IsSpace(spaces[0]));
++  EXPECT_TRUE(switcher()->IsSpace(spaces[1]));
++
++  // Creation order is stable across the restart: the first Space was created
++  // first, the last active one second. Only the last active one is on screen.
++  BrowserWindowInterface* first = spaces[0];
++  BrowserWindowInterface* last_active = spaces[1];
++  EXPECT_EQ(last_active, switcher()->visible_space());
++  EXPECT_TRUE(last_active->GetWindow()->IsVisible());
++  EXPECT_FALSE(first->GetWindow()->IsVisible());
++
++  // The hidden Space is still a live Space: switching to it swaps windows.
++  switcher()->SwitchTo(first);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return switcher()->visible_space() == first && first->IsActive();
++  }));
++  EXPECT_TRUE(first->GetWindow()->IsVisible());
++  EXPECT_FALSE(last_active->GetWindow()->IsVisible());
++  EXPECT_EQ(1, VisibleSpaceCount());
++}
++
++// Pinned tabs are per Space and survive the restart with the Space that owns
++// them (spaces layout spec §1 and the acceptance checks).
++IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
++                       PRE_PinnedTabsPerSpaceSurviveRestart) {
++  RestoreLastSessionOnRestart(browser()->GetProfile());
++
++  BrowserWindowInterface* first = browser();
++  // Two pinned tabs at the top of the first Space.
++  ASSERT_TRUE(AddTabAtIndexToBrowser(first, /*index=*/0, GURL(kSpaceAPinOne),
++                                     ui::PAGE_TRANSITION_TYPED));
++  ASSERT_TRUE(AddTabAtIndexToBrowser(first, /*index=*/0, GURL(kSpaceAPinTwo),
++                                     ui::PAGE_TRANSITION_TYPED));
++  TabStripModel* first_tabs = first->GetTabStripModel();
++  first_tabs->SetTabPinned(0, true);
++  first_tabs->SetTabPinned(1, true);
++  ASSERT_EQ(2, first_tabs->IndexOfFirstNonPinnedTab());
++
++  BrowserWindowInterface* second = CreateSpace(first->GetProfile());
++  // A different single pinned tab in the second Space.
++  ASSERT_TRUE(AddTabAtIndexToBrowser(second, /*index=*/0, GURL(kSpaceBPinOne),
++                                     ui::PAGE_TRANSITION_TYPED));
++  second->GetTabStripModel()->SetTabPinned(0, true);
++  ASSERT_EQ(1, second->GetTabStripModel()->IndexOfFirstNonPinnedTab());
++
++  switcher()->SwitchTo(first);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return switcher()->visible_space() == first && first->IsActive();
++  }));
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
++                       PinnedTabsPerSpaceSurviveRestart) {
++  WaitUntilSettled(switcher(), /*expected_spaces=*/2);
++
++  BrowserWindowInterface* first = nullptr;
++  BrowserWindowInterface* second = nullptr;
++  for (BrowserWindowInterface* space : switcher()->GetSpaces()) {
++    TabStripModel* tabs = space->GetTabStripModel();
++    ASSERT_GE(tabs->count(), 1);
++    const GURL first_url = tabs->GetWebContentsAt(0)->GetURL();
++    if (first_url == GURL(kSpaceAPinTwo)) {
++      first = space;
++    } else if (first_url == GURL(kSpaceBPinOne)) {
++      second = space;
++    }
++  }
++  ASSERT_TRUE(first);
++  ASSERT_TRUE(second);
++  ASSERT_NE(first, second);
++
++  // The first Space restored both of its pins, in order, as pinned tabs.
++  TabStripModel* first_tabs = first->GetTabStripModel();
++  ASSERT_EQ(2, first_tabs->IndexOfFirstNonPinnedTab());
++  EXPECT_EQ(GURL(kSpaceAPinTwo), first_tabs->GetWebContentsAt(0)->GetURL());
++  EXPECT_EQ(GURL(kSpaceAPinOne), first_tabs->GetWebContentsAt(1)->GetURL());
++  EXPECT_TRUE(first_tabs->IsTabPinned(0));
++  EXPECT_TRUE(first_tabs->IsTabPinned(1));
++
++  // The second Space restored only its own single pinned tab.
++  TabStripModel* second_tabs = second->GetTabStripModel();
++  ASSERT_GE(second_tabs->count(), 1);
++  EXPECT_EQ(1, second_tabs->IndexOfFirstNonPinnedTab());
++  EXPECT_EQ(GURL(kSpaceBPinOne), second_tabs->GetWebContentsAt(0)->GetURL());
++  EXPECT_TRUE(second_tabs->IsTabPinned(0));
++}
++
++}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_sidebar_browsertest.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..9598d75a73ca3cfd3d3481717f583e2ba3854dd3
@@ -46964,11 +47292,36 @@ index ca0afc6fd02f5124a956e145bdfec3f2bea12c81..21fa65abe233141ac7b1749b011f8803
    registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, false);
    registry->RegisterBooleanPref(
        prefs::kVerticalTabsExpandOnHoverEnabled,
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state.h b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+index b46ad7ecdfff7f3cf106d6bdfe72230245f4aba1..cc825ae6472a298a78d60f64861e295d4e78fcdd 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state.h
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+@@ -9,6 +9,12 @@ namespace tabs {
+ 
+ inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 240;
+ 
++// The Cloud Chromium Space layout sidebar drags between these widths
++// (spaces layout spec §1). They also clamp a width restored for the window
++// from the session, so the per-Space value can never fall out of range.
++inline constexpr int kSpaceSidebarMinWidth = 200;
++inline constexpr int kSpaceSidebarMaxWidth = 360;
++
+ // Per-window state for the vertical tab strip.
+ struct VerticalTabStripState {
+   // Whether the vertical tab strip is collapsed.
 diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
-index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..6938edfc798199a519f760087eada537a4d27359 100644
+index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..4aa8d516ab27f531ecef1c91274dd41daef3c9f8 100644
 --- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
 +++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
-@@ -182,7 +182,16 @@ bool VerticalTabStripStateController::ShouldDisplayVerticalTabs() const {
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ 
++#include <algorithm>
+ #include <optional>
+ 
+ #include "base/i18n/rtl.h"
+@@ -182,7 +183,26 @@ bool VerticalTabStripStateController::ShouldDisplayVerticalTabs() const {
    return is_vertical_tabs_enabled_;
  }
  
@@ -46976,6 +47329,16 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..6938edfc798199a519f760087eada537
 +  space_layout_ = true;
 +  is_vertical_tabs_enabled_ = true;
 +  is_expand_on_hover_enabled_ = false;
++  // The Space sidebar width is clamped to 200-360 px (spaces layout spec §1).
++  // This includes a width restored for this window from the session, which is
++  // why the clamp lives here, after the constructor applied any restored
++  // value: one Space can never persist a width outside the Space range.
++  const int clamped_width =
++      std::clamp(state_.uncollapsed_width, kSpaceSidebarMinWidth,
++                 kSpaceSidebarMaxWidth);
++  if (clamped_width != state_.uncollapsed_width) {
++    SetUncollapsedWidth(clamped_width);
++  }
 +}
 +
  void VerticalTabStripStateController::SetVerticalTabsEnabled(bool enabled) {
@@ -46985,7 +47348,7 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..6938edfc798199a519f760087eada537
    // If the user already has a pending mode switch, but tries to change tab
    // strip mode again, ensure the toast is displayed.
    if (enable_state_lock_count_ > 0 && enabled != is_vertical_tabs_enabled_ &&
-@@ -243,7 +252,7 @@ void VerticalTabStripStateController::SetUncollapsedWidth(int width) {
+@@ -243,7 +263,7 @@ void VerticalTabStripStateController::SetUncollapsedWidth(int width) {
  }
  
  bool VerticalTabStripStateController::IsExpandOnHoverEnabled() const {
@@ -46994,7 +47357,7 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..6938edfc798199a519f760087eada537
  }
  
  void VerticalTabStripStateController::SetExpandOnHoverEnabled(bool enabled) {
-@@ -310,6 +319,9 @@ void VerticalTabStripStateController::NotifyModeChanged() {
+@@ -310,6 +330,9 @@ void VerticalTabStripStateController::NotifyModeChanged() {
  }
  
  void VerticalTabStripStateController::OnModeChanged() {
@@ -50515,7 +50878,7 @@ index ded9e96d52bd97343cd1070def3b87da088ea2c7..ddc79afee546e645e62b4b6c5253757b
  
  #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_LAYOUT_BROWSER_VIEW_TABBED_LAYOUT_IMPL_H_
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a45de72a5b 100644
+index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa24cb7d6089b5b387b5aeb65616edc1785bff30 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -11,10 +11,14 @@
@@ -50570,7 +50933,18 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a4
  
  namespace {
  constexpr int kResizeAreaWidth = 5;
-@@ -92,6 +102,32 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
+@@ -84,6 +94,10 @@ constexpr int kCollapsedResizeAreaWidth = 2;
+ constexpr int kKeyboardResizeWidth = 50;
+ constexpr int kSnapDistance = 15;
+ 
++// Space layout collapse snap: half of the Space sidebar minimum, because the
++// collapsed Space sidebar has no width at all (GetCollapsedWidth() == 0).
++constexpr int kSpaceCollapseSnapWidth = tabs::kSpaceSidebarMinWidth / 2;
++
+ // Shadow is used in expand-on-hover mode. Shadow radius and opacity are dynamic
+ // and set by the layout.
+ constexpr int kExpandOnHoverShadowElevation = 4;
+@@ -92,6 +106,32 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
       .light_ambient = 0.0,
       .dark_key = 0.6,
       .dark_ambient = 0.0});
@@ -50603,7 +50977,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a4
  }  // namespace
  
  DEFINE_CLASS_CUSTOM_ELEMENT_EVENT_TYPE(VerticalTabStripRegionView,
-@@ -160,7 +196,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -160,7 +200,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
  
    gemini_button_ = AddChildView(std::make_unique<views::View>());
  
@@ -50613,7 +50987,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a4
    resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
    resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(resize_area_);
-@@ -351,6 +388,187 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
+@@ -351,6 +392,187 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
    return top_button_container_->WillWrapDueToOverflow(available_width);
  }
  
@@ -50801,16 +51175,19 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a4
  void VerticalTabStripRegionView::AddedToWidget() {
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
-@@ -401,7 +619,7 @@ views::View* VerticalTabStripRegionView::GetDefaultFocusableChild() {
+@@ -401,8 +623,9 @@ views::View* VerticalTabStripRegionView::GetDefaultFocusableChild() {
  gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
    auto min_size = BaseTabStripRegionView::GetMinimumSize();
    min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
 -                         ? kCollapsedWidth
+-                         : kUncollapsedMinWidth);
 +                         ? GetCollapsedWidth()
-                          : kUncollapsedMinWidth);
++                         : (space_layout_ ? tabs::kSpaceSidebarMinWidth
++                                          : kUncollapsedMinWidth));
    return min_size;
  }
-@@ -414,11 +632,12 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
+ 
+@@ -414,11 +637,12 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
    const auto motion =
        controller->GetCurrentMotion(TabStripAnimations::kVerticalTabStrip);
    const int expand_amount =
@@ -50825,7 +51202,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a4
                   (motion == TabStripAnimations::kExpand
                        ? std::floor<double>
                        : std::ceil<double>)(expand_amount * expand_percent));
-@@ -438,10 +657,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -438,10 +662,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
      }
  
      if (resize_amount != 0) {
@@ -50849,7 +51226,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a4
  
        int tab_strip_percentage = (tab_strip_width / total_width) * 100;
        int content_percentage = 100 - tab_strip_percentage;
-@@ -474,6 +702,11 @@ void VerticalTabStripRegionView::OnMouseMoved(const ui::MouseEvent& event) {
+@@ -474,6 +707,11 @@ void VerticalTabStripRegionView::OnMouseMoved(const ui::MouseEvent& event) {
  }
  
  void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
@@ -50861,7 +51238,32 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a4
    HandleMouseExited();
  }
  
-@@ -742,7 +975,15 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
+@@ -599,12 +837,22 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
+     state_controller_->SetIsResizing(false);
+   }
+ 
++  // The Space layout sidebar drags only within 200-360 px (spaces layout spec
++  // §1); the stock vertical tab strip keeps the upstream 126-400 px range.
++  const int uncollapsed_min_width =
++      space_layout_ ? tabs::kSpaceSidebarMinWidth : kUncollapsedMinWidth;
++  const int uncollapsed_max_width =
++      space_layout_ ? tabs::kSpaceSidebarMaxWidth : kUncollapsedMaxWidth;
++  const int collapse_snap_width =
++      space_layout_ ? kSpaceCollapseSnapWidth : kCollapseSnapWidth;
++
+   tabs::VerticalTabStripState new_state;
+-  new_state.collapsed = proposed_width <= kCollapseSnapWidth;
++  new_state.collapsed = proposed_width <= collapse_snap_width;
+   new_state.uncollapsed_width = target_collapse_state_.uncollapsed_width;
+   if (!new_state.collapsed) {
+     new_state.uncollapsed_width =
+-        std::clamp(proposed_width, kUncollapsedMinWidth, kUncollapsedMaxWidth);
++        std::clamp(proposed_width, uncollapsed_min_width,
++                   uncollapsed_max_width);
+     if (std::abs(new_state.uncollapsed_width -
+                  tabs::kVerticalTabStripDefaultUncollapsedWidth) <
+         kSnapDistance) {
+@@ -742,7 +990,15 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
  
    std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
@@ -50878,7 +51280,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a4
  
    OnCollapseStateChanged(state_controller_->GetCollapseState());
  }
-@@ -761,6 +1002,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
+@@ -761,6 +1017,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
    // Apply padding immediately at the start of the animation by including
    // the collapsing state.
    bool collapsed = state != tabs::VerticalTabStripCollapseState::kExpanded;
