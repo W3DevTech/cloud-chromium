@@ -36197,10 +36197,10 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c54bffccc3834cd2788642b5eb87163d4ce93fb9
+index 0000000000000000000000000000000000000000..019b662331460f321f418d5e17b1ffe30f57c949
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,886 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -36227,6 +36227,7 @@ index 0000000000000000000000000000000000000000..c54bffccc3834cd2788642b5eb87163d
 +#include "base/test/run_until.h"
 +#include "base/test/test_future.h"
 +#include "base/threading/thread_restrictions.h"
++#include "base/time/time.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
@@ -36236,6 +36237,7 @@ index 0000000000000000000000000000000000000000..c54bffccc3834cd2788642b5eb87163d
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/profiles/profile_test_util.h"
++#include "chrome/browser/ui/browser_commands.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/startup/startup_browser_creator.h"
 +#include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
@@ -36244,8 +36246,10 @@ index 0000000000000000000000000000000000000000..c54bffccc3834cd2788642b5eb87163d
 +#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_overview_view.h"
 +#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/multi_contents_view.h"
 +#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 +#include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
++#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
 +#include "chrome/browser/ui/views/toolbar/toolbar_button.h"
 +#include "chrome/browser/ui/view_ids.h"
 +#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
@@ -36262,6 +36266,9 @@ index 0000000000000000000000000000000000000000..c54bffccc3834cd2788642b5eb87163d
 +#include "ui/compositor/layer.h"
 +#include "ui/events/event.h"
 +#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/geometry/rounded_corners_f.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/controls/scroll_view.h"
 +#include "ui/views/layout/proposed_layout.h"
 +#include "ui/views/view_utils.h"
 +#include "url/gurl.h"
@@ -36299,6 +36306,29 @@ index 0000000000000000000000000000000000000000..c54bffccc3834cd2788642b5eb87163d
 +  return nullptr;
 +}
 +
++// Must stay in sync with kSpaceContentCardInset / kSpaceContentCardCornerRadius
++// in browser_view_tabbed_layout_impl.cc.
++constexpr int kSpaceContentCardInset = 8;
++constexpr float kSpaceContentCardCornerRadius = 10.0f;
++
++// Collapses the Space sidebar with the platform shortcut and waits for the
++// animation to finish.
++void CollapseSpaceSidebar(BrowserView* view) {
++  tabs::VerticalTabStripStateController* controller =
++      tabs::VerticalTabStripStateController::From(view->browser());
++  ASSERT_TRUE(controller);
++#if !BUILDFLAG(IS_MAC)
++  EXPECT_TRUE(view->HandleSpaceLayoutAccelerator(
++      ui::Accelerator(ui::VKEY_B, ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN)));
++#else
++  controller->RequestCollapse(true);
++#endif
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return controller->IsCollapsed() &&
++           view->vertical_tab_strip_region_view_for_testing()->width() == 0;
++  }));
++}
++
 +}  // namespace
 +
 +// Labs off: the stock window. No forced vertical tabs, no Space buttons.
@@ -36319,6 +36349,29 @@ index 0000000000000000000000000000000000000000..c54bffccc3834cd2788642b5eb87163d
 +  EXPECT_FALSE(view->HandleSpaceLayoutAccelerator(
 +      ui::Accelerator(ui::VKEY_S, ui::EF_ALT_DOWN)));
 +  EXPECT_FALSE(view->IsSpacesOverviewOpen());
++}
++
++// Labs off: no contents card, and the leading-edge peek strip does not exist.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutLabsOffBrowserTest, ContentsAreStock) {
++  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser());
++  MultiContentsView* contents = view->multi_contents_view();
++  view->GetWidget()->LayoutRootViewIfNecessary();
++  EXPECT_TRUE(contents->GetBackgroundRadii().IsEmpty());
++  EXPECT_EQ(view->width(), contents->bounds().right());
++  EXPECT_EQ(view->height(), contents->bounds().bottom());
++  EXPECT_EQ(0, contents->bounds().x());
++  EXPECT_FALSE(view->space_sidebar_peek_strip_for_testing());
++}
++
++// Labs off: the new tab command keeps the upstream placement (appended after
++// the last tab), not the pinned-tab-first Space placement.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutLabsOffBrowserTest, NewTabKeepsStockPlacement) {
++  TabStripModel* model = browser()->tab_strip_model();
++  ASSERT_TRUE(
++      AddTabAtIndex(0, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
++  model->SetTabPinned(0, true);
++  chrome::NewTab(browser(), NewTabTypes::kNewTabCommand);
++  EXPECT_EQ(model->count() - 1, model->active_index());
 +}
 +
 +class SpaceLayoutBrowserTest : public InProcessBrowserTest {
@@ -36456,6 +36509,153 @@ index 0000000000000000000000000000000000000000..c54bffccc3834cd2788642b5eb87163d
 +  }));
 +  EXPECT_FALSE(toggle->GetVisible());
 +  PauseForRecording();
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, ContentsAreARoundedCard) {
++  BrowserView* view = view_for(browser());
++  MultiContentsView* contents = view->multi_contents_view();
++  VerticalTabStripRegionView* sidebar =
++      view->vertical_tab_strip_region_view_for_testing();
++  PauseForRecording();
++
++  // Expanded: the web contents are a rounded card flush against the sidebar,
++  // inset from the trailing and bottom window edges, on the toolbar colour
++  // behind them.
++  EXPECT_EQ(gfx::RoundedCornersF(kSpaceContentCardCornerRadius),
++            contents->GetBackgroundRadii());
++  EXPECT_EQ(view->width() - kSpaceContentCardInset, contents->bounds().right());
++  EXPECT_EQ(view->height() - kSpaceContentCardInset,
++            contents->bounds().bottom());
++  EXPECT_GE(contents->bounds().x(), sidebar->bounds().right() - 1);
++  EXPECT_GT(contents->bounds().height(), 0);
++
++  // Collapsed: the leading edge is inset too; the sidebar takes no width.
++  CollapseSpaceSidebar(view);
++  view->GetWidget()->LayoutRootViewIfNecessary();
++  EXPECT_EQ(gfx::RoundedCornersF(kSpaceContentCardCornerRadius),
++            contents->GetBackgroundRadii());
++  EXPECT_EQ(kSpaceContentCardInset, contents->bounds().x());
++  EXPECT_EQ(view->width() - kSpaceContentCardInset, contents->bounds().right());
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, ContentsCardRemovedInFullscreen) {
++  BrowserView* view = view_for(browser());
++  MultiContentsView* contents = view->multi_contents_view();
++  ASSERT_EQ(gfx::RoundedCornersF(kSpaceContentCardCornerRadius),
++            contents->GetBackgroundRadii());
++
++  // Fullscreen must keep the stock edge-to-edge contents: no inset, no
++  // rounding.
++  chrome::ToggleFullscreenMode(browser());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    view->GetWidget()->LayoutRootViewIfNecessary();
++    return view->IsFullscreen() && contents->GetBackgroundRadii().IsEmpty() &&
++           contents->bounds().right() == view->width() &&
++           contents->bounds().bottom() == view->height();
++  }));
++
++  // Leaving fullscreen restores the card.
++  chrome::ToggleFullscreenMode(browser());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    view->GetWidget()->LayoutRootViewIfNecessary();
++    return !view->IsFullscreen() &&
++           contents->GetBackgroundRadii() ==
++               gfx::RoundedCornersF(kSpaceContentCardCornerRadius) &&
++           contents->bounds().bottom() == view->height() - kSpaceContentCardInset;
++  }));
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       NewTabButtonSitsAboveTheTabListAndInsertsAfterPinned) {
++  BrowserView* view = view_for(browser());
++  TabStripModel* model = browser()->tab_strip_model();
++
++  // Two pinned tiles at the top of the sidebar, unpinned tabs below.
++  for (int i = 0; i < 3; ++i) {
++    ASSERT_TRUE(AddTabAtIndex(0, GURL("about:blank"),
++                              ui::PAGE_TRANSITION_TYPED));
++  }
++  model->SetTabPinned(0, true);
++  model->SetTabPinned(1, true);
++  view->GetWidget()->LayoutRootViewIfNecessary();
++  PauseForRecording();
++
++  VerticalTabStripRegionView* sidebar =
++      view->vertical_tab_strip_region_view_for_testing();
++  auto* tab_strip =
++      ::views::AsViewClass<TabStripView>(sidebar->GetTabStripView());
++  ASSERT_TRUE(tab_strip);
++  ::views::View* button = tab_strip->space_new_tab_button_for_testing();
++  ASSERT_TRUE(button);
++  EXPECT_TRUE(button->GetVisible());
++  ::views::ScrollView* pinned_scroll =
++      tab_strip->GetPinnedTabsScrollViewForTesting();
++  ::views::ScrollView* unpinned_scroll =
++      tab_strip->GetUnpinnedTabsScrollViewForTesting();
++  ASSERT_TRUE(pinned_scroll);
++  ASSERT_TRUE(unpinned_scroll);
++  // The button is below the pinned grid and above the unpinned tab list.
++  EXPECT_GE(button->bounds().y(), pinned_scroll->bounds().bottom());
++  EXPECT_LE(button->bounds().bottom(), unpinned_scroll->bounds().y());
++
++  // The stock insertion (chrome::NewTab) lands at the top of the unpinned
++  // list, right after the pinned tabs.
++  const int pinned_count = model->IndexOfFirstNonPinnedTab();
++  ASSERT_EQ(2, pinned_count);
++  const int count_before_new_tab = model->count();
++  chrome::NewTab(browser(), NewTabTypes::kNewTabCommand);
++  EXPECT_EQ(count_before_new_tab + 1, model->count());
++  EXPECT_EQ(pinned_count, model->active_index());
++
++  // The sidebar button inserts in the same place.
++  auto* button_as_button = ::views::AsViewClass<::views::Button>(button);
++  ASSERT_TRUE(button_as_button);
++  const int count_before = model->count();
++  button_as_button->button_controller()->NotifyClick();
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return model->count() == count_before + 1; }));
++  EXPECT_EQ(pinned_count, model->active_index());
++  PauseForRecording();
++}
++
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, CollapsedSidebarPeeksOnEdgeHover) {
++  BrowserView* view = view_for(browser());
++  VerticalTabStripRegionView* sidebar =
++      view->vertical_tab_strip_region_view_for_testing();
++  MultiContentsView* contents = view->multi_contents_view();
++
++  CollapseSpaceSidebar(view);
++  view->GetWidget()->LayoutRootViewIfNecessary();
++  ::views::View* strip = view->space_sidebar_peek_strip_for_testing();
++  ASSERT_TRUE(strip);
++  EXPECT_TRUE(strip->GetVisible());
++  const gfx::Rect contents_before = contents->bounds();
++  EXPECT_EQ(kSpaceContentCardInset, contents_before.x());
++  PauseForRecording();
++
++  // Hovering the leading edge opens the peek after the rest delay.
++  ui::MouseEvent hover(ui::EventType::kMouseEntered, gfx::Point(),
++                       gfx::Point(), base::TimeTicks::Now(), ui::EF_NONE,
++                       ui::EF_NONE);
++  strip->OnMouseEntered(hover);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return sidebar->space_peek_active(); }));
++  view->GetWidget()->LayoutRootViewIfNecessary();
++  // The sidebar overlays the contents without relaying them out; the window
++  // layout width is unchanged.
++  EXPECT_GT(sidebar->width(), 0);
++  EXPECT_TRUE(tabs::VerticalTabStripStateController::From(browser())
++                  ->IsCollapsed());
++  EXPECT_EQ(contents_before, contents->bounds());
++  PauseForRecording();
++
++  // Moving off the sidebar hides the peek and restores the collapsed state.
++  sidebar->OnMouseExited(hover);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !sidebar->space_peek_active(); }));
++  view->GetWidget()->LayoutRootViewIfNecessary();
++  EXPECT_EQ(0, sidebar->width());
++  EXPECT_EQ(contents_before, contents->bounds());
 +}
 +
 +IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, PinnedTabsUseFourColumnGrid) {
@@ -46396,6 +46596,42 @@ index 6851f19ff8d0779cad56daada15c9124a3650a96..e528216141923ee7ecb9631c4aa8a5be
        NewTab(browser_, NewTabTypes::kNewTabCommand);
        break;
      }
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+index bd8bbbcd744bc5e307e1e48783cace3e0b1b913a..4bf495a032f85562a9bca208d67b96ed7ea61a51 100644
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -1386,16 +1386,28 @@ content::WebContents& NewTab(BrowserWindowInterface* browser,
+           ? NavigateParams::WindowAction::kNoAction
+           : NavigateParams::WindowAction::kShowWindow;
+ 
++  // Cloud Chromium Space layout: a new tab opens at the top of the unpinned
++  // tab list, right after the pinned grid (spaces layout spec §1). Stock
++  // Chromium keeps the upstream insertion index.
++  int insert_index = -1;
++#if !BUILDFLAG(IS_ANDROID)
++  if (BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
++      browser_view && browser_view->IsSpaceLayout()) {
++    insert_index = browser->GetTabStripModel()->IndexOfFirstNonPinnedTab();
++  }
++#endif
++
+   if (WindowFeatureController::From(browser)->SupportsWindowFeature(
+           WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
+-    return *AddAndReturnTabAt(browser, GURL(), -1, /*foreground=*/true,
+-                              std::nullopt, /*pinned=*/false, window_action);
++    return *AddAndReturnTabAt(browser, GURL(), insert_index,
++                              /*foreground=*/true, std::nullopt,
++                              /*pinned=*/false, window_action);
+   }
+ 
+   ScopedTabbedBrowserDisplayer displayer(browser->GetProfile());
+   BrowserWindowInterface* displayer_browser =
+       displayer.browser_window_interface();
+-  auto* contents = AddAndReturnTabAt(displayer_browser, GURL(), -1,
++  auto* contents = AddAndReturnTabAt(displayer_browser, GURL(), insert_index,
+                                      /*foreground=*/true, std::nullopt,
+                                      /*pinned=*/false, window_action);
+   displayer_browser->GetWindow()->Show();
 diff --git a/chrome/browser/ui/browser_window/internal/BUILD.gn b/chrome/browser/ui/browser_window/internal/BUILD.gn
 index d7e13688cae63ebb6a60ff18b3949d87b2747882..268fa052669a08ef8e85c15e595369a554dcd637 100644
 --- a/chrome/browser/ui/browser_window/internal/BUILD.gn
@@ -49534,7 +49770,7 @@ index 0000000000000000000000000000000000000000..ff3ae747e6bf4492bc58b7b3b717ca70
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909890ed4a5 100644
+index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b8634d3d9 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -34,6 +34,7 @@
@@ -49590,7 +49826,58 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
  #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
-@@ -987,6 +1005,46 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -428,6 +446,13 @@ namespace {
+ // treated as clicks to the frame, rather than clicks to the tab.
+ const int kTabShadowSize = 2;
+ 
++#if !BUILDFLAG(IS_ANDROID)
++// Cloud Chromium Space layout: the leading-edge hover strip that peeks the
++// collapsed sidebar, and how long the pointer must rest on it first.
++constexpr int kSpaceSidebarPeekStripWidth = 6;
++constexpr base::TimeDelta kSpaceSidebarPeekDelay = base::Milliseconds(250);
++#endif
++
+ #if BUILDFLAG(IS_CHROMEOS)
+ // UMA histograms that record animation smoothness for tab loading animation.
+ constexpr char kTabLoadingSmoothnessHistogramName[] =
+@@ -654,6 +679,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+   return dst->HitTestPoint(*point);
+ }
+ 
++// Cloud Chromium Space layout: the hover target at the window's leading edge
++// that peeks the collapsed sidebar. It sits below the sidebar itself, so while
++// the peek overlay is open the sidebar keeps the events (and hides on leave).
++class SpaceSidebarPeekStripView : public views::View {
++  METADATA_HEADER(SpaceSidebarPeekStripView, views::View)
++
++ public:
++  SpaceSidebarPeekStripView(base::RepeatingClosure on_hover_started,
++                            base::RepeatingClosure on_hover_ended)
++      : on_hover_started_(std::move(on_hover_started)),
++        on_hover_ended_(std::move(on_hover_ended)) {
++    SetNotifyEnterExitOnChild(true);
++  }
++
++  // views::View:
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    on_hover_started_.Run();
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    on_hover_ended_.Run();
++  }
++
++ private:
++  base::RepeatingClosure on_hover_started_;
++  base::RepeatingClosure on_hover_ended_;
++};
++
++BEGIN_METADATA(SpaceSidebarPeekStripView)
++END_METADATA
++
+ }  // namespace
+ 
+ // Implements the exclusive access context and bubble context.
+@@ -987,6 +1042,57 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -49631,13 +49918,36 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
 +                    base::Unretained(switcher), window->GetWeakPtr()));
 +          },
 +          base::Unretained(switcher)));
++
++      // Hover peek (spaces layout spec §2): a thin leading-edge hover target
++      // that shows the collapsed sidebar as an overlay. Added just below the
++      // sidebar region so an open peek keeps receiving the pointer events.
++      space_sidebar_peek_strip_ = AddChildViewAt(
++          std::make_unique<SpaceSidebarPeekStripView>(
++              base::BindRepeating(&BrowserView::StartSpaceSidebarPeek,
++                                  weak_ptr_factory_.GetWeakPtr()),
++              base::BindRepeating(&BrowserView::CancelSpaceSidebarPeek,
++                                  weak_ptr_factory_.GetWeakPtr())),
++          GetIndexOf(vertical_tab_strip_region_view_.get()).value());
 +    }
 +#endif
 +
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -2495,6 +2553,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -1137,6 +1243,11 @@ BrowserView::~BrowserView() {
+   window_scrim_view_ = nullptr;
+   side_panel_content_transition_scrim_view_ = nullptr;
+   vertical_tab_strip_region_view_ = nullptr;
++#if !BUILDFLAG(IS_ANDROID)
++  space_sidebar_peek_strip_ = nullptr;
++  space_peek_show_timer_.Stop();
++  spaces_overview_ = nullptr;
++#endif
+   vertical_tab_strip_background_blur_backdrop_ = nullptr;
+   vertical_tab_strip_top_corner_ = nullptr;
+   vertical_tab_strip_bottom_corner_ = nullptr;
+@@ -2495,6 +2606,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -49719,7 +50029,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -3245,6 +3378,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3245,6 +3431,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
    }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -49733,7 +50043,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
    content::KeyboardEventProcessingResult result =
        browser_widget_->PreHandleKeyboardEvent(event);
    if (result != content::KeyboardEventProcessingResult::NOT_HANDLED) {
-@@ -4148,6 +4288,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4148,6 +4341,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -49745,7 +50055,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4832,6 +4977,16 @@ void BrowserView::Layout(PassKey) {
+@@ -4832,6 +5030,19 @@ void BrowserView::Layout(PassKey) {
    }
  
    LayoutSuperclass<views::View>(this);
@@ -49758,11 +50068,14 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
 +          spaces_button->parent(), spaces_overview_, spaces_button->bounds()));
 +    }
 +  }
++  if (space_sidebar_peek_strip_) {
++    UpdateSpaceSidebarPeek();
++  }
 +#endif
  
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
-@@ -5191,6 +5346,11 @@ const views::View* BrowserView::GetViewByElementId(
+@@ -5191,6 +5402,11 @@ const views::View* BrowserView::GetViewByElementId(
  // BrowserView, ui::AcceleratorTarget overrides:
  
  bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
@@ -49774,7 +50087,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
    NativeWebKeyboardEvent native_event(accelerator.ToKeyEvent());
    if (ExclusiveAccessManager::From(browser_)->HandleUserKeyEvent(
            native_event)) {
-@@ -5624,6 +5784,28 @@ void BrowserView::LoadAccelerators() {
+@@ -5624,6 +5840,28 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
  
@@ -49803,7 +50116,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
    ui::Accelerator escape_pressed(ui::VKEY_ESCAPE, ui::EF_NONE,
-@@ -5641,6 +5823,111 @@ void BrowserView::LoadAccelerators() {
+@@ -5641,6 +5879,168 @@ void BrowserView::LoadAccelerators() {
    }
  }
  
@@ -49867,6 +50180,63 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
 +  }
 +}
 +
++void BrowserView::StartSpaceSidebarPeek() {
++  // Only while the Space layout sidebar is collapsed (and not fullscreen);
++  // `UpdateSpaceSidebarPeek()` keeps the strip invisible otherwise.
++  if (!IsSpaceLayout() || !space_sidebar_peek_strip_ ||
++      !space_sidebar_peek_strip_->GetVisible()) {
++    return;
++  }
++  if (vertical_tab_strip_region_view_->space_peek_active() ||
++      space_peek_show_timer_.IsRunning()) {
++    return;
++  }
++  space_peek_show_timer_.Start(
++      FROM_HERE, kSpaceSidebarPeekDelay,
++      base::BindOnce(&VerticalTabStripRegionView::ShowSpacePeek,
++                     base::Unretained(vertical_tab_strip_region_view_.get())));
++}
++
++void BrowserView::CancelSpaceSidebarPeek() {
++  space_peek_show_timer_.Stop();
++}
++
++void BrowserView::UpdateSpaceSidebarPeek() {
++  if (!space_sidebar_peek_strip_ || !vertical_tab_strip_region_view_) {
++    return;
++  }
++
++  auto* const controller =
++      tabs::VerticalTabStripStateController::From(browser_.get());
++  const bool collapsed = controller && controller->IsCollapsed();
++  const bool show_strip =
++      IsSpaceLayout() && collapsed && browser_widget_ &&
++      !IsFullscreen() && !IsSpacesOverviewOpen();
++
++  if (!show_strip) {
++    CancelSpaceSidebarPeek();
++    if (vertical_tab_strip_region_view_->space_peek_active()) {
++      vertical_tab_strip_region_view_->HideSpacePeek();
++    }
++  }
++
++  space_sidebar_peek_strip_->SetBoundsRect(
++      gfx::Rect(0, 0, kSpaceSidebarPeekStripWidth, height()));
++  // While the peek overlay is open the sidebar itself keeps the pointer
++  // events; the strip sits below it (see construction).
++  space_sidebar_peek_strip_->SetVisible(show_strip &&
++                                        !vertical_tab_strip_region_view_->space_peek_active());
++  if (vertical_tab_strip_region_view_->space_peek_active()) {
++    // Overlay the expanded sidebar above the contents without relaying them
++    // out: only this region's bounds change here, after the proposed layout.
++    vertical_tab_strip_region_view_->SetBoundsRect(
++        gfx::Rect(0, 0,
++                  std::max(
++                      vertical_tab_strip_region_view_->uncollapsed_width(), 0),
++                  height()));
++  }
++}
++
 +bool BrowserView::HandleSpaceLayoutAccelerator(
 +    const ui::Accelerator& accelerator) {
 +  if (!IsSpaceLayout() ||
@@ -49916,7 +50286,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..34fa57cf8ee6e6d623d8b79ab088b909
  #if BUILDFLAG(IS_WIN)
    switch (app_command_id) {
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 9bee7422f6811cd80a6c70c469704b8e5061feb3..48f26bfe3bd83a48709bf65a73c213d3237cd9a4 100644
+index 9bee7422f6811cd80a6c70c469704b8e5061feb3..e8fc1956e09a166b7e4503826a864efe2c301139 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
 @@ -107,6 +107,15 @@ namespace tabs {
@@ -49935,7 +50305,15 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..48f26bfe3bd83a48709bf65a73c213d3
  namespace ui {
  class NativeTheme;
  }  // namespace ui
-@@ -724,6 +733,20 @@ class BrowserView : public BrowserWindow,
+@@ -117,6 +126,7 @@ enum class Channel;
+ 
+ namespace views {
+ class LabelButton;
++class View;
+ class WebView;
+ }  // namespace views
+ 
+@@ -724,6 +734,30 @@ class BrowserView : public BrowserWindow,
    // ui::AcceleratorTarget:
    bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
  
@@ -49951,12 +50329,22 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..48f26bfe3bd83a48709bf65a73c213d3
 +  // Handles Alt+S / Alt+Shift+S quick switch and the sidebar toggle. Returns
 +  // true when `accelerator` was consumed.
 +  bool HandleSpaceLayoutAccelerator(const ui::Accelerator& accelerator);
++
++  // Hover peek of the collapsed sidebar (spaces layout spec §2): the strip is
++  // the leading-edge hover target, installed only in the Space layout.
++  void StartSpaceSidebarPeek();
++  void CancelSpaceSidebarPeek();
++  // Positions the hover strip and the open peek overlay. Runs from Layout().
++  void UpdateSpaceSidebarPeek();
++  views::View* space_sidebar_peek_strip_for_testing() const {
++    return space_sidebar_peek_strip_.get();
++  }
 +#endif
 +
    // ImmersiveModeController::Observer:
    void OnImmersiveFullscreenEntered() override;
    void OnImmersiveFullscreenExited() override;
-@@ -796,6 +819,14 @@ class BrowserView : public BrowserWindow,
+@@ -796,6 +830,14 @@ class BrowserView : public BrowserWindow,
  
    // Returns a `TabDragHandler`, if any available, to handle a tab drag.
    TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
@@ -49971,7 +50359,7 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..48f26bfe3bd83a48709bf65a73c213d3
  
  #if BUILDFLAG(IS_CHROMEOS)
    // This is used only for SWA/PWA scenario.
-@@ -1208,6 +1239,15 @@ class BrowserView : public BrowserWindow,
+@@ -1208,6 +1250,20 @@ class BrowserView : public BrowserWindow,
  
    // The view responsible for housing the contents of the vertical tab strip.
    raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
@@ -49983,15 +50371,32 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..48f26bfe3bd83a48709bf65a73c213d3
 +  raw_ptr<cloud_chrome::views::SpaceOverviewView> spaces_overview_ = nullptr;
 +  void EnsureSpacesOverview();
 +  void CloseSpacesOverview();
++
++  // Cloud Chromium Space layout hover peek: the leading-edge hover target and
++  // the timer that shows the collapsed sidebar as an overlay on hover.
++  raw_ptr<views::View> space_sidebar_peek_strip_ = nullptr;
++  base::OneShotTimer space_peek_show_timer_;
 +#endif
    raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
        vertical_tab_strip_background_blur_backdrop_ = nullptr;
  
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index 61f74ef8d014086a4f36c05a60eb9807479773fb..90988d4ab1ec215da03700c748488a932bec6e99 100644
+index 61f74ef8d014086a4f36c05a60eb9807479773fb..4abc690d1d21c44cdd10cb31d9a0909aed41165c 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-@@ -829,7 +829,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -80,6 +80,11 @@ constexpr double kVerticalTabStripOutlineFadeOnHover = 0.5;
+ // enabled and expand-on-hover is active.
+ constexpr double kGlassExpandOnHoverOpacity = 0.95;
+ 
++// Cloud Chromium Space layout (Labs -> Cloud browsing): the web contents are
++// drawn as a rounded card inset from the window edges (spaces layout spec §1).
++constexpr int kSpaceContentCardInset = 8;
++constexpr int kSpaceContentCardCornerRadius = 10;
++
+ // Increases the leading or trailing exclusion padding to `minimum`.
+ void IncreasePaddingToMinimum(BrowserLayoutParams& params, int minimum) {
+   // Default to increasing the trailing exclusion padding. On ChromeOS, the
+@@ -829,7 +834,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
              vertical_tab_strip_animation.current_motion ==
                  TabStripAnimations::kCollapse;
          unclipped_contents_region.Inset(gfx::Insets::TLBR(
@@ -50001,8 +50406,116 @@ index 61f74ef8d014086a4f36c05a60eb9807479773fb..90988d4ab1ec215da03700c748488a93
        } else {
          unclipped_contents_region.Inset(gfx::Insets::TLBR(
              0, horizontal_layout.vertical_tab_strip_width, 0, 0));
+@@ -1160,11 +1166,32 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     content_right =
+         std::min(content_right, browser_params.visual_client_area.right());
+   }
++
++  // Cloud Chromium Space layout: the contents (including docked devtools and
++  // side panels, which live inside the contents container) sit in a rounded
++  // card inset from the trailing and bottom window edges. The leading edge
++  // stays flush with the expanded sidebar; with the sidebar collapsed it is
++  // inset too. Fullscreen keeps the stock edge-to-edge contents.
++  const bool space_content_card =
++      layout_data_->tab_strip_type == TabStripType::kVertical &&
++      views().vertical_tab_strip_region_view &&
++      views().vertical_tab_strip_region_view->space_layout() &&
++      !is_fullscreen(layout_data_->window_state);
++  gfx::Rect contents_bounds(content_left, params.visual_client_area.y(),
++                            content_right - content_left,
++                            params.visual_client_area.height());
++  if (space_content_card) {
++    const bool is_rtl = base::i18n::IsRTL();
++    const int leading_inset =
++        horizontal_layout.vertical_tab_strip_width > 0
++            ? 0
++            : kSpaceContentCardInset;
++    contents_bounds.Inset(gfx::Insets::TLBR(
++        0, is_rtl ? kSpaceContentCardInset : leading_inset,
++        kSpaceContentCardInset, is_rtl ? leading_inset : kSpaceContentCardInset));
++  }
+   auto& contents_layout =
+-      layout.AddChild(views().multi_contents_view,
+-                      gfx::Rect(content_left, params.visual_client_area.y(),
+-                                content_right - content_left,
+-                                params.visual_client_area.height()));
++      layout.AddChild(views().multi_contents_view, contents_bounds);
+ 
+   // Maybe expand and clip the web contents to avoid issues during animation.
+   if (features::UseSidePanelFlyoverAnimation()) {
+@@ -1207,23 +1234,39 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     }
+   }
+ 
+-  // If the window goes out of glass mode, these changes won't hurt anything.
+-  if (in_glass_mode()) {
+-    gfx::RoundedCornersF content_corners;
+-    if (layout_data_->tab_strip_type == TabStripType::kVertical &&
+-        !is_fullscreen(layout_data_->window_state)) {
+-      // Note that this will set a lower leading corner on the multi contents
+-      // view even if there's a shadow box, but since the curve is effectively
+-      // the same this will not produce a visual bug.
+-      const int radius =
+-          views().vertical_tab_strip_bottom_corner->GetCornerRadius();
+-      if (base::i18n::IsRTL()) {
+-        content_corners.set_lower_right(radius);
+-      } else {
+-        content_corners.set_lower_left(radius);
++  // Cloud Chromium Space layout: round every corner of the contents card. The
++  // radii cascade through the existing rounded-contents machinery
++  // (MultiContentsView -> ContentsContainerView), so docked devtools and side
++  // panels inside the contents container follow the card shape.
++  if (space_content_card) {
++    views().multi_contents_view->SetBackgroundRadii(
++        gfx::RoundedCornersF(kSpaceContentCardCornerRadius));
++    space_content_card_applied_ = true;
++  } else {
++    if (space_content_card_applied_) {
++      // Leaving the card (e.g. fullscreen) restores the stock square corners
++      // unless the glass branch below reapplies the stock curve.
++      views().multi_contents_view->SetBackgroundRadii(gfx::RoundedCornersF());
++      space_content_card_applied_ = false;
++    }
++    // If the window goes out of glass mode, these changes won't hurt anything.
++    if (in_glass_mode()) {
++      gfx::RoundedCornersF content_corners;
++      if (layout_data_->tab_strip_type == TabStripType::kVertical &&
++          !is_fullscreen(layout_data_->window_state)) {
++        // Note that this will set a lower leading corner on the multi contents
++        // view even if there's a shadow box, but since the curve is effectively
++        // the same this will not produce a visual bug.
++        const int radius =
++            views().vertical_tab_strip_bottom_corner->GetCornerRadius();
++        if (base::i18n::IsRTL()) {
++          content_corners.set_lower_right(radius);
++        } else {
++          content_corners.set_lower_left(radius);
++        }
+       }
++      views().multi_contents_view->SetBackgroundRadii(content_corners);
+     }
+-    views().multi_contents_view->SetBackgroundRadii(content_corners);
+   }
+ 
+   // Make final visual adjustments required for child views to paint.
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
+index ded9e96d52bd97343cd1070def3b87da088ea2c7..ddc79afee546e645e62b4b6c5253757b328a8885 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
+@@ -96,6 +96,11 @@ class BrowserViewTabbedLayoutImpl : public BrowserViewLayoutImpl {
+ 
+   // Ensure that the tab strip width changes monotonically when expanding.
+   mutable int last_vertical_tab_strip_width_ = 0;
++
++  // Cloud Chromium Space layout: true when the last layout rounded the web
++  // contents as a card, so leaving the card (e.g. entering fullscreen) can
++  // clear the radii again.
++  mutable bool space_content_card_applied_ = false;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_LAYOUT_BROWSER_VIEW_TABBED_LAYOUT_IMPL_H_
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5da92dbc39 100644
+index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..45c5d98c3b63d22169a52f103e8821a45de72a5b 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -11,10 +11,14 @@
@@ -50100,7 +50613,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5d
    resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
    resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(resize_area_);
-@@ -351,6 +388,139 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
+@@ -351,6 +388,187 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
    return top_button_container_->WillWrapDueToOverflow(available_width);
  }
  
@@ -50115,10 +50628,58 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5d
 +  // Collapsed, the Space sidebar is hidden entirely (no icon rail): clip the
 +  // children to the region's animating width so nothing paints past it.
 +  layer()->SetMasksToBounds(space_layout);
++  // The stock new tab button lives at the bottom of the vertical tab strip. In
++  // the Space layout it moves to the top of the unpinned tab list inside the
++  // tab strip view instead (spaces layout spec §1).
++  if (bottom_button_container_) {
++    bottom_button_container_->SetVisible(!space_layout);
++  }
++  if (tab_strip_view()) {
++    tab_strip_view()->SetSpaceLayout(space_layout);
++  }
 +  if (space_layout) {
 +    EnsureCloudStatusViews();
++  } else if (space_peek_active_) {
++    HideSpacePeek();
 +  }
 +  InvalidateLayout();
++}
++
++void VerticalTabStripRegionView::ShowSpacePeek() {
++  if (!space_layout_ || space_peek_active_ ||
++      !state_controller_->IsCollapsed()) {
++    return;
++  }
++  space_peek_active_ = true;
++  // The peek overlays the contents without changing the window layout: the
++  // region is widened over the content by BrowserView::Layout. Make the peek
++  // interactive and show the expanded presentation (tab titles and controls)
++  // while the controller still reports the collapsed state.
++  SetCanProcessEventsWithinSubtree(true);
++  if (tab_strip_view()) {
++    tab_strip_view()->SetCollapsedState(false);
++  }
++  InvalidateLayout();
++  if (browser_view()) {
++    browser_view()->InvalidateLayout();
++  }
++}
++
++void VerticalTabStripRegionView::HideSpacePeek() {
++  if (!space_peek_active_) {
++    return;
++  }
++  space_peek_active_ = false;
++  const bool collapsed = state_controller_->IsCollapsed();
++  // A collapsed Space sidebar may not be clicked outside the peek.
++  SetCanProcessEventsWithinSubtree(!collapsed);
++  if (tab_strip_view()) {
++    tab_strip_view()->SetCollapsedState(collapsed);
++  }
++  InvalidateLayout();
++  if (browser_view()) {
++    browser_view()->InvalidateLayout();
++  }
 +}
 +
 +void VerticalTabStripRegionView::EnsureCloudStatusViews() {
@@ -50240,7 +50801,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5d
  void VerticalTabStripRegionView::AddedToWidget() {
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
-@@ -401,7 +571,7 @@ views::View* VerticalTabStripRegionView::GetDefaultFocusableChild() {
+@@ -401,7 +619,7 @@ views::View* VerticalTabStripRegionView::GetDefaultFocusableChild() {
  gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
    auto min_size = BaseTabStripRegionView::GetMinimumSize();
    min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
@@ -50249,7 +50810,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5d
                           : kUncollapsedMinWidth);
    return min_size;
  }
-@@ -414,11 +584,12 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
+@@ -414,11 +632,12 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
    const auto motion =
        controller->GetCurrentMotion(TabStripAnimations::kVerticalTabStrip);
    const int expand_amount =
@@ -50264,7 +50825,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5d
                   (motion == TabStripAnimations::kExpand
                        ? std::floor<double>
                        : std::ceil<double>)(expand_amount * expand_percent));
-@@ -438,10 +609,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -438,10 +657,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
      }
  
      if (resize_amount != 0) {
@@ -50288,7 +50849,19 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5d
  
        int tab_strip_percentage = (tab_strip_width / total_width) * 100;
        int content_percentage = 100 - tab_strip_percentage;
-@@ -742,7 +922,9 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
+@@ -474,6 +702,11 @@ void VerticalTabStripRegionView::OnMouseMoved(const ui::MouseEvent& event) {
+ }
+ 
+ void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
++  // Leaving the peeking overlay hides it again (the peek stays while the
++  // cursor is over the sidebar, which is where mouse events keep arriving).
++  if (space_peek_active_) {
++    HideSpacePeek();
++  }
+   HandleMouseExited();
+ }
+ 
+@@ -742,7 +975,15 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
  
    std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
@@ -50296,10 +50869,16 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5d
 +  const size_t tab_strip_index =
 +      separator_index.value() + (product_sidebar_view_ ? 2 : 1);
 +  ReorderChildView(tab_strip_view(), tab_strip_index);
++
++  // SetSpaceLayout can run before the tab strip exists (the region is created
++  // before InitializeTabStrip); apply it to the freshly attached strip.
++  if (space_layout_) {
++    tab_strip_view()->SetSpaceLayout(true);
++  }
  
    OnCollapseStateChanged(state_controller_->GetCollapseState());
  }
-@@ -761,6 +943,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
+@@ -761,6 +1002,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
    // Apply padding immediately at the start of the animation by including
    // the collapsing state.
    bool collapsed = state != tabs::VerticalTabStripCollapseState::kExpanded;
@@ -50312,7 +50891,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..4284d4631ab0e0d0220602f1f1f5ab5d
    resize_area_->SetVisible(!collapsed ||
                             !state_controller_->IsExpandOnHoverEnabled() ||
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-index 76f8e997d61b2d606024eb72e6bcaf538265d290..d4ea09189ec42cfa6f2d385692186c2eff7489dd 100644
+index 76f8e997d61b2d606024eb72e6bcaf538265d290..7dfc5e4fee74b1e136735fcbfc309306ad8b29fd 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 @@ -5,6 +5,7 @@
@@ -50323,7 +50902,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..d4ea09189ec42cfa6f2d385692186c2e
  #include <optional>
  
  #include "base/callback_list.h"
-@@ -88,6 +89,37 @@ class VerticalTabStripRegionView final
+@@ -88,6 +89,46 @@ class VerticalTabStripRegionView final
      return bottom_button_container_;
    }
  
@@ -50338,6 +50917,15 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..d4ea09189ec42cfa6f2d385692186c2e
 +  void SetSpaceLayout(bool space_layout);
 +  bool space_layout() const { return space_layout_; }
 +  int GetCollapsedWidth() const { return space_layout_ ? 0 : kCollapsedWidth; }
++
++  // Cloud Chromium Space layout: hovering the window's left edge while the
++  // sidebar is collapsed peeks it as an overlay above the contents. The
++  // sidebar is widened over the contents by BrowserView; the window layout
++  // (including the contents) does not change. There is no animation, so a
++  // Reduce Motion setting has nothing to skip.
++  void ShowSpacePeek();
++  void HideSpacePeek();
++  bool space_peek_active() const { return space_peek_active_; }
 +
 +  // Returns the installed product-owned view, if any.
 +  views::View* product_sidebar_view() const { return product_sidebar_view_; }
@@ -50361,7 +50949,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..d4ea09189ec42cfa6f2d385692186c2e
    bool IsPositionInWindowCaption(const gfx::Point& point) override;
  
    // These methods provide the toolbar height and exclusion width, before the
-@@ -238,10 +270,22 @@ class VerticalTabStripRegionView final
+@@ -238,10 +279,23 @@ class VerticalTabStripRegionView final
  
    void OnActiveTabChanged(const tabs::TabInterface* active_tab) override;
  
@@ -50374,6 +50962,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..d4ea09189ec42cfa6f2d385692186c2e
    raw_ptr<views::Separator> top_button_separator_ = nullptr;
 +  raw_ptr<views::View> product_sidebar_view_ = nullptr;
 +  bool space_layout_ = false;
++  bool space_peek_active_ = false;
    raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
    raw_ptr<views::View> gemini_button_ = nullptr;
 +  // Cloud Chromium Space layout only: the status badge and the dismissible
@@ -50475,6 +51064,133 @@ index 0c0aa68e467c01b5ae4aeaa3f56a5ffff8c5644a..4bdc80f1c0f30f93198aff8c9d8a1e10
    views::ProposedLayout CalculateHorizontalLayout(
        const views::SizeBounds& size_bounds) const;
    views::ProposedLayout CalculateVerticalLayout(
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+index 8335082023ecec902bf3f8182ba192e59ac5ef08..4d9ee6e6226a4f9aaf02644324b46380ebf588dd 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+@@ -10,6 +10,7 @@
+ #include "base/metrics/histogram_macros.h"
+ #include "base/scoped_multi_source_observation.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+@@ -29,6 +30,7 @@
+ #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_strip_overflow_indicator_view.h"
+ #include "chrome/browser/ui/views/tabs/horizontal/tab_scroll_button_container.h"
+ #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
++#include "chrome/browser/ui/views/tabs/shared/new_tab_button.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_scroll_bar.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
+@@ -485,6 +487,44 @@ void TabStripView::SetCollapsedState(bool is_collapsed) {
+   }
+ }
+ 
++void TabStripView::SetSpaceLayout(bool space_layout) {
++  if (space_layout == !!space_new_tab_button_) {
++    return;
++  }
++
++  if (!space_layout) {
++    views::View* button = space_new_tab_button_;
++    space_new_tab_button_ = nullptr;
++    RemoveChildViewT(button);
++    InvalidateLayout();
++    return;
++  }
++
++  BrowserWindowInterface* browser =
++      collection_node_ && collection_node_->GetController()
++          ? collection_node_->GetController()->GetBrowserView()->browser()
++          : nullptr;
++  if (!browser) {
++    return;
++  }
++
++  auto button = std::make_unique<shared::NewTabButton>(
++      browser,
++      GetLayoutConstant(LayoutConstant::kVerticalTabStripNewTabButtonSize),
++      GetLayoutConstant(LayoutConstant::kVerticalTabStripButtonIconSize));
++  // The stock new tab button invokes the browser new-tab command, which the
++  // Space layout intercepts to open the command bar. The sidebar's button must
++  // create a tab directly; chrome::NewTab then inserts it at the top of the
++  // unpinned list (spaces layout spec §1).
++  button->SetCallback(base::BindRepeating(
++      [](BrowserWindowInterface* browser) {
++        chrome::NewTab(browser, NewTabTypes::kNewTabButton);
++      },
++      browser));
++  space_new_tab_button_ = AddChildView(std::move(button));
++  InvalidateLayout();
++}
++
+ void TabStripView::SetIsAnimatingSize(bool is_animating) {
+   for (views::ScrollView* scroll_view :
+        {pinned_tabs_scroll_view_, unpinned_tabs_scroll_view_}) {
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.h b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+index 1767160a0d32fdba151e89109dcd1cff01c9d322..4e66f41959397b09a5d77222a4f365b3bfa9bc21 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+@@ -60,6 +60,16 @@ class TabStripView final : public views::View,
+   void SetCollapsedState(bool is_collapsed);
+   void SetIsAnimatingSize(bool is_animating);
+ 
++  // Cloud Chromium Space layout: installs the "New tab" button between the
++  // pinned grid and the unpinned tab list (spaces layout spec §1). Labs off
++  // keeps the stock bottom-of-strip button; this is only called for the
++  // vertical tab strip in the Space layout.
++  void SetSpaceLayout(bool space_layout);
++  views::View* space_new_tab_button() const { return space_new_tab_button_; }
++  views::View* space_new_tab_button_for_testing() const {
++    return space_new_tab_button_;
++  }
++
+   bool IsPositionInWindowCaption(const gfx::Point& point);
+ 
+   // views::View:
+@@ -148,6 +158,9 @@ class TabStripView final : public views::View,
+   raw_ptr<views::ScrollView> pinned_tabs_scroll_view_ = nullptr;
+   raw_ptr<PinnedTabContainerView> pinned_tabs_container_view_ = nullptr;
+   raw_ptr<views::Separator> tabs_separator_ = nullptr;
++  // Cloud Chromium Space layout only: the "New tab" button shown between the
++  // pinned grid and the unpinned tab list. Null outside the Space layout.
++  raw_ptr<views::View> space_new_tab_button_ = nullptr;
+   raw_ptr<views::ScrollView> unpinned_tabs_scroll_view_ = nullptr;
+   raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ = nullptr;
+   raw_ptr<TabScrollButtonContainer> tab_scroll_button_container_ = nullptr;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
+index e9c17f8f0b72f520a693e563f9c7bb055b7e5c56..4613f727a53e36eb25f3928bbd84cc7f898ae1e5 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
+@@ -283,6 +283,26 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+   layouts.child_layouts.emplace_back(tabs_separator, should_show_separator,
+                                      separator_bounds);
+ 
++  // Cloud Chromium Space layout: the "New tab" button sits between the pinned
++  // grid and the unpinned tab list (spaces layout spec §1). Stock layouts have
++  // no such child here.
++  views::View* space_new_tab_button = tab_strip_view->space_new_tab_button();
++  if (space_new_tab_button && space_new_tab_button->GetVisible()) {
++    int button_height =
++        space_new_tab_button->GetPreferredSize(size_bounds).height();
++    if (size_bounds.height().is_bounded()) {
++      button_height = std::min(button_height, std::max(remaining_height, 0));
++      remaining_height -= button_height;
++    }
++    const gfx::Rect button_bounds(
++        region_horizontal_padding, y,
++        size_bounds.width().value() - 2 * region_horizontal_padding,
++        button_height);
++    layouts.child_layouts.emplace_back(space_new_tab_button, true,
++                                       button_bounds);
++    y += button_height;
++  }
++
+   // Place the unpinned container using the entire available width, we do not
+   // inset the x value by `region_horizontal_padding` here because, when the tab
+   // strip is collapsed, tab groups need to draw the group colored line in this
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
 index cc16ff231e9376213c81a219a2e9e790b8c26f23..070953825d0aaff7b69a9bbe14532752bc509601 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
