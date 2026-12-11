@@ -36199,10 +36199,10 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..a1a54b5ef3fe9305cf2b23badb9ec580288786e6
+index 0000000000000000000000000000000000000000..e375228c175a330a84f1c800371cefd5cdc21548
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
-@@ -0,0 +1,1038 @@
+@@ -0,0 +1,1374 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -36246,6 +36246,7 @@ index 0000000000000000000000000000000000000000..a1a54b5ef3fe9305cf2b23badb9ec580
 +#include "chrome/browser/ui/startup/startup_browser_creator.h"
 +#include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
 +#include "chrome/browser/ui/startup/startup_types.h"
++#include "chrome/browser/ui/tabs/tab_model.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_overview_view.h"
@@ -36254,6 +36255,10 @@ index 0000000000000000000000000000000000000000..a1a54b5ef3fe9305cf2b23badb9ec580
 +#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 +#include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
 +#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
++#include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
++#include "chrome/browser/ui/views/tabs/tab_slot_view.h"
 +#include "chrome/browser/ui/views/toolbar/toolbar_button.h"
 +#include "chrome/browser/ui/view_ids.h"
 +#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
@@ -36331,6 +36336,72 @@ index 0000000000000000000000000000000000000000..a1a54b5ef3fe9305cf2b23badb9ec580
 +    return controller->IsCollapsed() &&
 +           view->vertical_tab_strip_region_view_for_testing()->width() == 0;
 +  }));
++}
++
++// SP-04: a stand-in drag controller for invoking the overview's tile drop
++// target directly (the real controller also detaches and attaches views; this
++// only supplies the drag session, the attached context and a model-level
++// detach).
++class TestSpaceTabDragController final : public TabDragTarget::DragController {
++ public:
++  TestSpaceTabDragController(DragSessionData& session,
++                             TabDragContext* attached_context)
++      : session_(session), attached_context_(attached_context) {}
++  ~TestSpaceTabDragController() override = default;
++
++  std::unique_ptr<tabs::TabModel> DetachTabAtForInsertion(int drag_idx) override {
++    DragSessionData& session = *session_;
++    if (drag_idx < 0 ||
++        drag_idx >= static_cast<int>(session.tab_drag_data_.size())) {
++      return nullptr;
++    }
++    TabStripModel* model = attached_context_->GetTabStripModel();
++    const int index = model->GetIndexOfWebContents(
++        session.tab_drag_data_[drag_idx].contents);
++    if (index == TabStripModel::kNoTab) {
++      return nullptr;
++    }
++    // As the real controller does: drop the reference to the slot view before
++    // the model detaches (and destroys) it.
++    session.tab_drag_data_[drag_idx].attached_view = nullptr;
++    return model->DetachTabAtForInsertion(index);
++  }
++  const DragSessionData& GetSessionData() const override { return *session_; }
++  const TabDragContext* GetAttachedContext() const override {
++    return attached_context_.get();
++  }
++
++ private:
++  raw_ref<DragSessionData> session_;
++  raw_ptr<TabDragContext> attached_context_;
++};
++
++// The center of the tile at `index` in screen coordinates.
++gfx::Point TileCenterInScreen(SpaceOverviewView* overview, size_t index) {
++  ::views::View* tile = overview->tile_view_for_testing(index);
++  EXPECT_NE(tile, nullptr);
++  return tile->GetBoundsInScreen().CenterPoint();
++}
++
++// A one-tab drag session over `contents`, as the real controller builds it
++// when a tab is picked up from the tab strip view.
++DragSessionData MakeSingleTabDragSession(BrowserWindowInterface* window,
++                                         content::WebContents* contents) {
++  TabDragContext* context =
++      BrowserView::GetBrowserViewForBrowser(window)
++          ->tab_strip_view()
++          ->GetDragContext();
++  EXPECT_NE(context, nullptr);
++  TabSlotView* slot = context->GetTabForContents(contents);
++  EXPECT_NE(slot, nullptr);
++  DragSessionData session;
++  session.source_view_index_ = 0;
++  session.tab_drag_data_.emplace_back(context, slot);
++  // The real drag controller populates this when it detaches the tab view;
++  // this test helper supplies the drag session directly.
++  session.tab_drag_data_.back().attached_view = slot;
++  EXPECT_EQ(1, session.num_dragging_tabs());
++  return session;
 +}
 +
 +}  // namespace
@@ -37113,6 +37184,271 @@ index 0000000000000000000000000000000000000000..a1a54b5ef3fe9305cf2b23badb9ec580
 +      [&] { return switcher()->GetSpaces().size() == 1u; }));
 +  EXPECT_EQ(b, switcher()->visible_space());
 +  EXPECT_TRUE(base::test::RunUntil([&] { return b->GetWindow()->IsVisible(); }));
++}
++
++// SP-04 (spaces layout spec unconfirmed defaults "drag to reorder"): in edit
++// mode Ctrl/Cmd+Shift+Left/Right on a focused tile reorders the overview and
++// the Alt+S cycle order, and "+" stays last.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, EditModeKeyboardReorder) {
++  BrowserWindowInterface* a = browser();
++  BrowserWindowInterface* b = CreateSpace(a->GetProfile());
++  BrowserWindowInterface* c = CreateSpace(a->GetProfile());
++  switcher()->SwitchTo(a);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == a; }));
++
++  SpaceOverviewView* overview = OpenOverview(a);
++  ASSERT_TRUE(overview);
++  ASSERT_EQ(3u, overview->tile_count_for_testing());
++  EXPECT_EQ(a, overview->tile_window_for_testing(0));
++  EXPECT_EQ(b, overview->tile_window_for_testing(1));
++  EXPECT_EQ(c, overview->tile_window_for_testing(2));
++
++  overview->SetEditMode(true);
++  ::views::View* tile = overview->tile_view_for_testing(0);
++  ASSERT_TRUE(tile);
++  tile->RequestFocus();
++  ASSERT_TRUE(tile->HasFocus());
++  PauseForRecording();
++
++  // Ctrl+Shift+Right moves the focused tile after b: [a,b,c] -> [b,a,c].
++  EXPECT_TRUE(tile->OnKeyPressed(
++      ui::KeyEvent(ui::EventType::kKeyPressed, ui::VKEY_RIGHT,
++                   ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN)));
++  EXPECT_EQ(b, overview->tile_window_for_testing(0));
++  EXPECT_EQ(a, overview->tile_window_for_testing(1));
++  EXPECT_EQ(c, overview->tile_window_for_testing(2));
++  EXPECT_EQ(b, switcher()->GetSpaces()[0]);
++  EXPECT_EQ(a, switcher()->GetSpaces()[1]);
++  // The "+" tile stays the last grid child.
++  ASSERT_TRUE(overview->add_tile_for_testing());
++  EXPECT_EQ(overview->add_tile_for_testing(),
++            overview->add_tile_for_testing()->parent()->children().back());
++  // Keyboard repeat keeps working on the moved tile.
++  EXPECT_TRUE(tile->HasFocus());
++  PauseForRecording();
++
++  // Alt+S cycles in the new order: from a (index 1) the next is c (index 2).
++  ASSERT_TRUE(view_for(a)->HandleSpaceLayoutAccelerator(
++      ui::Accelerator(ui::VKEY_S, ui::EF_ALT_DOWN)));
++  overview = view_for(a)->spaces_overview_for_testing();
++  ASSERT_TRUE(overview);
++  EXPECT_EQ(2u, overview->highlighted_index_for_testing());
++  // Releasing Alt switches to the highlighted Space (c).
++  overview->OnKeyReleased(
++      ui::KeyEvent(ui::EventType::kKeyReleased, ui::VKEY_MENU, ui::EF_NONE));
++  WaitForOverviewClosed(a);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == c; }));
++
++  // Ctrl+Shift+Left on a focused tile moves it back to first. Switch back to a
++  // (the release above moved to c) and the order is now [b,a,c], so a is the
++  // tile at index 1.
++  switcher()->SwitchTo(a);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == a; }));
++  overview = OpenOverview(a);
++  ASSERT_TRUE(overview);
++  overview->SetEditMode(true);
++  ::views::View* moved = overview->tile_view_for_testing(1);
++  ASSERT_EQ(a, overview->tile_window_for_testing(1));
++  moved->RequestFocus();
++  EXPECT_TRUE(moved->OnKeyPressed(
++      ui::KeyEvent(ui::EventType::kKeyPressed, ui::VKEY_LEFT,
++                   ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN)));
++  EXPECT_EQ(a, overview->tile_window_for_testing(0));
++  EXPECT_EQ(b, overview->tile_window_for_testing(1));
++  EXPECT_EQ(a, switcher()->GetSpaces()[0]);
++}
++
++// SP-04: dragging a tile in edit mode reorders it (view-level mouse events),
++// and the drag does nothing outside edit mode.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, EditModeDragReorder) {
++  BrowserWindowInterface* a = browser();
++  BrowserWindowInterface* b = CreateSpace(a->GetProfile());
++  BrowserWindowInterface* c = CreateSpace(a->GetProfile());
++  switcher()->SwitchTo(a);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == a; }));
++
++  SpaceOverviewView* overview = OpenOverview(a);
++  ASSERT_TRUE(overview);
++  ASSERT_EQ(3u, overview->tile_count_for_testing());
++  view_for(a)->GetWidget()->LayoutRootViewIfNecessary();
++
++  auto send_drag = [](::views::View* tile, ::views::View* target_tile,
++                      bool release) {
++    const gfx::Point target_in_target = target_tile->bounds().CenterPoint();
++    const gfx::Point target_in_tile =
++        target_in_target - tile->bounds().OffsetFromOrigin();
++    const gfx::Point root = tile->GetBoundsInScreen().CenterPoint();
++    ui::MouseEvent press(ui::EventType::kMousePressed, target_in_tile, root,
++                         base::TimeTicks::Now(), ui::EF_LEFT_MOUSE_BUTTON,
++                         ui::EF_LEFT_MOUSE_BUTTON);
++    tile->OnMousePressed(press);
++    ui::MouseEvent dragged(ui::EventType::kMouseDragged, target_in_tile, root,
++                           base::TimeTicks::Now(), ui::EF_LEFT_MOUSE_BUTTON,
++                           ui::EF_LEFT_MOUSE_BUTTON);
++    tile->OnMouseDragged(dragged);
++    if (release) {
++      ui::MouseEvent released(ui::EventType::kMouseReleased, target_in_tile,
++                              root, base::TimeTicks::Now(),
++                              ui::EF_LEFT_MOUSE_BUTTON,
++                              ui::EF_LEFT_MOUSE_BUTTON);
++      tile->OnMouseReleased(released);
++    } else {
++      // Without a release (the negative case below) a real drag would also
++      // end through capture loss.
++      tile->OnMouseCaptureLost();
++    }
++  };
++
++  // Outside edit mode the same drag leaves the order alone.
++  send_drag(overview->tile_view_for_testing(0),
++            overview->tile_view_for_testing(1), /*release=*/false);
++  EXPECT_EQ(a, overview->tile_window_for_testing(0));
++  EXPECT_EQ(b, overview->tile_window_for_testing(1));
++
++  overview->SetEditMode(true);
++  view_for(a)->GetWidget()->LayoutRootViewIfNecessary();
++  ::views::View* dragged = overview->tile_view_for_testing(0);
++  ASSERT_TRUE(dragged);
++  send_drag(dragged, overview->tile_view_for_testing(1), /*release=*/true);
++
++  // [a,b,c] -> [b,a,c] in the overview and the Alt+S order; "+" stays last.
++  EXPECT_EQ(b, overview->tile_window_for_testing(0));
++  EXPECT_EQ(a, overview->tile_window_for_testing(1));
++  EXPECT_EQ(c, overview->tile_window_for_testing(2));
++  EXPECT_EQ(b, switcher()->GetSpaces()[0]);
++  EXPECT_EQ(overview->add_tile_for_testing(),
++            overview->add_tile_for_testing()->parent()->children().back());
++  PauseForRecording();
++}
++
++// SP-04 (spaces layout spec §5): dropping a dragged tab on another Space's tile
++// moves the tab (same profile, detach/insert). The current Space's tile, the
++// "+" tile and a non-http(s) tab are not drop targets.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       OverviewTileDropMovesTabBetweenSpaces) {
++  BrowserWindowInterface* a = browser();
++  ASSERT_TRUE(embedded_test_server()->Start());
++  ASSERT_TRUE(AddTabAtIndexToBrowser(a, 1, GURL("about:blank"),
++                                     ui::PAGE_TRANSITION_TYPED));
++  TabStripModel* a_tabs = a->GetTabStripModel();
++  ASSERT_EQ(2, a_tabs->count());
++  content::WebContents* moved = a_tabs->GetWebContentsAt(1);
++  const GURL url = embedded_test_server()->GetURL("/title1.html");
++  ASSERT_TRUE(content::NavigateToURL(moved, url));
++
++  BrowserWindowInterface* b = CreateSpace(a->GetProfile());
++  switcher()->SwitchTo(a);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == a; }));
++  SpaceOverviewView* overview = OpenOverview(a);
++  ASSERT_TRUE(overview);
++  view_for(a)->GetWidget()->LayoutRootViewIfNecessary();
++
++  ASSERT_EQ(b,
++            overview->GetTileWindowAtPointInScreen(TileCenterInScreen(overview, 1)));
++  DragSessionData session = MakeSingleTabDragSession(a, moved);
++  TestSpaceTabDragController drag(
++      session, view_for(a)->tab_strip_view()->GetDragContext());
++
++  // The current Space's own tile is not a drop target.
++  TabDragTarget* own =
++      overview->GetTabDragTarget(TileCenterInScreen(overview, 0));
++  ASSERT_TRUE(own);
++  EXPECT_EQ(drag.GetAttachedContext(),
++            own->OnTabDragUpdated(drag, TileCenterInScreen(overview, 0)));
++  EXPECT_FALSE(own->CanDropTab());
++  own->HandleTabDrop(drag);
++  EXPECT_EQ(2, a_tabs->count());
++
++  // The "+" tile is not a drop target.
++  EXPECT_EQ(nullptr, overview->GetTileWindowAtPointInScreen(
++                         overview->add_tile_for_testing()
++                             ->GetBoundsInScreen()
++                             .CenterPoint()));
++
++  // The other Space's tile accepts the drop and the tab moves there.
++  TabDragTarget* target =
++      overview->GetTabDragTarget(TileCenterInScreen(overview, 1));
++  ASSERT_TRUE(target);
++  ASSERT_EQ(drag.GetAttachedContext(),
++            target->OnTabDragUpdated(drag, TileCenterInScreen(overview, 1)));
++  ASSERT_TRUE(target->CanDropTab());
++  target->HandleTabDrop(drag);
++
++  TabStripModel* b_tabs = b->GetTabStripModel();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return b_tabs->GetIndexOfWebContents(moved) != TabStripModel::kNoTab;
++  }));
++  EXPECT_EQ(1, a_tabs->count());
++  EXPECT_EQ(2, b_tabs->count());
++  EXPECT_EQ(url, moved->GetLastCommittedURL());
++  EXPECT_EQ(2u, switcher()->GetSpaces().size());
++  EXPECT_TRUE(base::test::RunUntil([&] { return VisibleSpaceCount() == 1; }));
++  PauseForRecording();
++}
++
++// SP-04 (spaces layout spec §5): a tab dropped on a Space of another profile
++// goes through the URL-only transfer: the target reopens the address and the
++// source tab stays open until the target confirms the page.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       OverviewTileDropTransfersTabAcrossProfiles) {
++  BrowserWindowInterface* a = browser();
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  base::FilePath path = profile_manager->GenerateNextProfileDirectoryPath();
++  Profile& work = profiles::testing::CreateProfileSync(profile_manager, path);
++
++  ASSERT_TRUE(embedded_test_server()->Start());
++  ASSERT_TRUE(AddTabAtIndexToBrowser(a, 1, GURL("about:blank"),
++                                     ui::PAGE_TRANSITION_TYPED));
++  TabStripModel* a_tabs = a->GetTabStripModel();
++  ASSERT_EQ(2, a_tabs->count());
++  content::WebContents* moved = a_tabs->GetWebContentsAt(1);
++  const GURL url = embedded_test_server()->GetURL("/title1.html");
++  ASSERT_TRUE(content::NavigateToURL(moved, url));
++
++  BrowserWindowInterface* b = CreateSpace(&work);
++  switcher()->SwitchTo(a);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == a; }));
++  SpaceOverviewView* overview = OpenOverview(a);
++  ASSERT_TRUE(overview);
++  view_for(a)->GetWidget()->LayoutRootViewIfNecessary();
++  ASSERT_EQ(b,
++            overview->GetTileWindowAtPointInScreen(TileCenterInScreen(overview, 1)));
++
++  DragSessionData session = MakeSingleTabDragSession(a, moved);
++  TestSpaceTabDragController drag(
++      session, view_for(a)->tab_strip_view()->GetDragContext());
++  TabDragTarget* target =
++      overview->GetTabDragTarget(TileCenterInScreen(overview, 1));
++  ASSERT_TRUE(target);
++  ASSERT_EQ(drag.GetAttachedContext(),
++            target->OnTabDragUpdated(drag, TileCenterInScreen(overview, 1)));
++  ASSERT_TRUE(target->CanDropTab());
++  target->HandleTabDrop(drag);
++
++  // The transfer request is issued: the target Space gains a reopened tab
++  // synchronously. The source tab is still open because the target has not
++  // confirmed the page yet (its navigation commits asynchronously).
++  TabStripModel* b_tabs = b->GetTabStripModel();
++  ASSERT_EQ(2, b_tabs->count());
++  EXPECT_EQ(2, a_tabs->count());
++  // The synthetic drag session ends here; drop its references to the source
++  // tab before the confirmed transfer closes (and destroys) them.
++  session.tab_drag_data_.front().attached_view = nullptr;
++  session.tab_drag_data_.front().contents = nullptr;
++  // Once the target commits the transferred URL, the source tab closes.
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    content::WebContents* reopened = b_tabs->GetActiveWebContents();
++    return reopened && reopened->GetLastCommittedURL() == url;
++  }));
++  ASSERT_TRUE(base::test::RunUntil([&] { return a_tabs->count() == 1; }));
++  EXPECT_TRUE(base::test::RunUntil([&] { return VisibleSpaceCount() == 1; }));
++  PauseForRecording();
 +}
 +
 +// ---------------------------------------------------------------------------
@@ -40654,10 +40990,10 @@ index 0000000000000000000000000000000000000000..29412881d03df383f57f98c0dd25a340
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_SIDEBAR_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc b/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c13660335d7f7838773c4d01dcef5b9f85a98e88
+index 0000000000000000000000000000000000000000..84ae1e2c7358b992f98f8e62c5edeca5733a0ab1
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc
-@@ -0,0 +1,635 @@
+@@ -0,0 +1,828 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -40670,18 +41006,22 @@ index 0000000000000000000000000000000000000000..c13660335d7f7838773c4d01dcef5b9f
 +#include "base/auto_reset.h"
 +#include "base/functional/bind.h"
 +#include "base/location.h"
++#include "base/task/sequenced_task_runner.h"
 +#include "base/task/single_thread_task_runner.h"
 +#include "chrome/browser/cloud_chrome/cloud_browsing.h"
 +#include "chrome/browser/lifetime/browser_shutdown.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/tab_list/constants.h"
 +#include "chrome/browser/tab_list/tab_list_interface.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h"
 +#include "chrome/browser/ui/thumbnails/thumbnail_capture_info.h"
 +#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/navigation_handle.h"
 +#include "content/public/browser/render_widget_host_view.h"
 +#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
 +#include "third_party/skia/include/core/SkBitmap.h"
 +#include "ui/base/base_window.h"
 +#include "ui/gfx/geometry/size_conversions.h"
@@ -40704,6 +41044,94 @@ index 0000000000000000000000000000000000000000..c13660335d7f7838773c4d01dcef5b9f
 +}
 +
 +}  // namespace
++
++// Watches the destination tab of a cross-profile transfer (TransferTabToSpace).
++// The source tab closes only once the destination committed the transferred
++// URL; a destination that navigates elsewhere, is destroyed, or a source tab
++// that changed since the drop leaves the source tab open (the transfer limits:
++// URL reopen only, no page state or login migration).
++class SpaceWindowSwitcher::SpaceTabTransfer
++    : public content::WebContentsObserver {
++ public:
++  SpaceTabTransfer(base::WeakPtr<SpaceWindowSwitcher> switcher,
++                   base::WeakPtr<BrowserWindowInterface> source,
++                   tabs::TabHandle source_tab,
++                   GURL url)
++      : switcher_(std::move(switcher)),
++        source_(std::move(source)),
++        source_tab_(source_tab),
++        url_(std::move(url)) {}
++
++  SpaceTabTransfer(const SpaceTabTransfer&) = delete;
++  SpaceTabTransfer& operator=(const SpaceTabTransfer&) = delete;
++  ~SpaceTabTransfer() override = default;
++
++  void Watch(content::WebContents* target_contents) {
++    Observe(target_contents);
++  }
++
++ private:
++  // content::WebContentsObserver:
++  void DidFinishNavigation(content::NavigationHandle* handle) override {
++    if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
++      return;
++    }
++    content::WebContents* target = web_contents();
++    // Only the transferred URL confirms the transfer; a destination that
++    // navigated elsewhere is not a confirmation and keeps the source open.
++    Settle(target && target->GetLastCommittedURL() == url_);
++  }
++
++  void WebContentsDestroyed() override { Settle(/*confirmed=*/false); }
++
++  void Settle(bool confirmed) {
++    if (settled_) {
++      return;
++    }
++    settled_ = true;
++    Observe(nullptr);
++    if (confirmed) {
++      CloseSourceIfUnchanged();
++    }
++    // Settle is called from this object's own observer callback; erase it from
++    // the switcher's list on a later task so it is never destroyed in place.
++    // `this` stays alive while the switcher does: the switcher's
++    // `tab_transfers_` vector owns it, and a dead switcher receiver makes the
++    // callback a no-op.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&SpaceWindowSwitcher::OnSpaceTabTransferSettled,
++                       switcher_, base::Unretained(this)));
++  }
++
++  void CloseSourceIfUnchanged() {
++    BrowserWindowInterface* source = source_.get();
++    if (!source || source->IsDeleteScheduled()) {
++      return;
++    }
++    TabListInterface* tabs = TabListInterface::From(source);
++    if (!tabs) {
++      return;
++    }
++    const int index = tabs->GetIndexOfTab(source_tab_);
++    if (index == tab_list::kNoTabIndex) {
++      return;
++    }
++    tabs::TabInterface* tab = tabs->GetTab(index);
++    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
++    if (!contents || contents->GetLastCommittedURL() != url_) {
++      // The tab moved on since the drop; leave it open.
++      return;
++    }
++    tabs->CloseTab(source_tab_);
++  }
++
++  base::WeakPtr<SpaceWindowSwitcher> switcher_;
++  base::WeakPtr<BrowserWindowInterface> source_;
++  tabs::TabHandle source_tab_;
++  GURL url_;
++  bool settled_ = false;
++};
 +
 +SpaceWindowSwitcher::SpaceWindowSwitcher()
 +    : eligibility_(base::BindRepeating(&SpaceWindowSwitcher::IsEligibleWindow)) {
@@ -40745,6 +41173,99 @@ index 0000000000000000000000000000000000000000..c13660335d7f7838773c4d01dcef5b9f
 +
 +bool SpaceWindowSwitcher::IsSpace(BrowserWindowInterface* window) const {
 +  return state_.contains(window);
++}
++
++void SpaceWindowSwitcher::ReorderSpace(BrowserWindowInterface* window,
++                                       size_t new_index) {
++  auto it = std::find(order_.begin(), order_.end(), window);
++  if (it == order_.end() || order_.empty()) {
++    return;
++  }
++  if (new_index >= order_.size()) {
++    new_index = order_.size() - 1;
++  }
++  const size_t old_index =
++      static_cast<size_t>(std::distance(order_.begin(), it));
++  if (old_index == new_index) {
++    return;
++  }
++  raw_ptr<BrowserWindowInterface> moved = *it;
++  order_.erase(it);
++  order_.insert(order_.begin() + static_cast<ptrdiff_t>(new_index), moved);
++  NotifyChanged();
++}
++
++BrowserWindowInterface* SpaceWindowSwitcher::GetSpaceForWebContents(
++    content::WebContents* contents) const {
++  if (!contents) {
++    return nullptr;
++  }
++  for (BrowserWindowInterface* window : GetSpaces()) {
++    TabListInterface* tabs = TabListInterface::From(window);
++    if (!tabs) {
++      continue;
++    }
++    for (tabs::TabInterface* tab : tabs->GetAllTabs()) {
++      if (tab && tab->GetContents() == contents) {
++        return window;
++      }
++    }
++  }
++  return nullptr;
++}
++
++void SpaceWindowSwitcher::TransferTabToSpace(
++    BrowserWindowInterface* source,
++    BrowserWindowInterface* target,
++    content::WebContents* contents) {
++  if (!contents || !source || !target || source == target ||
++      !IsSpace(source) || !IsSpace(target) || source->IsDeleteScheduled() ||
++      target->IsDeleteScheduled()) {
++    return;
++  }
++  // Same-profile moves are a plain tab move handled by the drag target that
++  // owns the dropped tab; only a different profile needs the URL transfer.
++  if (source->GetProfile() == target->GetProfile()) {
++    return;
++  }
++  TabListInterface* source_tabs = TabListInterface::From(source);
++  TabListInterface* target_tabs = TabListInterface::From(target);
++  if (!source_tabs || !target_tabs) {
++    return;
++  }
++  tabs::TabInterface* source_tab = nullptr;
++  for (tabs::TabInterface* tab : source_tabs->GetAllTabs()) {
++    if (tab && tab->GetContents() == contents) {
++      source_tab = tab;
++      break;
++    }
++  }
++  if (!source_tab) {
++    return;
++  }
++  const GURL url = contents->GetLastCommittedURL();
++  // The URL-only limits shared with the command bar's Move and the sidebar's
++  // cross-Space drop: http(s) pages without embedded credentials only.
++  if (!url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
++      url.has_password()) {
++    return;
++  }
++  // A WebContents cannot move between profiles. The transfer reopens only the
++  // URL in the target Space and closes the source tab once the target confirms
++  // the page; until then the source stays open.
++  tabs::TabInterface* opened =
++      target_tabs->OpenTab(url, /*index=*/-1, /*foreground=*/true);
++  content::WebContents* opened_contents =
++      opened ? opened->GetContents() : nullptr;
++  if (!opened_contents) {
++    return;
++  }
++  auto transfer =
++      std::make_unique<SpaceTabTransfer>(weak_ptr_factory_.GetWeakPtr(),
++                                         source->GetWeakPtr(),
++                                         source_tab->GetHandle(), url);
++  transfer->Watch(opened_contents);
++  tab_transfers_.push_back(std::move(transfer));
 +}
 +
 +std::vector<BrowserWindowInterface*> SpaceWindowSwitcher::GetSpacesByRecency()
@@ -41292,13 +41813,21 @@ index 0000000000000000000000000000000000000000..c13660335d7f7838773c4d01dcef5b9f
 +  wake_callback_ = std::move(callback);
 +}
 +
++void SpaceWindowSwitcher::OnSpaceTabTransferSettled(
++    SpaceTabTransfer* transfer) {
++  std::erase_if(tab_transfers_,
++                [transfer](const std::unique_ptr<SpaceTabTransfer>& item) {
++                  return item.get() == transfer;
++                });
++}
++
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_window_switcher.h b/chrome/browser/cloud_chrome/spaces/space_window_switcher.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..62c2a1f4a88745292b615ac9f57ce207823b2636
+index 0000000000000000000000000000000000000000..2a53468ffa1e19aa3564167a1188ecbcada951da
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_window_switcher.h
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,274 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -41331,7 +41860,12 @@ index 0000000000000000000000000000000000000000..62c2a1f4a88745292b615ac9f57ce207
 +class SkBitmap;
 +
 +namespace content {
++class NavigationHandle;
 +class WebContents;
++}
++
++namespace tabs {
++class TabInterface;
 +}
 +
 +namespace cloud_chrome::spaces {
@@ -41367,13 +41901,36 @@ index 0000000000000000000000000000000000000000..62c2a1f4a88745292b615ac9f57ce207
 +  static bool IsEligibleWindow(BrowserWindowInterface* window);
 +  void SetEligibilityForTesting(EligibilityCallback eligibility);
 +
-+  // Space windows in creation order (the overview order).
++  // Space windows in creation order (the overview order). ReorderSpace
++  // moves a window within it, which is also the Alt+S cycle order.
 +  std::vector<BrowserWindowInterface*> GetSpaces() const;
 +  bool IsSpace(BrowserWindowInterface* window) const;
 +  // The Space window currently on screen, if any.
 +  BrowserWindowInterface* visible_space() const { return visible_space_; }
 +  // Most recently used first.
 +  std::vector<BrowserWindowInterface*> GetSpacesByRecency() const;
++
++  // Spaces overview edit mode (spec, unconfirmed defaults "drag to reorder"):
++  // moves `window` to `new_index` in the Space order; `new_index` is clamped
++  // and unknown windows are ignored. Session-lifetime only: the order resets
++  // when the process ends.
++  void ReorderSpace(BrowserWindowInterface* window, size_t new_index);
++
++  // The Space window whose tab list holds `contents`, or null.
++  BrowserWindowInterface* GetSpaceForWebContents(
++      content::WebContents* contents) const;
++
++  // Spaces overview tab drop onto another profile's Space tile (spaces layout
++  // spec §5: "moving a tab to another Space ... reuses the existing
++  // tab-transfer path"). The transfer reopens only the URL in the target
++  // Space - no page state, JavaScript state or login migrates - and the
++  // source tab closes only after the target confirms the page (a committed
++  // navigation to the same URL); every failure and any source-tab navigation
++  // since the drop leaves the source tab open. The same-profile move is a
++  // plain tab move done by the drag target that owns the tab.
++  void TransferTabToSpace(BrowserWindowInterface* source,
++                          BrowserWindowInterface* target,
++                          content::WebContents* contents);
 +
 +  // Swaps `target` in at the frame of the visible Space. No-op for a window
 +  // that is not a Space or is already visible.
@@ -41471,6 +42028,12 @@ index 0000000000000000000000000000000000000000..62c2a1f4a88745292b615ac9f57ce207
 +  void OnBrowserActivated(BrowserWindowInterface* browser) override;
 +
 + private:
++  // One cross-profile tab transfer (TransferTabToSpace). Watches the destination
++  // tab and closes the source tab once the target confirms the page. Owned by
++  // `tab_transfers_`; settles itself through a posted task so it is never
++  // destroyed inside its own observer callback.
++  class SpaceTabTransfer;
++
 +  struct SpaceState {
 +    std::u16string name;
 +    gfx::ImageSkia thumbnail;
@@ -41506,8 +42069,13 @@ index 0000000000000000000000000000000000000000..62c2a1f4a88745292b615ac9f57ce207
 +                        const SkBitmap& bitmap,
 +                        uint64_t frame_id);
 +
++  // Removes a settled SpaceTabTransfer from `tab_transfers_`.
++  void OnSpaceTabTransferSettled(SpaceTabTransfer* transfer);
++
 +  std::vector<raw_ptr<BrowserWindowInterface>> order_;
 +  std::map<BrowserWindowInterface*, SpaceState> state_;
++  // In-flight cross-profile tab transfers (TransferTabToSpace).
++  std::vector<std::unique_ptr<SpaceTabTransfer>> tab_transfers_;
 +  raw_ptr<BrowserWindowInterface> visible_space_ = nullptr;
 +  uint64_t use_counter_ = 0;
 +  bool switching_ = false;
@@ -48693,10 +49261,10 @@ index 0000000000000000000000000000000000000000..a44342f53862c6b8ac4c28a405174782
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_CONTROL_INDICATOR_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_overview_view.cc b/chrome/browser/ui/views/cloud_chrome/space_overview_view.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115df5d67f6
+index 0000000000000000000000000000000000000000..f2ad37cea21f7e82c20a1e6805ac77dc81b3ce0d
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_overview_view.cc
-@@ -0,0 +1,1066 @@
+@@ -0,0 +1,1380 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -48706,6 +49274,7 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +#include <algorithm>
 +#include <utility>
 +
++#include "base/auto_reset.h"
 +#include "base/files/file_path.h"
 +#include "base/functional/bind.h"
 +#include "base/i18n/rtl.h"
@@ -48722,6 +49291,12 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +#include "chrome/browser/profiles/profile_attributes_storage.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_enums.h"
++#include "chrome/browser/ui/tabs/tab_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
 +#include "components/tabs/public/tab_interface.h"
 +#include "components/vector_icons/vector_icons.h"
 +#include "components/viz/common/frame_sinks/copy_output_request.h"
@@ -48957,6 +49532,7 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +                                            base::Unretained(this))),
 +        overview_(overview),
 +        window_(window) {
++    SetFocusBehavior(FocusBehavior::ALWAYS);
 +    thumbnail_ = AddChildView(std::make_unique<ThumbnailView>());
 +    thumbnail_->SetCanProcessEventsWithinSubtree(false);
 +    name_ = AddChildView(std::make_unique<::views::Label>());
@@ -49046,6 +49622,15 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +    UpdateRing();
 +  }
 +  bool OnMousePressed(const ui::MouseEvent& event) override {
++    if (overview_->edit_mode()) {
++      // In edit mode a press on the tile (its thumbnail or label gutter, not
++      // the rename field or the close button, which get their own events)
++      // begins a potential reorder drag. Focus moves to the tile so
++      // Ctrl/Cmd+Shift+Left/Right reorder it.
++      drag_active_ = true;
++      RequestFocus();
++      return true;
++    }
 +    if (event.GetClickCount() == 2 &&
 +        event.y() >= thumbnail_->bounds().bottom()) {
 +      overview_->SetEditMode(true);
@@ -49054,6 +49639,41 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +      return true;
 +    }
 +    return ::views::Button::OnMousePressed(event);
++  }
++
++  bool OnMouseDragged(const ui::MouseEvent& event) override {
++    if (drag_active_) {
++      overview_->ContinueTileDrag(this, event);
++      return true;
++    }
++    return ::views::Button::OnMouseDragged(event);
++  }
++
++  void OnMouseReleased(const ui::MouseEvent& event) override {
++    if (drag_active_) {
++      drag_active_ = false;
++      overview_->EndTileDrag();
++      return;
++    }
++    ::views::Button::OnMouseReleased(event);
++  }
++
++  void OnMouseCaptureLost() override {
++    drag_active_ = false;
++    ::views::Button::OnMouseCaptureLost();
++  }
++
++  bool OnKeyPressed(const ui::KeyEvent& event) override {
++    if (overview_->edit_mode() && event.IsShiftDown() &&
++        (event.IsControlDown() || event.IsCommandDown()) &&
++        (event.key_code() == ui::VKEY_LEFT ||
++         event.key_code() == ui::VKEY_RIGHT)) {
++      const bool forward =
++          (event.key_code() == ui::VKEY_RIGHT) != base::i18n::IsRTL();
++      overview_->ReorderTileByWindow(window_, forward ? 1 : -1);
++      return true;
++    }
++    return ::views::Button::OnKeyPressed(event);
 +  }
 +
 +  // views::TextfieldController:
@@ -49101,6 +49721,8 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +  bool current_ = false;
 +  bool highlighted_ = false;
 +  bool hovered_ = false;
++  // True while this tile is being dragged to reorder in edit mode.
++  bool drag_active_ = false;
 +};
 +
 +BEGIN_METADATA(SpaceOverviewView, TileView)
@@ -49157,6 +49779,127 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +
 +BEGIN_METADATA(SpaceOverviewView, AddTileView)
 +END_METADATA
++
++// SP-04: accepts a dragged tab while the overview is open. Hovering a droppable
++// tile (another Space's, with a movable http(s) URL) makes the drop eligible;
++// anywhere else over the overview only keeps the dragged tab attached, so a
++// release inside the overlay never tears a floating window out from under it.
++class SpaceOverviewView::SpaceTabDropTarget : public TabDragTarget {
++ public:
++  explicit SpaceTabDropTarget(SpaceOverviewView* overview)
++      : overview_(overview) {}
++
++  SpaceTabDropTarget(const SpaceTabDropTarget&) = delete;
++  SpaceTabDropTarget& operator=(const SpaceTabDropTarget&) = delete;
++  ~SpaceTabDropTarget() override { will_destroy_callbacks_.Notify(); }
++
++  // TabDragTarget:
++  void OnTabDragEntered() override {}
++
++  TabDragContext* OnTabDragUpdated(
++      TabDragTarget::DragController& controller,
++      const gfx::Point& point_in_screen) override {
++    eligible_ = false;
++    in_overview_ = false;
++    destination_ = nullptr;
++    const DragSessionData& session = controller.GetSessionData();
++    if (session.num_dragging_tabs() != 1 || !session.dragging_groups.empty()) {
++      return nullptr;
++    }
++    content::WebContents* contents = session.source_dragged_contents();
++    if (!contents) {
++      return nullptr;
++    }
++    if (!overview_->GetBoundsInScreen().Contains(point_in_screen)) {
++      return nullptr;
++    }
++    in_overview_ = true;
++    const GURL url = contents->GetLastCommittedURL();
++    BrowserWindowInterface* source =
++        overview_->switcher_->GetSpaceForWebContents(contents);
++    BrowserWindowInterface* destination =
++        overview_->GetTileWindowAtPointInScreen(point_in_screen);
++    if (source && destination && destination != source &&
++        url.SchemeIsHTTPOrHTTPS() && !url.has_username() &&
++        !url.has_password()) {
++      destination_ = destination;
++      eligible_ = true;
++    }
++    // Keep the tab attached while it crosses the overview.
++    return const_cast<TabDragContext*>(controller.GetAttachedContext());
++  }
++
++  void OnTabDragExited(const gfx::Point& point_in_screen) override {
++    eligible_ = false;
++    in_overview_ = false;
++    destination_ = nullptr;
++  }
++
++  void OnTabDragEnded() override {
++    eligible_ = false;
++    in_overview_ = false;
++    destination_ = nullptr;
++  }
++
++  bool CanDropTab() override { return eligible_; }
++
++  bool ShouldMoveAttachedTabs() const override {
++    return !eligible_ && !in_overview_;
++  }
++
++  void HandleTabDrop(TabDragTarget::DragController& controller) override {
++    eligible_ = false;
++    in_overview_ = false;
++    BrowserWindowInterface* destination = destination_;
++    destination_ = nullptr;
++    const DragSessionData& session = controller.GetSessionData();
++    content::WebContents* contents = session.source_dragged_contents();
++    if (!destination || !contents) {
++      return;
++    }
++    BrowserWindowInterface* source =
++        overview_->switcher_->GetSpaceForWebContents(contents);
++    if (!source || source == destination) {
++      return;
++    }
++    const GURL url = contents->GetLastCommittedURL();
++    if (!url.SchemeIsHTTPOrHTTPS() || url.has_username() ||
++        url.has_password()) {
++      return;
++    }
++    if (source->GetProfile() == destination->GetProfile()) {
++      // Same profile: move the tab itself through the drag controller, so the
++      // drag bookkeeping stays consistent. The detached tab model (with its
++      // features) is inserted into the target Space's tab strip, the way
++      // "Move to another window" does; the tab becomes the target's active
++      // tab and the target window stays hidden.
++      std::unique_ptr<tabs::TabModel> detached =
++          controller.DetachTabAtForInsertion(session.source_view_index_);
++      TabStripModel* target_model = destination->GetTabStripModel();
++      if (!detached || !target_model) {
++        return;
++      }
++      target_model->InsertDetachedTabAt(target_model->count(),
++                                        std::move(detached),
++                                        AddTabTypes::ADD_ACTIVE);
++      return;
++    }
++    // Different profile: the URL-only transfer (see TransferTabToSpace).
++    overview_->RunTabDropCallback(source, destination, contents);
++  }
++
++  base::CallbackListSubscription RegisterWillDestroyCallback(
++      base::OnceClosure callback) override {
++    return will_destroy_callbacks_.Add(std::move(callback));
++  }
++
++ private:
++  raw_ptr<SpaceOverviewView> overview_;
++  base::OnceCallbackList<void()> will_destroy_callbacks_;
++  raw_ptr<BrowserWindowInterface> destination_;
++  bool eligible_ = false;
++  bool in_overview_ = false;
++};
 +
 +SpaceOverviewView::SpaceOverviewView(BrowserWindowInterface* browser,
 +                                     spaces::SpaceWindowSwitcher* switcher,
@@ -49226,9 +49969,21 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +  pill->GetViewAccessibility().SetName(u"Create Space with");
 +  profile_pill_ = AddChildView(std::move(pill));
 +
++  // SP-04: a tab dropped on another profile's Space tile transfers through the
++  // switcher's URL-only transfer path; tests may override this to record the
++  // request.
++  tab_drop_callback_ = base::BindRepeating(
++      [](spaces::SpaceWindowSwitcher* switcher, BrowserWindowInterface* source,
++         BrowserWindowInterface* target, content::WebContents* contents) {
++        switcher->TransferTabToSpace(source, target, contents);
++      },
++      base::Unretained(switcher));
++  tab_drop_target_ = std::make_unique<SpaceTabDropTarget>(this);
++
 +  switcher_subscription_ = switcher_->RegisterOnChanged(base::BindRepeating(
 +      [](SpaceOverviewView* overview) {
-+        if (!overview->animating_ && !overview->closing_) {
++        if (!overview->animating_ && !overview->closing_ &&
++            !overview->reordering_) {
 +          overview->Rebuild();
 +        }
 +      },
@@ -49244,6 +49999,133 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +
 +::views::View* SpaceOverviewView::add_tile_for_testing() const {
 +  return add_tile_;
++}
++
++::views::View* SpaceOverviewView::tile_view_for_testing(size_t index) const {
++  return index < tiles_.size()
++             ? static_cast<::views::View*>(tiles_[index].get())
++             : nullptr;
++}
++
++void SpaceOverviewView::SetTabDropCallbackForTesting(
++    TabDropCallback callback) {
++  tab_drop_callback_ = std::move(callback);
++}
++
++BrowserWindowInterface* SpaceOverviewView::GetTileWindowAtPointInScreen(
++    const gfx::Point& point_in_screen) const {
++  for (TileView* tile : tiles_) {
++    if (tile->GetVisible() &&
++        tile->GetBoundsInScreen().Contains(point_in_screen)) {
++      return tile->window();
++    }
++  }
++  return nullptr;
++}
++
++TabDragTarget* SpaceOverviewView::GetTabDragTarget(
++    const gfx::Point& point_in_screen) {
++  if (!tab_drop_target_ || closing_ || animating_ || !GetVisible()) {
++    return nullptr;
++  }
++  if (!GetBoundsInScreen().Contains(point_in_screen)) {
++    return nullptr;
++  }
++  return tab_drop_target_.get();
++}
++
++void SpaceOverviewView::RunTabDropCallback(BrowserWindowInterface* source,
++                                           BrowserWindowInterface* target,
++                                           content::WebContents* contents) {
++  if (tab_drop_callback_) {
++    tab_drop_callback_.Run(source, target, contents);
++  }
++}
++
++void SpaceOverviewView::ReorderTile(size_t from_index, size_t to_index) {
++  if (from_index >= tiles_.size() || to_index >= tiles_.size() ||
++      from_index == to_index) {
++    return;
++  }
++  TileView* moved = tiles_[from_index];
++  const bool had_focus = moved->HasFocus();
++  {
++    // The switcher change fires the change subscription; `reordering_` keeps
++    // it from Rebuilding the grid and destroying `moved` mid-drag.
++    base::AutoReset<bool> reordering(&reordering_, true);
++    switcher_->ReorderSpace(moved->window(), to_index);
++  }
++  // Mirror the new order in the grid without recreating views; "+" stays last.
++  grid_->ReorderChildView(moved, static_cast<int>(to_index));
++  raw_ptr<TileView> moved_ref = tiles_[from_index];
++  tiles_.erase(tiles_.begin() + static_cast<ptrdiff_t>(from_index));
++  tiles_.insert(tiles_.begin() + static_cast<ptrdiff_t>(to_index), moved_ref);
++  InvalidateLayout();
++  DeprecatedLayoutImmediately();
++  if (had_focus) {
++    moved->RequestFocus();
++  }
++}
++
++void SpaceOverviewView::ReorderTileByWindow(BrowserWindowInterface* window,
++                                            int offset) {
++  if (offset == 0 || tiles_.size() < 2) {
++    return;
++  }
++  for (size_t index = 0; index < tiles_.size(); ++index) {
++    if (tiles_[index]->window() != window) {
++      continue;
++    }
++    const size_t count = tiles_.size();
++    const int target =
++        std::clamp(static_cast<int>(index) + offset, 0,
++                   static_cast<int>(count) - 1);
++    ReorderTile(index, static_cast<size_t>(target));
++    return;
++  }
++}
++
++size_t SpaceOverviewView::GetTileIndexAtPointInGrid(
++    const gfx::Point& point_in_grid) const {
++  size_t best = tiles_.size();
++  int64_t best_distance_sq = 0;
++  for (size_t index = 0; index < tiles_.size(); ++index) {
++    const gfx::Vector2d distance =
++        point_in_grid - tiles_[index]->bounds().CenterPoint();
++    const int64_t distance_sq =
++        static_cast<int64_t>(distance.x()) * distance.x() +
++        static_cast<int64_t>(distance.y()) * distance.y();
++    if (best == tiles_.size() || distance_sq < best_distance_sq) {
++      best = index;
++      best_distance_sq = distance_sq;
++    }
++  }
++  return best;
++}
++
++void SpaceOverviewView::ContinueTileDrag(TileView* tile,
++                                         const ui::MouseEvent& event) {
++  if (!edit_mode_ || tiles_.size() < 2) {
++    return;
++  }
++  gfx::Point point_in_grid = event.location();
++  ::views::View::ConvertPointToTarget(tile, grid_, &point_in_grid);
++  const size_t target = GetTileIndexAtPointInGrid(point_in_grid);
++  if (target >= tiles_.size()) {
++    return;
++  }
++  const auto current = static_cast<size_t>(std::distance(
++      tiles_.begin(), std::find(tiles_.begin(), tiles_.end(), tile)));
++  if (current < tiles_.size() && target != current) {
++    ReorderTile(current, target);
++  }
++}
++
++void SpaceOverviewView::EndTileDrag() {
++  if (tiles_.empty()) {
++    return;
++  }
++  InvalidateLayout();
 +}
 +
 +void SpaceOverviewView::Rebuild() {
@@ -49765,10 +50647,10 @@ index 0000000000000000000000000000000000000000..fe1e7d1bd084770065cfbccbc301a115
 +}  // namespace cloud_chrome::views
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_overview_view.h b/chrome/browser/ui/views/cloud_chrome/space_overview_view.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8f9469dbb8d4320d5d06715c83d8139cdd3ba42
+index 0000000000000000000000000000000000000000..401be0077cee55445786e5f059db83fe7aaeaad0
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_overview_view.h
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,209 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -49790,9 +50672,14 @@ index 0000000000000000000000000000000000000000..e8f9469dbb8d4320d5d06715c83d8139
 +
 +class BrowserWindowInterface;
 +class Profile;
++class TabDragTarget;
 +
 +namespace base {
 +class FilePath;
++}
++
++namespace content {
++class WebContents;
 +}
 +
 +namespace ui {
@@ -49827,6 +50714,11 @@ index 0000000000000000000000000000000000000000..e8f9469dbb8d4320d5d06715c83d8139
 + public:
 +  using ClosedCallback = base::OnceClosure;
 +
++  class TileView;
++  class ThumbnailView;
++  class AddTileView;
++  class SpaceTabDropTarget;
++
 +  SpaceOverviewView(BrowserWindowInterface* browser,
 +                    spaces::SpaceWindowSwitcher* switcher,
 +                    ClosedCallback closed_callback);
@@ -49859,6 +50751,29 @@ index 0000000000000000000000000000000000000000..e8f9469dbb8d4320d5d06715c83d8139
 +  // never covers the window's caption buttons.
 +  void SetCloseButtonAnchor(const gfx::Rect& bounds);
 +
++  // SP-04: a tab dropped on another Space's tile. Runs the currently installed
++  // handler (SpaceWindowSwitcher::TransferTabToSpace by default).
++  using TabDropCallback =
++      base::RepeatingCallback<void(BrowserWindowInterface* source,
++                                   BrowserWindowInterface* target,
++                                   content::WebContents* contents)>;
++  void SetTabDropCallbackForTesting(TabDropCallback callback);
++
++  // Drag target for a tab dragged over the open overview, and the Space window
++  // whose tile is under `point_in_screen` (null outside the tiles, which also
++  // excludes the "+" tile).
++  TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
++  BrowserWindowInterface* GetTileWindowAtPointInScreen(
++      const gfx::Point& point_in_screen) const;
++
++  // Edit-mode reordering (spec unconfirmed defaults "drag to reorder"):
++  // keyboard from a focused tile (Ctrl/Cmd+Shift+Left/Right) and a mouse drag
++  // of the tile. Both update the switcher order, the overview grid and the
++  // Alt+S cycle order; "+" stays last.
++  void ReorderTileByWindow(BrowserWindowInterface* window, int offset);
++  void ContinueTileDrag(TileView* tile, const ui::MouseEvent& event);
++  void EndTileDrag();
++
 +  void SetEditMode(bool edit_mode);
 +  bool edit_mode() const { return edit_mode_; }
 +
@@ -49868,6 +50783,7 @@ index 0000000000000000000000000000000000000000..e8f9469dbb8d4320d5d06715c83d8139
 +    return highlighted_index_;
 +  }
 +  BrowserWindowInterface* tile_window_for_testing(size_t index) const;
++  ::views::View* tile_view_for_testing(size_t index) const;
 +  ::views::View* add_tile_for_testing() const;
 +  ::views::LabelButton* profile_pill_for_testing() const {
 +    return profile_pill_;
@@ -49885,10 +50801,6 @@ index 0000000000000000000000000000000000000000..e8f9469dbb8d4320d5d06715c83d8139
 +  bool OnMousePressed(const ui::MouseEvent& event) override;
 +
 + private:
-+  class TileView;
-+  class ThumbnailView;
-+  class AddTileView;
-+
 +  void Rebuild();
 +  void UpdateHeader();
 +  void UpdateHighlight();
@@ -49903,9 +50815,19 @@ index 0000000000000000000000000000000000000000..e8f9469dbb8d4320d5d06715c83d8139
 +  void OnCreateMenuCommand(int command_id);
 +  std::vector<base::FilePath> GetProfilePaths() const;
 +
++  // Moves the tile at `from_index` to `to_index` (both < tiles_.size()) in the
++  // switcher order and the grid, without recreating the tiles.
++  void ReorderTile(size_t from_index, size_t to_index);
++  size_t GetTileIndexAtPointInGrid(const gfx::Point& point_in_grid) const;
++  void RunTabDropCallback(BrowserWindowInterface* source,
++                          BrowserWindowInterface* target,
++                          content::WebContents* contents);
++
 +  raw_ptr<BrowserWindowInterface> browser_;
 +  raw_ptr<spaces::SpaceWindowSwitcher> switcher_;
 +  ClosedCallback closed_callback_;
++  TabDropCallback tab_drop_callback_;
++  std::unique_ptr<SpaceTabDropTarget> tab_drop_target_;
 +
 +  raw_ptr<::views::Label> header_ = nullptr;
 +  raw_ptr<::views::View> edit_button_ = nullptr;
@@ -49928,6 +50850,9 @@ index 0000000000000000000000000000000000000000..e8f9469dbb8d4320d5d06715c83d8139
 +  bool edit_mode_ = false;
 +  bool animating_ = false;
 +  bool closing_ = false;
++  // Set while ReorderTile updates the switcher, so the change subscription does
++  // not Rebuild the grid and destroy the tile being dragged.
++  bool reordering_ = false;
 +  base::CallbackListSubscription switcher_subscription_;
 +  base::WeakPtrFactory<SpaceOverviewView> weak_ptr_factory_{this};
 +};
@@ -50712,7 +51637,7 @@ index 0000000000000000000000000000000000000000..ff3ae747e6bf4492bc58b7b3b717ca70
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884ed51303c 100644
+index b0638c8e9df147e651c7e335a151834fcb652782..13c9ed37e1e49cbeab0724a7557a8c93d4bd6e4d 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -34,6 +34,7 @@
@@ -50777,7 +51702,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
  #include "ui/compositor/debug_utils.h"
  #include "ui/compositor/layer.h"
  #include "ui/compositor/paint_recorder.h"
-@@ -428,6 +448,13 @@ namespace {
+@@ -428,6 +448,16 @@ namespace {
  // treated as clicks to the frame, rather than clicks to the tab.
  const int kTabShadowSize = 2;
  
@@ -50786,12 +51711,15 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
 +// collapsed sidebar, and how long the pointer must rest on it first.
 +constexpr int kSpaceSidebarPeekStripWidth = 6;
 +constexpr base::TimeDelta kSpaceSidebarPeekDelay = base::Milliseconds(250);
++// SP-04: a tab dragged over the toolbar Spaces button opens the overview after
++// this delay, so the tab can be dropped on another Space's tile.
++constexpr base::TimeDelta kSpacesOverviewDragOpenDelay = base::Milliseconds(500);
 +#endif
 +
  #if BUILDFLAG(IS_CHROMEOS)
  // UMA histograms that record animation smoothness for tab loading animation.
  constexpr char kTabLoadingSmoothnessHistogramName[] =
-@@ -654,6 +681,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+@@ -654,6 +684,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
    return dst->HitTestPoint(*point);
  }
  
@@ -50828,7 +51756,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
  }  // namespace
  
  // Implements the exclusive access context and bubble context.
-@@ -987,6 +1044,102 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -987,6 +1047,102 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -50931,7 +51859,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -1137,6 +1290,11 @@ BrowserView::~BrowserView() {
+@@ -1137,6 +1293,11 @@ BrowserView::~BrowserView() {
    window_scrim_view_ = nullptr;
    side_panel_content_transition_scrim_view_ = nullptr;
    vertical_tab_strip_region_view_ = nullptr;
@@ -50943,7 +51871,39 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
    vertical_tab_strip_background_blur_backdrop_ = nullptr;
    vertical_tab_strip_top_corner_ = nullptr;
    vertical_tab_strip_bottom_corner_ = nullptr;
-@@ -2495,6 +2653,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2454,6 +2615,12 @@ void BrowserView::ToolbarSizeChanged(bool is_animating) {
+ }
+ 
+ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
++#if !BUILDFLAG(IS_ANDROID)
++  if (!is_dragging) {
++    // SP-04: never open the overview for a hover that outlived the drag.
++    spaces_button_drag_hover_timer_.Stop();
++  }
++#endif
+ #if !BUILDFLAG(IS_LINUX)
+   UpdateFastResizeForContentViews(is_dragging);
+ 
+@@ -2471,6 +2638,18 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
+ 
+ TabDragTarget* BrowserView::GetTabDragTarget(
+     const gfx::Point& point_in_screen) {
++#if !BUILDFLAG(IS_ANDROID)
++  // SP-04: the Spaces overview overlays the whole window, so a drop there goes
++  // to it before any stock target; hovering the Spaces button while dragging
++  // opens the overview (spaces layout spec §5: drag onto a tile).
++  UpdateSpacesButtonDragHover(point_in_screen);
++  if (spaces_overview_) {
++    if (TabDragTarget* target =
++            spaces_overview_->GetTabDragTarget(point_in_screen)) {
++      return target;
++    }
++  }
++#endif
+   if (ShouldDrawVerticalTabStrip()) {
+     if (vertical_tab_strip_region_view_) {
+       if (auto* target = vertical_tab_strip_region_view_->GetTabDragTarget(
+@@ -2495,6 +2674,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -51025,7 +51985,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -3245,6 +3478,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3245,6 +3499,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
    }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -51039,7 +51999,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
    content::KeyboardEventProcessingResult result =
        browser_widget_->PreHandleKeyboardEvent(event);
    if (result != content::KeyboardEventProcessingResult::NOT_HANDLED) {
-@@ -4148,6 +4388,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4148,6 +4409,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -51051,7 +52011,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4832,6 +5077,19 @@ void BrowserView::Layout(PassKey) {
+@@ -4832,6 +5098,19 @@ void BrowserView::Layout(PassKey) {
    }
  
    LayoutSuperclass<views::View>(this);
@@ -51071,7 +52031,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
  
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
-@@ -5191,6 +5449,11 @@ const views::View* BrowserView::GetViewByElementId(
+@@ -5191,6 +5470,11 @@ const views::View* BrowserView::GetViewByElementId(
  // BrowserView, ui::AcceleratorTarget overrides:
  
  bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
@@ -51083,7 +52043,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
    NativeWebKeyboardEvent native_event(accelerator.ToKeyEvent());
    if (ExclusiveAccessManager::From(browser_)->HandleUserKeyEvent(
            native_event)) {
-@@ -5624,6 +5887,28 @@ void BrowserView::LoadAccelerators() {
+@@ -5624,6 +5908,28 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
  
@@ -51112,7 +52072,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
    ui::Accelerator escape_pressed(ui::VKEY_ESCAPE, ui::EF_NONE,
-@@ -5641,6 +5926,168 @@ void BrowserView::LoadAccelerators() {
+@@ -5641,6 +5947,199 @@ void BrowserView::LoadAccelerators() {
    }
  }
  
@@ -51173,6 +52133,37 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
 +  EnsureSpacesOverview();
 +  if (spaces_overview_) {
 +    spaces_overview_->Open(/*animate=*/true);
++  }
++}
++
++void BrowserView::UpdateSpacesButtonDragHover(
++    const gfx::Point& point_in_screen) {
++  ToolbarButton* spaces_button =
++      toolbar_ ? toolbar_->spaces_button() : nullptr;
++  const bool hovering =
++      IsSpaceLayout() && !spaces_overview_ && TabDragController::IsActive() &&
++      spaces_button && spaces_button->GetVisible() &&
++      spaces_button->GetBoundsInScreen().Contains(point_in_screen);
++  if (!hovering) {
++    spaces_button_drag_hover_timer_.Stop();
++    return;
++  }
++  if (!spaces_button_drag_hover_timer_.IsRunning()) {
++    spaces_button_drag_hover_timer_.Start(
++        FROM_HERE, kSpacesOverviewDragOpenDelay,
++        base::BindOnce(&BrowserView::OpenSpacesOverviewForTabDrag,
++                       weak_ptr_factory_.GetWeakPtr()));
++  }
++}
++
++void BrowserView::OpenSpacesOverviewForTabDrag() {
++  if (!IsSpaceLayout() || spaces_overview_) {
++    return;
++  }
++  EnsureSpacesOverview();
++  if (spaces_overview_) {
++    // No zoom: the drag is still in progress and the tab keeps its drag image.
++    spaces_overview_->Open(/*animate=*/false);
 +  }
 +}
 +
@@ -51282,7 +52273,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884
  #if BUILDFLAG(IS_WIN)
    switch (app_command_id) {
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 9bee7422f6811cd80a6c70c469704b8e5061feb3..e8fc1956e09a166b7e4503826a864efe2c301139 100644
+index 9bee7422f6811cd80a6c70c469704b8e5061feb3..158fe80c7184c2d3a838c9e700c920be240e5996 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
 @@ -107,6 +107,15 @@ namespace tabs {
@@ -51309,7 +52300,7 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..e8fc1956e09a166b7e4503826a864efe
  class WebView;
  }  // namespace views
  
-@@ -724,6 +734,30 @@ class BrowserView : public BrowserWindow,
+@@ -724,6 +734,36 @@ class BrowserView : public BrowserWindow,
    // ui::AcceleratorTarget:
    bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
  
@@ -51326,6 +52317,12 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..e8fc1956e09a166b7e4503826a864efe
 +  // true when `accelerator` was consumed.
 +  bool HandleSpaceLayoutAccelerator(const ui::Accelerator& accelerator);
 +
++  // SP-04: while a tab is being dragged, hovering the toolbar Spaces button
++  // for the open delay opens the overview so the tab can be dropped on another
++  // Space's tile. Called from GetTabDragTarget(), i.e. only during a drag.
++  void UpdateSpacesButtonDragHover(const gfx::Point& point_in_screen);
++  void OpenSpacesOverviewForTabDrag();
++
 +  // Hover peek of the collapsed sidebar (spaces layout spec §2): the strip is
 +  // the leading-edge hover target, installed only in the Space layout.
 +  void StartSpaceSidebarPeek();
@@ -51340,7 +52337,7 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..e8fc1956e09a166b7e4503826a864efe
    // ImmersiveModeController::Observer:
    void OnImmersiveFullscreenEntered() override;
    void OnImmersiveFullscreenExited() override;
-@@ -796,6 +830,14 @@ class BrowserView : public BrowserWindow,
+@@ -796,6 +836,14 @@ class BrowserView : public BrowserWindow,
  
    // Returns a `TabDragHandler`, if any available, to handle a tab drag.
    TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
@@ -51355,7 +52352,7 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..e8fc1956e09a166b7e4503826a864efe
  
  #if BUILDFLAG(IS_CHROMEOS)
    // This is used only for SWA/PWA scenario.
-@@ -1208,6 +1250,20 @@ class BrowserView : public BrowserWindow,
+@@ -1208,6 +1256,22 @@ class BrowserView : public BrowserWindow,
  
    // The view responsible for housing the contents of the vertical tab strip.
    raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
@@ -51367,6 +52364,8 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..e8fc1956e09a166b7e4503826a864efe
 +  raw_ptr<cloud_chrome::views::SpaceOverviewView> spaces_overview_ = nullptr;
 +  void EnsureSpacesOverview();
 +  void CloseSpacesOverview();
++  // SP-04: opens the overview after a dragged tab hovers the Spaces button.
++  base::OneShotTimer spaces_button_drag_hover_timer_;
 +
 +  // Cloud Chromium Space layout hover peek: the leading-edge hover target and
 +  // the timer that shows the collapsed sidebar as an overlay on hover.
