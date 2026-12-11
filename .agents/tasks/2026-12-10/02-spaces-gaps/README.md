@@ -10,7 +10,7 @@ Status: **built and reviewed on Linux; macOS pending CI** (2026-12-11).
 | SP-04 | `0f07122` | 1 important (cross-profile drop closed the source tab when the destination committed an error page), 3 minor | `0c12e12` (all 4) | [SP-04](evidence/SP-04-reorder-and-tab-drop.md) |
 | SP-05 | `271997b` | 4 important (persisted bindings per profile, window Spaces never kept live or pairable, untested window paths, stale bindings on close), 2 minor | `c814278` (all 6) | [SP-05](evidence/SP-05-space-per-window-registry.md) |
 
-Minor review findings for SP-01 and SP-02 were not sent to a fix run; they are listed in the workflow log (`/data/cc-qa-workflow/logs/`) and are test-coverage or evidence-wording gaps, not defects.
+Minor review findings for SP-01 and SP-02 were not sent to a fix run; they are in the review results; the important-finding reports are in [reviews/](reviews/) and are test-coverage or evidence-wording gaps, not defects.
 
 Combined Linux regression on the final tree (2026-12-11), `SpaceLayout*:SpaceRestore*:CommandBar*:CloudStatus*:CloudChromiumProductName*:SpaceProfile*:SpaceInput*:SpaceSidebar*:DevToolsActionExecutor*:NativePageRuntime*:SnapshotRefs*`: 99 run, no failures, 2 skipped (need the isolated-X11 XTest helper).
 
