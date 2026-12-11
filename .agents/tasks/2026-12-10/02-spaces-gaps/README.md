@@ -1,6 +1,20 @@
 # Spaces layout: remaining spec items
 
-Status: **in progress** (started 2026-12-10 at the user's request).
+Status: **built and reviewed on Linux; macOS pending CI** (2026-12-11).
+
+| ID | Build commit | Sonnet review | Fix commit | Evidence |
+| --- | --- | --- | --- | --- |
+| SP-01 | `3a1b275` | ok, 4 minor | — | [SP-01](evidence/SP-01-card-newtab-peek.md) |
+| SP-02 | `819566b` | ok, 4 minor | — | [SP-02](evidence/SP-02-per-space-persistence.md) |
+| SP-03 | `e60a73e` | 1 important (a Space switched to during a background capture could stay blank), 2 minor | `2b6ea8b` (all 3) | [SP-03](evidence/SP-03-thumbnails-close-confirm.md) |
+| SP-04 | `0f07122` | 1 important (cross-profile drop closed the source tab when the destination committed an error page), 3 minor | `0c12e12` (all 4) | [SP-04](evidence/SP-04-reorder-and-tab-drop.md) |
+| SP-05 | `271997b` | 4 important (persisted bindings per profile, window Spaces never kept live or pairable, untested window paths, stale bindings on close), 2 minor | `c814278` (all 6) | [SP-05](evidence/SP-05-space-per-window-registry.md) |
+
+Minor review findings for SP-01 and SP-02 were not sent to a fix run; they are listed in the workflow log (`/data/cc-qa-workflow/logs/`) and are test-coverage or evidence-wording gaps, not defects.
+
+Combined Linux regression on the final tree (2026-12-11), `SpaceLayout*:SpaceRestore*:CommandBar*:CloudStatus*:CloudChromiumProductName*:SpaceProfile*:SpaceInput*:SpaceSidebar*:DevToolsActionExecutor*:NativePageRuntime*:SnapshotRefs*`: 99 run, no failures, 2 skipped (need the isolated-X11 XTest helper).
+
+macOS: no macOS build of this work has completed yet. The build for `d562068` never got a hosted macOS arm64 runner, and later ones were superseded by newer pushes; the build for `c814278` is the first to carry everything.
 
 The Spaces layout (commit `721f17e`, keep-live `29aa0a8`) covers most of [spec.md](spec.md), a copy of the spec artifact. These items cover what was not built. macOS-only behaviour (Dock, Mission Control, Window menu, traffic lights) still needs the macOS CI build or a Mac.
 
