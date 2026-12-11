@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - "apps/site/**"
+      - "packages/launcher/**"
+      - "packages/auth/**"
+      - "packages/identity/**"
       - ".github/workflows/site-deploy.yml"
   workflow_dispatch:
 
