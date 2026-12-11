@@ -15,8 +15,8 @@ import { fileURLToPath } from "node:url";
 const [revision, name = "cloudchromium-golden"] = process.argv.slice(2);
 const keyFile = process.env.BOAT_API_KEY_FILE;
 const workingTree = revision === "--working-tree";
-if (!revision || (!workingTree && !/^[0-9a-f]{7,40}$/.test(revision)) || !keyFile || !/^[a-z0-9-]{3,64}$/.test(name)) {
-  console.error("usage: BOAT_API_KEY_FILE=<file> build-golden.ts <git-revision>|--working-tree [snapshot-name]");
+if (!revision || (!workingTree && !/^[0-9a-f]{40}$/.test(revision)) || !keyFile || !/^[a-z0-9-]{3,64}$/.test(name)) {
+  console.error("usage: BOAT_API_KEY_FILE=<file> build-golden.ts <full-40-char-commit>|--working-tree [snapshot-name]");
   process.exit(2);
 }
 const key = (await readFile(keyFile, "utf8")).trim();
