@@ -12601,10 +12601,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..bf3de7fa743c74b1ab6ba40fa76a3b6bba8f6606
+index 0000000000000000000000000000000000000000..b94b9ffccd9122d3ac452c4c2274822aff7583a6
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,429 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -12824,6 +12824,7 @@ index 0000000000000000000000000000000000000000..bf3de7fa743c74b1ab6ba40fa76a3b6b
 +    "//ui/base",
 +    "//ui/gfx",
 +    "//chrome/browser/tab_list",
++    "//chrome/browser/ui/thumbnails",
 +    "//components/tabs:public",
 +    "//content/public/browser",
 +    "//crypto",
@@ -36198,10 +36199,10 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..019b662331460f321f418d5e17b1ffe30f57c949
+index 0000000000000000000000000000000000000000..a1a54b5ef3fe9305cf2b23badb9ec580288786e6
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
-@@ -0,0 +1,886 @@
+@@ -0,0 +1,1038 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -36222,6 +36223,7 @@ index 0000000000000000000000000000000000000000..019b662331460f321f418d5e17b1ffe3
 +#include "base/environment.h"
 +#include "base/functional/bind.h"
 +#include "base/files/file_path.h"
++#include "base/memory/weak_ptr.h"
 +#include "base/run_loop.h"
 +#include "base/strings/string_number_conversions.h"
 +#include "base/task/single_thread_task_runner.h"
@@ -36229,6 +36231,7 @@ index 0000000000000000000000000000000000000000..019b662331460f321f418d5e17b1ffe3
 +#include "base/test/test_future.h"
 +#include "base/threading/thread_restrictions.h"
 +#include "base/time/time.h"
++#include "chrome/app/chrome_command_ids.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
@@ -36334,6 +36337,19 @@ index 0000000000000000000000000000000000000000..019b662331460f321f418d5e17b1ffe3
 +
 +// Labs off: the stock window. No forced vertical tabs, no Space buttons.
 +class SpaceLayoutLabsOffBrowserTest : public InProcessBrowserTest {};
++
++// SP-03 (spaces layout spec §5): without the Space layout, Ctrl+Shift+W keeps
++// the stock behaviour: the window closes directly, no confirmation dialog.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutLabsOffBrowserTest,
++                       CloseWindowIsStockWithoutConfirmation) {
++  BrowserWindowInterface* window = browser();
++  base::WeakPtr<BrowserWindowInterface> weak_window = window->GetWeakPtr();
++  ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
++  ASSERT_EQ(2, window->GetTabStripModel()->count());
++  chrome::ExecuteCommand(window, IDC_CLOSE_WINDOW);
++  ui_test_utils::WaitForBrowserToClose(window);
++  EXPECT_FALSE(weak_window);
++}
 +
 +IN_PROC_BROWSER_TEST_F(SpaceLayoutLabsOffBrowserTest, WindowIsStock) {
 +  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser());
@@ -36960,6 +36976,143 @@ index 0000000000000000000000000000000000000000..019b662331460f321f418d5e17b1ffe3
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    return content::EvalJs(agent_page, "document.visibilityState") == "hidden";
 +  }));
++}
++
++// SP-03 (spaces layout spec §3): a hidden Space that keeps rendering (agent)
++// has its overview thumbnail refreshed in the background at most once per
++// refresh interval; the timer stops when no Space is eligible.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       HiddenKeptLiveSpaceThumbnailRefreshesInBackground) {
++  BrowserWindowInterface* agent_space = browser();
++  switcher()->SetKeepLiveCallback(base::BindRepeating(
++      [](BrowserWindowInterface* agent, BrowserWindowInterface* window) {
++        return window == agent;
++      },
++      base::Unretained(agent_space)));
++  content::WebContents* agent_page =
++      agent_space->GetTabStripModel()->GetActiveWebContents();
++  ASSERT_TRUE(agent_page);
++
++  // Hide the agent Space behind a new one; it stays live off screen.
++  BrowserWindowInterface* other_space = CreateSpace(agent_space->GetProfile());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !agent_space->GetWindow()->IsVisible(); }));
++  ASSERT_TRUE(switcher()->IsKeptLive(agent_space));
++  ASSERT_FALSE(switcher()->IsKeptLive(other_space));
++
++  // Shorten the refresh interval with the test hook: the refresh timer runs
++  // while a hidden Space is eligible and a capture is attempted for it.
++  switcher()->SetThumbnailRefreshIntervalForTesting(base::Milliseconds(100));
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return switcher()->is_thumbnail_refresh_running_for_testing(); }));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return switcher()->thumbnail_refresh_attempts_for_testing() >= 1;
++  }));
++
++  // Painting the hidden page gives the in-flight capture a fresh frame to
++  // copy, and the refreshed image lands in the switcher's thumbnail cache.
++  EXPECT_TRUE(content::ExecJs(agent_page,
++                              "document.body.style.background = 'red';"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return switcher()->thumbnail_refresh_updates_for_testing(agent_space) >= 1;
++  }));
++  EXPECT_FALSE(switcher()->GetThumbnail(agent_space).isNull());
++  EXPECT_EQ(1, VisibleSpaceCount());
++
++  // Bringing the agent Space back on screen leaves nothing eligible, so the
++  // refresh timer stops and no further captures are attempted.
++  switcher()->SwitchTo(agent_space);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return switcher()->visible_space() == agent_space; }));
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !switcher()->is_thumbnail_refresh_running_for_testing(); }));
++  const int attempts_after_stop = switcher()->thumbnail_refresh_attempts_for_testing();
++  base::RunLoop loop;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE, loop.QuitClosure(), base::Milliseconds(300));
++  loop.Run();
++  EXPECT_EQ(attempts_after_stop,
++            switcher()->thumbnail_refresh_attempts_for_testing());
++}
++
++// SP-03 (spaces layout spec §3): an ordinary hidden Space is never woken for a
++// background capture; its last captured frame stays in the cache.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       OrdinaryHiddenSpaceIsNotCapturedInBackground) {
++  BrowserWindowInterface* first = browser();
++  BrowserWindowInterface* second = CreateSpace(first->GetProfile());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !first->GetWindow()->IsVisible(); }));
++  ASSERT_FALSE(switcher()->IsKeptLive(first));
++  ASSERT_FALSE(switcher()->IsKeptLive(second));
++  ASSERT_TRUE(content::ExecJs(
++      first->GetTabStripModel()->GetActiveWebContents(),
++      "document.body.style.background = 'red';"));
++
++  // Give the refresh machinery several chances to run; nothing may fire.
++  switcher()->SetThumbnailRefreshIntervalForTesting(base::Milliseconds(50));
++  base::RunLoop loop;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE, loop.QuitClosure(), base::Milliseconds(500));
++  loop.Run();
++
++  EXPECT_EQ(0, switcher()->thumbnail_refresh_attempts_for_testing());
++  EXPECT_FALSE(switcher()->is_thumbnail_refresh_running_for_testing());
++  EXPECT_FALSE(switcher()->IsKeptLive(first));
++}
++
++// SP-03 (spaces layout spec §5): ⌘⇧W / Ctrl+Shift+W on a Space window with
++// more than one tab asks first. Declining keeps the Space; accepting closes it
++// and reveals the most recently used remaining Space.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       CloseWindowCommandConfirmsMultiTabSpace) {
++  BrowserWindowInterface* a = browser();
++  ASSERT_TRUE(AddTabAtIndexToBrowser(a, 1, GURL("about:blank"),
++                                     ui::PAGE_TRANSITION_TYPED));
++  ASSERT_EQ(2, a->GetTabStripModel()->count());
++  BrowserWindowInterface* b = CreateSpace(a->GetProfile());
++  switcher()->SwitchTo(a);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == a; }));
++
++  // Declining keeps the Space open.
++  switcher()->SetCloseConfirmationResponseForTesting(false);
++  EXPECT_TRUE(chrome::ExecuteCommand(a, IDC_CLOSE_WINDOW));
++  EXPECT_EQ(1, switcher()->close_confirmation_count_for_testing());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return switcher()->GetSpaces().size() == 2u; }));
++  EXPECT_EQ(a, switcher()->visible_space());
++  EXPECT_EQ(2, a->GetTabStripModel()->count());
++
++  // Accepting closes the Space and reveals the most recently used one.
++  switcher()->SetCloseConfirmationResponseForTesting(true);
++  EXPECT_TRUE(chrome::ExecuteCommand(a, IDC_CLOSE_WINDOW));
++  EXPECT_EQ(2, switcher()->close_confirmation_count_for_testing());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return switcher()->GetSpaces().size() == 1u; }));
++  EXPECT_EQ(b, switcher()->visible_space());
++  EXPECT_TRUE(base::test::RunUntil([&] { return b->GetWindow()->IsVisible(); }));
++  EXPECT_TRUE(base::test::RunUntil([&] { return VisibleSpaceCount() == 1; }));
++}
++
++// SP-03 (spaces layout spec §5): a one-tab Space closes without asking, even
++// when the confirmation would decline.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       CloseWindowCommandClosesSingleTabSpaceDirectly) {
++  BrowserWindowInterface* a = browser();
++  ASSERT_EQ(1, a->GetTabStripModel()->count());
++  BrowserWindowInterface* b = CreateSpace(a->GetProfile());
++  switcher()->SwitchTo(a);
++  ASSERT_TRUE(
++      base::test::RunUntil([&] { return switcher()->visible_space() == a; }));
++
++  switcher()->SetCloseConfirmationResponseForTesting(false);
++  EXPECT_TRUE(chrome::ExecuteCommand(a, IDC_CLOSE_WINDOW));
++  EXPECT_EQ(0, switcher()->close_confirmation_count_for_testing());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return switcher()->GetSpaces().size() == 1u; }));
++  EXPECT_EQ(b, switcher()->visible_space());
++  EXPECT_TRUE(base::test::RunUntil([&] { return b->GetWindow()->IsVisible(); }));
 +}
 +
 +// ---------------------------------------------------------------------------
@@ -40501,10 +40654,10 @@ index 0000000000000000000000000000000000000000..29412881d03df383f57f98c0dd25a340
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_SIDEBAR_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc b/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..26dc3d0e641d3979dc8679be99eb48d896e6c0b1
+index 0000000000000000000000000000000000000000..c13660335d7f7838773c4d01dcef5b9f85a98e88
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_window_switcher.cc
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,635 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -40522,11 +40675,16 @@ index 0000000000000000000000000000000000000000..26dc3d0e641d3979dc8679be99eb48d8
 +#include "chrome/browser/lifetime/browser_shutdown.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/tab_list/tab_list_interface.h"
-+#include "components/tabs/public/tab_interface.h"
-+#include "content/public/browser/web_contents.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h"
++#include "chrome/browser/ui/thumbnails/thumbnail_capture_info.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents.h"
++#include "third_party/skia/include/core/SkBitmap.h"
 +#include "ui/base/base_window.h"
++#include "ui/gfx/geometry/size_conversions.h"
 +#include "url/gurl.h"
 +
 +namespace cloud_chrome::spaces {
@@ -40535,6 +40693,10 @@ index 0000000000000000000000000000000000000000..26dc3d0e641d3979dc8679be99eb48d8
 +
 +constexpr char16_t kDefaultSpaceName[] = u"Space";
 +constexpr base::TimeDelta kKeepLiveRefresh = base::Seconds(2);
++// Background thumbnail refresh target size (spaces layout spec §3).
++constexpr int kMaxThumbnailWidthPx = 960;
++// Abandons a background capture whose renderer never hands over a frame.
++constexpr base::TimeDelta kThumbnailCaptureWatchdog = base::Seconds(5);
 +
 +bool IsOnScreen(BrowserWindowInterface* window) {
 +  return window && window->GetWindow() && window->GetWindow()->IsVisible() &&
@@ -40639,6 +40801,12 @@ index 0000000000000000000000000000000000000000..26dc3d0e641d3979dc8679be99eb48d8
 +    if (will_hide_callback_) {
 +      will_hide_callback_.Run(previous);
 +    }
++    // The swap-away capture just refreshed the previous Space's thumbnail, so
++    // the background refresh must not capture it again within one interval.
++    auto previous_state = state_.find(previous);
++    if (previous_state != state_.end()) {
++      previous_state->second.last_thumbnail_refresh = base::TimeTicks::Now();
++    }
 +    ui::BaseWindow* previous_window = previous->GetWindow();
 +    if (previous_window->IsMaximized()) {
 +      target_window->SetBounds(previous_window->GetRestoredBounds());
@@ -40737,6 +40905,59 @@ index 0000000000000000000000000000000000000000..26dc3d0e641d3979dc8679be99eb48d8
 +  }
 +}
 +
++bool SpaceWindowSwitcher::RequestCloseSpace(BrowserWindowInterface* window) {
++  if (!IsSpace(window) || window->IsDeleteScheduled() || !window->GetWindow()) {
++    return false;
++  }
++  TabListInterface* tabs = TabListInterface::From(window);
++  const int tab_count = tabs ? tabs->GetTabCount() : 1;
++  if (tab_count <= 1) {
++    // One tab: the Space closes without asking (spaces layout spec §5).
++    CloseSpace(window);
++    return true;
++  }
++  if (closing_confirmations_.contains(window)) {
++    return true;
++  }
++  ++close_confirmation_count_;
++  if (close_confirmation_response_for_testing_.has_value()) {
++    if (*close_confirmation_response_for_testing_) {
++      CloseSpace(window);
++    }
++    return true;
++  }
++  if (!close_confirmation_callback_) {
++    // No dialog layer is available; honour the close request as asked.
++    CloseSpace(window);
++    return true;
++  }
++  closing_confirmations_.insert(window);
++  close_confirmation_callback_.Run(
++      window, base::BindOnce(
++                  [](base::WeakPtr<SpaceWindowSwitcher> switcher,
++                     BrowserWindowInterface* window, bool accepted) {
++                    if (!switcher) {
++                      return;
++                    }
++                    switcher->closing_confirmations_.erase(window);
++                    if (accepted) {
++                      switcher->CloseSpace(window);
++                    }
++                  },
++                  weak_ptr_factory_.GetWeakPtr(), window));
++  return true;
++}
++
++void SpaceWindowSwitcher::SetCloseConfirmationCallback(
++    CloseConfirmationCallback callback) {
++  close_confirmation_callback_ = std::move(callback);
++}
++
++void SpaceWindowSwitcher::SetCloseConfirmationResponseForTesting(
++    std::optional<bool> accepted) {
++  close_confirmation_response_for_testing_ = accepted;
++}
++
 +std::u16string SpaceWindowSwitcher::GetName(
 +    BrowserWindowInterface* window) const {
 +  auto it = state_.find(window);
@@ -40822,11 +41043,13 @@ index 0000000000000000000000000000000000000000..26dc3d0e641d3979dc8679be99eb48d8
 +  // Release capture holds before the window's tabs go away.
 +  it->second.live_holds.clear();
 +  state_.erase(it);
++  closing_confirmations_.erase(browser);
 +  std::erase(order_, browser);
 +  if (was_visible) {
 +    visible_space_ = nullptr;
 +  }
 +  NotifyChanged();
++  SyncThumbnailRefreshTimer();
 +  if (!was_visible || browser_shutdown::IsTryingToQuit() ||
 +      browser_shutdown::HasShutdownStarted()) {
 +    return;
@@ -40870,6 +41093,13 @@ index 0000000000000000000000000000000000000000..26dc3d0e641d3979dc8679be99eb48d8
 +                      keep_live_.Run(window);
 +    if (!keep) {
 +      state.live_holds.clear();
++      // No more frames flow for this Space; stop any background capture and
++      // park its compositor again.
++      if (state.thumbnail_capture_in_flight && wake_callback_) {
++        wake_callback_.Run(window, false);
++      }
++      state.thumbnail_capturer.reset();
++      state.thumbnail_capture_in_flight = false;
 +      continue;
 +    }
 +    any_kept_live = true;
@@ -40906,15 +41136,169 @@ index 0000000000000000000000000000000000000000..26dc3d0e641d3979dc8679be99eb48d8
 +  } else if (!any_kept_live) {
 +    keep_live_timer_.Stop();
 +  }
++  SyncThumbnailRefreshTimer();
++}
++
++bool SpaceWindowSwitcher::IsThumbnailRefreshEligible(
++    BrowserWindowInterface* window) const {
++  // Only a hidden Space that keeps rendering has visible-for-capture content;
++  // ordinary hidden Spaces are never woken for a capture.
++  return IsSpace(window) && !window->IsDeleteScheduled() &&
++         window->GetWindow() && !IsOnScreen(window) && IsKeptLive(window);
++}
++
++void SpaceWindowSwitcher::SetThumbnailRefreshIntervalForTesting(
++    base::TimeDelta interval) {
++  if (!interval.is_positive()) {
++    return;
++  }
++  thumbnail_refresh_interval_ = interval;
++  if (thumbnail_refresh_timer_.IsRunning()) {
++    thumbnail_refresh_timer_.Start(
++        FROM_HERE, thumbnail_refresh_interval_,
++        base::BindRepeating(&SpaceWindowSwitcher::RefreshDueThumbnails,
++                            base::Unretained(this)));
++  }
++}
++
++void SpaceWindowSwitcher::SyncThumbnailRefreshTimer() {
++  bool any_eligible = false;
++  for (const auto& [window, state] : state_) {
++    any_eligible |= IsThumbnailRefreshEligible(window);
++  }
++  if (any_eligible && !thumbnail_refresh_timer_.IsRunning()) {
++    thumbnail_refresh_timer_.Start(
++        FROM_HERE, thumbnail_refresh_interval_,
++        base::BindRepeating(&SpaceWindowSwitcher::RefreshDueThumbnails,
++                            base::Unretained(this)));
++  } else if (!any_eligible) {
++    thumbnail_refresh_timer_.Stop();
++  }
++}
++
++void SpaceWindowSwitcher::RefreshDueThumbnails() {
++  const base::TimeTicks now = base::TimeTicks::Now();
++  bool any_eligible = false;
++  for (auto& [window, state] : state_) {
++    if (!IsThumbnailRefreshEligible(window)) {
++      continue;
++    }
++    any_eligible = true;
++    if (state.thumbnail_capture_in_flight) {
++      // Watchdog: a renderer that never hands over a frame leaves the Space
++      // awake; abandon the capture and park it again.
++      if (now - state.last_thumbnail_refresh > kThumbnailCaptureWatchdog) {
++        state.thumbnail_capturer.reset();
++        state.thumbnail_capture_in_flight = false;
++        if (wake_callback_) {
++          wake_callback_.Run(window, false);
++        }
++      }
++      continue;
++    }
++    if (!state.last_thumbnail_refresh.is_null() &&
++        now - state.last_thumbnail_refresh < thumbnail_refresh_interval_) {
++      continue;
++    }
++    RefreshThumbnail(window);
++  }
++  if (!any_eligible) {
++    thumbnail_refresh_timer_.Stop();
++  }
++}
++
++int SpaceWindowSwitcher::thumbnail_refresh_updates_for_testing(
++    BrowserWindowInterface* window) {
++  auto it = state_.find(window);
++  return it == state_.end() ? 0 : it->second.thumbnail_refresh_updates;
++}
++
++void SpaceWindowSwitcher::RefreshThumbnail(BrowserWindowInterface* window) {
++  auto it = state_.find(window);
++  if (it == state_.end() || it->second.thumbnail_capture_in_flight) {
++    return;
++  }
++  tabs::TabInterface* tab = window->GetActiveTabInterface();
++  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
++  content::RenderWidgetHostView* view =
++      contents ? contents->GetRenderWidgetHostView() : nullptr;
++  const gfx::Size source_size = view ? view->GetViewBounds().size() : gfx::Size();
++  if (!view || source_size.IsEmpty()) {
++    return;
++  }
++  // The window is hidden, so its window-level frame is gone; only the
++  // still-live renderer surface paints (the keep-live capture hold keeps it
++  // current). Capture straight from there, one frame, then stop.
++  gfx::Size target_size = gfx::ScaleToRoundedSize(source_size,
++                                                  view->GetDeviceScaleFactor());
++  if (target_size.width() > kMaxThumbnailWidthPx) {
++    target_size = gfx::Size(
++        kMaxThumbnailWidthPx,
++        std::max(1, target_size.height() * kMaxThumbnailWidthPx /
++                        target_size.width()));
++  }
++  // A hidden native window parks the Space's compositor; wake it so the
++  // still-live renderer surface can produce a frame for the capture.
++  if (wake_callback_) {
++    wake_callback_.Run(window, true);
++  }
++  ++thumbnail_refresh_attempts_;
++  it->second.thumbnail_capture_in_flight = true;
++  it->second.last_thumbnail_refresh = base::TimeTicks::Now();
++  it->second.thumbnail_capturer =
++      std::make_unique<BackgroundThumbnailVideoCapturer>(
++          contents,
++          base::BindRepeating(&SpaceWindowSwitcher::OnThumbnailFrame,
++                              weak_ptr_factory_.GetWeakPtr(),
++                              window->GetWeakPtr()));
++  ThumbnailCaptureInfo capture_info;
++  capture_info.source_size = source_size;
++  capture_info.copy_rect = gfx::Rect(source_size);
++  capture_info.target_size = target_size;
++  it->second.thumbnail_capturer->Start(capture_info);
++  // Idle hidden pages have not painted since capture began; ask for a frame so
++  // the refresh does not wait for the page to animate.
++  it->second.thumbnail_capturer->RequestRefreshFrame();
++}
++
++void SpaceWindowSwitcher::OnThumbnailFrame(
++    base::WeakPtr<BrowserWindowInterface> window,
++    const SkBitmap& bitmap,
++    uint64_t frame_id) {
++  if (!window) {
++    return;
++  }
++  auto it = state_.find(window.get());
++  if (it == state_.end()) {
++    return;
++  }
++  it->second.thumbnail_capturer.reset();
++  it->second.thumbnail_capture_in_flight = false;
++  if (!bitmap.drawsNothing()) {
++    SkBitmap frame = bitmap;
++    frame.setImmutable();
++    ++it->second.thumbnail_refresh_updates;
++    it->second.thumbnail = gfx::ImageSkia::CreateFromBitmap(frame, 1.0f);
++    NotifyChanged();
++  }
++  // Park the compositor again; the Space only paints around its captures.
++  if (!IsOnScreen(window.get()) && wake_callback_) {
++    wake_callback_.Run(window.get(), false);
++  }
++}
++
++void SpaceWindowSwitcher::SetWakeHiddenSpaceCallback(
++    WakeHiddenSpaceCallback callback) {
++  wake_callback_ = std::move(callback);
 +}
 +
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_window_switcher.h b/chrome/browser/cloud_chrome/spaces/space_window_switcher.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e093788b551439
+index 0000000000000000000000000000000000000000..62c2a1f4a88745292b615ac9f57ce207823b2636
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_window_switcher.h
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,235 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -40923,6 +41307,9 @@ index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e09378
 +#define CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_WINDOW_SWITCHER_H_
 +
 +#include <map>
++#include <memory>
++#include <optional>
++#include <set>
 +#include <string>
 +#include <vector>
 +
@@ -40932,19 +41319,27 @@ index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e09378
 +#include "base/memory/raw_ptr.h"
 +#include "base/memory/weak_ptr.h"
 +#include "base/scoped_observation.h"
++#include "base/time/time.h"
 +#include "base/timer/timer.h"
 +#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 +#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 +#include "ui/gfx/image/image_skia.h"
 +
 +class BrowserWindowInterface;
++class BackgroundThumbnailVideoCapturer;
 +class Profile;
++class SkBitmap;
 +
 +namespace content {
 +class WebContents;
 +}
 +
 +namespace cloud_chrome::spaces {
++
++// Background thumbnail refresh cadence (spaces layout spec §3): a hidden Space
++// that keeps rendering is re-captured at most once every 30 s.
++inline constexpr base::TimeDelta kSpaceThumbnailRefreshInterval =
++    base::Seconds(30);
 +
 +// Space layout window model (Labs -> Cloud browsing).
 +//
@@ -40992,6 +41387,27 @@ index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e09378
 +  // most recently used remaining one.
 +  void CloseSpace(BrowserWindowInterface* window);
 +
++  // Handles the Close Window command (Cmd+Shift+W / Ctrl+Shift+W /
++  // IDC_CLOSE_WINDOW) for a Space window (spaces layout spec §5). A Space with
++  // more than one tab asks for confirmation first; a single-tab Space and any
++  // non-Space window take the stock close path. Returns true when this method
++  // handled the request, false when the caller should close the window itself.
++  bool RequestCloseSpace(BrowserWindowInterface* window);
++
++  // Shows the close confirmation. Installed by the browser UI; `accept` is run
++  // with true when the user chooses "Close Space" and false on Cancel. When no
++  // callback is installed (or a testing response is set) no dialog is shown.
++  using CloseConfirmationCallback = base::RepeatingCallback<void(
++      BrowserWindowInterface* window,
++      base::OnceCallback<void(bool accepted)>)>;
++  void SetCloseConfirmationCallback(CloseConfirmationCallback callback);
++  // Auto-answers the close confirmation instead of showing a dialog. nullopt
++  // restores the real dialog.
++  void SetCloseConfirmationResponseForTesting(std::optional<bool> accepted);
++  int close_confirmation_count_for_testing() const {
++    return close_confirmation_count_;
++  }
++
 +  // Display name; "Space" unless renamed. Names live for the session.
 +  std::u16string GetName(BrowserWindowInterface* window) const;
 +  void SetName(BrowserWindowInterface* window, std::u16string name);
@@ -41022,6 +41438,30 @@ index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e09378
 +  void UpdateKeepLive();
 +  bool IsKeptLive(BrowserWindowInterface* window) const;
 +
++  // Called around a hidden Space's background thumbnail capture: `visible`
++  // wakes the Space's (otherwise parked) compositor so its still-live renderer
++  // surface can produce and hand over a frame, false puts it back to sleep.
++  // Installed by the browser UI.
++  using WakeHiddenSpaceCallback =
++      base::RepeatingCallback<void(BrowserWindowInterface* window, bool)>;
++  void SetWakeHiddenSpaceCallback(WakeHiddenSpaceCallback callback);
++
++  // Background thumbnail refresh (spaces layout spec §3): a hidden Space that
++  // keeps rendering (agent/cloud) has its cached thumbnail re-captured at most
++  // once per interval, straight from the still-live renderer surface. Ordinary
++  // hidden Spaces are never woken for a capture. The timer stops when no Space
++  // is eligible.
++  void SetThumbnailRefreshIntervalForTesting(base::TimeDelta interval);
++  bool is_thumbnail_refresh_running_for_testing() const {
++    return thumbnail_refresh_timer_.IsRunning();
++  }
++  // Capture requests issued by the refresh, per the switcher.
++  int thumbnail_refresh_attempts_for_testing() const {
++    return thumbnail_refresh_attempts_;
++  }
++  // Completed refresh captures stored into the thumbnail cache, per Space.
++  int thumbnail_refresh_updates_for_testing(BrowserWindowInterface* window);
++
 +  [[nodiscard]] base::CallbackListSubscription RegisterOnChanged(
 +      base::RepeatingClosure callback);
 +
@@ -41037,6 +41477,13 @@ index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e09378
 +    uint64_t last_used = 0;
 +    // Capture holds on the tabs of a hidden, kept-live Space.
 +    std::map<content::WebContents*, base::ScopedClosureRunner> live_holds;
++    // Background thumbnail refresh bookkeeping (spaces layout spec §3).
++    base::TimeTicks last_thumbnail_refresh;
++    bool thumbnail_capture_in_flight = false;
++    int thumbnail_refresh_updates = 0;
++    // Frames one hidden, still-rendering Space while its thumbnail refresh
++    // runs. Stopped as soon as the first frame is stored.
++    std::unique_ptr<BackgroundThumbnailVideoCapturer> thumbnail_capturer;
 +  };
 +
 +  bool IsEligible(BrowserWindowInterface* window) const;
@@ -41046,6 +41493,18 @@ index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e09378
 +  void EnforceSingleVisibleSpace();
 +  void MarkUsed(BrowserWindowInterface* window);
 +  void NotifyChanged();
++
++  // Background thumbnail refresh (spaces layout spec §3).
++  bool IsThumbnailRefreshEligible(BrowserWindowInterface* window) const;
++  // Runs on the refresh timer: captures every eligible Space whose last capture
++  // is at least `thumbnail_refresh_interval_` old.
++  void RefreshDueThumbnails();
++  // Starts/stops the refresh timer to match which Spaces are eligible.
++  void SyncThumbnailRefreshTimer();
++  void RefreshThumbnail(BrowserWindowInterface* window);
++  void OnThumbnailFrame(base::WeakPtr<BrowserWindowInterface> window,
++                        const SkBitmap& bitmap,
++                        uint64_t frame_id);
 +
 +  std::vector<raw_ptr<BrowserWindowInterface>> order_;
 +  std::map<BrowserWindowInterface*, SpaceState> state_;
@@ -41058,6 +41517,14 @@ index 0000000000000000000000000000000000000000..8652876fda42af743dcee9c260e09378
 +  KeepLiveCallback keep_live_;
 +  // Picks up tabs opened in a kept-live Space while it is hidden.
 +  base::RepeatingTimer keep_live_timer_;
++  base::TimeDelta thumbnail_refresh_interval_ = kSpaceThumbnailRefreshInterval;
++  base::RepeatingTimer thumbnail_refresh_timer_;
++  int thumbnail_refresh_attempts_ = 0;
++  CloseConfirmationCallback close_confirmation_callback_;
++  std::optional<bool> close_confirmation_response_for_testing_;
++  int close_confirmation_count_ = 0;
++  std::set<raw_ptr<BrowserWindowInterface>> closing_confirmations_;
++  WakeHiddenSpaceCallback wake_callback_;
 +  base::RepeatingClosureList change_callbacks_;
 +  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
 +      browser_collection_observation_{this};
@@ -46876,7 +47343,7 @@ index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..846dcec512f5c9de741809709a0b27e6
    }
  
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
-index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..bbc6b5ba5f234463fed829849fd25bfce4a9b406 100644
+index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..f6744304f688aead821a3733ce9d2f18663041bd 100644
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
 @@ -22,6 +22,7 @@
@@ -46899,8 +47366,21 @@ index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..bbc6b5ba5f234463fed829849fd25bfc
                  chrome::NewTab(bwi, NewTabTypes::kNewTabCommand);
                },
                bwi))
+@@ -2729,6 +2735,12 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
+                 base::RecordAction(base::UserMetricsAction("CloseWindowByKey"));
++                // Space layout (Labs -> Cloud browsing): a Space window with
++                // more than one tab asks before it is closed (spaces layout
++                // spec §5).
++                if (chrome::MaybeRequestCloseSpaceWindow(bwi)) {
++                  return;
++                }
+                 chrome::CloseWindow(bwi);
+               },
+               bwi))
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 6851f19ff8d0779cad56daada15c9124a3650a96..e528216141923ee7ecb9631c4aa8a5be6355a5d6 100644
+index 6851f19ff8d0779cad56daada15c9124a3650a96..5714f6561857ec99cde6679e74198662ac800567 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -28,6 +28,7 @@
@@ -46911,7 +47391,13 @@ index 6851f19ff8d0779cad56daada15c9124a3650a96..e528216141923ee7ecb9631c4aa8a5be
  #include "chrome/browser/defaults.h"
  #include "chrome/browser/devtools/devtools_window.h"
  #include "chrome/browser/devtools/features.h"
-@@ -755,6 +756,12 @@ void BrowserCommandController::HandleCommandWithDisposition(
+@@ -752,9 +753,18 @@ void BrowserCommandController::HandleCommandWithDisposition(
+       break;
+     case IDC_CLOSE_WINDOW:
+       base::RecordAction(base::UserMetricsAction("CloseWindowByKey"));
++      if (chrome::MaybeRequestCloseSpaceWindow(browser_)) {
++        break;
++      }
        CloseWindow(browser_);
        break;
      case IDC_NEW_TAB: {
@@ -46925,10 +47411,51 @@ index 6851f19ff8d0779cad56daada15c9124a3650a96..e528216141923ee7ecb9631c4aa8a5be
        break;
      }
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index bd8bbbcd744bc5e307e1e48783cace3e0b1b913a..4bf495a032f85562a9bca208d67b96ed7ea61a51 100644
+index bd8bbbcd744bc5e307e1e48783cace3e0b1b913a..f090342190fb075ba416d3304c5733a3a61b36dc 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
-@@ -1386,16 +1386,28 @@ content::WebContents& NewTab(BrowserWindowInterface* browser,
+@@ -34,10 +34,14 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/browsing_data/chrome_browsing_data_remover_delegate.h"
+ #include "chrome/browser/chained_back_navigation_tracker.h"
++#include "chrome/browser/cloud_chrome/cloud_browsing.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
+ #include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/download/download_prefs.h"
++#include "chrome/browser/global_features.h"
+ #include "chrome/browser/favicon/favicon_utils.h"
+ #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
+ #include "chrome/browser/feedback/show_feedback_page.h"
+@@ -1343,6 +1347,25 @@ void CloseWindow(BrowserWindowInterface* browser) {
+   browser->GetWindow()->Close();
+ }
+ 
++bool MaybeRequestCloseSpaceWindow(BrowserWindowInterface* browser) {
++  // Space layout (Labs -> Cloud browsing): ⌘⇧W / Ctrl+Shift+W asks before
++  // closing a Space window that holds more than one tab. Labs off and
++  // non-Space windows keep the stock close path.
++  if (!browser || !browser->GetProfile() ||
++      !cloud_chrome::IsSpaceLayoutEnabled(browser->GetProfile())) {
++    return false;
++  }
++  if (!g_browser_process || !g_browser_process->GetFeatures()) {
++    return false;
++  }
++  auto* service = g_browser_process->GetFeatures()->space_browser_service();
++  if (!service) {
++    return false;
++  }
++  auto* switcher = service->window_switcher();
++  return switcher && switcher->RequestCloseSpace(browser);
++}
++
+ #if BUILDFLAG(IS_WIN)
+ void OpenMoveWindow(BrowserWindowInterface* browser) {
+   HWND hwnd = BrowserView::GetBrowserViewForBrowser(browser)
+@@ -1386,16 +1409,28 @@ content::WebContents& NewTab(BrowserWindowInterface* browser,
            ? NavigateParams::WindowAction::kNoAction
            : NavigateParams::WindowAction::kShowWindow;
  
@@ -46960,6 +47487,23 @@ index bd8bbbcd744bc5e307e1e48783cace3e0b1b913a..4bf495a032f85562a9bca208d67b96ed
                                       /*foreground=*/true, std::nullopt,
                                       /*pinned=*/false, window_action);
    displayer_browser->GetWindow()->Show();
+diff --git a/chrome/browser/ui/browser_commands.h b/chrome/browser/ui/browser_commands.h
+index d7ac9e380f01bd60db0b4674a701c43dd88aedd5..3cb059efaeb480e7ecf88d2ea1825ff64a672184 100644
+--- a/chrome/browser/ui/browser_commands.h
++++ b/chrome/browser/ui/browser_commands.h
+@@ -126,6 +126,12 @@ void Stop(BrowserWindowInterface* browser);
+ void NewWindow(BrowserWindowInterface* browser);
+ void NewIncognitoWindow(Profile* profile);
+ void CloseWindow(BrowserWindowInterface* browser);
++// Cloud Chromium Space layout (Labs -> Cloud browsing): before the Close
++// Window command closes a Space window with more than one tab, asks for
++// confirmation. Returns true when this handled the close request (closed,
++// pending confirmation, or already pending); false for a non-Space window, in
++// which case the caller should close it with CloseWindow().
++bool MaybeRequestCloseSpaceWindow(BrowserWindowInterface* browser);
+ content::WebContents& NewTab(BrowserWindowInterface* browser,
+                              NewTabTypes context);
+ void NewTabToRight(BrowserWindowInterface* browser);
 diff --git a/chrome/browser/ui/browser_window/internal/BUILD.gn b/chrome/browser/ui/browser_window/internal/BUILD.gn
 index d7e13688cae63ebb6a60ff18b3949d87b2747882..268fa052669a08ef8e85c15e595369a554dcd637 100644
 --- a/chrome/browser/ui/browser_window/internal/BUILD.gn
@@ -47392,6 +47936,41 @@ index f6ed0cbec397c92379a7ec9669226d99ab5f70e1..0f6c0c466188ab161f124851ab1c62ef
    int enable_state_lock_count_ = 0;
  
    bool is_expand_on_hover_enabled_ = false;
+diff --git a/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.cc b/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.cc
+index 2c3c6675fe0c37901f1dbde8917bd382abd1500c..22f019c7cb192e0c44e52d5b93cfcbab6cac498c 100644
+--- a/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.cc
++++ b/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.cc
+@@ -94,6 +94,14 @@ void BackgroundThumbnailVideoCapturer::Stop() {
+   cur_capture_num_ = 0;
+ }
+ 
++void BackgroundThumbnailVideoCapturer::RequestRefreshFrame() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++
++  if (video_capturer_) {
++    video_capturer_->RequestRefreshFrame();
++  }
++}
++
+ void BackgroundThumbnailVideoCapturer::OnFrameCaptured(
+     ::media::mojom::VideoBufferHandlePtr data,
+     ::media::mojom::VideoFrameInfoPtr info,
+diff --git a/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h b/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h
+index fb115cc9524983917e770107db434e5a10450a33..090911d80322dadadbcfe1e1cf733be3ca3a022a 100644
+--- a/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h
++++ b/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h
+@@ -38,6 +38,11 @@ class BackgroundThumbnailVideoCapturer
+   void Start(const ThumbnailCaptureInfo& capture_info) override;
+   void Stop() override;
+ 
++  // Asks viz to pull a fresh frame from the target even if the page has not
++  // painted since capture started. Required for one-shot captures of idle
++  // background pages.
++  void RequestRefreshFrame();
++
+  private:
+   // viz::mojom::FrameSinkVideoConsumer:
+   void OnFrameCaptured(
 diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
 index db347f77e3a81db72be78c8ac4ce7323825343eb..af7f823623dbcd94f0df0a84c37fe5d953071a0e 100644
 --- a/chrome/browser/ui/toolbar/BUILD.gn
@@ -50133,7 +50712,7 @@ index 0000000000000000000000000000000000000000..ff3ae747e6bf4492bc58b7b3b717ca70
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_SIDEBAR_HOST_VIEW_H_
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b8634d3d9 100644
+index b0638c8e9df147e651c7e335a151834fcb652782..8bd64e5f88804fbb3c065bc183497884ed51303c 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -34,6 +34,7 @@
@@ -50174,13 +50753,14 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
  #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
  #include "chrome/browser/ui/tabs/features.h"
  #include "chrome/browser/ui/tabs/organizer/organizer_panel_state_controller.h"
-@@ -149,6 +159,14 @@
+@@ -149,6 +159,15 @@
  #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
  #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
  #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/ui/views/cloud_chrome/space_overview_view.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
++#include "chrome/browser/ui/views/message_box_dialog.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
 +#include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 +#include "ui/base/ime/input_method.h"
@@ -50189,7 +50769,15 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
  #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
-@@ -428,6 +446,13 @@ namespace {
+@@ -330,6 +349,7 @@
+ #include "ui/base/window_open_disposition.h"
+ #include "ui/base/window_open_disposition_utils.h"
+ #include "ui/color/color_id.h"
++#include "ui/compositor/compositor.h"
+ #include "ui/compositor/debug_utils.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/compositor/paint_recorder.h"
+@@ -428,6 +448,13 @@ namespace {
  // treated as clicks to the frame, rather than clicks to the tab.
  const int kTabShadowSize = 2;
  
@@ -50203,7 +50791,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
  #if BUILDFLAG(IS_CHROMEOS)
  // UMA histograms that record animation smoothness for tab loading animation.
  constexpr char kTabLoadingSmoothnessHistogramName[] =
-@@ -654,6 +679,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+@@ -654,6 +681,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
    return dst->HitTestPoint(*point);
  }
  
@@ -50240,7 +50828,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
  }  // namespace
  
  // Implements the exclusive access context and bubble context.
-@@ -987,6 +1042,57 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -987,6 +1044,102 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -50282,6 +50870,51 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
 +          },
 +          base::Unretained(switcher)));
 +
++      // Background thumbnail capture of a hidden Space needs its compositor:
++      // hiding the native window parks it, and the spec's still-painting hidden
++      // Spaces must render for the capture to pull a frame.
++      switcher->SetWakeHiddenSpaceCallback(base::BindRepeating(
++          [](BrowserWindowInterface* window, bool visible) {
++            BrowserView* view = BrowserView::GetBrowserViewForBrowser(window);
++            if (!view || !view->GetWidget()) {
++              return;
++            }
++            if (ui::Layer* layer = view->GetWidget()->GetLayer()) {
++              if (ui::Compositor* compositor = layer->GetCompositor()) {
++                compositor->SetVisible(visible);
++              }
++            }
++          }));
++
++      // ⌘⇧W / Ctrl+Shift+W close confirmation (spaces layout spec §5): a
++      // window-modal dialog asks before a Space with more than one tab is
++      // closed. Choosing "Close Space" closes the window through the switcher,
++      // which then reveals the most recently used Space.
++      switcher->SetCloseConfirmationCallback(base::BindRepeating(
++          [](BrowserWindowInterface* window,
++             base::OnceCallback<void(bool)> on_result) {
++            int tab_count = 1;
++            if (TabStripModel* tabs = window->GetTabStripModel()) {
++              tab_count = tabs->count();
++            }
++            BrowserView* view = BrowserView::GetBrowserViewForBrowser(window);
++            MessageBoxDialog::Show(
++                view ? view->GetNativeWindow() : gfx::NativeWindow(),
++                u"Close Space",
++                std::u16string(u"Close this Space and its ") +
++                    base::NumberToString16(tab_count) + u" tabs?",
++                chrome::MESSAGE_BOX_TYPE_QUESTION,
++                /*yes_text=*/u"Close Space", /*no_text=*/u"Cancel",
++                /*checkbox_text=*/std::u16string(),
++                base::BindOnce(
++                    [](base::OnceCallback<void(bool)> on_result,
++                       chrome::MessageBoxResult result) {
++                      std::move(on_result).Run(
++                          result == chrome::MESSAGE_BOX_RESULT_YES);
++                    },
++                    std::move(on_result)));
++          }));
++
 +      // Hover peek (spaces layout spec §2): a thin leading-edge hover target
 +      // that shows the collapsed sidebar as an overlay. Added just below the
 +      // sidebar region so an open peek keeps receiving the pointer events.
@@ -50298,7 +50931,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -1137,6 +1243,11 @@ BrowserView::~BrowserView() {
+@@ -1137,6 +1290,11 @@ BrowserView::~BrowserView() {
    window_scrim_view_ = nullptr;
    side_panel_content_transition_scrim_view_ = nullptr;
    vertical_tab_strip_region_view_ = nullptr;
@@ -50310,7 +50943,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
    vertical_tab_strip_background_blur_backdrop_ = nullptr;
    vertical_tab_strip_top_corner_ = nullptr;
    vertical_tab_strip_bottom_corner_ = nullptr;
-@@ -2495,6 +2606,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2495,6 +2653,81 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -50392,7 +51025,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -3245,6 +3431,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3245,6 +3478,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
    }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -50406,7 +51039,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
    content::KeyboardEventProcessingResult result =
        browser_widget_->PreHandleKeyboardEvent(event);
    if (result != content::KeyboardEventProcessingResult::NOT_HANDLED) {
-@@ -4148,6 +4341,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4148,6 +4388,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -50418,7 +51051,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4832,6 +5030,19 @@ void BrowserView::Layout(PassKey) {
+@@ -4832,6 +5077,19 @@ void BrowserView::Layout(PassKey) {
    }
  
    LayoutSuperclass<views::View>(this);
@@ -50438,7 +51071,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
  
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
-@@ -5191,6 +5402,11 @@ const views::View* BrowserView::GetViewByElementId(
+@@ -5191,6 +5449,11 @@ const views::View* BrowserView::GetViewByElementId(
  // BrowserView, ui::AcceleratorTarget overrides:
  
  bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
@@ -50450,7 +51083,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
    NativeWebKeyboardEvent native_event(accelerator.ToKeyEvent());
    if (ExclusiveAccessManager::From(browser_)->HandleUserKeyEvent(
            native_event)) {
-@@ -5624,6 +5840,28 @@ void BrowserView::LoadAccelerators() {
+@@ -5624,6 +5887,28 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
  
@@ -50479,7 +51112,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..c767dde74686ba12f76f50d0e180233b
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
    ui::Accelerator escape_pressed(ui::VKEY_ESCAPE, ui::EF_NONE,
-@@ -5641,6 +5879,168 @@ void BrowserView::LoadAccelerators() {
+@@ -5641,6 +5926,168 @@ void BrowserView::LoadAccelerators() {
    }
  }
  
