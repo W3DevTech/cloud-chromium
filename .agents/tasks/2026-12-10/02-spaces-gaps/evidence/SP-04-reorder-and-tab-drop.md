@@ -1,15 +1,55 @@
 # SP-04 Overview edit-mode reorder and tab drop onto a Space tile
 
-Date: 2026-12-10 (commands ran 2026-12-11 UTC)
+Date: 2026-12-10 (commands ran 2026-12-11 UTC; review-fix pass re-ran the
+tests the same day)
 Platform: Linux x86_64 (container, root, Xvfb `1400x900x24`), Chromium debug
 component build `out/WP07-R1-Coherent`.
 Revision: outer `main` at
-`e60a73ec20d15a853509c3b60b1dac133c0ebbc2`; the `deps/chromium` gitlink is
-unchanged at `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`. The fork working tree
-holds the uncommitted Cloud Chromium Spaces layout changes plus this item's
-changes, and this item's native changes are included in the regenerated
+`2b6ea8b5fd55ab453e884383cf567e2d10572f81` (this item's first pass was
+committed as `0f07122`); the `deps/chromium` gitlink is unchanged at
+`f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`. The fork working tree holds the
+uncommitted Cloud Chromium Spaces layout changes plus this item's changes, and
+this item's native changes are included in the regenerated
 `scripts/chromium/macos-source.patch` (applies cleanly to the pinned `f1f1c8b`,
 verified with `git read-tree f1f1c8b` + `git apply --cached --check`).
+
+## Review fixes (2026-12-11, review of `0f07122`)
+
+1. **Error pages no longer confirm a cross-profile transfer** (important).
+   `SpaceTabTransfer::DidFinishNavigation`
+   (`chrome/browser/cloud_chrome/spaces/space_window_switcher.cc`) confirmed
+   on `HasCommitted()` plus `GetLastCommittedURL() == url_`, but a committed
+   error page (DNS failure, offline, blocked, and 4xx/5xx responses, which
+   commit normally) keeps the requested URL as its last committed URL, so the
+   check passed and `CloseSourceIfUnchanged()` closed the tab with the working
+   page. The confirmation now additionally requires `!handle->IsErrorPage()`,
+   `!handle->IsDownload()` and a 2xx response (when response headers are
+   present); an error page or non-2xx commit settles the transfer as
+   unconfirmed and the source tab stays open.
+2. **The Spaces-button drag-hover timer cannot open the overview after the
+   drag ends** (minor). `BrowserView::OpenSpacesOverviewForTabDrag`
+   (`chrome/browser/ui/views/frame/browser_view.cc`) re-checks
+   `TabDragController::IsActive()` before opening: the 500 ms timer is
+   cancelled by `TabDraggingStatusChanged(false)`, which only reaches windows
+   that took part in the drag.
+3. **The drop target no longer keeps a raw destination window across drag
+   updates** (minor). `SpaceOverviewView::SpaceTabDropTarget::destination_`
+   (`chrome/browser/ui/views/cloud_chrome/space_overview_view.cc`) is now a
+   `base::WeakPtr<BrowserWindowInterface>`, and `HandleTabDrop` re-resolves it
+   and bails unless the destination is still a Space
+   (`switcher_->IsSpace`) and not delete-scheduled, so a Space that closes
+   between the last drag update and the release cannot be used.
+4. **Tests strengthened** (minor): the non-http(s) "not a drop target" rule is
+   now asserted (`about:blank` drag -> `CanDropTab()` false, drop no-op) and
+   the full reordered Alt+S order (`GetSpaces()` == [b,a,c]) is asserted in
+   the edit-mode drag test. Five new failure-path tests cover the
+   confirmation rule and the failure paths the evidence already listed
+   (destination error page, destination HTTP 5xx, destination navigates
+   elsewhere, destination tab destroyed, source tab changed since the drop);
+   the destination is held in flight with `ControllableHttpResponse` or failed
+   with `URLLoaderInterceptor` so every path is deterministic rather than
+   "true by construction". The 500 ms Spaces-button hover path still has no
+   browser test (see "What remains unverified").
 
 ## What changed
 
@@ -101,40 +141,78 @@ file's anonymous namespace, following the existing sidebar-test pattern):
   the moved tile; Alt+S highlights the Space that is next in the NEW order;
   Ctrl+Shift+Left moves the tile back to first.
 - `EditModeDragReorder` — view-level mouse press/drag/release on a tile in
-  edit mode reorders the same way; the identical drag outside edit mode
-  leaves the order untouched.
+  edit mode reorders the same way in the overview and the full Alt+S order
+  (`GetSpaces()` == [b,a,c]); the identical drag outside edit mode leaves the
+  order untouched.
 - `OverviewTileDropMovesTabBetweenSpaces` — the tile drop target invoked with
   a real drag session (single tab, http(s) URL): the current Space's own tile
   is not droppable (`CanDropTab` false, drop is a no-op), the "+" tile is not
-  a drop target at all, and dropping on the other Space's tile moves the tab
-  (target gains it and it becomes active; the source loses it; the Space
-  order and the one-visible-window invariant are intact).
+  a drop target at all, a non-http(s) tab (`about:blank`) keeps the tab
+  attached but is refused (`CanDropTab` false, drop no-op, tab count
+  unchanged), and dropping on the other Space's tile moves the tab (target
+  gains it and it becomes active; the source loses it; the Space order and
+  the one-visible-window invariant are intact).
 - `OverviewTileDropTransfersTabAcrossProfiles` — a Space from a second
   profile accepts the drop: the target immediately gains a reopened tab while
   the source tab is still open; after the target commits the transferred URL
   the source tab is closed; still exactly one visible Space.
+
+Review-fix tests (all deterministic; the destination's transferred navigation
+is held in flight with `net::test_server::ControllableHttpResponse` or failed
+with `content::URLLoaderInterceptor`, and queued tasks are pumped before each
+"stays open" assertion so a wrong close would have had every chance to run):
+
+- `OverviewTileDropTransferDestinationErrorPageKeepsSourceOpen` — the
+  destination's request for the transferred URL fails with
+  `net::ERR_CONNECTION_REFUSED`; the error page commits the requested URL
+  (`HasCommitted` + matching last committed URL, exactly the case the first
+  pass got wrong), the transfer settles unconfirmed and the source tab with
+  the working page stays open.
+- `OverviewTileDropTransferDestinationHttpErrorKeepsSourceOpen` — the
+  destination gets a `HTTP/1.1 500` response (commits normally at the same
+  URL, not an error page); the 2xx rule keeps the source tab open.
+- `OverviewTileDropTransferDestinationNavigatesAwayKeepsSourceOpen` — the
+  destination's transferred navigation is held, then cancelled and the tab
+  navigates to `/title2.html`; the different committed URL is not a
+  confirmation and the source tab stays open.
+- `OverviewTileDropTransferDestinationDestroyedKeepsSourceOpen` — the
+  destination tab is closed while its transferred navigation is still in
+  flight (`WebContentsDestroyed`); the source tab stays open.
+- `OverviewTileDropTransferSourceChangedKeepsSourceOpen` — the source tab
+  moves to `/title2.html` while the destination's navigation is held, then
+  the destination commits the transferred URL successfully; the
+  source-changed rule keeps the source tab open even though the transfer
+  confirmed.
 
 ## Commands and results
 
 ```
 cd /data/code/cloud-chromium/deps/chromium
 third_party/siso/cipd/siso ninja -C out/WP07-R1-Coherent chrome browser_tests
-  -> Build Succeeded (last run 1m02.36s incremental; full rebuild ~11 min during iteration)
+  -> Build Succeeded (review-fix pass: incremental, 1m44s link of
+     browser_tests after the production + test edits)
 
 xvfb-run -a -s "-screen 0 1400x900x24" out/WP07-R1-Coherent/browser_tests \
   --no-sandbox \
-  --gtest_filter='SpaceLayoutBrowserTest.EditModeKeyboardReorder:SpaceLayoutBrowserTest.EditModeDragReorder:SpaceLayoutBrowserTest.OverviewTileDropMovesTabBetweenSpaces:SpaceLayoutBrowserTest.OverviewTileDropTransfersTabAcrossProfiles' \
+  --gtest_filter='SpaceLayoutBrowserTest.EditModeKeyboardReorder:SpaceLayoutBrowserTest.EditModeDragReorder:SpaceLayoutBrowserTest.OverviewTileDropMovesTabBetweenSpaces:SpaceLayoutBrowserTest.OverviewTileDropTransfersTabAcrossProfiles:SpaceLayoutBrowserTest.OverviewTileDropTransferDestinationErrorPageKeepsSourceOpen:SpaceLayoutBrowserTest.OverviewTileDropTransferDestinationHttpErrorKeepsSourceOpen:SpaceLayoutBrowserTest.OverviewTileDropTransferDestinationNavigatesAwayKeepsSourceOpen:SpaceLayoutBrowserTest.OverviewTileDropTransferDestinationDestroyedKeepsSourceOpen:SpaceLayoutBrowserTest.OverviewTileDropTransferSourceChangedKeepsSourceOpen' \
   --test-launcher-jobs=1 --test-launcher-retry-limit=0
-  -> 4/4 OK ("SUCCESS: all tests passed"), exit 0
+  -> 9/9 OK ("SUCCESS: all tests passed"), exit 0
 
 xvfb-run -a -s "-screen 0 1400x900x24" out/WP07-R1-Coherent/browser_tests \
   --no-sandbox \
   --gtest_filter='SpaceLayout*:CommandBar*:CloudStatus*:CloudChromiumProductName*:SpaceProfile*:SpaceInput*' \
   --test-launcher-jobs=1 --test-launcher-retry-limit=0
-  -> 72/72 OK ("SUCCESS: all tests passed", 68 pre-existing + 4 new), exit 0
+  -> exit 0, "SUCCESS: all tests passed": 82 passed, 0 failed, 1 pre-existing
+     skip (SpaceInputEventHandlerBrowserTest.OSDispatchedInputIsGatedPerSpace
+     skips itself on Linux: "Requires the isolated-X11 XTest helper");
+     68 pre-existing + 4 first-pass + 5 review-fix = 77 runnable SP-04-layout
+     cases among them (full log: .qa-tmp/guard-run.log, since cleaned)
 
 cd /data/code/cloud-chromium && bash scripts/chromium/macos-source-patch.sh \
   > .qa-tmp/qa.patch && mv .qa-tmp/qa.patch scripts/chromium/macos-source.patch
+  -> regenerated; a split-by-file comparison against the committed patch shows
+     exactly four files changed: space_window_switcher.cc,
+     space_overview_view.cc, browser_view.cc, space_layout_browsertest.cc
 cd deps/chromium && rm -f /data/code/cloud-chromium/.qa-tmp/qa.index && \
   GIT_INDEX_FILE=/data/code/cloud-chromium/.qa-tmp/qa.index git read-tree f1f1c8b && \
   GIT_INDEX_FILE=/data/code/cloud-chromium/.qa-tmp/qa.index git apply --cached --check \
@@ -144,8 +222,15 @@ cd deps/chromium && rm -f /data/code/cloud-chromium/.qa-tmp/qa.index && \
 
 Expected: the reorder updates `GetSpaces()`/overview/Alt+S order with "+"
 last, the same-profile drop moves the tab, the cross-profile drop issues the
-URL transfer and closes the source tab only after the target confirms, and
-the guard suites stay green. Actual: as expected (commands above).
+URL transfer and closes the source tab only after the target *successfully*
+confirms (2xx, no error page), every destination-failure and source-changed
+path keeps the source tab open, and the guard suites stay green. Actual: as
+expected (commands above). The error-page test was also run red/green against
+this exact fix: with `DidFinishNavigation` temporarily reverted to the
+pre-review check (`HasCommitted` + matching last committed URL only) it fails
+with `a->GetTabStripModel()->count()` == 1 (the source tab was closed), and
+with the fix restored it passes with the source tab still open (2), so the new
+test demonstrably covers the review's important finding.
 
 ## Iteration notes (dead ends, recorded for the next person)
 
@@ -158,6 +243,16 @@ the guard suites stay green. Actual: as expected (commands above).
   source tab is still open" only makes sense synchronously right after the
   drop (the target's navigation can commit and close the source before a
   later `RunUntil` observes it).
+- `ControllableHttpResponse::Send` writes an EOF-delimited response: without
+  `Done()` the navigation never finishes, so every helper that answers a
+  controlled request must `Send(...)` then `Done()` (the first version hung
+  in `TestNavigationObserver::Wait()`).
+- Navigating a tab away while its request is held by a `ControllableHttpResponse`
+  hangs (`content::NavigateToURL` never returns, tried with `about:blank` and
+  a real URL); calling `WebContents::Stop()` first to cancel the held
+  navigation unblocks it. The "destination destroyed" and "source changed"
+  tests avoid the issue by closing the tab / navigating the *source* tab
+  instead.
 
 ## What remains unverified
 
@@ -169,7 +264,10 @@ the guard suites stay green. Actual: as expected (commands above).
   (the tests drive the drop target and the drag session directly, the way the
   upstream split-view and sidebar drop tests do; the full interactive drag
   including the 500 ms Spaces-button hover was not exercised by
-  `ui_controls`-driven input).
+  `ui_controls`-driven input). Consequently the drag-hover-open timer has no
+  browser test; the review-fix re-check (`TabDragController::IsActive()` in
+  `OpenSpacesOverviewForTabDrag`) is exercised only by inspection — the
+  static `IsActive()` cannot be forced from a test without a real OS drag.
 - Session-lifetime reorder persistence across restart was deliberately not
   implemented (SP-02's mechanism), so nothing to verify there.
 - The visual edit-mode/drag affordances (no drag image or drop indicator was
