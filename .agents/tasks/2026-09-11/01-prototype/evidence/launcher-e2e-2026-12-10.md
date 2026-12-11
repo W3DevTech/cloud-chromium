@@ -36,3 +36,10 @@ was kept.
 Not covered: the Vercel deployment (needs its environment variables), the
 native app (phase 3), a cold resume on a new machine through the launcher (the
 spike covered it), and the 15-minute window at full length.
+
+## Production check (2026-12-11)
+
+The launcher variables are set in the Vercel project (Production, Config type) and the site was redeployed by run 48725916246.
+On https://cloudchromium.w3dev.app the cron secret is enforced (401 without it, 200 with it), the tester signed in with the CLI,
+the sandbox went from nothing to running in 14.3 s, and `/product/spaces` on the worker answered 200 for the tester.
+The golden snapshot was rebuilt from 819566b. `BOAT_API_KEY` is still the 7-day trial key and must be replaced before it expires.
