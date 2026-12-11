@@ -1,10 +1,12 @@
 # SP-03 Background thumbnail refresh and ⌘⇧W close confirmation
 
-Date: 2026-12-10 (commands ran 2026-12-11 UTC)
+Date: 2026-12-10 (commands ran 2026-12-11 UTC, review fixes re-ran 2026-12-11 UTC)
 Platform: Linux x86_64 (container, root, Xvfb `1400x900x24`), Chromium debug
 component build `out/WP07-R1-Coherent`.
 Revision: outer `main` at
-`606ac2247c36cc2a9d40e590f177e83bb1074c40`; the `deps/chromium` gitlink is
+`271997b3310745e7a1ed5f482d99c66f5db68791` (item first landed at
+`606ac2247c36cc2a9d40e590f177e83bb1074c40`; the review fixes below are
+uncommitted on top); the `deps/chromium` gitlink is
 unchanged at `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1`. The fork working tree
 holds the uncommitted Cloud Chromium Spaces layout changes plus this item's
 changes, and this item's native changes are included in the regenerated
@@ -96,6 +98,43 @@ untouched stock Chromium.
      gates on `cloud_chrome::IsSpaceLayoutEnabled(profile)` first, so Labs-off
      sessions never touch the switcher at all.
 
+## Review fixes (2026-12-11)
+
+Addressed all three findings from `.qa-tmp/prompts/SP-03-review-findings.md`:
+
+1. **Important — switching to a Space mid-capture parked the now-visible
+   window.** The abort path in `UpdateKeepLive()` invoked
+   `wake_callback_.Run(window, false)` (`Compositor::SetVisible(false)`)
+   whenever a capture was in flight, including when the window stopped being
+   kept live *because it became on-screen*. `Adopt()` shows the target and then
+   calls `UpdateKeepLive()`, so switching to a Space while its background
+   capture was in flight parked the compositor of the freshly shown window,
+   which stayed blank with nothing left to re-wake it. Fixed by parking only a
+   window that is still hidden (`!IsOnScreen(window)`): a visible window's
+   compositor belongs to the widget. Applied the same guard to the watchdog
+   abort in `RefreshDueThumbnails()`. New regression test
+   `SpaceLayoutBrowserTest.SwitchToSpaceMidCaptureKeepsCompositorVisible`
+   simulates an in-flight capture for a hidden Space
+   (`SetThumbnailCaptureInFlightForTesting`), switches to it, and asserts the
+   window's `ui::Compositor::IsVisible()` is true afterwards (it was false with
+   the old abort path).
+2. **Minor — capturer destroyed inside its own frame callback + shmem pin.**
+   `OnThumbnailFrame()` now moves the finished `BackgroundThumbnailVideoCapturer`
+   out of the Space state and destroys it via
+   `SequencedTaskRunner::DeleteSoon` on the next task instead of resetting it in
+   place during `OnFrameCaptured`. The frame is now deep-copied
+   (`tryAllocPixels` + `readPixels`) before it is stored, so the cached
+   thumbnail owns its pixels instead of retaining the capture's
+   shared-memory mapping and `FramePinner`.
+3. **Minor — dialog tab count and stale window pointer.** The deferred close
+   after the dialog now carries a
+   `base::WeakPtr<BrowserWindowInterface>` and re-checks
+   `IsSpace(window.get())` before closing, so a freed window whose address the
+   allocator reused can never be closed. The dialog text now counts with
+   `TabListInterface::From(window)->GetTabCount()` in `browser_view.cc`, the
+   same source `RequestCloseSpace` uses, so the number shown always matches the
+   number that decided to ask.
+
 ## Tests added (`chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc`)
 
 - `SpaceLayoutBrowserTest.HiddenKeptLiveSpaceThumbnailRefreshesInBackground`:
@@ -105,6 +144,10 @@ untouched stock Chromium.
   the cache (`thumbnail_refresh_updates_for_testing >= 1`,
   `GetThumbnail` non-null); switching the Space back on screen stops the timer
   and no further attempts happen.
+- `SpaceLayoutBrowserTest.SwitchToSpaceMidCaptureKeepsCompositorVisible`
+  (review fix 1): a hidden kept-live Space with a simulated in-flight capture is
+  switched to; its window becomes visible and its widget compositor stays
+  visible, and the aborted capture's in-flight marker is cleared.
 - `SpaceLayoutBrowserTest.OrdinaryHiddenSpaceIsNotCapturedInBackground`: an
   ordinary hidden Space gets no attempts and no running timer even after
   several interval chances with a 50 ms hook.
@@ -128,26 +171,27 @@ cd /data/code/cloud-chromium/deps/chromium &&
 third_party/siso/cipd/siso ninja -C out/WP07-R1-Coherent chrome browser_tests
 ```
 
-New tests (exit 0, "SUCCESS: all tests passed.", 5/5, 78 s):
+New tests (review-fix run: exit 0, "SUCCESS: all tests passed.", 6/6, 97 s):
 
 ```
 cd /data/code/cloud-chromium/deps/chromium && xvfb-run -a -s "-screen 0 1400x900x24" \
 out/WP07-R1-Coherent/browser_tests --no-sandbox \
---gtest_filter="SpaceLayoutBrowserTest.HiddenKeptLiveSpaceThumbnailRefreshesInBackground:SpaceLayoutBrowserTest.OrdinaryHiddenSpaceIsNotCapturedInBackground:SpaceLayoutBrowserTest.CloseWindowCommandConfirmsMultiTabSpace:SpaceLayoutBrowserTest.CloseWindowCommandClosesSingleTabSpaceDirectly:SpaceLayoutLabsOffBrowserTest.CloseWindowIsStockWithoutConfirmation" \
+--gtest_filter="SpaceLayoutBrowserTest.HiddenKeptLiveSpaceThumbnailRefreshesInBackground:SpaceLayoutBrowserTest.SwitchToSpaceMidCaptureKeepsCompositorVisible:SpaceLayoutBrowserTest.OrdinaryHiddenSpaceIsNotCapturedInBackground:SpaceLayoutBrowserTest.CloseWindowCommandConfirmsMultiTabSpace:SpaceLayoutBrowserTest.CloseWindowCommandClosesSingleTabSpaceDirectly:SpaceLayoutLabsOffBrowserTest.CloseWindowIsStockWithoutConfirmation" \
 --test-launcher-jobs=1 --test-launcher-retry-limit=0
 ```
 
-Guard suites (exit 0, "SUCCESS: all tests passed.", 68/68, 1402 s — 63
-pre-existing + 5 new):
+Guard suites (review-fix run: exit 0, "SUCCESS: all tests passed.", 78/78,
+1629 s — the suite grew with the SP-04/SP-05 tests committed since the first
+run; includes all six SP-03 tests):
 
 ```
 ... --gtest_filter="SpaceLayout*:CommandBar*:CloudStatus*:CloudChromiumProductName*:SpaceProfile*:SpaceInput*" \
 --test-launcher-jobs=1 --test-launcher-retry-limit=0
 ```
 
-Adjacent suites (exit 0, "SUCCESS: all tests passed.", 45/45, 592 s; includes
-the SP-02 restart pairs and the upstream `ThumbnailTabHelper*` suite that
-covers the capturer class extended here):
+Adjacent suites (review-fix run: exit 0, "SUCCESS: all tests passed.", 45/45,
+616 s; includes the SP-02 restart pairs and the upstream `ThumbnailTabHelper*`
+suite that covers the capturer class used here):
 
 ```
 ... --gtest_filter="SpaceRestore*:VerticalTabStripRegionView*:ThumbnailTabHelper*" \
@@ -193,6 +237,10 @@ no test-process hangs in the final runs.
   window's compositor parks the same way (the wake hook is generic
   `views::Widget::GetLayer()->GetCompositor()` code, but no macOS run was
   possible). Linux/Xvfb evidence only for all of these.
+- The mid-capture switch fix (review finding 1) is exercised on Linux with the
+  `SetThumbnailCaptureInFlightForTesting` hook rather than a real timed viz
+  capture; on macOS the same `ui::Compositor::SetVisible` path is used but the
+  orderOut compositor timing was not run.
 - The real 30 s cadence is exercised only via the test hook (a 30 s browser
   test would be impractical); the interval constant is
   `kSpaceThumbnailRefreshInterval = 30 s`.
