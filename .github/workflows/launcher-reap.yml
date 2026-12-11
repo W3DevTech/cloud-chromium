@@ -1,0 +1,28 @@
+name: Launcher reap
+
+# Stops cloud sandboxes whose worker stopped reporting idle time and clears
+# starts that hung. Workers normally stop themselves after 15 idle minutes;
+# this is the backstop. GitHub runs schedules late at busy times, which is fine.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: launcher-reap
+  cancel-in-progress: false
+
+jobs:
+  reap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call the reaper
+        env:
+          CRON_SECRET: ${{ secrets.CLOUDCHROMIUM_CRON_SECRET }}
+        run: |
+          curl --fail-with-body -sS --max-time 60 -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://cloudchromium.w3dev.app/api/cron/reap/
