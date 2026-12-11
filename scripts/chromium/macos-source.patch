@@ -33576,16 +33576,17 @@ index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c067
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..96a7f7634be67f560fbb2a648b18dc490f3e815e
+index 0000000000000000000000000000000000000000..0ca1199f6dc38c60263d33f6306ab3f59a4e1aca
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
-@@ -0,0 +1,624 @@
+@@ -0,0 +1,663 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +
++#include <algorithm>
 +#include <utility>
 +
 +#include "base/functional/bind.h"
@@ -33620,7 +33621,14 @@ index 0000000000000000000000000000000000000000..96a7f7634be67f560fbb2a648b18dc49
 +SpaceBrowserService::SpaceBrowserService()
 +    : registry_(&control_leases_),
 +      browser_controller_(&registry_),
-+      native_instance_id_(base::Uuid::GenerateRandomV4().AsLowercaseString()) {}
++      native_instance_id_(base::Uuid::GenerateRandomV4().AsLowercaseString()) {
++  // SP-05 review: a window-scoped Space that leaves the registry (its window
++  // closed) must not keep its cloud binding: the stale entry would keep its
++  // product Space id claimed and be persisted until Local State was cleaned.
++  registry_changed_subscription_ = registry_.RegisterOnChanged(
++      base::BindRepeating(&SpaceBrowserService::OnRegistryChanged,
++                          base::Unretained(this)));
++}
 +
 +void SpaceBrowserService::InitializeProfiles() {
 +  if (g_browser_process && g_browser_process->profile_manager()) {
@@ -33659,17 +33667,18 @@ index 0000000000000000000000000000000000000000..96a7f7634be67f560fbb2a648b18dc49
 +  }
 +  // SP-05: lease and cloud binding apply to the window's own Space, so a
 +  // second Space window of the same profile is not kept live by the first's
-+  // lease.
-+  const std::optional<std::string> local_space_id =
-+      GetLocalSpaceForWindow(window);
-+  if (!local_space_id) {
++  // lease. Resolve any registered Space (not only a durable `local-` one):
++  // a window-scoped Space that is paired or agent-leased must keep rendering
++  // while hidden, exactly like a local Space.
++  const std::optional<std::string> space_id = GetSpaceForWindow(window);
++  if (!space_id) {
 +    return false;
 +  }
-+  if (native_bindings_.contains(*local_space_id)) {
++  if (native_bindings_.contains(*space_id)) {
 +    return true;
 +  }
 +  const std::optional<SpaceControlLeaseRegistry::Lease> lease =
-+      control_leases_.GetLease(*local_space_id);
++      control_leases_.GetLease(*space_id);
 +  return lease &&
 +         lease->holder == SpaceControlLeaseRegistry::Holder::kAgent &&
 +         lease->expires_at > base::Time::Now();
@@ -33844,9 +33853,13 @@ index 0000000000000000000000000000000000000000..96a7f7634be67f560fbb2a648b18dc49
 +    };
 +    bool collision = false;
 +    for (const auto& [existing_local_id, existing] : native_bindings_) {
++      // SP-05 review: collide only on the product Space id, exactly like the
++      // runtime rule in BindProductSpaceForWindow. profile_ref is not unique
++      // any more (several Spaces of one profile share the profile), so a
++      // `local-` and a `window-` binding of the same profile are both valid
++      // and both must survive a restart.
 +      if (existing_local_id != binding.local_space_id &&
-+          (existing.product_space_id == binding.product_space_id ||
-+           existing.profile_ref == binding.profile_ref)) {
++          existing.product_space_id == binding.product_space_id) {
 +        collision = true;
 +        break;
 +      }
@@ -33888,6 +33901,32 @@ index 0000000000000000000000000000000000000000..96a7f7634be67f560fbb2a648b18dc49
 +  }
 +  g_browser_process->local_state()->SetList(kNativeSpaceBindingsPref,
 +                                            std::move(entries));
++}
++
++void SpaceBrowserService::OnRegistryChanged() {
++  std::vector<std::string> current = registry_.GetSpaceIds();
++  bool pruned = false;
++  for (const std::string& previous_id : registry_space_snapshot_) {
++    if (std::find(current.begin(), current.end(), previous_id) !=
++        current.end()) {
++      continue;
++    }
++    // The Space left the registry. A durable local Space keeps its identity
++    // and binding when its window closes (only RemoveLocalSpace erases it); a
++    // window-scoped Space exists only as long as its window, so drop its cloud
++    // binding and command consumer with it. Without this, the dead
++    // `window-<id>` entry kept its product Space id claimed and was persisted
++    // to Local State.
++    if (previous_id.starts_with("local-")) {
++      continue;
++    }
++    pruned |= native_bindings_.erase(previous_id) > 0;
++    pruned |= native_command_consumers_.erase(previous_id) > 0;
++  }
++  registry_space_snapshot_ = std::move(current);
++  if (pruned) {
++    PersistNativeSpaceBindings();
++  }
 +}
 +
 +void SpaceBrowserService::RestoreLocalSpaceProfiles() {
@@ -34168,9 +34207,9 @@ index 0000000000000000000000000000000000000000..96a7f7634be67f560fbb2a648b18dc49
 +                                : nullptr;
 +}
 +
-+std::optional<std::string> SpaceBrowserService::GetLocalSpaceForWebContents(
++std::optional<std::string> SpaceBrowserService::GetSpaceForWebContents(
 +    content::WebContents* contents) const {
-+  return GetLocalSpaceForWindow(GetWindowForWebContents(contents));
++  return GetSpaceForWindow(GetWindowForWebContents(contents));
 +}
 +
 +std::optional<SpaceBrowserService::NativeSpaceBinding>
@@ -34206,10 +34245,10 @@ index 0000000000000000000000000000000000000000..96a7f7634be67f560fbb2a648b18dc49
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.h b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fece905eec6e8eed51ca380d03d3d109a70fcfa7
+index 0000000000000000000000000000000000000000..0ecd8fb0f26caf2eea2c634f7d0ed65212be7cb6
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,186 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -34341,7 +34380,11 @@ index 0000000000000000000000000000000000000000..fece905eec6e8eed51ca380d03d3d109
 +  // pairing page), which only hold a WebContents.
 +  BrowserWindowInterface* GetWindowForWebContents(
 +      content::WebContents* contents) const;
-+  std::optional<std::string> GetLocalSpaceForWebContents(
++  // The Space that owns the window hosting `contents`, whatever its kind
++  // (`local-` or window-scoped). The remote pairing page uses this so a
++  // window-scoped Space (SP-05) can pair and reattach from the UI, not only the
++  // profile's durable local Space.
++  std::optional<std::string> GetSpaceForWebContents(
 +      content::WebContents* contents) const;
 +  std::optional<NativeSpaceBinding> GetNativeSpaceBinding(
 +      std::string_view local_space_id) const;
@@ -34367,6 +34410,12 @@ index 0000000000000000000000000000000000000000..fece905eec6e8eed51ca380d03d3d109
 +  std::vector<std::pair<std::string, std::string>> local_spaces_;
 +  std::map<std::string, NativeSpaceBinding, std::less<>> native_bindings_;
 +  size_t next_local_space_number_ = 1;
++  // SP-05: ids the registry knew at the last change notification. A
++  // window-scoped Space that leaves the registry (its window closed) is pruned
++  // from native_bindings_/native_command_consumers_ here so a dead window's
++  // cloud binding is neither kept nor persisted.
++  std::vector<std::string> registry_space_snapshot_;
++  base::CallbackListSubscription registry_changed_subscription_;
 +  // Declared last so it is released before `control_leases_`.
 +  base::CallbackListSubscription keep_live_lease_subscription_;
 +
@@ -34377,6 +34426,8 @@ index 0000000000000000000000000000000000000000..fece905eec6e8eed51ca380d03d3d109
 +  void RestoreLocalSpaceProfiles();
 +  bool KeepLocalSpaceProfileAlive(std::string_view space_id, Profile* profile);
 +  std::string GetLocalSpaceName(std::string_view space_id) const;
++  // Prunes bindings for window-scoped Spaces the registry dropped.
++  void OnRegistryChanged();
 +
 +  base::WeakPtrFactory<SpaceBrowserService> weak_ptr_factory_{this};
 +};
@@ -36357,10 +36408,10 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f58ac929c13e3fa37dd09266bfee4e9c4519f18
+index 0000000000000000000000000000000000000000..e014649daba0579e294d34e69dde0f14fc8440ad
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
-@@ -0,0 +1,1923 @@
+@@ -0,0 +1,2164 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -36404,6 +36455,7 @@ index 0000000000000000000000000000000000000000..5f58ac929c13e3fa37dd09266bfee4e9
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/profiles/profile_test_util.h"
 +#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_live_tab_context.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "chrome/browser/ui/startup/startup_browser_creator.h"
@@ -36429,6 +36481,7 @@ index 0000000000000000000000000000000000000000..5f58ac929c13e3fa37dd09266bfee4e9
 +#include "chrome/common/chrome_switches.h"
 +#include "chrome/test/base/in_process_browser_test.h"
 +#include "chrome/test/base/ui_test_utils.h"
++#include "components/sessions/core/session_types.h"
 +#include "content/public/browser/navigation_controller.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/test/browser_test.h"
@@ -37484,6 +37537,21 @@ index 0000000000000000000000000000000000000000..5f58ac929c13e3fa37dd09266bfee4e9
 +  service->ClearProductControlLeaseForLocalSpace(*second_space_id);
 +  EXPECT_FALSE(service->control_leases()->GetLease(*second_space_id));
 +  EXPECT_TRUE(service->control_leases()->GetLease(local_space_id).has_value());
++
++  // SP-05 review: closing the window-scoped Space drops its cloud binding (it
++  // does not linger in Local State) and frees its product Space id, while the
++  // durable local Space's binding is kept.
++  ASSERT_TRUE(service->GetNativeSpaceBinding(*second_space_id).has_value());
++  CloseBrowserSynchronously(second);
++  EXPECT_FALSE(service->registry()->Find(*second_space_id));
++  EXPECT_FALSE(service->GetNativeSpaceBinding(*second_space_id).has_value());
++  EXPECT_TRUE(service->GetNativeSpaceBinding(local_space_id).has_value());
++
++  // The freed product Space id can be paired again by another Space window.
++  BrowserWindowInterface* third = CreateSpace(profile);
++  ASSERT_NE(third, nullptr);
++  EXPECT_TRUE(service->BindProductSpaceForWindow(third, "product-sp-05-b",
++                                                 "channel-c", 1));
 +}
 +
 +// SP-05: a window created with a restore-provided Space id (the session extra
@@ -37516,6 +37584,230 @@ index 0000000000000000000000000000000000000000..5f58ac929c13e3fa37dd09266bfee4e9
 +
 +  CloseBrowserSynchronously(restored);
 +  EXPECT_FALSE(service->registry()->Find(restored_id));
++}
++
++// SP-05 review (finding 2): a hidden window-scoped Space that is paired with a
++// cloud Space, or that holds an agent lease, keeps rendering just like a local
++// Space; the sibling window of the same profile stays human-controlled and
++// asleep.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       WindowScopedSpaceKeepsLiveAndGatesItsOwnWindow) {
++  SpaceBrowserService* service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  switcher();  // Installs the production keep-live policy.
++  const std::string local_space_id = CreateLocalSpaceWindow();
++  ASSERT_FALSE(local_space_id.empty());
++  BrowserWindowInterface* local_window =
++      service->registry()->GetBrowserWindow(local_space_id);
++  ASSERT_NE(local_window, nullptr);
++  Profile* profile = local_window->GetProfile();
++
++  // The second Space of the same profile is a window-scoped Space.
++  BrowserWindowInterface* window_space = CreateSpace(profile);
++  ASSERT_NE(window_space, nullptr);
++  const std::optional<std::string> window_space_id =
++      service->GetSpaceForWindow(window_space);
++  ASSERT_TRUE(window_space_id.has_value());
++  ASSERT_TRUE(window_space_id->starts_with("window-"));
++
++  // Hide the window-scoped Space behind the local one: without a binding or a
++  // lease it is not kept live.
++  switcher()->SwitchTo(local_window);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !window_space->GetWindow()->IsVisible(); }));
++  EXPECT_FALSE(service->ShouldKeepSpaceLive(window_space));
++  EXPECT_FALSE(switcher()->IsKeptLive(window_space));
++
++  // Pairing alone keeps the hidden window-scoped Space rendering.
++  ASSERT_TRUE(service->BindProductSpaceForWindow(
++      window_space, "product-sp-05-win", "channel-win", 1));
++  switcher()->SwitchTo(window_space);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return switcher()->visible_space() == window_space; }));
++  switcher()->SwitchTo(local_window);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !window_space->GetWindow()->IsVisible(); }));
++  EXPECT_TRUE(service->ShouldKeepSpaceLive(window_space));
++  ASSERT_TRUE(base::test::RunUntil([&] { return switcher()->IsKeptLive(window_space); }));
++  content::WebContents* paired_page =
++      window_space->GetTabStripModel()->GetActiveWebContents();
++  ASSERT_TRUE(paired_page);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return paired_page->IsBeingVisiblyCaptured(); }));
++  EXPECT_EQ("visible", content::EvalJs(paired_page, "document.visibilityState"));
++  // The unpaired sibling stays human-controlled and asleep.
++  EXPECT_FALSE(service->ShouldKeepSpaceLive(local_window));
++  EXPECT_FALSE(switcher()->IsKeptLive(local_window));
++
++  // An agent lease on the window-scoped Space gates input only in its own
++  // window, and keeps it live through the periodic refresh.
++  ASSERT_EQ(SpaceControlLeaseRegistry::ApplyResult::kApplied,
++            service->ApplyProductControlLease(
++                profile, "product-sp-05-win", "agent", "agent-sp-05-win", 1,
++                base::Time::Now() + base::Minutes(5), 1));
++  EXPECT_TRUE(service->ShouldKeepSpaceLive(window_space));
++  SpaceInputGate gate(service->registry(), service->control_leases());
++  EXPECT_EQ(SpaceInputGate::Decision::kAgentOwnsSpace,
++            gate.CheckHumanInput(window_space));
++  EXPECT_EQ(SpaceInputGate::Decision::kNoLease, gate.CheckHumanInput(local_window));
++
++  // Clearing the lease leaves the binding, so the paired Space stays live.
++  service->ClearProductControlLeaseForLocalSpace(*window_space_id);
++  EXPECT_TRUE(service->ShouldKeepSpaceLive(window_space));
++  EXPECT_TRUE(switcher()->IsKeptLive(window_space));
++}
++
++// SP-05 review (finding 1): two bindings of one profile - one durable local
++// Space and one window-scoped Space - are both persisted and both come back
++// when the persisted list is loaded again (as a fresh browser process would).
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       PersistedBindingsReloadTwoSpacesOfOneProfile) {
++  SpaceBrowserService* service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  const std::string local_space_id = CreateLocalSpaceWindow();
++  ASSERT_FALSE(local_space_id.empty());
++  BrowserWindowInterface* local_window =
++      service->registry()->GetBrowserWindow(local_space_id);
++  ASSERT_NE(local_window, nullptr);
++  Profile* profile = local_window->GetProfile();
++  BrowserWindowInterface* second = CreateSpace(profile);
++  ASSERT_NE(second, nullptr);
++  const std::optional<std::string> window_space_id =
++      service->GetSpaceForWindow(second);
++  ASSERT_TRUE(window_space_id.has_value());
++  ASSERT_TRUE(window_space_id->starts_with("window-"));
++
++  ASSERT_TRUE(service->BindProductSpaceForWindow(local_window, "product-a",
++                                                 "channel-a", 1));
++  ASSERT_TRUE(service->BindProductSpaceForWindow(second, "product-b",
++                                                 "channel-b", 1));
++  EXPECT_TRUE(service->GetNativeSpaceBinding(local_space_id).has_value());
++  EXPECT_TRUE(service->GetNativeSpaceBinding(*window_space_id).has_value());
++
++  // A fresh service instance loading the persisted list (the restart path:
++  // InitializeProfiles -> LoadNativeSpaceBindings) keeps both bindings of the
++  // one profile; the old profile_ref collision rule dropped the second one.
++  auto reloaded = std::make_unique<SpaceBrowserService>();
++  reloaded->InitializeProfiles();
++  const auto local_binding = reloaded->GetNativeSpaceBinding(local_space_id);
++  ASSERT_TRUE(local_binding.has_value());
++  EXPECT_EQ("product-a", local_binding->product_space_id);
++  const auto window_binding = reloaded->GetNativeSpaceBinding(*window_space_id);
++  ASSERT_TRUE(window_binding.has_value());
++  EXPECT_EQ("product-b", window_binding->product_space_id);
++}
++
++// SP-05 review (finding 3): the session extra data round trip. A live
++// window-scoped Space window saves its Space id in the window extra data
++// (GetExtraDataForWindow, the payload the session service persists), and a
++// window restored from exactly that extra data rebinds the same Space id.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, RestoredWindowExtraDataRoundTrip) {
++  SpaceBrowserService* service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  const std::string local_space_id = CreateLocalSpaceWindow();
++  ASSERT_FALSE(local_space_id.empty());
++  BrowserWindowInterface* local_window =
++      service->registry()->GetBrowserWindow(local_space_id);
++  ASSERT_NE(local_window, nullptr);
++  Profile* profile = local_window->GetProfile();
++  BrowserWindowInterface* second = CreateSpace(profile);
++  ASSERT_NE(second, nullptr);
++  const std::optional<std::string> window_space_id =
++      service->GetSpaceForWindow(second);
++  ASSERT_TRUE(window_space_id.has_value());
++
++  // The save side: the window's extra data carries its Space id.
++  BrowserLiveTabContext* live_context = BrowserLiveTabContext::From(second);
++  ASSERT_NE(live_context, nullptr);
++  const std::map<std::string, std::string> extra_data =
++      live_context->GetExtraDataForWindow();
++  auto saved_id = extra_data.find(kCloudChromeSpaceWindowIdKey);
++  ASSERT_NE(saved_id, extra_data.end());
++  EXPECT_EQ(*window_space_id, saved_id->second);
++
++  // The restore side: close the window (dropping the window-scoped Space),
++  // then recreate a window from exactly the saved extra data the way session
++  // and tab restore do; it rebinds the same Space id.
++  CloseBrowserSynchronously(second);
++  ASSERT_FALSE(service->registry()->Find(*window_space_id));
++  sessions::LiveTabContext* restored_context = BrowserLiveTabContext::Create(
++      profile, sessions::SessionWindow::TYPE_NORMAL, /*app_name=*/"",
++      /*bounds=*/gfx::Rect(), ui::mojom::WindowShowState::kDefault,
++      /*workspace=*/"", /*user_title=*/"", extra_data);
++  ASSERT_NE(restored_context, nullptr);
++  BrowserWindowInterface* restored = nullptr;
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    restored = service->registry()->GetBrowserWindow(*window_space_id);
++    return restored != nullptr;
++  }));
++  EXPECT_EQ(std::optional<std::string>(*window_space_id),
++            service->GetSpaceForWindow(restored));
++  CloseBrowserSynchronously(restored);
++}
++
++// SP-05 review (finding 5): a non-Space window (popup, devtools, app window)
++// of a Space profile joins exactly one Space of its profile - the profile's
++// first Space when its opener cannot be resolved - instead of belonging to no
++// Space, and it is detached again cleanly when its Space closes.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, NonSpaceWindowJoinsAProfileSpace) {
++  SpaceBrowserService* service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  const std::string local_space_id = CreateLocalSpaceWindow();
++  ASSERT_FALSE(local_space_id.empty());
++  BrowserWindowInterface* local_window =
++      service->registry()->GetBrowserWindow(local_space_id);
++  ASSERT_NE(local_window, nullptr);
++  Profile* profile = local_window->GetProfile();
++
++  // A popup window without an opener attaches to the profile's first Space
++  // (stable id order: `local-` sorts before `window-`), never to an arbitrary
++  // one.
++  BrowserWindowInterface* popup = CreateBrowserWindow(
++      BrowserWindowCreateParams(BrowserWindowInterface::TYPE_POPUP, profile,
++                                /*from_user_gesture=*/true));
++  ASSERT_NE(popup, nullptr);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return service->GetSpaceForWindow(popup).has_value();
++  }));
++  EXPECT_EQ(std::optional<std::string>(local_space_id),
++            service->GetSpaceForWindow(popup));
++  CloseBrowserSynchronously(popup);
++  EXPECT_FALSE(service->GetSpaceForWindow(popup).has_value());
++}
++
++// SP-05 review (finding 6): a stale `local-` id in a window's restore data
++// never mints a durable-looking Space without a catalog entry; only a
++// window-scoped id does.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
++                       StaleRestoredLocalIdDoesNotCreateASpace) {
++  SpaceBrowserService* service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  const std::string local_space_id = CreateLocalSpaceWindow();
++  ASSERT_FALSE(local_space_id.empty());
++  BrowserWindowInterface* local_window =
++      service->registry()->GetBrowserWindow(local_space_id);
++  ASSERT_NE(local_window, nullptr);
++  Profile* profile = local_window->GetProfile();
++
++  const std::string stale_local_id = "local-sp05-stale-removed";
++  ASSERT_FALSE(service->registry()->Find(stale_local_id));
++  BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/false);
++  params.should_trigger_session_restore = false;
++  params.space_window_id = stale_local_id;
++  base::test::TestFuture<BrowserWindowInterface*> created;
++  CreateBrowserWindow(std::move(params), created.GetCallback());
++  BrowserWindowInterface* stale_window = created.Get();
++  ASSERT_NE(stale_window, nullptr);
++
++  // The window became a fresh window-scoped Space instead of the stale
++  // `local-` id.
++  const std::optional<std::string> assigned_space_id =
++      service->GetSpaceForWindow(stale_window);
++  ASSERT_TRUE(assigned_space_id.has_value());
++  EXPECT_NE(stale_local_id, *assigned_space_id);
++  EXPECT_TRUE(assigned_space_id->starts_with("window-"));
++  EXPECT_FALSE(service->registry()->Find(stale_local_id));
++  CloseBrowserSynchronously(stale_window);
 +}
 +
 +// SP-03 (spaces layout spec §3): a hidden Space that keeps rendering (agent)
@@ -39428,10 +39720,10 @@ index 0000000000000000000000000000000000000000..3d51718d30af99e5144c12bcd7babf31
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.cc b/chrome/browser/cloud_chrome/spaces/space_registry.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2abe4729401a6ee577bab5d35e9e9d3b0d9744cd
+index 0000000000000000000000000000000000000000..172cb01b6481315b35030c555a3a155021099df6
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.cc
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,614 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -39457,6 +39749,8 @@ index 0000000000000000000000000000000000000000..2abe4729401a6ee577bab5d35e9e9d3b
 +#include "chrome/browser/ui/browser_init_state.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
 +
 +namespace cloud_chrome::spaces {
 +
@@ -39469,6 +39763,10 @@ index 0000000000000000000000000000000000000000..2abe4729401a6ee577bab5d35e9e9d3b
 +
 +bool IsLocalSpaceId(std::string_view space_id) {
 +  return base::StartsWith(space_id, "local-");
++}
++
++bool IsWindowSpaceId(std::string_view space_id) {
++  return base::StartsWith(space_id, kWindowSpaceIdPrefix);
 +}
 +
 +}  // namespace
@@ -39714,9 +40012,23 @@ index 0000000000000000000000000000000000000000..2abe4729401a6ee577bab5d35e9e9d3b
 +    // session id lets the same Space come back if the window is restored.
 +    // Local Spaces keep their identity/profile when their window closes.
 +    if (!IsLocalSpaceId(space_id)) {
++      // The binding owned this Space's child windows (popups and windows
++      // adopted while the Space waited for its canonical window); destroying
++      // it would drop them silently, so re-resolve each child explicitly.
++      std::vector<BrowserWindowInterface*> children;
++      children.reserve(binding->child_windows.size());
++      for (const auto& child : binding->child_windows) {
++        children.push_back(child.first);
++      }
 +      bindings_.erase(space_id);
 +      if (control_leases_) {
 +        control_leases_->ClearForProfileShutdown(space_id);
++      }
++      for (BrowserWindowInterface* child : children) {
++        // The child no longer resolves to any Space, so this runs the full
++        // window resolution: a Space-layout window gets a fresh Space, a
++        // popup rejoins its opener's Space (or the profile's first Space).
++        OnBrowserCreated(child);
 +      }
 +    }
 +    NotifyChanged();
@@ -39779,10 +40091,15 @@ index 0000000000000000000000000000000000000000..2abe4729401a6ee577bab5d35e9e9d3b
 +    if (std::optional<std::string> restored = RestoredSpaceIdForWindow(browser)) {
 +      Binding* binding = Find(*restored);
 +      if (!binding) {
-+        CreateWindowBinding(browser, std::move(*restored));
-+        return;
-+      }
-+      if (binding->profile == profile && !binding->browser_window) {
++        // SP-05 review: only a window-scoped id may mint a Space from session
++        // extra data. A stale `local-` id (for example a removed local Space)
++        // must not create a durable-looking binding with no catalog entry; it
++        // is ignored and the window falls through to the normal assignment.
++        if (IsWindowSpaceId(*restored)) {
++          CreateWindowBinding(browser, std::move(*restored));
++          return;
++        }
++      } else if (binding->profile == profile && !binding->browser_window) {
 +        // The Space already exists for this profile (for example a local
 +        // Space restored before its window), so this window becomes its
 +        // canonical window.
@@ -39815,13 +40132,46 @@ index 0000000000000000000000000000000000000000..2abe4729401a6ee577bab5d35e9e9d3b
 +  }
 +
 +  // A non-Space window (a popup, a devtools window, ...) of a Space profile
-+  // stays a secondary window of the profile's first Space, as before.
++  // stays a secondary window: of its opener's Space when the opener is still
++  // open (SP-05 review: never an arbitrary id-ordered Space), otherwise of the
++  // profile's first Space as before.
++  if (std::optional<std::string> opener_space_id =
++          OpenerSpaceIdForWindow(browser)) {
++    if (AttachChildBrowserWindow(*opener_space_id, browser)) {
++      return;
++    }
++  }
 +  for (const auto& [space_id, binding] : bindings_) {
 +    if (binding.profile == profile) {
 +      std::ignore = AttachChildBrowserWindow(space_id, browser);
 +      return;
 +    }
 +  }
++}
++
++std::optional<std::string> SpaceRegistry::OpenerSpaceIdForWindow(
++    BrowserWindowInterface* browser_window) const {
++  if (!browser_window) {
++    return std::nullopt;
++  }
++  tabs::TabInterface* active_tab = browser_window->GetActiveTabInterface();
++  content::WebContents* contents =
++      active_tab ? active_tab->GetContents() : nullptr;
++  if (!contents) {
++    return std::nullopt;
++  }
++  content::WebContents* opener =
++      contents->GetFirstWebContentsInLiveOriginalOpenerChain();
++  if (!opener || opener == contents) {
++    return std::nullopt;
++  }
++  GlobalBrowserCollection* collection = GlobalBrowserCollection::GetInstance();
++  BrowserWindowInterface* opener_browser =
++      collection ? collection->FindBrowserWithTab(opener) : nullptr;
++  if (!opener_browser) {
++    return std::nullopt;
++  }
++  return GetSpaceForBrowserWindow(opener_browser);
 +}
 +
 +bool SpaceRegistry::IsSpaceWindowCandidate(
@@ -39990,10 +40340,10 @@ index 0000000000000000000000000000000000000000..2abe4729401a6ee577bab5d35e9e9d3b
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.h b/chrome/browser/cloud_chrome/spaces/space_registry.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a0dff8778165b326b1baafcd5191c77dd7087585
+index 0000000000000000000000000000000000000000..09ef18e48e1c07c66363598848488b1da29eadca
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.h
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,177 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -40150,6 +40500,10 @@ index 0000000000000000000000000000000000000000..a0dff8778165b326b1baafcd5191c77d
 +  Binding* CreateWindowBinding(BrowserWindowInterface* browser_window,
 +                               std::string space_id);
 +  bool IsSpaceWindowCandidate(BrowserWindowInterface* browser_window) const;
++  // SP-05 review: the Space that owns the window which opened `browser_window`
++  // (through the active tab's live opener chain), when it can be resolved.
++  std::optional<std::string> OpenerSpaceIdForWindow(
++      BrowserWindowInterface* browser_window) const;
 +  void OnBrowserDidClose(std::string space_id,
 +                         BrowserWindowInterface* browser_window);
 +  void NotifyChanged();
@@ -55443,7 +55797,7 @@ index 0000000000000000000000000000000000000000..6d4a163682f07f4df9cfc5a2322a6d63
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3600942816e3a8d5ecf5d82354a47221f2ca09e4
+index 0000000000000000000000000000000000000000..7cb516fdf584a783d543a6d3e5f163547b710985
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 @@ -0,0 +1,2293 @@
@@ -56096,7 +56450,7 @@ index 0000000000000000000000000000000000000000..3600942816e3a8d5ecf5d82354a47221
 +  // Space the profile happens to resolve to first.
 +  const auto local_space =
 +      service && web_ui_ && web_ui_->GetWebContents()
-+          ? service->GetLocalSpaceForWebContents(web_ui_->GetWebContents())
++          ? service->GetSpaceForWebContents(web_ui_->GetWebContents())
 +          : std::nullopt;
 +  const auto lease = service && service->control_leases()
 +                         ? service->control_leases()->GetLease(
@@ -56483,7 +56837,7 @@ index 0000000000000000000000000000000000000000..3600942816e3a8d5ecf5d82354a47221
 +          ? g_browser_process->GetFeatures()->space_browser_service()
 +          : nullptr;
 +  const std::optional<std::string> local_space_id =
-+      service ? service->GetLocalSpaceForWebContents(
++      service ? service->GetSpaceForWebContents(
 +                    web_ui_ ? web_ui_->GetWebContents() : nullptr)
 +              : std::nullopt;
 +  if (!bridge_token || !profile || !local_space_id ||
@@ -56603,7 +56957,7 @@ index 0000000000000000000000000000000000000000..3600942816e3a8d5ecf5d82354a47221
 +          ? g_browser_process->GetFeatures()->space_browser_service()
 +          : nullptr;
 +  const std::optional<std::string> local_space_id =
-+      service ? service->GetLocalSpaceForWebContents(
++      service ? service->GetSpaceForWebContents(
 +                    web_ui_ ? web_ui_->GetWebContents() : nullptr)
 +              : std::nullopt;
 +  if (!bridge_token || !profile || !service || !local_space_id) {
@@ -56754,7 +57108,7 @@ index 0000000000000000000000000000000000000000..3600942816e3a8d5ecf5d82354a47221
 +      static_cast<uint64_t>(*response_generation) < runtime_generation ||
 +      !profile || !service ||
 +      profile->GetPath().AsUTF8Unsafe() != profile_ref ||
-+      service->GetLocalSpaceForWebContents(
++      service->GetSpaceForWebContents(
 +          web_ui_ ? web_ui_->GetWebContents() : nullptr) != local_space_id ||
 +      // SP-05: bind this page's own window Space, never the profile's first.
 +      !service->BindProductSpaceForWindow(
@@ -56813,7 +57167,7 @@ index 0000000000000000000000000000000000000000..3600942816e3a8d5ecf5d82354a47221
 +          ? g_browser_process->GetFeatures()->space_browser_service()
 +          : nullptr;
 +  const std::optional<std::string> local_space_id =
-+      service ? service->GetLocalSpaceForWebContents(
++      service ? service->GetSpaceForWebContents(
 +                    web_ui_ ? web_ui_->GetWebContents() : nullptr)
 +              : std::nullopt;
 +  if (!profile || !local_space_id || ProductOrigin() == std::nullopt) {
@@ -56876,7 +57230,7 @@ index 0000000000000000000000000000000000000000..3600942816e3a8d5ecf5d82354a47221
 +          ? g_browser_process->GetFeatures()->space_browser_service()
 +          : nullptr;
 +  const std::optional<std::string> local_space_id =
-+      service ? service->GetLocalSpaceForWebContents(
++      service ? service->GetSpaceForWebContents(
 +                    web_ui_ ? web_ui_->GetWebContents() : nullptr)
 +              : std::nullopt;
 +  if (!selected || !location || *location != "local" || !generation ||
@@ -57071,7 +57425,7 @@ index 0000000000000000000000000000000000000000..3600942816e3a8d5ecf5d82354a47221
 +          binding->native_instance_id != service->native_instance_id() ||
 +          binding->runtime_generation != paired_runtime_generation_ ||
 +          profile->GetPath().AsUTF8Unsafe() != paired_profile_ref_ ||
-+          service->GetLocalSpaceForWebContents(
++          service->GetSpaceForWebContents(
 +              web_ui_ ? web_ui_->GetWebContents() : nullptr) !=
 +              paired_local_space_id_ ||
 +          !lease_space_id || *lease_space_id != paired_product_space_id_ ||
@@ -57175,7 +57529,7 @@ index 0000000000000000000000000000000000000000..3600942816e3a8d5ecf5d82354a47221
 +  auto* service = g_browser_process->GetFeatures()->space_browser_service();
 +  if (!profile || !service ||
 +      profile->GetPath().AsUTF8Unsafe() != paired_profile_ref_ ||
-+      service->GetLocalSpaceForWebContents(
++      service->GetSpaceForWebContents(
 +          web_ui_ ? web_ui_->GetWebContents() : nullptr) !=
 +          paired_local_space_id_) {
 +    if (service) {
