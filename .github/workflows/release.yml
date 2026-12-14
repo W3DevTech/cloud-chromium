@@ -47,8 +47,9 @@ jobs:
   # The two platforms build and publish independently. Linux finishes in
   # roughly an hour. A full macOS build on a hosted runner can exceed a job's
   # time limit, so the release first reuses the package a main-branch macOS
-  # build already made for the tagged commit, and builds macOS itself only when
-  # there is none. If that build fails or times out, use "Re-run failed jobs" on
+  # build already made from the tagged commit's native inputs (the fork pin,
+  # the macOS source patch and the macOS build recipe), and builds macOS itself
+  # only when there is none. If that build fails or times out, use "Re-run failed jobs" on
   # this run: it attaches the macOS package to the release that Linux already
   # published, without a new tag.
   build-linux:
@@ -74,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Find the main-branch macOS package for the tagged commit
+      - name: Find a main-branch macOS package built from the same native inputs
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
