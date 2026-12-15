@@ -61,7 +61,11 @@ jobs:
 
           job_id="$(gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.name == "build") | .id')"
           log="$RUNNER_TEMP/build.log"
-          gh api "repos/$repo/actions/jobs/$job_id/logs" > "$log"
+          # Newer gh refuses to print logs that contain terminal colour codes,
+          # so fetch the raw log with curl.
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$repo/actions/jobs/$job_id/logs" -o "$log"
           if ! grep -q 'CLOUD_CHROME_BUILD_INCOMPLETE: reason=job_deadline_checkpoint_reserve' "$log"; then
             echo "Run $RUN_ID failed for a reason other than its time budget; not resuming"
             grep -m5 -E 'CLOUD_CHROME_BUILD_INCOMPLETE|##\[error\]' "$log" || true
