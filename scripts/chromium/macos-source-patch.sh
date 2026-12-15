@@ -12,6 +12,8 @@ export GIT_INDEX_FILE="$scratch/index"
 git -C "$fork" read-tree HEAD
 # Only Chromium product paths and the source/build dependencies they touch.
 git -C "$fork" add -u -- chrome content third_party/blink/public/devtools_protocol tools/gritsettings \
+  ':(glob)components/*strings*.grd' ':(glob)components/*strings*.grdp' \
+  ':(glob)extensions/strings/*.grdp' \
   tools/metrics/histograms/metadata/page/histograms.xml \
   tools/metrics/histograms/metadata/profile/enums.xml \
   tools/metrics/histograms/metadata/ui/histograms.xml
