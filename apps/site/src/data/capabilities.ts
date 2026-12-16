@@ -12,9 +12,9 @@ export const RELEASES_URL = "https://github.com/W3DevTech/cloud-chromium/release
 export const REPO_URL = "https://github.com/W3DevTech/cloud-chromium";
 export const STATUS_MD_URL =
   "https://github.com/W3DevTech/cloud-chromium/blob/main/.agents/tasks/2026-09-11/01-prototype/status.md";
-export const RELEASE_TAG = "v2026-12-09";
-export const MAC_ASSET = "cloud-chromium-v2026-12-09-macos-arm64.zip";
-export const LINUX_ASSET = "cloud-chromium-v2026-12-09-linux-x86_64.tar.gz";
+export const RELEASE_TAG = "v2026-12-16";
+export const MAC_ASSET = "cloud-chromium-v2026-12-16-macos-arm64.zip";
+export const LINUX_ASSET = "cloud-chromium-v2026-12-16-linux-x86_64.tar.gz";
 
 export const STATUS_LABEL: Record<Status, string> = {
   works: "works",
@@ -80,11 +80,11 @@ export const capabilities: Capability[] = [
   {
     name: "Spaces layout",
     blurb:
-      "With Cloud browsing on, windows switch to the Spaces layout: a full-height sidebar with pinned tiles and vertical tabs, a toolbar button opening a Spaces overview across every profile, Alt+S / Option+S quick switching, and one visible window per Space.",
+      "Windows use the Spaces layout by default: a full-height sidebar with pinned tiles and vertical tabs, a toolbar button opening a Spaces overview across every profile, Alt+S / Option+S quick switching, and one visible window per Space.",
     detail:
-      "Ships behind the Cloud browsing toggle in chrome://settings/labs and needs a relaunch. With Labs off the browser stays stock. macOS behaviour is not yet verified on hardware.",
+      "On by default since v2026-12-16. Turn it off with Use Spaces in chrome://settings/appearance; the change applies to new windows and after a relaunch. Linux browser tests pass; macOS behaviour is not yet verified on hardware.",
     status: "experimental",
-    statusRef: "Spaces layout evidence 2026-12-10; Labs toggle 2026-12-09",
+    statusRef: "Spaces layout evidence 2026-12-10; Spaces on by default 2026-12-15",
   },
   {
     name: "Product sign-in",
@@ -98,19 +98,19 @@ export const capabilities: Capability[] = [
   {
     name: "Command bar (Cmd+T)",
     blurb:
-      "A flagged Cmd+T / sidebar command bar for jumping between Spaces and tabs. In development: the sources port cleanly and unit tests pass, but it has never been shown in a running browser and does nothing in the current release.",
+      "Cmd+T (Ctrl+T on Linux) opens a command bar for jumping between Spaces and tabs. It is on whenever Spaces are on. Rows for cloud tabs and Move to Cloud Space appear only with Cloud browsing on in Labs, and are shown but not usable yet.",
     detail:
-      "Tracked as work package WP-11 (in progress) with the known QA-03 defect on release v2026-12-09.",
-    status: "planned",
-    statusRef: "WP-11 command bar, in_progress; QA-03",
+      "The QA-03 defect is fixed. Command bar browser tests pass on Linux; Cmd+T has not yet been checked on a Mac.",
+    status: "experimental",
+    statusRef: "QA-03 fix 2026-12-10; Spaces default 2026-12-15",
   },
   {
     name: "Status page",
     blurb:
-      "A built-in page (chrome://cloud-chrome-status) that will show a plain-language checklist: Cloud browsing on, signed in, control plane reachable, active Space, lease owner, last error. Recorded as QA-04, not started.",
-    detail: "Planned for an upcoming build; not present in v2026-12-09.",
-    status: "planned",
-    statusRef: "QA follow-ups QA-04 (recorded 2026-12-10)",
+      "A built-in page (chrome://cloud-chrome-status) with a plain-language checklist: Cloud browsing on, signed in, control plane reachable, active Space, lease owner, last error. It is available once Cloud browsing is on in Labs.",
+    detail: "Built in QA-04 and tested on Linux; the one-click self-test is not built yet, and it has not been checked on a Mac.",
+    status: "experimental",
+    statusRef: "QA-04 (2026-12-10); Labs toggle fix 2026-12-15",
   },
   {
     name: "Durable cloud storage",
@@ -157,7 +157,8 @@ export const faq: FaqEntry[] = [
   {
     q: "Why is Cloud browsing off by default?",
     a: [
-      "Spaces, the product sidebar and the Spaces layout ship behind the Cloud browsing toggle in chrome://settings/labs and need a relaunch. With the toggle off, the browser behaves like stock Chromium. There is also a --enable-cloud-browsing command-line flag for tests and automation.",
+      "Cloud browsing covers the experimental cloud features: cloud tab and Move to Cloud Space rows in the command bar, the sidebar's Cloud browsing button and chrome://cloud-chrome-status. They are not finished, so they stay behind the toggle in chrome://settings/labs and apply to new windows or after a relaunch. There is also a --enable-cloud-browsing command-line flag for tests and automation.",
+      "Spaces themselves (the sidebar, Spaces overview, Alt+S and the command bar) are on by default. Turn them off with Use Spaces in chrome://settings/appearance, or launch with --disable-spaces.",
     ],
   },
   {
@@ -169,7 +170,7 @@ export const faq: FaqEntry[] = [
   {
     q: "Where do releases come from?",
     a: [
-      "Continuous integration builds publish archives to GitHub releases. The v2026-12-09 release was built by the macos-fork-build workflow and verified after publication. You always install from the latest published release on GitHub.",
+      "Continuous integration builds publish archives to GitHub releases. Each release reuses the macOS package that the macos-fork-build workflow built and smoke-tested on main. You always install from the latest published release on GitHub.",
     ],
   },
   {

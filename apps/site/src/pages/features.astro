@@ -6,8 +6,8 @@ import Badge from "../components/Badge.astro";
 import { capabilities, STATUS_MD_URL } from "../data/capabilities";
 
 const notHere = [
-  { what: "Command bar (Cmd+T)", why: "In development; sources port cleanly and unit tests pass, but it has never been shown in a running browser and does nothing in the current release." },
-  { what: "Built-in status page (chrome://cloud-chrome-status)", why: "Recorded as a QA follow-up; will show a plain-language checklist of what is working." },
+  { what: "Cloud tabs from the command bar", why: "With Cloud browsing on, the command bar shows rows for opening a cloud tab and moving a tab to a Cloud Space, but they are disabled and say why. They are not usable yet." },
+  { what: "Status page self-test", why: "chrome://cloud-chrome-status shows the checklist, but the one-click self-test is not built yet." },
   { what: "Durable cloud storage", why: "Cloud Spaces keep per-Space volumes on the worker, but nothing is promised to survive a discarded worker yet." },
   { what: "Signed and notarized builds", why: "Development builds are unsigned; macOS Gatekeeper may require explicit approval. Not on the roadmap for these builds." },
   { what: "Live page-state or login migration on Move", why: "Move reopens the URL in the destination Space under its own account. Page state and sign-ins are not transferred, and this site will not claim otherwise." },
@@ -41,27 +41,30 @@ const notHere = [
   <section class="section">
     <div class="wrap">
       <div class="section-head">
-        <p class="eyebrow">Experimental &middot; behind Labs</p>
+        <p class="eyebrow">Experimental &middot; on by default</p>
         <h2>The Spaces layout</h2>
         <p class="lede">
-          With Cloud browsing on, windows switch to the Spaces layout. It is experimental,
-          off by default, and needs a relaunch after you flip the toggle:
+          Windows use the Spaces layout by default. It is experimental; to go back to the
+          stock layout, turn off <b>Use Spaces</b> in Appearance settings. The change applies
+          to new windows and after a relaunch:
         </p>
-        <CopyChip value="chrome://settings/labs" />
+        <CopyChip value="chrome://settings/appearance" />
       </div>
       <div class="split">
         <ul class="checklist">
           <li><span><b>Spaces sidebar.</b> A full-height sidebar with pinned Space tiles and vertical tabs.</span></li>
           <li><span><b>Spaces overview.</b> A toolbar button opens an in-window overview of every Space across profiles.</span></li>
           <li><span><b>Alt+S / Option+S.</b> Quick switching between Spaces without touching the pointer.</span></li>
+          <li><span><b>Command bar.</b> Cmd+T (Ctrl+T on Linux) jumps between Spaces and tabs.</span></li>
           <li><span><b>One window per Space.</b> Selecting a Space swaps in its own window and profile, seamlessly.</span></li>
         </ul>
         <div class="callout">
           <p class="label">Before you rely on it</p>
           <p>
-            The layout ships behind the Cloud browsing toggle; with Labs off the browser
-            behaves like stock Chromium. Ten new Linux browser tests pass, but macOS
-            behaviour is not yet verified on hardware. Expect rough edges.
+            The experimental cloud features (cloud tabs, Move to Cloud Space and the status
+            page) stay behind the Cloud browsing toggle in Labs. The Spaces layout passes its
+            Linux browser tests, but macOS behaviour is not yet verified on hardware. Expect
+            rough edges.
           </p>
         </div>
       </div>

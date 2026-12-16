@@ -2,21 +2,20 @@
 import Base from "../layouts/Base.astro";
 import DownloadCards from "../components/DownloadCards.astro";
 import CopyChip from "../components/CopyChip.astro";
-import Badge from "../components/Badge.astro";
 import { REPO_URL } from "../data/capabilities";
 ---
 
 <Base
   title="Get started"
-  description="Install CloudChromium, turn on Cloud browsing from chrome://settings/labs, relaunch, and confirm the Spaces layout is running."
+  description="Install CloudChromium, confirm the Spaces layout is running, and optionally turn on the experimental Cloud browsing features from chrome://settings/labs."
 >
   <section class="page-head">
     <div class="wrap">
       <p class="eyebrow">Get started</p>
-      <h1>Install, flip Labs, relaunch</h1>
+      <h1>Install, launch, explore Spaces</h1>
       <p class="lede">
-        CloudChromium installs like a browser and behaves like stock Chromium until you
-        turn Cloud browsing on. Five steps, five minutes.
+        CloudChromium installs like a browser and opens with Spaces on. The experimental
+        cloud features wait behind a Labs toggle. Five steps, five minutes.
       </p>
     </div>
   </section>
@@ -37,18 +36,23 @@ import { REPO_URL } from "../data/capabilities";
         <li>
           <h3>Launch CloudChromium</h3>
           <p>
-            On first launch it looks and acts like stock Chromium. Spaces, the product
-            sidebar and the Spaces layout are all off until you enable Cloud browsing
-            &mdash; that is deliberate.
+            Windows open in the Spaces layout: a full-height sidebar with pinned Space
+            tiles and vertical tabs, a toolbar button that opens the Spaces overview,
+            <code>Alt+S</code> (<code>Option+S</code> on macOS) to jump between Spaces, and
+            <code>Cmd+T</code> (<code>Ctrl+T</code> on Linux) for the command bar. To use the
+            stock layout instead, turn off <b>Use Spaces</b> in Appearance settings; it
+            applies to new windows and after a relaunch.
           </p>
+          <CopyChip value="chrome://settings/appearance" />
         </li>
         <li>
-          <h3>Turn on Cloud browsing</h3>
+          <h3>Optional: turn on Cloud browsing</h3>
           <p>
-            Type the address below into the address bar (it is text, not a link &mdash; the
-            browser will not follow it from a web page), find <b>Cloud browsing</b> under
-            Labs, and switch it on. The page explains what turns on and what does not work
-            yet. Relaunch when asked.
+            Cloud browsing adds the experimental cloud features. Type the address below
+            into the address bar (it is text, not a link &mdash; the browser will not follow
+            it from a web page), find <b>Cloud browsing</b> under Labs, and switch it on. The
+            page explains what turns on and what does not work yet. It applies to new
+            windows and after a relaunch.
           </p>
           <CopyChip value="chrome://settings/labs" />
           <p>
@@ -59,17 +63,11 @@ import { REPO_URL } from "../data/capabilities";
         <li>
           <h3>Confirm it worked</h3>
           <p>
-            After the relaunch, windows use the Spaces layout: a full-height sidebar with
-            pinned Space tiles and vertical tabs, a toolbar button that opens the Spaces
-            overview, and <code>Alt+S</code> (<code>Option+S</code> on macOS) to jump between
-            Spaces. If the sidebar is missing, the toggle did not stick &mdash; reopen Labs and
-            relaunch again.
-          </p>
-          <p>
-            <Badge status="planned" /> A built-in status page at
-            <code>chrome://cloud-chrome-status</code> will report signed-in state, the
-            control plane, your active Space and its lease. It ships in an upcoming build
-            and is not present in the current release.
+            In a new window, the sidebar shows a <b>Cloud browsing</b> button at the bottom,
+            and the command bar lists cloud tab and Move to Cloud Space rows (shown but not
+            usable yet). The built-in status page reports whether Cloud browsing is on, your
+            sign-in, the control plane, your active Space and its lease. If the button is
+            missing, open a new window or relaunch.
           </p>
           <CopyChip value="chrome://cloud-chrome-status" />
         </li>
