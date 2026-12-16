@@ -68,5 +68,11 @@ for y, row in enumerate(rows):
 assert heading_pixels >= 100, "Missing visible heading on the smoke page"
 PYTHON
 cd "$PWD/out/CloudChrome"
+# The linker only signs each binary on its own, which leaves the bundle's
+# Info.plist and resources unsealed. macOS reports a downloaded app like that
+# as "damaged" with no way to open it, so sign the whole bundle ad hoc. It is
+# still not notarized: Gatekeeper asks for approval in Privacy & Security.
+codesign --force --deep --sign - --timestamp=none CloudChromium.app
+codesign --verify --deep --strict --verbose=2 CloudChromium.app
 ditto -c -k --sequesterRsrc --keepParent CloudChromium.app "$RUNNER_TEMP/CloudChromium-macOS-arm64.zip"
 shasum -a 256 "$RUNNER_TEMP/CloudChromium-macOS-arm64.zip" | awk '{print $1 "  CloudChromium-macOS-arm64.zip"}' > "$RUNNER_TEMP/CloudChromium-macOS-arm64.sha256"

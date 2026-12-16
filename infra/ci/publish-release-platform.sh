@@ -98,7 +98,7 @@ notes="$RUNNER_TEMP/release-notes-$platform.md"
   echo "## Downloads"
   echo
   if has "$mac_asset"; then
-    echo "- **macOS Apple Silicon:** \`$mac_asset\` contains the \`CloudChromium.app\` bundle. Unpack it and move the app to \`/Applications\`. This development build is unsigned and not notarized, so macOS Gatekeeper may require explicit approval on first launch. Builds after v2026-12-09 use the bundle identifier \`dev.cloudchromium.CloudChromium\`, so profiles from earlier \`org.chromium.Chromium\` builds do not carry over."
+    echo "- **macOS Apple Silicon:** \`$mac_asset\` contains the \`CloudChromium.app\` bundle. Unpack it and move the app to \`/Applications\`. This development build is signed ad hoc and not notarized, so macOS blocks the first launch: open System Settings > Privacy & Security and click Open Anyway, or run \`xattr -dr com.apple.quarantine /Applications/CloudChromium.app\`. Builds after v2026-12-09 use the bundle identifier \`dev.cloudchromium.CloudChromium\`, so profiles from earlier \`org.chromium.Chromium\` builds do not carry over."
   else
     echo "- **macOS Apple Silicon:** not attached yet. The macOS package is built separately and is added to this release when its build finishes."
   fi

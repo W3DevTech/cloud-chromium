@@ -27,10 +27,17 @@ import { REPO_URL } from "../data/capabilities";
           <h3>Install the build for your machine</h3>
           <p>
             macOS Apple Silicon or Linux x86_64, from the latest GitHub release. Both are
-            unsigned development builds &mdash; on macOS, Gatekeeper may ask you to approve the
-            app on first launch. Verify the archive with the published
+            unsigned development builds. Verify the archive with the published
             <code>SHA256SUMS-&lt;platform&gt;.txt</code>.
           </p>
+          <p>
+            On macOS, move <b>CloudChromium.app</b> to Applications. The first launch is
+            blocked because the app is not notarized: open System Settings &rarr; Privacy
+            &amp; Security and click <b>Open Anyway</b>. If macOS says the app
+            &ldquo;is damaged and can&rsquo;t be opened&rdquo;, choose Cancel (not Move to
+            Trash), then run this in Terminal and open the app again:
+          </p>
+          <CopyChip value="xattr -dr com.apple.quarantine /Applications/CloudChromium.app" />
           <DownloadCards compact />
         </li>
         <li>
