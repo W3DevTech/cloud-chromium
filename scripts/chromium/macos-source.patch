@@ -99,10 +99,19 @@ index 6fada0a2b1a1f4b5675fc657a3a7b2337e43c4a1..632d8fc73e973aac0722c14bf163d4e5
  	<string>${CHROMIUM_BUNDLE_ID}</string>
  	<key>CFBundleInfoDictionaryVersion</key>
 diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
-index d9bc634c50302631422d32cadfa469c3648ddcb6..7c33bc967bdced1073cbd7fb9d9ed428fe3ec919 100644
+index d9bc634c50302631422d32cadfa469c3648ddcb6..03d4054f5ed8f2031e9b7e36f443217a9d83ef60 100644
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -548,6 +548,7 @@
+@@ -292,6 +292,8 @@
+ #define IDC_SHOW_READING_MODE_KEYBOARD 40303
+ #define IDC_SHOW_TABS_FROM_OTHER_DEVICES_SIDE_PANEL 40304
+ #define IDC_CHROME_ENTERPRISE_RELEASE_NOTES 40305
++// CloudChromium: open the release page of an available update.
++#define IDC_CLOUDCHROMIUM_UPDATE        40306
+ 
+ // Spell-check
+ #define IDC_SPELLCHECK_SUGGESTION_0     41000
+@@ -548,6 +550,7 @@
  #define IDC_OMNIBOX_CONTEXT_SET_MODEL_PRO_NO_GEN_UI           54018
  #define IDC_OMNIBOX_CONTEXT_SHARED_TABS_SUBMENU               54019
  #define IDC_OMNIBOX_CONTEXT_SMART_TAB_SHARING                 54020
@@ -3056,10 +3065,10 @@ index d308b02edb59ab848fec2d0baddfa958677b00fa..e22c4fe4d3fe684e65114933f65ad3ef
      </messages>
    </release>
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
-index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..1b4c96f898d5489d81854a72861104a2d23d23f3 100644
+index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..3301eb9c27e7a77707df9f2576ce9bc0e47e78fa 100644
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -677,6 +677,14 @@ are declared in tools/grit/grit_args.gni.
+@@ -677,6 +677,18 @@ are declared in tools/grit/grit_args.gni.
            &amp;New window
          </message>
  
@@ -3069,6 +3078,10 @@ index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..1b4c96f898d5489d81854a72861104a2
 +
 +        <message name="IDS_CLOUD_CHROME_COMMAND_BAR_TITLE" desc="The name of the floating command bar that opens when the user presses the new tab shortcut. Used as its window title for assistive technology and in the task manager.">
 +          Command bar
++        </message>
++
++        <message name="IDS_CLOUDCHROMIUM_UPDATE_AVAILABLE" desc="App menu item shown when a newer CloudChromium release is available. Opens the release page, where the user downloads it.">
++          Update available: <ph name="RELEASE_TAG">$1<ex>v2026-12-18</ex></ph>
 +        </message>
 +
          <message name="IDS_NEW_INCOGNITO_WINDOW" desc="The text label of a menu item for opening a new Incognito window">
@@ -15829,18 +15842,19 @@ zqMP_>gG=zmm`6O-86P>EXY5K_ck2>Zm%zFN)+MkmfprP2OJH3B>k?R(z`6w1C9p1m
 cODTc>57e-BV7}QS^#A|>07*qoM6N<$g4N9%TL1t6
 
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..4efa1d2da8fd15496324f2e5c58e41ccd7d973b0 100644
+index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..2bac3942692c8c31c80eb5f3ef0a7de47070cb21 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -947,6 +947,7 @@ source_set("core") {
+@@ -947,6 +947,8 @@ source_set("core") {
      "//chrome/browser/browsing_data:constants",
      "//chrome/browser/btm",
      "//chrome/browser/component_updater",
 +    "//chrome/browser/cloud_chrome:spaces",
++    "//chrome/browser/cloud_chrome:update",
      "//chrome/browser/content_settings",
      "//chrome/browser/content_settings:content_settings_factory",
      "//chrome/browser/context_hub",
-@@ -1272,6 +1273,13 @@ source_set("core") {
+@@ -1272,6 +1274,13 @@ source_set("core") {
      "//ui/webui/tracked_element",
    ]
  
@@ -15854,7 +15868,7 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..4efa1d2da8fd15496324f2e5c58e41cc
    if (!is_android) {
      public_deps = [
        "//chrome/browser/ui/omnibox/omnibox_everywhere:impl",
-@@ -2090,6 +2098,7 @@ source_set("browser") {
+@@ -2090,6 +2099,7 @@ source_set("browser") {
      "//chrome/browser/btm",
      "//chrome/browser/btm:impl",
      "//chrome/browser/client_hints",
@@ -15862,7 +15876,7 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..4efa1d2da8fd15496324f2e5c58e41cc
      "//chrome/browser/collaboration:impl",
      "//chrome/browser/collaboration/comments:impl",
      "//chrome/browser/collaboration/messaging:impl",
-@@ -2617,6 +2626,7 @@ source_set("browser") {
+@@ -2617,6 +2627,7 @@ source_set("browser") {
        "//chrome/browser/ui/tabs/saved_tab_groups:impl",
        "//chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl",
        "//chrome/browser/ui/views/app_menu:impl",
@@ -15932,10 +15946,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..b090efc9c19df50ced2b01b1d7b98ee4cbe888dd
+index 0000000000000000000000000000000000000000..6ab25f778f0e038e4bb8a38f97426c1740f51bb1
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,480 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -16196,6 +16210,37 @@ index 0000000000000000000000000000000000000000..b090efc9c19df50ced2b01b1d7b98ee4
 +# The chrome://cloud-chrome-status checklist. The model is pure (a unit test
 +# pins the pass/fail/unknown mapping); the provider reads only existing native
 +# state and never invents data for rows the build does not track.
++# Release identity, tag order and signed update manifests (pure; no browser).
++source_set("update_manifest") {
++  sources = [
++    "update/update_manifest.cc",
++    "update/update_manifest.h",
++    "update/update_public_key.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [ "//third_party/boringssl" ]
++}
++
++# Checks GitHub Releases for a newer CloudChromium (browser process).
++source_set("update") {
++  sources = [
++    "update/cloud_update_service.cc",
++    "update/cloud_update_service.h",
++  ]
++  public_deps = [
++    ":update_manifest",
++    "//base",
++    "//url",
++  ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser:global_features",
++    "//components/prefs",
++    "//net",
++    "//services/network/public/cpp",
++  ]
++}
++
 +source_set("cloud_status_model") {
 +  sources = [
 +    "status/cloud_status_model.cc",
@@ -16273,6 +16318,16 @@ index 0000000000000000000000000000000000000000..b090efc9c19df50ced2b01b1d7b98ee4
 +    ]
 +  }
 +
++  test("cloud_chrome_update_unittests") {
++    sources = [ "update/update_manifest_unittest.cc" ]
++    deps = [
++      ":update_manifest",
++      "//base/test:run_all_unittests",
++      "//testing/gtest",
++      "//third_party/boringssl",
++    ]
++  }
++
 +  # The pure checklist state mapping, in a small binary that links only the
 +  # model. (The larger cloud_chrome_unit_tests target additionally links the
 +  # browser-backed Spaces library.)
@@ -16330,6 +16385,7 @@ index 0000000000000000000000000000000000000000..b090efc9c19df50ced2b01b1d7b98ee4
 +        "spaces/space_restore_browsertest.cc",
 +        "spaces/space_sidebar_browsertest.cc",
 +        "status/cloud_status_browsertest.cc",
++        "update/cloud_update_browsertest.cc",
 +      ]
 +    }
 +    if (is_linux) {
@@ -16345,8 +16401,13 @@ index 0000000000000000000000000000000000000000..b090efc9c19df50ced2b01b1d7b98ee4
 +      ":cloud_browsing",
 +      ":command_bar",
 +      ":spaces",
++      ":update",
 +      "//base/test:test_support",
 +      "//chrome/app:branded_strings",
++      "//chrome/app:command_ids",
++      "//chrome/browser/ui/toolbar",
++      "//net:test_support",
++      "//third_party/boringssl",
 +      "//chrome/browser:browser_process",
 +      "//chrome/browser/first_run",
 +      "//chrome/browser/profiles",
@@ -48060,6 +48121,1225 @@ index 0000000000000000000000000000000000000000..4e0b73b22eeb8b42252da777abb9dd0e
 +}  // namespace cloud_chrome::status
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
+diff --git a/chrome/browser/cloud_chrome/update/cloud_update_browsertest.cc b/chrome/browser/cloud_chrome/update/cloud_update_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..4bd274a8aed5024d79899684a12c390dc93c3346
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/update/cloud_update_browsertest.cc
+@@ -0,0 +1,223 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <array>
++#include <memory>
++#include <string>
++
++#include "base/base64.h"
++#include "base/command_line.h"
++#include "base/files/file_util.h"
++#include "base/files/scoped_temp_dir.h"
++#include "base/run_loop.h"
++#include "base/scoped_observation.h"
++#include "base/test/run_until.h"
++#include "base/threading/thread_restrictions.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
++#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/toolbar/app_menu_icon_controller.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "content/public/test/browser_test.h"
++#include "net/test/embedded_test_server/embedded_test_server.h"
++#include "net/test/embedded_test_server/http_request.h"
++#include "net/test/embedded_test_server/http_response.h"
++#include "third_party/boringssl/src/include/openssl/curve25519.h"
++
++namespace cloud_chrome::update {
++namespace {
++
++using State = CloudUpdateService::State;
++
++constexpr char kCommit[] = "0123456789abcdef0123456789abcdef01234567";
++
++class IconDelegate : public AppMenuIconController::Delegate {
++ public:
++  void UpdateTypeAndSeverity(
++      AppMenuIconController::TypeAndSeverity type_and_severity) override {}
++};
++
++// Serves update-<platform>.json(.sig) like GitHub's latest/download URLs.
++class CloudUpdateBrowserTest : public InProcessBrowserTest {
++ protected:
++  // What the stand-in serves, and the release this build claims to be.
++  virtual std::string ServedTag() { return "v2026-12-18"; }
++  virtual bool CorruptSignature() { return false; }
++  virtual bool WriteReleaseFile() { return true; }
++  virtual void AddSwitches(base::CommandLine* command_line) {}
++
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    std::array<uint8_t, 32> seed;
++    seed.fill(9);
++    ED25519_keypair_from_seed(public_key_.data(), private_key_.data(),
++                              seed.data());
++
++    const std::string platform(CurrentUpdatePlatform());
++    const std::string tag = ServedTag();
++    manifest_ =
++        "{\"schema\":1,\"tag\":\"" + tag + "\",\"platform\":\"" + platform +
++        "\",\"url\":\"https://github.com/W3DevTech/cloud-chromium/releases/"
++        "download/" +
++        tag + "/cloud-chromium-" + tag + "-" + platform +
++        ".zip\",\"size\":100,\"sha256\":\"" + std::string(64, 'b') +
++        "\",\"minimumTag\":null,\"notes\":\"https://github.com/W3DevTech/"
++        "cloud-chromium/releases/tag/" +
++        tag + "\"}\n";
++    std::array<uint8_t, 64> signature;
++    ASSERT_TRUE(ED25519_sign(signature.data(),
++                             reinterpret_cast<const uint8_t*>(manifest_.data()),
++                             manifest_.size(), private_key_.data()));
++    if (CorruptSignature()) {
++      signature[0] ^= 1;
++    }
++    signature_ = base::Base64Encode(signature);
++
++    embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
++        &CloudUpdateBrowserTest::Serve, base::Unretained(this)));
++    ASSERT_TRUE(embedded_test_server()->InitializeAndListen());
++
++    base::ScopedAllowBlockingForTesting allow_blocking;
++    ASSERT_TRUE(temp_dir_.CreateUniqueTempDir());
++    const base::FilePath release_file =
++        temp_dir_.GetPath().AppendASCII("cloudchromium-release.json");
++    if (WriteReleaseFile()) {
++      ASSERT_TRUE(base::WriteFile(
++          release_file, "{\"tag\":\"v2026-12-17\",\"commit\":\"" +
++                            std::string(kCommit) + "\",\"platform\":\"" +
++                            platform + "\"}\n"));
++    }
++    command_line->AppendSwitchPath(
++        "cloudchromium-update-release-file-for-testing", release_file);
++    command_line->AppendSwitchASCII(
++        "cloudchromium-update-base-url-for-testing",
++        embedded_test_server()->GetURL("/latest/").spec());
++    command_line->AppendSwitchASCII(
++        "cloudchromium-update-public-key-for-testing",
++        base::Base64Encode(public_key_));
++    AddSwitches(command_line);
++  }
++
++  void SetUpOnMainThread() override {
++    embedded_test_server()->StartAcceptingConnections();
++    InProcessBrowserTest::SetUpOnMainThread();
++  }
++
++  std::unique_ptr<net::test_server::HttpResponse> Serve(
++      const net::test_server::HttpRequest& request) {
++    const std::string base =
++        "/latest/update-" + std::string(CurrentUpdatePlatform()) + ".json";
++    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
++    if (request.relative_url == base) {
++      response->set_content(manifest_);
++    } else if (request.relative_url == base + ".sig") {
++      response->set_content(signature_);
++    } else {
++      response->set_code(net::HTTP_NOT_FOUND);
++    }
++    return response;
++  }
++
++  CloudUpdateService* service() { return CloudUpdateService::Get(); }
++
++  bool WaitForState(State state) {
++    return base::test::RunUntil(
++        [&] { return service() && service()->status().state == state; });
++  }
++
++  std::array<uint8_t, 32> public_key_;
++  std::array<uint8_t, 64> private_key_;
++  std::string manifest_;
++  std::string signature_;
++  base::ScopedTempDir temp_dir_;
++};
++
++IN_PROC_BROWSER_TEST_F(CloudUpdateBrowserTest, NewerReleaseIsOffered) {
++  if (CurrentUpdatePlatform().empty()) {
++    GTEST_SKIP() << "Updates are not published for this platform";
++  }
++  ASSERT_TRUE(WaitForState(State::kUpdateAvailable))
++      << service()->status().error;
++  EXPECT_EQ(service()->status().current_tag, "v2026-12-17");
++  EXPECT_EQ(service()->status().available_tag, "v2026-12-18");
++
++  // The app menu shows the update badge.
++  IconDelegate delegate;
++  AppMenuIconController icon(browser()->GetProfile(), &delegate);
++  EXPECT_EQ(icon.GetTypeAndSeverity().type,
++            AppMenuIconController::IconType::kUpgradeNotification);
++
++  // Its menu item opens the release page.
++  ASSERT_TRUE(chrome::IsCommandEnabled(browser(), IDC_CLOUDCHROMIUM_UPDATE));
++  const int tabs_before = browser()->tab_strip_model()->count();
++  chrome::ExecuteCommand(browser(), IDC_CLOUDCHROMIUM_UPDATE);
++  EXPECT_EQ(browser()->tab_strip_model()->count(), tabs_before + 1);
++  EXPECT_EQ(browser()
++                ->tab_strip_model()
++                ->GetActiveWebContents()
++                ->GetVisibleURL()
++                .spec(),
++            "https://github.com/W3DevTech/cloud-chromium/releases/tag/"
++            "v2026-12-18");
++}
++
++class CloudUpdateSameReleaseBrowserTest : public CloudUpdateBrowserTest {
++ protected:
++  std::string ServedTag() override { return "v2026-12-17"; }
++};
++
++IN_PROC_BROWSER_TEST_F(CloudUpdateSameReleaseBrowserTest, ReportsUpToDate) {
++  if (CurrentUpdatePlatform().empty()) {
++    GTEST_SKIP() << "Updates are not published for this platform";
++  }
++  ASSERT_TRUE(WaitForState(State::kUpToDate)) << service()->status().error;
++  IconDelegate delegate;
++  AppMenuIconController icon(browser()->GetProfile(), &delegate);
++  EXPECT_NE(icon.GetTypeAndSeverity().type,
++            AppMenuIconController::IconType::kUpgradeNotification);
++}
++
++class CloudUpdateBadSignatureBrowserTest : public CloudUpdateBrowserTest {
++ protected:
++  bool CorruptSignature() override { return true; }
++};
++
++IN_PROC_BROWSER_TEST_F(CloudUpdateBadSignatureBrowserTest,
++                       RejectsTheManifest) {
++  if (CurrentUpdatePlatform().empty()) {
++    GTEST_SKIP() << "Updates are not published for this platform";
++  }
++  ASSERT_TRUE(WaitForState(State::kError));
++  EXPECT_EQ(service()->status().error,
++            "The update manifest's signature is not valid.");
++  EXPECT_FALSE(service()->IsUpdateAvailable());
++}
++
++class CloudUpdateNoReleaseBrowserTest : public CloudUpdateBrowserTest {
++ protected:
++  bool WriteReleaseFile() override { return false; }
++};
++
++IN_PROC_BROWSER_TEST_F(CloudUpdateNoReleaseBrowserTest, StaysOff) {
++  ASSERT_TRUE(WaitForState(State::kOff));
++  EXPECT_TRUE(service()->status().current_tag.empty());
++}
++
++class CloudUpdateAutomationBrowserTest : public CloudUpdateBrowserTest {
++ protected:
++  void AddSwitches(base::CommandLine* command_line) override {
++    command_line->AppendSwitch("enable-automation");
++  }
++};
++
++IN_PROC_BROWSER_TEST_F(CloudUpdateAutomationBrowserTest,
++                       AutomatedLaunchesNeverCheck) {
++  ASSERT_TRUE(WaitForState(State::kOff));
++  EXPECT_EQ(service()->status().off_reason,
++            "Off for automated launches (--enable-automation).");
++}
++
++}  // namespace
++}  // namespace cloud_chrome::update
+diff --git a/chrome/browser/cloud_chrome/update/cloud_update_service.cc b/chrome/browser/cloud_chrome/update/cloud_update_service.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e278b69d384e2ac4f1616fd271e4da2efc7c08b
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/update/cloud_update_service.cc
+@@ -0,0 +1,345 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
++
++#include <utility>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/path_service.h"
++#include "base/rand_util.h"
++#include "base/task/thread_pool.h"
++#include "build/build_config.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/update/update_public_key.h"
++#include "chrome/browser/global_features.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++#include "net/base/load_flags.h"
++#include "net/http/http_response_headers.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/fetch_api.mojom.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++
++#if BUILDFLAG(IS_MAC)
++#include "base/apple/bundle_locations.h"
++#endif
++
++namespace cloud_chrome::update {
++namespace {
++
++constexpr char kReleaseFileName[] = "cloudchromium-release.json";
++constexpr char kLatestDownloadBase[] =
++    "https://github.com/W3DevTech/cloud-chromium/releases/latest/download/";
++constexpr char kLastCheckPref[] = "cloud_chrome.update.last_check";
++constexpr char kAvailableTagPref[] = "cloud_chrome.update.available_tag";
++
++constexpr char kDisableSwitch[] = "disable-cloudchromium-update";
++// Test-only: a stand-in for GitHub, its signing key and a release identity.
++constexpr char kBaseUrlSwitch[] = "cloudchromium-update-base-url-for-testing";
++constexpr char kPublicKeySwitch[] =
++    "cloudchromium-update-public-key-for-testing";
++constexpr char kReleaseFileSwitch[] =
++    "cloudchromium-update-release-file-for-testing";
++
++// Launches that are cloud workers, test guests or automation never update:
++// they run the same Linux build as users.
++constexpr const char* kWorkerSwitches[] = {
++    "disable-background-networking", "headless", "remote-debugging-port",
++    "remote-debugging-pipe", "enable-automation", "cloud-chrome-frame",
++    "cloud-chrome-native-bridge-token-file",
++};
++
++constexpr base::TimeDelta kFirstCheckDelay = base::Minutes(5);
++constexpr base::TimeDelta kCheckInterval = base::Hours(5);
++constexpr base::TimeDelta kCheckJitter = base::Minutes(30);
++constexpr size_t kMaxManifestBytes = 16 * 1024;
++
++constexpr net::NetworkTrafficAnnotationTag kUpdateTrafficAnnotation =
++    net::DefineNetworkTrafficAnnotation("cloudchromium_update_check", R"(
++        semantics {
++          sender: "CloudChromium updates"
++          description:
++            "Fetches the signed update manifest of the newest CloudChromium "
++            "release from GitHub Releases to tell the user about updates."
++          trigger:
++            "Five minutes after startup, then about every five hours, and "
++            "when the user asks to check."
++          data: "None. A plain GET for a public file."
++          destination: OTHER
++          destination_other: "github.com release downloads"
++        }
++        policy {
++          cookies_allowed: NO
++          setting:
++            "Launch with --disable-cloudchromium-update or "
++            "--disable-background-networking."
++          policy_exception_justification:
++            "CloudChromium development builds have no update policy yet."
++        })");
++
++base::FilePath ReleaseFilePath() {
++  const base::CommandLine& command_line =
++      *base::CommandLine::ForCurrentProcess();
++  if (command_line.HasSwitch(kReleaseFileSwitch)) {
++    return command_line.GetSwitchValuePath(kReleaseFileSwitch);
++  }
++#if BUILDFLAG(IS_MAC)
++  return base::apple::OuterBundlePath()
++      .Append("Contents")
++      .Append("Resources")
++      .Append(kReleaseFileName);
++#else
++  base::FilePath exe_dir;
++  if (!base::PathService::Get(base::DIR_EXE, &exe_dir)) {
++    return base::FilePath();
++  }
++  return exe_dir.Append(kReleaseFileName);
++#endif
++}
++
++std::optional<std::string> ReadReleaseFile(base::FilePath path) {
++  std::string contents;
++  if (path.empty() || !base::ReadFileToStringWithMaxSize(path, &contents,
++                                                         4 * 1024)) {
++    return std::nullopt;
++  }
++  return contents;
++}
++
++// Why updates are off for this launch, or empty.
++std::string OffReason() {
++  const base::CommandLine& command_line =
++      *base::CommandLine::ForCurrentProcess();
++  if (CurrentUpdatePlatform().empty()) {
++    return "Updates are not published for this platform.";
++  }
++  if (command_line.HasSwitch(kDisableSwitch)) {
++    return "Turned off with --disable-cloudchromium-update.";
++  }
++  for (const char* name : kWorkerSwitches) {
++    if (command_line.HasSwitch(name)) {
++      return std::string("Off for automated launches (--") + name + ").";
++    }
++  }
++  if (command_line.HasSwitch("test-type") &&
++      !command_line.HasSwitch(kBaseUrlSwitch)) {
++    return "Off in tests.";
++  }
++  return std::string();
++}
++
++}  // namespace
++
++CloudUpdateService::CloudUpdateService()
++    : base_url_(kLatestDownloadBase),
++      public_key_(kUpdatePublicKey),
++      first_check_delay_(kFirstCheckDelay) {
++  const base::CommandLine& command_line =
++      *base::CommandLine::ForCurrentProcess();
++  if (command_line.HasSwitch(kBaseUrlSwitch)) {
++    base_url_ = GURL(command_line.GetSwitchValueASCII(kBaseUrlSwitch));
++    first_check_delay_ = base::TimeDelta();
++  }
++  if (command_line.HasSwitch(kPublicKeySwitch)) {
++    std::optional<std::vector<uint8_t>> key =
++        base::Base64Decode(command_line.GetSwitchValueASCII(kPublicKeySwitch));
++    if (key && key->size() == public_key_.size()) {
++      std::ranges::copy(*key, public_key_.begin());
++    }
++  }
++}
++
++CloudUpdateService::~CloudUpdateService() = default;
++
++// static
++CloudUpdateService* CloudUpdateService::Get() {
++  if (!g_browser_process || !g_browser_process->GetFeatures()) {
++    return nullptr;
++  }
++  return g_browser_process->GetFeatures()->cloud_update_service();
++}
++
++// static
++void CloudUpdateService::RegisterLocalStatePrefs(
++    PrefRegistrySimple* registry) {
++  registry->RegisterTimePref(kLastCheckPref, base::Time());
++  registry->RegisterStringPref(kAvailableTagPref, std::string());
++}
++
++void CloudUpdateService::Start() {
++  std::string off_reason = OffReason();
++  if (!off_reason.empty()) {
++    status_.state = State::kOff;
++    status_.off_reason = std::move(off_reason);
++    return;
++  }
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++      base::BindOnce(&ReadReleaseFile, ReleaseFilePath()),
++      base::BindOnce(&CloudUpdateService::OnIdentityRead,
++                     weak_factory_.GetWeakPtr()));
++}
++
++void CloudUpdateService::OnIdentityRead(std::optional<std::string> contents) {
++  if (contents) {
++    identity_ = ReleaseIdentity::Parse(*contents);
++  }
++  if (!identity_ || identity_->platform != CurrentUpdatePlatform()) {
++    identity_.reset();
++    status_.state = State::kOff;
++    status_.off_reason =
++        "This build has no release identity (not installed from a release).";
++    Notify();
++    return;
++  }
++  status_.current_tag = identity_->tag.ToString();
++  if (PrefService* local_state = g_browser_process->local_state()) {
++    status_.last_check = local_state->GetTime(kLastCheckPref);
++  }
++  Notify();
++  ScheduleCheck(first_check_delay_);
++}
++
++void CloudUpdateService::ScheduleCheck(base::TimeDelta delay) {
++  timer_.Start(FROM_HERE, delay,
++               base::BindOnce(&CloudUpdateService::CheckNow,
++                              weak_factory_.GetWeakPtr()));
++}
++
++void CloudUpdateService::CheckNow() {
++  if (!identity_ || status_.state == State::kChecking) {
++    return;
++  }
++  timer_.Stop();
++  status_.state = State::kChecking;
++  status_.error.clear();
++  Notify();
++  Fetch(base_url_.Resolve("update-" + std::string(CurrentUpdatePlatform()) +
++                          ".json"),
++        base::BindOnce(&CloudUpdateService::OnManifestFetched,
++                       weak_factory_.GetWeakPtr()));
++}
++
++void CloudUpdateService::OnManifestFetched(std::optional<std::string> body) {
++  if (!body) {
++    Finish(State::kError, "Could not download the update manifest.");
++    return;
++  }
++  Fetch(base_url_.Resolve("update-" + std::string(CurrentUpdatePlatform()) +
++                          ".json.sig"),
++        base::BindOnce(&CloudUpdateService::OnSignatureFetched,
++                       weak_factory_.GetWeakPtr(), std::move(*body)));
++}
++
++void CloudUpdateService::OnSignatureFetched(std::string manifest,
++                                            std::optional<std::string> body) {
++  if (!body) {
++    Finish(State::kError, "Could not download the update signature.");
++    return;
++  }
++  base::expected<UpdateManifest, ManifestError> result =
++      VerifyUpdateManifest(manifest, *body, public_key_, *identity_);
++  if (!result.has_value()) {
++    switch (result.error()) {
++      case ManifestError::kNotNewer:
++        status_.available_tag.clear();
++        status_.notes_url = GURL();
++        status_.update_required = false;
++        Finish(State::kUpToDate, std::string());
++        return;
++      case ManifestError::kBadSignature:
++        Finish(State::kError, "The update manifest's signature is not valid.");
++        return;
++      case ManifestError::kWrongPlatform:
++        Finish(State::kError, "The update manifest is for another platform.");
++        return;
++      case ManifestError::kUntrustedUrl:
++        Finish(State::kError, "The update manifest points outside releases.");
++        return;
++      case ManifestError::kMalformed:
++        Finish(State::kError, "The update manifest is malformed.");
++        return;
++    }
++  }
++  status_.available_tag = result->tag.ToString();
++  status_.notes_url = GURL(result->notes_url);
++  if (!status_.notes_url.is_valid()) {
++    status_.notes_url = GURL(std::string(kReleasePagePrefix) +
++                             status_.available_tag);
++  }
++  status_.update_required = IsUpdateRequired(*result, *identity_);
++  Finish(State::kUpdateAvailable, std::string());
++}
++
++void CloudUpdateService::Fetch(
++    const GURL& url,
++    base::OnceCallback<void(std::optional<std::string>)> callback) {
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = url;
++  request->method = "GET";
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  request->load_flags = net::LOAD_DISABLE_CACHE;
++  loader_ = network::SimpleURLLoader::Create(std::move(request),
++                                             kUpdateTrafficAnnotation);
++  loader_->SetTimeoutDuration(base::Seconds(30));
++  loader_->SetRetryOptions(
++      1, network::SimpleURLLoader::RETRY_ON_NETWORK_CHANGE);
++  loader_->DownloadToString(
++      g_browser_process->shared_url_loader_factory().get(),
++      base::BindOnce(&CloudUpdateService::OnFetchComplete,
++                     weak_factory_.GetWeakPtr(), std::move(callback)),
++      kMaxManifestBytes);
++}
++
++void CloudUpdateService::OnFetchComplete(
++    base::OnceCallback<void(std::optional<std::string>)> callback,
++    std::optional<std::string> body) {
++  int status = -1;
++  if (loader_ && loader_->ResponseInfo() && loader_->ResponseInfo()->headers) {
++    status = loader_->ResponseInfo()->headers->response_code();
++  }
++  loader_.reset();
++  if (status != 200) {
++    body.reset();
++  }
++  std::move(callback).Run(std::move(body));
++}
++
++void CloudUpdateService::Finish(State state, std::string error) {
++  status_.state = state;
++  status_.error = std::move(error);
++  status_.last_check = base::Time::Now();
++  if (PrefService* local_state = g_browser_process->local_state()) {
++    local_state->SetTime(kLastCheckPref, status_.last_check);
++    local_state->SetString(kAvailableTagPref, status_.available_tag);
++  }
++  Notify();
++  ScheduleCheck(kCheckInterval + base::RandTimeDelta(-kCheckJitter,
++                                                     kCheckJitter));
++}
++
++void CloudUpdateService::AddObserver(Observer* observer) {
++  observers_.AddObserver(observer);
++}
++
++void CloudUpdateService::RemoveObserver(Observer* observer) {
++  observers_.RemoveObserver(observer);
++}
++
++void CloudUpdateService::Notify() {
++  for (Observer& observer : observers_) {
++    observer.OnUpdateStatusChanged();
++  }
++}
++
++}  // namespace cloud_chrome::update
+diff --git a/chrome/browser/cloud_chrome/update/cloud_update_service.h b/chrome/browser/cloud_chrome/update/cloud_update_service.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0ad4a7149abc91b13ce2219198ae933848fb2ddd
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/update/cloud_update_service.h
+@@ -0,0 +1,117 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_UPDATE_CLOUD_UPDATE_SERVICE_H_
++#define CHROME_BROWSER_CLOUD_CHROME_UPDATE_CLOUD_UPDATE_SERVICE_H_
++
++#include <array>
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <string>
++
++#include "base/memory/weak_ptr.h"
++#include "base/observer_list.h"
++#include "base/observer_list_types.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/cloud_chrome/update/update_manifest.h"
++#include "url/gurl.h"
++
++class PrefRegistrySimple;
++
++namespace network {
++class SimpleURLLoader;
++}  // namespace network
++
++namespace cloud_chrome::update {
++
++// Checks GitHub Releases for a newer CloudChromium and tells the user.
++//
++// The running release is identified by cloudchromium-release.json, which the
++// release workflow stamps into the package. Builds without it (local builds,
++// cloud workers and test guests) never check. The manifest is fetched from
++// releases/latest/download/ (GitHub's CDN, no API rate limit) and accepted
++// only with a valid Ed25519 signature from the release key.
++//
++// This version only notifies; it does not install.
++class CloudUpdateService {
++ public:
++  enum class State {
++    kOff,        // See status().off_reason.
++    kIdle,       // Waiting for the first check.
++    kChecking,
++    kUpToDate,
++    kUpdateAvailable,  // status().available_tag; download from notes_url.
++    kError,      // status().error; checks continue on schedule.
++  };
++
++  struct Status {
++    State state = State::kIdle;
++    std::string off_reason;
++    std::string current_tag;  // Empty without a release identity.
++    std::string available_tag;
++    GURL notes_url;
++    bool update_required = false;
++    base::Time last_check;
++    std::string error;
++  };
++
++  class Observer : public base::CheckedObserver {
++   public:
++    virtual void OnUpdateStatusChanged() = 0;
++  };
++
++  CloudUpdateService();
++  CloudUpdateService(const CloudUpdateService&) = delete;
++  CloudUpdateService& operator=(const CloudUpdateService&) = delete;
++  ~CloudUpdateService();
++
++  // The service owned by GlobalFeatures, or null.
++  static CloudUpdateService* Get();
++
++  static void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
++
++  // Reads the release identity and schedules the first check.
++  void Start();
++
++  // Checks now unless off or already checking.
++  void CheckNow();
++
++  const Status& status() const { return status_; }
++  bool IsUpdateAvailable() const {
++    return status_.state == State::kUpdateAvailable;
++  }
++
++  void AddObserver(Observer* observer);
++  void RemoveObserver(Observer* observer);
++
++ private:
++  void OnIdentityRead(std::optional<std::string> contents);
++  void ScheduleCheck(base::TimeDelta delay);
++  void OnManifestFetched(std::optional<std::string> body);
++  void OnSignatureFetched(std::string manifest,
++                          std::optional<std::string> body);
++  void Fetch(const GURL& url,
++             base::OnceCallback<void(std::optional<std::string>)> callback);
++  void OnFetchComplete(
++      base::OnceCallback<void(std::optional<std::string>)> callback,
++      std::optional<std::string> body);
++  void Finish(State state, std::string error);
++  void Notify();
++
++  Status status_;
++  std::optional<ReleaseIdentity> identity_;
++  GURL base_url_;
++  std::array<uint8_t, 32> public_key_;
++  base::TimeDelta first_check_delay_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++  base::OneShotTimer timer_;
++  base::ObserverList<Observer> observers_;
++  base::WeakPtrFactory<CloudUpdateService> weak_factory_{this};
++};
++
++}  // namespace cloud_chrome::update
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_UPDATE_CLOUD_UPDATE_SERVICE_H_
+diff --git a/chrome/browser/cloud_chrome/update/update_manifest.cc b/chrome/browser/cloud_chrome/update/update_manifest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..d55e02c6a4391437cd393a800baba4384af01ec5
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/update/update_manifest.cc
+@@ -0,0 +1,203 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/update/update_manifest.h"
++
++#include <array>
++#include <string>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/json/json_reader.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/stringprintf.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "build/build_config.h"
++#include "third_party/boringssl/src/include/openssl/curve25519.h"
++
++namespace cloud_chrome::update {
++namespace {
++
++bool ParseFixedDigits(std::string_view text, size_t length, int* out) {
++  if (text.size() != length) {
++    return false;
++  }
++  for (char c : text) {
++    if (!base::IsAsciiDigit(c)) {
++      return false;
++    }
++  }
++  return base::StringToInt(text, out);
++}
++
++bool IsLowerHex(std::string_view text) {
++  for (char c : text) {
++    if (!base::IsAsciiDigit(c) && !(c >= 'a' && c <= 'f')) {
++      return false;
++    }
++  }
++  return true;
++}
++
++}  // namespace
++
++// static
++std::optional<ReleaseTag> ReleaseTag::Parse(std::string_view text) {
++  // v2026-12-17 or v2026-12-17.2
++  if (text.size() < 11 || text[0] != 'v' || text[5] != '-' || text[8] != '-') {
++    return std::nullopt;
++  }
++  ReleaseTag tag;
++  if (!ParseFixedDigits(text.substr(1, 4), 4, &tag.year) ||
++      !ParseFixedDigits(text.substr(6, 2), 2, &tag.month) ||
++      !ParseFixedDigits(text.substr(9, 2), 2, &tag.day)) {
++    return std::nullopt;
++  }
++  if (text.size() > 11) {
++    std::string_view suffix = text.substr(11);
++    if (suffix.size() < 2 || suffix.size() > 4 || suffix[0] != '.' ||
++        suffix[1] == '0') {
++      return std::nullopt;
++    }
++    suffix.remove_prefix(1);
++    if (!ParseFixedDigits(suffix, suffix.size(), &tag.sequence)) {
++      return std::nullopt;
++    }
++  }
++  base::Time::Exploded exploded = {};
++  exploded.year = tag.year;
++  exploded.month = tag.month;
++  exploded.day_of_month = tag.day;
++  base::Time unused;
++  if (!exploded.HasValidValues() ||
++      !base::Time::FromUTCExploded(exploded, &unused)) {
++    return std::nullopt;
++  }
++  return tag;
++}
++
++std::string ReleaseTag::ToString() const {
++  std::string text =
++      base::StringPrintf("v%04d-%02d-%02d", year, month, day);
++  if (sequence > 0) {
++    text += "." + base::NumberToString(sequence);
++  }
++  return text;
++}
++
++// static
++std::optional<ReleaseIdentity> ReleaseIdentity::Parse(std::string_view json) {
++  std::optional<base::DictValue> dict =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  if (!dict) {
++    return std::nullopt;
++  }
++  const std::string* tag = dict->FindString("tag");
++  const std::string* commit = dict->FindString("commit");
++  const std::string* platform = dict->FindString("platform");
++  if (!tag || !commit || !platform || platform->empty()) {
++    return std::nullopt;
++  }
++  std::optional<ReleaseTag> parsed = ReleaseTag::Parse(*tag);
++  if (!parsed || commit->size() != 40 || !IsLowerHex(*commit)) {
++    return std::nullopt;
++  }
++  return ReleaseIdentity{*parsed, *commit, *platform};
++}
++
++std::string_view CurrentUpdatePlatform() {
++#if BUILDFLAG(IS_MAC) && defined(ARCH_CPU_ARM64)
++  return "macos-arm64";
++#elif BUILDFLAG(IS_LINUX) && defined(ARCH_CPU_X86_64)
++  return "linux-x86_64";
++#else
++  return "";
++#endif
++}
++
++base::expected<UpdateManifest, ManifestError> VerifyUpdateManifest(
++    std::string_view manifest_bytes,
++    std::string_view signature_base64,
++    base::span<const uint8_t, 32> public_key,
++    const ReleaseIdentity& current) {
++  std::string trimmed_signature(
++      base::TrimWhitespaceASCII(signature_base64, base::TRIM_ALL));
++  std::optional<std::vector<uint8_t>> signature =
++      base::Base64Decode(trimmed_signature);
++  if (!signature || signature->size() != 64 ||
++      !ED25519_verify(reinterpret_cast<const uint8_t*>(manifest_bytes.data()),
++                      manifest_bytes.size(), signature->data(),
++                      public_key.data())) {
++    return base::unexpected(ManifestError::kBadSignature);
++  }
++
++  std::optional<base::DictValue> dict =
++      base::JSONReader::ReadDict(manifest_bytes, base::JSON_PARSE_RFC);
++  if (!dict) {
++    return base::unexpected(ManifestError::kMalformed);
++  }
++  std::optional<int> schema = dict->FindInt("schema");
++  const std::string* tag = dict->FindString("tag");
++  const std::string* platform = dict->FindString("platform");
++  const std::string* url = dict->FindString("url");
++  std::optional<double> size = dict->FindDouble("size");
++  const std::string* sha256 = dict->FindString("sha256");
++  const std::string* notes = dict->FindString("notes");
++  const base::Value* minimum = dict->Find("minimumTag");
++  if (schema != 1 || !tag || !platform || !url || !size || !sha256) {
++    return base::unexpected(ManifestError::kMalformed);
++  }
++  UpdateManifest manifest;
++  std::optional<ReleaseTag> parsed_tag = ReleaseTag::Parse(*tag);
++  if (!parsed_tag || *size <= 0 || *size > 4.0 * 1024 * 1024 * 1024 ||
++      sha256->size() != 64 || !IsLowerHex(*sha256)) {
++    return base::unexpected(ManifestError::kMalformed);
++  }
++  if (minimum && !minimum->is_none()) {
++    if (!minimum->is_string()) {
++      return base::unexpected(ManifestError::kMalformed);
++    }
++    manifest.minimum_tag = ReleaseTag::Parse(minimum->GetString());
++    if (!manifest.minimum_tag) {
++      return base::unexpected(ManifestError::kMalformed);
++    }
++  }
++  manifest.tag = *parsed_tag;
++  manifest.platform = *platform;
++  manifest.url = *url;
++  manifest.size = static_cast<int64_t>(*size);
++  manifest.sha256 = *sha256;
++  // Kept only when it is this repository's release page; it is opened from
++  // the app menu.
++  if (notes && base::StartsWith(*notes, kReleasePagePrefix) &&
++      notes->find_first_of("?#\\ ") == std::string::npos &&
++      notes->find("..") == std::string::npos) {
++    manifest.notes_url = *notes;
++  }
++
++  if (manifest.platform != current.platform) {
++    return base::unexpected(ManifestError::kWrongPlatform);
++  }
++  // The download and its release page must both be this repository's.
++  const std::string tag_path = manifest.tag.ToString() + "/";
++  if (!base::StartsWith(manifest.url,
++                        std::string(kReleaseDownloadPrefix) + tag_path) ||
++      manifest.url.find("..") != std::string::npos ||
++      manifest.url.find_first_of("?#\\ ") != std::string::npos) {
++    return base::unexpected(ManifestError::kUntrustedUrl);
++  }
++  if (!(manifest.tag > current.tag)) {
++    return base::unexpected(ManifestError::kNotNewer);
++  }
++  return manifest;
++}
++
++bool IsUpdateRequired(const UpdateManifest& manifest,
++                      const ReleaseIdentity& current) {
++  return manifest.minimum_tag && current.tag < *manifest.minimum_tag;
++}
++
++}  // namespace cloud_chrome::update
+diff --git a/chrome/browser/cloud_chrome/update/update_manifest.h b/chrome/browser/cloud_chrome/update/update_manifest.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b48c6cbc85ece306bbe05777629d0ecef7a17ab
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/update/update_manifest.h
+@@ -0,0 +1,85 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_UPDATE_UPDATE_MANIFEST_H_
++#define CHROME_BROWSER_CLOUD_CHROME_UPDATE_UPDATE_MANIFEST_H_
++
++#include <compare>
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/containers/span.h"
++#include "base/types/expected.h"
++
++namespace cloud_chrome::update {
++
++// A release tag, `vYYYY-MM-DD` with an optional `.N` for a later release on
++// the same day. Tags order by date, then by N (no suffix is N = 0).
++struct ReleaseTag {
++  int year = 0;
++  int month = 0;
++  int day = 0;
++  int sequence = 0;
++
++  static std::optional<ReleaseTag> Parse(std::string_view text);
++  std::string ToString() const;
++  friend auto operator<=>(const ReleaseTag&, const ReleaseTag&) = default;
++};
++
++// What cloudchromium-release.json, stamped into a release package, says about
++// the running build. Local and development builds have none.
++struct ReleaseIdentity {
++  ReleaseTag tag;
++  std::string commit;
++  std::string platform;
++
++  static std::optional<ReleaseIdentity> Parse(std::string_view json);
++};
++
++// The platform name used by release identities and manifests for this build,
++// or an empty string where updates are not published.
++std::string_view CurrentUpdatePlatform();
++
++inline constexpr std::string_view kReleaseDownloadPrefix =
++    "https://github.com/W3DevTech/cloud-chromium/releases/download/";
++inline constexpr std::string_view kReleasePagePrefix =
++    "https://github.com/W3DevTech/cloud-chromium/releases/tag/";
++
++struct UpdateManifest {
++  ReleaseTag tag;
++  std::string platform;
++  std::string url;
++  int64_t size = 0;
++  std::string sha256;  // Lowercase hex.
++  std::optional<ReleaseTag> minimum_tag;
++  std::string notes_url;  // Empty unless under kReleasePagePrefix.
++};
++
++enum class ManifestError {
++  kBadSignature,
++  kMalformed,
++  kWrongPlatform,
++  kUntrustedUrl,
++  kNotNewer,
++};
++
++// Checks the detached base64 Ed25519 signature over the exact manifest bytes,
++// then parses the manifest and accepts it only for `current.platform`, with a
++// download URL under kReleaseDownloadPrefix and a tag newer than
++// `current.tag`.
++base::expected<UpdateManifest, ManifestError> VerifyUpdateManifest(
++    std::string_view manifest_bytes,
++    std::string_view signature_base64,
++    base::span<const uint8_t, 32> public_key,
++    const ReleaseIdentity& current);
++
++// True when the manifest says the running release is too old to keep using.
++bool IsUpdateRequired(const UpdateManifest& manifest,
++                      const ReleaseIdentity& current);
++
++}  // namespace cloud_chrome::update
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_UPDATE_UPDATE_MANIFEST_H_
+diff --git a/chrome/browser/cloud_chrome/update/update_manifest_unittest.cc b/chrome/browser/cloud_chrome/update/update_manifest_unittest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..707e52b9213e35f1565ca926849e2b332033f6d3
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/update/update_manifest_unittest.cc
+@@ -0,0 +1,178 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/update/update_manifest.h"
++
++#include <array>
++#include <string>
++
++#include "base/base64.h"
++#include "base/strings/string_util.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "third_party/boringssl/src/include/openssl/curve25519.h"
++
++namespace cloud_chrome::update {
++namespace {
++
++constexpr char kCommit[] = "0123456789abcdef0123456789abcdef01234567";
++
++class UpdateManifestTest : public testing::Test {
++ protected:
++  UpdateManifestTest() {
++    std::array<uint8_t, 32> seed;
++    seed.fill(7);
++    ED25519_keypair_from_seed(public_key_.data(), private_key_.data(),
++                              seed.data());
++  }
++
++  std::string Sign(std::string_view bytes) const {
++    std::array<uint8_t, 64> signature;
++    EXPECT_TRUE(ED25519_sign(signature.data(),
++                             reinterpret_cast<const uint8_t*>(bytes.data()),
++                             bytes.size(), private_key_.data()));
++    return base::Base64Encode(signature);
++  }
++
++  static std::string Manifest(std::string tag = "v2026-12-18",
++                              std::string platform = "macos-arm64",
++                              std::string url = "",
++                              std::string minimum = "null") {
++    if (url.empty()) {
++      url = "https://github.com/W3DevTech/cloud-chromium/releases/download/" +
++            tag + "/cloud-chromium-" + tag + "-macos-arm64.zip";
++    }
++    return "{\"schema\":1,\"tag\":\"" + tag + "\",\"platform\":\"" + platform +
++           "\",\"url\":\"" + url +
++           "\",\"size\":233209001,\"sha256\":\"" + std::string(64, 'a') +
++           "\",\"minimumTag\":" + minimum +
++           ",\"notes\":\"https://github.com/W3DevTech/cloud-chromium/releases/"
++           "tag/" +
++           tag + "\"}\n";
++  }
++
++  base::expected<UpdateManifest, ManifestError> Verify(
++      const std::string& manifest,
++      std::string_view current_tag = "v2026-12-17") const {
++    ReleaseIdentity current{*ReleaseTag::Parse(current_tag), kCommit,
++                            "macos-arm64"};
++    return VerifyUpdateManifest(manifest, Sign(manifest), public_key_,
++                                current);
++  }
++
++  std::array<uint8_t, 32> public_key_;
++  std::array<uint8_t, 64> private_key_;
++};
++
++TEST(ReleaseTagTest, ParsesAndOrders) {
++  ASSERT_TRUE(ReleaseTag::Parse("v2026-12-17"));
++  EXPECT_EQ(ReleaseTag::Parse("v2026-12-17")->ToString(), "v2026-12-17");
++  EXPECT_EQ(ReleaseTag::Parse("v2026-12-17.2")->ToString(), "v2026-12-17.2");
++  EXPECT_LT(*ReleaseTag::Parse("v2026-12-17"), *ReleaseTag::Parse("v2026-12-18"));
++  EXPECT_LT(*ReleaseTag::Parse("v2026-12-17"),
++            *ReleaseTag::Parse("v2026-12-17.2"));
++  EXPECT_LT(*ReleaseTag::Parse("v2026-12-31"), *ReleaseTag::Parse("v2027-01-01"));
++  for (const char* bad : {"", "2026-12-17", "v2026-13-01", "v2026-02-30",
++                          "v2026-12-17.", "v2026-12-17.0", "v2026-12-17x",
++                          "v26-12-17", "v2026-1-17", "V2026-12-17"}) {
++    EXPECT_FALSE(ReleaseTag::Parse(bad)) << bad;
++  }
++}
++
++TEST(ReleaseIdentityTest, ParsesTheStampedFile) {
++  auto identity = ReleaseIdentity::Parse(
++      std::string("{\"tag\":\"v2026-12-17\",\"commit\":\"") + kCommit +
++      "\",\"platform\":\"macos-arm64\"}\n");
++  ASSERT_TRUE(identity);
++  EXPECT_EQ(identity->tag.ToString(), "v2026-12-17");
++  EXPECT_EQ(identity->platform, "macos-arm64");
++  EXPECT_FALSE(ReleaseIdentity::Parse("{\"tag\":\"v2026-12-17\"}"));
++  EXPECT_FALSE(ReleaseIdentity::Parse(
++      "{\"tag\":\"v2026-12-17\",\"commit\":\"short\",\"platform\":\"x\"}"));
++  EXPECT_FALSE(ReleaseIdentity::Parse("not json"));
++}
++
++TEST_F(UpdateManifestTest, AcceptsANewerSignedManifest) {
++  auto manifest = Verify(Manifest());
++  ASSERT_TRUE(manifest.has_value());
++  EXPECT_EQ(manifest->tag.ToString(), "v2026-12-18");
++  EXPECT_EQ(manifest->size, 233209001);
++  EXPECT_EQ(manifest->notes_url,
++            "https://github.com/W3DevTech/cloud-chromium/releases/tag/"
++            "v2026-12-18");
++  EXPECT_FALSE(IsUpdateRequired(*manifest,
++                                {*ReleaseTag::Parse("v2026-12-17"), kCommit,
++                                 "macos-arm64"}));
++}
++
++TEST_F(UpdateManifestTest, RejectsABadSignature) {
++  std::string manifest = Manifest();
++  ReleaseIdentity current{*ReleaseTag::Parse("v2026-12-17"), kCommit,
++                          "macos-arm64"};
++  std::string tampered = manifest;
++  base::ReplaceFirstSubstringAfterOffset(&tampered, 0, "233209001",
++                                         "233209002");
++  EXPECT_EQ(VerifyUpdateManifest(tampered, Sign(manifest), public_key_, current)
++                .error(),
++            ManifestError::kBadSignature);
++  EXPECT_EQ(
++      VerifyUpdateManifest(manifest, "not base64!", public_key_, current)
++          .error(),
++      ManifestError::kBadSignature);
++  std::array<uint8_t, 32> other_key = public_key_;
++  other_key[0] ^= 1;
++  EXPECT_EQ(
++      VerifyUpdateManifest(manifest, Sign(manifest), other_key, current)
++          .error(),
++      ManifestError::kBadSignature);
++}
++
++TEST_F(UpdateManifestTest, RejectsAnotherPlatform) {
++  EXPECT_EQ(Verify(Manifest("v2026-12-18", "linux-x86_64")).error(),
++            ManifestError::kWrongPlatform);
++}
++
++TEST_F(UpdateManifestTest, RejectsDownloadsOutsideThisRepository) {
++  for (const char* url :
++       {"https://example.com/cloud-chromium-v2026-12-18-macos-arm64.zip",
++        "https://github.com/someone/cloud-chromium/releases/download/"
++        "v2026-12-18/x.zip",
++        "https://github.com/W3DevTech/cloud-chromium/releases/download/"
++        "v2026-12-17/old.zip",
++        "https://github.com/W3DevTech/cloud-chromium/releases/download/"
++        "v2026-12-18/../../x.zip",
++        "http://github.com/W3DevTech/cloud-chromium/releases/download/"
++        "v2026-12-18/x.zip"}) {
++    EXPECT_EQ(Verify(Manifest("v2026-12-18", "macos-arm64", url)).error(),
++              ManifestError::kUntrustedUrl)
++        << url;
++  }
++}
++
++TEST_F(UpdateManifestTest, RejectsTheSameOrAnOlderTag) {
++  EXPECT_EQ(Verify(Manifest("v2026-12-17")).error(), ManifestError::kNotNewer);
++  EXPECT_EQ(Verify(Manifest("v2026-12-16")).error(), ManifestError::kNotNewer);
++  EXPECT_TRUE(Verify(Manifest("v2026-12-17.2")).has_value());
++}
++
++TEST_F(UpdateManifestTest, RejectsMalformedManifests) {
++  EXPECT_EQ(Verify("{}").error(), ManifestError::kMalformed);
++  EXPECT_EQ(Verify("[1]").error(), ManifestError::kMalformed);
++  std::string bad_minimum = Manifest("v2026-12-18", "macos-arm64", "", "3");
++  EXPECT_EQ(Verify(bad_minimum).error(), ManifestError::kMalformed);
++}
++
++TEST_F(UpdateManifestTest, MinimumTagMarksOlderReleasesAsRequired) {
++  auto manifest =
++      Verify(Manifest("v2026-12-20", "macos-arm64", "", "\"v2026-12-19\""));
++  ASSERT_TRUE(manifest.has_value());
++  EXPECT_TRUE(IsUpdateRequired(
++      *manifest,
++      {*ReleaseTag::Parse("v2026-12-17"), kCommit, "macos-arm64"}));
++  EXPECT_FALSE(IsUpdateRequired(
++      *manifest,
++      {*ReleaseTag::Parse("v2026-12-19"), kCommit, "macos-arm64"}));
++}
++
++}  // namespace
++}  // namespace cloud_chrome::update
+diff --git a/chrome/browser/cloud_chrome/update/update_public_key.h b/chrome/browser/cloud_chrome/update/update_public_key.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..494517a4e605a3c0a52e614e2dc018f0b48ab3cc
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/update/update_public_key.h
+@@ -0,0 +1,26 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_UPDATE_UPDATE_PUBLIC_KEY_H_
++#define CHROME_BROWSER_CLOUD_CHROME_UPDATE_UPDATE_PUBLIC_KEY_H_
++
++#include <array>
++#include <cstdint>
++
++namespace cloud_chrome::update {
++
++// The raw Ed25519 public key that verifies update-<platform>.json. Its private
++// half exists only as the CLOUDCHROMIUM_UPDATE_SIGNING_KEY secret of the
++// release-signing GitHub environment. Same key as
++// infra/ci/update-signing-public.pem in the outer repository.
++inline constexpr std::array<uint8_t, 32> kUpdatePublicKey = {
++    0x99, 0x4e, 0x44, 0x8f, 0xc6, 0x54, 0x91, 0x68,
++    0x57, 0xb7, 0xef, 0xa3, 0x4b, 0x3f, 0x03, 0xb3,
++    0xe9, 0x7f, 0xe1, 0x32, 0x9e, 0xec, 0x6f, 0x27,
++    0x00, 0x5c, 0x5c, 0x7e, 0x3c, 0xba, 0x48, 0x0a,
++};
++
++}  // namespace cloud_chrome::update
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_UPDATE_UPDATE_PUBLIC_KEY_H_
 diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
 index e41b8472d0f90206424dccf7a76281196ff93be3..7ecb262ed67308c0b70fff9270f08cb99b2bdbb2 100644
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
@@ -48078,37 +49358,41 @@ index e41b8472d0f90206424dccf7a76281196ff93be3..7ecb262ed67308c0b70fff9270f08cb9
        settings_api::PrefType::kNumber;
    (*s_allowlist)[::prefs::kShowForwardButton] =
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
-index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..a939d6305c7ee37e677563ef954119efb5ed95ee 100644
+index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..e4e81f3297223be9b929dc74e8100c89ba9145ef 100644
 --- a/chrome/browser/global_features.cc
 +++ b/chrome/browser/global_features.cc
-@@ -14,6 +14,9 @@
+@@ -14,6 +14,10 @@
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
  #include "chrome/browser/browser_process.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
 +#endif
  #include "chrome/browser/glic/glic_profile_manager.h"               // nogncheck
  #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"  // nogncheck
  #include "chrome/browser/glic/public/glic_enabling.h"               // nogncheck
-@@ -269,9 +272,16 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
+@@ -269,9 +273,19 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
  
  void GlobalFeatures::Init() {
    global_browser_collection_ = CreateGlobalBrowserCollection();
 +#if !BUILDFLAG(IS_ANDROID)
 +  space_browser_service_ =
 +      std::make_unique<cloud_chrome::spaces::SpaceBrowserService>();
++  cloud_update_service_ =
++      std::make_unique<cloud_chrome::update::CloudUpdateService>();
 +#endif
  }
  
  void GlobalFeatures::PreMainMessageLoopRun() {
 +#if !BUILDFLAG(IS_ANDROID)
 +  space_browser_service_->InitializeProfiles();
++  cloud_update_service_->Start();
 +#endif
  #if BUILDFLAG(IS_MAC)
    if (features::IsGlassFrameEnabled()) {
      glass_frame_service_ =
-@@ -282,6 +292,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
+@@ -282,6 +296,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
  }
  
  void GlobalFeatures::PostMainMessageLoopRun() {
@@ -48123,14 +49407,17 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..a939d6305c7ee37e677563ef954119ef
    smart_restart_manager_.reset();
    smart_restart_metrics_observer_.reset();
 diff --git a/chrome/browser/global_features.h b/chrome/browser/global_features.h
-index f55babb07908892bb9cdc5c16f304a49be59bf4f..0f985ef531935c5333677e2d32032633244ad0d4 100644
+index f55babb07908892bb9cdc5c16f304a49be59bf4f..460560603cf8c95d52f62bc93e66a6aea3dd9dc8 100644
 --- a/chrome/browser/global_features.h
 +++ b/chrome/browser/global_features.h
-@@ -43,6 +43,12 @@ class GlicProfileManager;
+@@ -43,6 +43,15 @@ class GlicProfileManager;
  class GlicSyntheticTrialManager;
  }  // namespace glic
  
 +#if !BUILDFLAG(IS_ANDROID)
++namespace cloud_chrome::update {
++class CloudUpdateService;
++}  // namespace cloud_chrome::update
 +namespace cloud_chrome::spaces {
 +class SpaceBrowserService;
 +}  // namespace cloud_chrome::spaces
@@ -48139,7 +49426,7 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..0f985ef531935c5333677e2d32032633
  namespace omnibox_everywhere {
  class OmniboxEverywhereController;
  }
-@@ -222,6 +228,12 @@ class GlobalFeatures {
+@@ -222,6 +231,15 @@ class GlobalFeatures {
      return global_browser_collection_.get();
    }
  
@@ -48147,18 +49434,23 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..0f985ef531935c5333677e2d32032633
 +  cloud_chrome::spaces::SpaceBrowserService* space_browser_service() {
 +    return space_browser_service_.get();
 +  }
++  cloud_chrome::update::CloudUpdateService* cloud_update_service() {
++    return cloud_update_service_.get();
++  }
 +#endif
 +
    static ui::UserDataFactoryWithOwner<BrowserProcess>&
    GetUserDataFactoryForTesting();
  
-@@ -285,6 +297,11 @@ class GlobalFeatures {
+@@ -285,6 +303,13 @@ class GlobalFeatures {
  
    std::unique_ptr<GlobalBrowserCollection> global_browser_collection_;
  
 +#if !BUILDFLAG(IS_ANDROID)
 +  std::unique_ptr<cloud_chrome::spaces::SpaceBrowserService>
 +      space_browser_service_;
++  std::unique_ptr<cloud_chrome::update::CloudUpdateService>
++      cloud_update_service_;
 +#endif
 +
    std::unique_ptr<system_permission_settings::PlatformHandle>
@@ -48177,25 +49469,27 @@ index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..9d50335becd7ee1b2088c0562f405cf9
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..ba476d45dca4eccf5c431bb2206a2b7fd91c31e8 100644
+index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..cef16c5f05c14e5c00eeb15ce5dc2e08509b6b5e 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -24,6 +24,9 @@
+@@ -24,6 +24,10 @@
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/accessibility/prefers_default_scrollbar_styles_prefs.h"
  #include "chrome/browser/browser_process_impl.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
 +#endif
  #include "chrome/browser/chrome_content_browser_client.h"
  #include "chrome/browser/component_updater/component_updater_prefs.h"
  #include "chrome/browser/context_hub/prefs.h"
-@@ -1418,6 +1421,12 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1418,6 +1422,13 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    autofill::prefs::RegisterLocalStatePrefs(registry);
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
 +#if !BUILDFLAG(IS_ANDROID)
 +  cloud_chrome::spaces::SpaceBrowserService::RegisterLocalStatePrefs(registry);
++  cloud_chrome::update::CloudUpdateService::RegisterLocalStatePrefs(registry);
 +  // The first-run Cloud browsing hint in the Space sidebar is shown until the
 +  // user dismisses it once, across profiles.
 +  registry->RegisterBooleanPref(prefs::kCloudChromeStatusHintDismissed, false);
@@ -48203,7 +49497,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..ba476d45dca4eccf5c431bb2206a2b7f
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -1740,6 +1749,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1740,6 +1751,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -52858,28 +54152,30 @@ index 684340e2ae22a97ffcbb010bc31c9f7c9433492e..7677636182912cf35c214942e5980af0
        auto it = extra_data.find(
            tabs::TabStripModelSelectionState::kFocusedTabGroupIdKey);
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..846dcec512f5c9de741809709a0b27e65f6d21f4 100644
+index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..cf2040a2e4e05d4a87e30c213540a4131794ebb1 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -186,6 +186,7 @@ if (!is_android) {
+@@ -186,6 +186,8 @@ if (!is_android) {
        "//chrome/app:command_ids",
        "//chrome/app/vector_icons",
        "//chrome/browser/browsing_data",
 +      "//chrome/browser/cloud_chrome:command_bar_spaces",
++      "//chrome/browser/cloud_chrome:update",
        "//chrome/browser/contextual_cueing",
        "//chrome/browser/contextual_tasks:ui",
        "//chrome/browser/devtools",
-@@ -673,6 +674,9 @@ static_library("ui") {
+@@ -673,6 +675,10 @@ static_library("ui") {
      "//chrome/app/theme:chrome_unscaled_resources",
      "//chrome/browser:chained_back_navigation_tracker",
      "//chrome/browser:chrome_content_browser_client",
 +    "//chrome/browser/cloud_chrome:cloud_browsing",
 +    "//chrome/browser/cloud_chrome:command_bar_spaces",
 +    "//chrome/browser/cloud_chrome:spaces",
++    "//chrome/browser/cloud_chrome:update",
      "//chrome/browser:font_pref",
      "//chrome/browser:renderer_preferences_util",
      "//chrome/browser:resources_util",
-@@ -974,12 +978,14 @@ static_library("ui") {
+@@ -974,12 +980,14 @@ static_library("ui") {
        ":ui_controller_factory",
        "//chrome/browser/ui/browser_active_state_manager",
        "//chrome/browser/ui/infobars",
@@ -52894,19 +54190,32 @@ index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..846dcec512f5c9de741809709a0b27e6
      ]
    }
  
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+index 46bee4bf6d06af338ba22e7344264e59279630fe..a2eac806832d61b70025289c1f96509a4639ee3a 100644
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -171,6 +171,7 @@
+     IDC_CHROME_ENTERPRISE_RELEASE_NOTES) \
+   E(kActionDevToolsInspect, IDC_DEV_TOOLS_INSPECT) \
+   E(kActionUpgradeDialog, IDC_UPGRADE_DIALOG) \
++  E(kActionCloudChromiumUpdate, IDC_CLOUDCHROMIUM_UPDATE) \
+   E(kActionSetBrowserAsDefault, IDC_SET_BROWSER_AS_DEFAULT) \
+   E(kActionProfilingEnabled, IDC_PROFILING_ENABLED) \
+   E(kActionExtensionErrors, IDC_EXTENSION_ERRORS) \
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
-index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..f6744304f688aead821a3733ce9d2f18663041bd 100644
+index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..7191c074e214881f8c69f6ee41ca51a9bfc76e3a 100644
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,8 @@
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/app/vector_icons/vector_icons.h"
  #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
 +#include "chrome/browser/cloud_chrome/command_bar/command_bar_entry.h"
++#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
  #include "chrome/browser/contextual_cueing/contextual_cueing_controller.h"
  #include "chrome/browser/contextual_cueing/features.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
-@@ -1198,6 +1199,11 @@ void BrowserActions::InitializeChromeMenuActions() {
+@@ -1198,6 +1200,11 @@ void BrowserActions::InitializeChromeMenuActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -52918,7 +54227,7 @@ index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..f6744304f688aead821a3733ce9d2f18
                  chrome::NewTab(bwi, NewTabTypes::kNewTabCommand);
                },
                bwi))
-@@ -2729,6 +2735,12 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -2729,6 +2736,12 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
                  base::RecordAction(base::UserMetricsAction("CloseWindowByKey"));
@@ -52931,8 +54240,31 @@ index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..f6744304f688aead821a3733ce9d2f18
                  chrome::CloseWindow(bwi);
                },
                bwi))
+@@ -4525,6 +4538,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           .SetActionId(kActionUpgradeDialog)
+           .Build());
+ 
++  // CloudChromium: open the release page of an available update.
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                if (auto* cloud_update =
++                        cloud_chrome::update::CloudUpdateService::Get();
++                    cloud_update && cloud_update->IsUpdateAvailable()) {
++                  ::ShowSingletonTab(bwi, cloud_update->status().notes_url);
++                }
++              },
++              bwi))
++          .SetActionId(kActionCloudChromiumUpdate)
++          .Build());
++
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+           base::BindRepeating(
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 6851f19ff8d0779cad56daada15c9124a3650a96..5714f6561857ec99cde6679e74198662ac800567 100644
+index 6851f19ff8d0779cad56daada15c9124a3650a96..5137c6514a0ae0a931e48846f4e360b648ffa575 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -28,6 +28,7 @@
@@ -52962,6 +54294,14 @@ index 6851f19ff8d0779cad56daada15c9124a3650a96..5714f6561857ec99cde6679e74198662
        NewTab(browser_, NewTabTypes::kNewTabCommand);
        break;
      }
+@@ -1901,6 +1911,7 @@ void BrowserCommandController::InitCommandState() {
+   command_updater_->UpdateCommandEnabled(
+       IDC_BOOKMARKS_MENU, (!guest_session && !profile()->IsSystemProfile()));
+   command_updater_->UpdateCommandEnabled(IDC_SAVED_TAB_GROUPS_MENU, true);
++  command_updater_->UpdateCommandEnabled(IDC_CLOUDCHROMIUM_UPDATE, true);
+   command_updater_->UpdateCommandEnabled(
+       IDC_RECENT_TABS_MENU,
+       (!guest_session && !profile()->IsSystemProfile() &&
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
 index bd8bbbcd744bc5e307e1e48783cace3e0b1b913a..f090342190fb075ba416d3304c5733a3a61b36dc 100644
 --- a/chrome/browser/ui/browser_commands.cc
@@ -53631,10 +54971,18 @@ index fb115cc9524983917e770107db434e5a10450a33..090911d80322dadadbcfe1e1cf733be3
    // viz::mojom::FrameSinkVideoConsumer:
    void OnFrameCaptured(
 diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
-index db347f77e3a81db72be78c8ac4ce7323825343eb..af7f823623dbcd94f0df0a84c37fe5d953071a0e 100644
+index db347f77e3a81db72be78c8ac4ce7323825343eb..690b39b54c509d01b48954433ae6fc878d84f2e6 100644
 --- a/chrome/browser/ui/toolbar/BUILD.gn
 +++ b/chrome/browser/ui/toolbar/BUILD.gn
-@@ -126,6 +126,7 @@ source_set("impl") {
+@@ -57,6 +57,7 @@ source_set("toolbar") {
+     public_deps += [
+       "//base",
+       "//chrome/app:command_ids",
++      "//chrome/browser/cloud_chrome:update",
+       "//chrome/browser/ui/global_error",
+       "//chrome/browser/ui/safety_hub",
+       "//chrome/browser/upgrade_detector",
+@@ -126,6 +127,7 @@ source_set("impl") {
        "//chrome/browser:browser_process",
        "//chrome/browser:defaults",
        "//chrome/browser:global_features",
@@ -53642,22 +54990,109 @@ index db347f77e3a81db72be78c8ac4ce7323825343eb..af7f823623dbcd94f0df0a84c37fe5d9
        "//chrome/browser/favicon",
        "//chrome/browser/feedback",
        "//chrome/browser/feedback:feedback_impl",
+diff --git a/chrome/browser/ui/toolbar/app_menu_icon_controller.cc b/chrome/browser/ui/toolbar/app_menu_icon_controller.cc
+index f1bcb2198a81576f9ba8bcabec3238a17d7b4610..f2a88538207f4007850b32ea045522f1705e1720 100644
+--- a/chrome/browser/ui/toolbar/app_menu_icon_controller.cc
++++ b/chrome/browser/ui/toolbar/app_menu_icon_controller.cc
+@@ -137,6 +137,9 @@ AppMenuIconController::AppMenuIconController(UpgradeDetector* upgrade_detector,
+ #endif
+ 
+   upgrade_detector_->AddObserver(this);
++  if (auto* cloud_update = cloud_chrome::update::CloudUpdateService::Get()) {
++    cloud_update_observation_.Observe(cloud_update);
++  }
+ }
+ 
+ AppMenuIconController::~AppMenuIconController() {
+@@ -172,6 +175,15 @@ AppMenuIconController::GetTypeAndSeverity() const {
+     }
+   }
+ 
++  // CloudChromium: a newer release to download (this build does not install
++  // updates itself yet).
++  if (auto* cloud_update = cloud_chrome::update::CloudUpdateService::Get();
++      cloud_update && cloud_update->IsUpdateAvailable()) {
++    return {IconType::kUpgradeNotification,
++            cloud_update->status().update_required ? Severity::kHigh
++                                                   : Severity::kLow};
++  }
++
+   // If you change the severity here, make sure to also change the menu icon
+   // and the bubble icon.
+   if (auto* error = GlobalErrorServiceFactory::GetForProfile(profile_)
+@@ -187,6 +199,10 @@ void AppMenuIconController::OnGlobalErrorsChanged() {
+   UpdateDelegate();
+ }
+ 
++void AppMenuIconController::OnUpdateStatusChanged() {
++  UpdateDelegate();
++}
++
+ void AppMenuIconController::OnUpgradeRecommended() {
+   UpdateDelegate();
+ }
+diff --git a/chrome/browser/ui/toolbar/app_menu_icon_controller.h b/chrome/browser/ui/toolbar/app_menu_icon_controller.h
+index 6c4d27a5f2ba3b25edaea8a19fa5c020622bcb46..9bd25c96e5224c8c90629c7f0ff7fdc0c3547329 100644
+--- a/chrome/browser/ui/toolbar/app_menu_icon_controller.h
++++ b/chrome/browser/ui/toolbar/app_menu_icon_controller.h
+@@ -14,6 +14,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
+ #include "build/build_config.h"
++#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
+ #include "chrome/browser/ui/global_error/global_error_observer.h"
+ #include "chrome/browser/ui/global_error/global_error_service.h"
+ #include "chrome/browser/upgrade_detector/upgrade_observer.h"
+@@ -25,8 +26,10 @@ class UpgradeDetector;
+ 
+ // AppMenuIconController encapsulates the logic for badging the app menu icon
+ // as a result of various events - such as available updates, errors, etc.
+-class AppMenuIconController : public GlobalErrorObserver,
+-                              public UpgradeObserver {
++class AppMenuIconController
++    : public GlobalErrorObserver,
++      public UpgradeObserver,
++      public cloud_chrome::update::CloudUpdateService::Observer {
+  public:
+   enum class IconType {
+     kNone,
+@@ -100,6 +103,9 @@ class AppMenuIconController : public GlobalErrorObserver,
+   // UpgradeObserver:
+   void OnUpgradeRecommended() override;
+ 
++  // cloud_chrome::update::CloudUpdateService::Observer:
++  void OnUpdateStatusChanged() override;
++
+   // True for desktop Chrome on dev and canary channels.
+   const bool is_unstable_channel_;
+   const raw_ptr<UpgradeDetector> upgrade_detector_;
+@@ -108,6 +114,9 @@ class AppMenuIconController : public GlobalErrorObserver,
+   base::ScopedObservation<GlobalErrorService, GlobalErrorObserver>
+       global_error_observation_{this};
+   base::CallbackListSubscription schedule_subscription_;
++  base::ScopedObservation<cloud_chrome::update::CloudUpdateService,
++                          cloud_chrome::update::CloudUpdateService::Observer>
++      cloud_update_observation_{this};
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_TOOLBAR_APP_MENU_ICON_CONTROLLER_H_
 diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
-index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..276163c8f215a5d56ada328b66bf3cf78785440b 100644
+index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..35f6f3b1563cb76c9dabc2e0f0ccb02754dfb510 100644
 --- a/chrome/browser/ui/toolbar/app_menu_model.cc
 +++ b/chrome/browser/ui/toolbar/app_menu_model.cc
-@@ -25,6 +25,10 @@
+@@ -25,6 +25,11 @@
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/app/vector_icons/vector_icons.h"
  #include "chrome/browser/browser_process.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
 +#include "chrome/browser/global_features.h"
 +#endif
  #include "chrome/browser/defaults.h"
  #include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
  #include "chrome/browser/enterprise/util/managed_browser_utils.h"
-@@ -1258,6 +1262,17 @@ void AppMenuModel::ExecuteCommand(int command_id, int event_flags) {
+@@ -1258,6 +1263,17 @@ void AppMenuModel::ExecuteCommand(int command_id, int event_flags) {
    LogMenuMetrics(command_id);
  
    switch (command_id) {
@@ -53675,7 +55110,7 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..276163c8f215a5d56ada328b66bf3cf7
      case IDC_SHOW_BOOKMARK_SIDE_PANEL:
      case IDC_SHOW_HISTORY_CLUSTERS_SIDE_PANEL:
      case IDC_SHOW_READING_MODE_SIDE_PANEL:
-@@ -1992,6 +2007,14 @@ bool AppMenuModel::IsCommandIdEnabled(int command_id) const {
+@@ -1992,6 +2008,14 @@ bool AppMenuModel::IsCommandIdEnabled(int command_id) const {
    }
  
    switch (command_id) {
@@ -53690,7 +55125,27 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..276163c8f215a5d56ada328b66bf3cf7
      case IDC_NEW_INCOGNITO_WINDOW:
        return IncognitoModePrefs::IsIncognitoAllowed(browser_->GetProfile());
      default:
-@@ -2090,6 +2113,12 @@ void AppMenuModel::Build() {
+@@ -2063,7 +2087,18 @@ void AppMenuModel::Build() {
+             ? kRocketLaunchIcon
+             : kBrowserToolsUpdateChromeRefreshOldIcon,
+         ui::kColorMenuIconOnEmphasizedBackground, kDefaultIconSize);
+-    if (browser_defaults::kShowUpgradeMenuItem) {
++    auto* cloud_update = cloud_chrome::update::CloudUpdateService::Get();
++    if (cloud_update && cloud_update->IsUpdateAvailable() &&
++        !UpgradeDetector::GetInstance()->notify_upgrade()) {
++      // CloudChromium: the newer release is downloaded from its page.
++      AddItemWithIcon(
++          IDC_CLOUDCHROMIUM_UPDATE,
++          l10n_util::GetStringFUTF16(
++              IDS_CLOUDCHROMIUM_UPDATE_AVAILABLE,
++              base::UTF8ToUTF16(cloud_update->status().available_tag)),
++          update_icon);
++      AddSeparator(ui::SPACING_SEPARATOR);
++    } else if (browser_defaults::kShowUpgradeMenuItem) {
+       AddItemWithIcon(IDC_UPGRADE_DIALOG, GetUpgradeDialogTitleText(),
+                       update_icon);
+       AddSeparator(ui::SPACING_SEPARATOR);
+@@ -2090,6 +2125,12 @@ void AppMenuModel::Build() {
        this, IDC_NEW_WINDOW, IDS_NEW_WINDOW,
        features::IsRoundedIconsEnabled() ? kNewWindowIcon : kNewWindowOldIcon);
  
@@ -62668,11 +64123,70 @@ index 0000000000000000000000000000000000000000..28a447f0386917b2f34f4c1c9f2ea0fe
 +};
 +
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_STATUS_CLOUD_CHROME_STATUS_UI_H_
+diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
+index 9c9878f6450b4c14b71cdce0c401410fea83c308..64a73af76f1ec96f10d57700a324765a97413e97 100644
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -183,6 +183,7 @@ source_set("impl") {
+ 
+   deps = [
+     ":settings",
++    "//chrome/browser/cloud_chrome:update",
+     "//chrome/app:command_ids",
+     "//chrome/app:generated_resources",
+     "//chrome/app/vector_icons",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 35b8312c5630ec5d275b24d61d542fd1efa7033c..9f512c530239c2455150bf97b16c9a139a977935 100644
+index 35b8312c5630ec5d275b24d61d542fd1efa7033c..bad13d003f54031849eb32fb7d76d036ad01d8dc 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -593,6 +593,8 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
+@@ -20,6 +20,7 @@
+ #include "chrome/browser/autofill/personal_data_manager_factory.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/browser_process_platform_part.h"
++#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/contextual_cueing/features.h"
+ #include "chrome/browser/file_system_access/chrome_file_system_access_permission_context.h"
+@@ -342,6 +343,38 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
+ #endif
+ 
+   std::u16string browser_version = VersionUI::GetAnnotatedVersionStringForUi();
++#if !BUILDFLAG(IS_ANDROID)
++  // CloudChromium: the release this build came from and its update state.
++  if (auto* cloud_update = cloud_chrome::update::CloudUpdateService::Get()) {
++    const auto& update = cloud_update->status();
++    using State = cloud_chrome::update::CloudUpdateService::State;
++    if (!update.current_tag.empty()) {
++      browser_version += u" \u00b7 CloudChromium " +
++                         base::UTF8ToUTF16(update.current_tag);
++    }
++    switch (update.state) {
++      case State::kUpdateAvailable:
++        browser_version += u" \u00b7 Update available: " +
++                           base::UTF8ToUTF16(update.available_tag) +
++                           u" (open the app menu to download it)";
++        break;
++      case State::kUpToDate:
++        browser_version += u" \u00b7 Up to date";
++        break;
++      case State::kError:
++        browser_version += u" \u00b7 Update check failed: " +
++                           base::UTF8ToUTF16(update.error);
++        break;
++      case State::kOff:
++        browser_version += u" \u00b7 Updates off: " +
++                           base::UTF8ToUTF16(update.off_reason);
++        break;
++      case State::kIdle:
++      case State::kChecking:
++        break;
++    }
++  }
++#endif
+ 
+   html_source->AddString("aboutBrowserVersion", browser_version);
+   html_source->AddString(
+@@ -593,6 +626,8 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
        {"darkMode", IDS_NTP_CUSTOMIZE_CHROME_COLOR_SCHEME_MODE_DARK_LABEL},
        {"systemMode", IDS_NTP_CUSTOMIZE_CHROME_COLOR_SCHEME_MODE_SYSTEM_LABEL},
        {"showHomeButton", IDS_SETTINGS_SHOW_HOME_BUTTON},
@@ -62681,7 +64195,7 @@ index 35b8312c5630ec5d275b24d61d542fd1efa7033c..9f512c530239c2455150bf97b16c9a13
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1267,6 +1269,16 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1267,6 +1302,16 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
    // UI no longer exists.
    static constexpr webui::LocalizedString kLocalizedStrings[] = {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},

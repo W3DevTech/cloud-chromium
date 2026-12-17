@@ -208,6 +208,46 @@ is done. That request covers tagging that release.
    tests, push to main, wait for the macOS build, then tag the new release (the
    user asked for one when this is done).
 
+## Progress (2026-12-17)
+
+- Done (order of work 1–2, commit 96642e8):
+  - signing key: secret `CLOUDCHROMIUM_UPDATE_SIGNING_KEY` in the
+    `release-signing` environment; public key in
+    `infra/ci/update-signing-public.pem` and `update_public_key.h`;
+  - `stamp-macos` job (`macos-15`) stamps and re-signs the reused macOS
+    package (`infra/ci/stamp-macos-release.sh`). It replaces publishing on the
+    Ubuntu runner because `codesign` exists only on macOS;
+  - Linux stamping, the signed `update-<platform>.json(.sig)` and
+    `infra/ci/test-publish-release-platform.sh`.
+- Done in the browser (order of work 3, notify-only on both platforms):
+  - `update/update_manifest.*` (tags, identity, signature and manifest
+    checks), with `cloud_chrome_update_unittests`;
+  - `update/cloud_update_service.*`, owned by `GlobalFeatures`;
+  - the app menu badge and **Update available: vX** item
+    (`IDC_CLOUDCHROMIUM_UPDATE`), which opens the release page;
+  - the release tag and update state appended to the About version line;
+  - browser tests (`cloud_update_browsertest.cc`).
+  - The command is registered as an action (`kActionCloudChromiumUpdate`).
+    This Chromium dispatches only commands that map to an action.
+  - Verified on Linux:
+    - `cloud_chrome_update_unittests`: 9 of 9 pass;
+    - `CloudUpdate*` browser tests: 5 of 5 pass;
+    - the CloudChromium, app menu and command suites otherwise pass.
+      `AppMenuModelTest.ModelHasIcons` fails because the earlier "Create
+      local Space" item has no icon; that predates this work. Two Spaces tests
+      timed out with 4 parallel jobs and pass when run alone.
+- Not done:
+  - automatic install (order of work 4). Swapping the bundle while the browser
+    runs is unsafe: helper apps launched later would come from the new bundle
+    under the same version number. Do the swap at relaunch instead (a detached
+    script waits for the browser to exit, swaps, then reopens), and verify it
+    on the user's Mac;
+  - the hook for an installed update: `UpgradeDetectorImpl` should observe
+    `BuildState` when `enable_update_notifications` is off;
+  - the "Check for updates" button, the auto-install toggle, and the
+    cloud-status "Updates" row;
+  - the site line.
+
 ## Hand-back
 
 Report:

@@ -151,6 +151,8 @@ notes="$RUNNER_TEMP/release-notes-$platform.md"
     echo "- **Linux x86_64:** not attached yet."
   fi
   echo
+  echo "**Updates:** from this release on, CloudChromium checks this repository's releases about every five hours and shows **Update available** in the app menu when a newer one is published; the item opens its release page. It does not install updates by itself yet. Releases before this one never check, so download this one by hand."
+  echo
   echo "Verify each archive with its \`SHA256SUMS-<platform>.txt\` file. \`BUILD-INFO.txt\` records the source commit, Chromium fork pin and native patch digest."
 } > "$notes"
 gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$notes" --draft=false
