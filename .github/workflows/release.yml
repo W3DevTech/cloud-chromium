@@ -95,6 +95,7 @@ jobs:
   publish-linux:
     needs: [validate-tag, build-linux]
     runs-on: ubuntu-24.04
+    environment: release-signing
     permissions:
       actions: read
       contents: write
@@ -110,17 +111,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
+          CLOUDCHROMIUM_UPDATE_SIGNING_KEY: ${{ secrets.CLOUDCHROMIUM_UPDATE_SIGNING_KEY }}
         run: bash infra/ci/publish-release-platform.sh linux "$RUNNER_TEMP/release-inputs/linux"
 
-  publish-macos:
-    # Ordered after publish-linux only so the two jobs never race to create
-    # the release; it still runs when the Linux side failed.
-    needs: [validate-tag, find-macos-package, build-macos, publish-linux]
+  stamp-macos:
+    # The reused package does not know its release tag; stamp it and re-sign
+    # ad hoc on a Mac (codesign), then hand the stamped zip to publish-macos.
+    needs: [validate-tag, find-macos-package, build-macos]
     if: ${{ !cancelled() && needs.validate-tag.result == 'success' && (needs.find-macos-package.outputs.run_id != '' || needs.build-macos.result == 'success') }}
-    runs-on: ubuntu-24.04
+    runs-on: macos-15
     permissions:
       actions: read
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -132,8 +134,39 @@ jobs:
           # The main-branch build's package when one exists, else this run's.
           run-id: ${{ needs.find-macos-package.outputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
+      - name: Stamp the release identity and re-sign
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash infra/ci/stamp-macos-release.sh "$RUNNER_TEMP/release-inputs/macos"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-stamped
+          path: |
+            ${{ runner.temp }}/release-inputs/macos/CloudChromium-macOS-arm64.zip
+            ${{ runner.temp }}/release-inputs/macos/CloudChromium-macOS-arm64.sha256
+          retention-days: 7
+
+  publish-macos:
+    # Ordered after publish-linux only so the two jobs never race to create
+    # the release; it still runs when the Linux side failed.
+    needs: [validate-tag, stamp-macos, publish-linux]
+    if: ${{ !cancelled() && needs.stamp-macos.result == 'success' }}
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release-stamped
+          path: ${{ runner.temp }}/release-inputs/macos
       - name: Verify and attach the macOS package
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
+          CLOUDCHROMIUM_UPDATE_SIGNING_KEY: ${{ secrets.CLOUDCHROMIUM_UPDATE_SIGNING_KEY }}
         run: bash infra/ci/publish-release-platform.sh macos "$RUNNER_TEMP/release-inputs/macos"

@@ -6,8 +6,15 @@
 # assets to the existing release later without re-tagging. Each platform has its
 # own checksum file so the two jobs never rewrite each other's assets.
 #
+# Each platform also gets update-<platform>.json, the manifest installed
+# browsers fetch from releases/latest/download/, and its detached Ed25519
+# signature update-<platform>.json.sig (base64). The key comes from the
+# release-signing environment; infra/ci/update-signing-public.pem must verify it.
+# The macOS package arrives already stamped by stamp-macos-release.sh.
+#
 # Usage: publish-release-platform.sh <macos|linux> <artifact-dir>
-# Env:   RELEASE_TAG, GITHUB_SHA, GITHUB_REPOSITORY, GH_TOKEN, RUNNER_TEMP
+# Env:   RELEASE_TAG, GITHUB_SHA, GITHUB_REPOSITORY, GH_TOKEN, RUNNER_TEMP,
+#        CLOUDCHROMIUM_UPDATE_SIGNING_KEY (PEM)
 set -euo pipefail
 
 platform="$1"
@@ -27,6 +34,7 @@ case "$platform" in
     (cd "$input" && sha256sum --check CloudChromium-macOS-arm64.sha256)
     unzip -tq "$archive"
     asset="$mac_asset"
+    update_platform="macos-arm64"
     ;;
   linux)
     archive="$input/linux-worker.tar.gz"
@@ -38,7 +46,13 @@ case "$platform" in
     (cd "$bundle" && sha256sum --strict --check SHA256SUMS)
     test -x "$bundle/CloudChromium"
     "$bundle/CloudChromium" --version
+    # The release identity the updater reads; a bundle without it never updates.
+    printf '{"tag":"%s","commit":"%s","platform":"linux-x86_64"}\n' "$RELEASE_TAG" "$GITHUB_SHA" \
+      > "$bundle/cloudchromium-release.json"
+    archive="$RUNNER_TEMP/linux-worker-stamped.tar.gz"
+    tar -czf "$archive" -C "$bundle" .
     asset="$linux_asset"
+    update_platform="linux-x86_64"
     ;;
   *)
     echo "unknown platform: $platform" >&2
@@ -49,6 +63,35 @@ esac
 checksums="SHA256SUMS-$platform.txt"
 cp "$archive" "$assets/$asset"
 (cd "$assets" && sha256sum "$asset" > "$checksums" && sha256sum --check "$checksums")
+
+# The signed update manifest. Browsers accept it only with a valid signature,
+# their own platform, a URL under this repository's release downloads and a
+# newer tag.
+manifest="update-$update_platform.json"
+python3 - "$assets/$manifest" "$update_platform" "$assets/$asset" <<'PYTHON'
+import hashlib, json, os, sys
+out, platform, asset = sys.argv[1:4]
+tag, repo = os.environ["RELEASE_TAG"], os.environ["GITHUB_REPOSITORY"]
+digest = hashlib.sha256(open(asset, "rb").read()).hexdigest()
+manifest = {
+    "schema": 1, "tag": tag, "platform": platform,
+    "url": f"https://github.com/{repo}/releases/download/{tag}/{os.path.basename(asset)}",
+    "size": os.path.getsize(asset), "sha256": digest, "minimumTag": None,
+    "notes": f"https://github.com/{repo}/releases/tag/{tag}",
+}
+open(out, "w").write(json.dumps(manifest, separators=(",", ":")) + "\n")
+PYTHON
+[[ -n "${CLOUDCHROMIUM_UPDATE_SIGNING_KEY:-}" ]] || { echo "CLOUDCHROMIUM_UPDATE_SIGNING_KEY is not set" >&2; exit 1; }
+key="$(mktemp)"
+chmod 600 "$key"
+trap 'rm -f "$key"' EXIT
+printf '%s\n' "$CLOUDCHROMIUM_UPDATE_SIGNING_KEY" > "$key"
+openssl pkeyutl -sign -rawin -inkey "$key" -in "$assets/$manifest" -out "$assets/$manifest.raw-sig"
+rm -f "$key"
+openssl pkeyutl -verify -rawin -pubin -inkey "${UPDATE_SIGNING_PUBLIC_KEY:-infra/ci/update-signing-public.pem}" \
+  -in "$assets/$manifest" -sigfile "$assets/$manifest.raw-sig"
+base64 -w0 "$assets/$manifest.raw-sig" > "$assets/$manifest.sig"
+rm -f "$assets/$manifest.raw-sig"
 
 # BUILD-INFO is identical from either job: it records source identity only.
 fork_revision="$(git rev-parse "$GITHUB_SHA:deps/chromium")"
@@ -81,7 +124,7 @@ if [[ "$is_draft" != true ]] && has "$asset"; then
   exit 0
 fi
 
-uploads=("$assets/$asset" "$assets/$checksums")
+uploads=("$assets/$asset" "$assets/$checksums" "$assets/$manifest" "$assets/$manifest.sig")
 # Both platforms write the same BUILD-INFO; the first one to publish keeps it.
 has BUILD-INFO.txt || uploads+=("$assets/BUILD-INFO.txt")
 if [[ "$is_draft" == true ]]; then
