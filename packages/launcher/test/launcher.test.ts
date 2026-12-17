@@ -8,11 +8,13 @@ import {
   MemoryProductSessionStore
 } from "@cloud-chrome/auth";
 import {
+  BRIDGE_FILE_PREFIX,
   createLauncherHandler,
   installKey,
   Launcher,
   MemoryInstallRegistry,
   MemorySandboxRegistry,
+  nativeBridgeToken,
   sandboxSecret,
   type BoatApi,
   type BoatCommand,
@@ -170,7 +172,11 @@ describe("launcher", () => {
 
     // Running is stable and makes no further boat calls.
     const again = await call(w, "/api/sandbox", { method: "POST", bearer: alice.token });
-    expect(again.body).toEqual({ state: "running", workerOrigin: run.workerOrigin });
+    expect(again.body).toEqual({
+      state: "running", workerOrigin: run.workerOrigin, nativeBridgeToken: w.boat.commands[0]!.command.env!.CLOUD_CHROME_BRIDGE_VALUE
+    });
+    // The bridge credential goes to a private file before the worker starts.
+    expect(w.boat.commands[0]!.command.command.startsWith(BRIDGE_FILE_PREFIX)).toBe(true);
     expect(w.boat.commands).toHaveLength(1);
     expect((await call(w, "/api/sandbox", { bearer: alice.token })).body.state).toBe("running");
   });
@@ -190,8 +196,10 @@ describe("launcher", () => {
     const run = await startUntilRunning(w, installToken);
     expect(w.boat.creates[0]).toMatchObject({ idempotencyKey: "cloudchromium-install:" + installId + "-0" });
     expect(w.boat.commands[0]!.command.env!.CLOUD_CHROME_PRINCIPAL_ID).toBe(ORIGIN + "/auth#" + encodeURIComponent(installKey(installId)));
-    expect((await call(w, "/api/sandbox", { bearer: installToken })).body)
-      .toEqual({ state: "running", workerOrigin: run.workerOrigin });
+    expect((await call(w, "/api/sandbox", { bearer: installToken })).body).toEqual({
+      state: "running", workerOrigin: run.workerOrigin,
+      nativeBridgeToken: w.boat.commands[0]!.command.env!.CLOUD_CHROME_BRIDGE_VALUE
+    });
 
     // A second install is a different key and gets no access to the first sandbox.
     const other = (await call(w, "/api/installs", { method: "POST" })).body as { installToken: string };

@@ -1,6 +1,6 @@
 import { BOOTING_STATES, READY_STATES, type BoatApi } from "./boat";
 import type { SandboxRecord, SandboxRegistry } from "./registry";
-import { sandboxSecret, verifySandboxSecret } from "./secret";
+import { nativeBridgeToken, sandboxSecret, verifySandboxSecret } from "./secret";
 
 /** What `/api/sandbox` tells the app. The app polls until `running`. */
 export type LaunchStatus =
@@ -8,7 +8,7 @@ export type LaunchStatus =
   | { state: "stopped" }
   | { state: "busy"; retryAfterSeconds: number }
   | { state: "starting"; phase: LaunchPhase; retryAfterSeconds: number }
-  | { state: "running"; workerOrigin: string };
+  | { state: "running"; workerOrigin: string; nativeBridgeToken: string };
 
 export type LaunchPhase = "creating" | "booting" | "resuming" | "stopping" | "hosting" | "worker";
 
@@ -51,6 +51,27 @@ export class LauncherError extends Error {
 }
 
 export const DEFAULT_WORKER_START = "bash $HOME/cc/infra/boat/start-worker.sh";
+
+/**
+ * Runs before the worker start command. It moves the bridge credential from
+ * the command's environment into a private file (directory 0700, file 0600, as
+ * the worker requires) and points CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE at it.
+ * Done here rather than in start-worker.sh so sandboxes from the current
+ * golden snapshot get it without a rebuild.
+ */
+export const BRIDGE_FILE_PREFIX = [
+  "umask 077",
+  "d=\"${CLOUD_CHROME_STATE_DIR:-$HOME/state}/bridge\"",
+  "mkdir -p \"$d\"",
+  "chmod 700 \"$d\"",
+  "f=\"$d/native-bridge.token\"",
+  "rm -f \"$f\"",
+  "printf %s \"$CLOUD_CHROME_BRIDGE_VALUE\" > \"$f\"",
+  "chmod 600 \"$f\"",
+  "unset CLOUD_CHROME_BRIDGE_VALUE",
+  "export CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE=\"$f\"",
+  ""
+].join("; ");
 const WORKER_RESTART_AFTER_MS = 90_000;
 const START_GIVE_UP_MS = 10 * 60_000;
 const HEARTBEAT_GRACE_MS = 5 * 60_000;
@@ -87,8 +108,11 @@ export class Launcher {
     if (record === undefined) {
       return { state: "waitlist" };
     }
-    if (record.status === "running" && record.workerOrigin !== undefined) {
-      return { state: "running", workerOrigin: record.workerOrigin };
+    if (record.status === "running" && record.workerOrigin !== undefined && record.sandboxId !== undefined) {
+      return {
+        state: "running", workerOrigin: record.workerOrigin,
+        nativeBridgeToken: await nativeBridgeToken(this.options.launcherSecret, record.sandboxId)
+      };
     }
     if (record.status === "starting") {
       return { state: "starting", phase: "booting", retryAfterSeconds: 2 };
@@ -160,13 +184,17 @@ export class Launcher {
       if (record.status !== "running") {
         await registry.update(userId, { status: "running", lastActiveAtMs: now, lastError: null });
       }
-      return { state: "running", workerOrigin: origin };
+      return {
+        state: "running", workerOrigin: origin,
+        nativeBridgeToken: await nativeBridgeToken(this.options.launcherSecret, sandbox.id)
+      };
     }
     if (record.workerStartedAtMs === undefined || now - record.workerStartedAtMs > WORKER_RESTART_AFTER_MS) {
       await boat.run(sandbox.id, {
-        command: this.options.workerStartCommand ?? DEFAULT_WORKER_START,
+        command: BRIDGE_FILE_PREFIX + (this.options.workerStartCommand ?? DEFAULT_WORKER_START),
         detached: true,
         env: {
+          CLOUD_CHROME_BRIDGE_VALUE: await nativeBridgeToken(this.options.launcherSecret, sandbox.id),
           CLOUD_CHROME_LAUNCHER_ORIGIN: this.options.launcherOrigin,
           CLOUD_CHROME_SANDBOX_ID: sandbox.id,
           CLOUD_CHROME_SANDBOX_SECRET: await sandboxSecret(this.options.launcherSecret, sandbox.id),
