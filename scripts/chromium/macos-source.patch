@@ -34866,10 +34866,10 @@ index 0000000000000000000000000000000000000000..296e609f726dac16778ff26c46873742
 +}  // namespace cloud_chrome::identity
 diff --git a/chrome/browser/cloud_chrome/launcher/cloud_launcher_browsertest.cc b/chrome/browser/cloud_chrome/launcher/cloud_launcher_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..f2e8da02a0adcc57f5024f27a87234a2977c8ce2
+index 0000000000000000000000000000000000000000..56522563268ce5bf465afdf7798a6a291b30e794
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/launcher/cloud_launcher_browsertest.cc
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,246 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -34917,7 +34917,8 @@ index 0000000000000000000000000000000000000000..f2e8da02a0adcc57f5024f27a87234a2
 +  kUnauthorizedOnce,
 +};
 +
-+// Stands in for https://cloudchromium.w3dev.app/api/*.
++// Stands in for https://cloudchromium.w3dev.app/api/*/. Like the real site,
++// it answers only the trailing-slash routes.
 +class CloudLauncherBrowserTest : public InProcessBrowserTest {
 + protected:
 +  void SetUpCommandLine(base::CommandLine* command_line) override {
@@ -34946,14 +34947,14 @@ index 0000000000000000000000000000000000000000..f2e8da02a0adcc57f5024f27a87234a2
 +      response->set_code(net::HTTP_FORBIDDEN);
 +      return response;
 +    }
-+    if (request.relative_url == "/api/installs") {
++    if (request.relative_url == "/api/installs/") {
 +      ++registrations_;
 +      response->set_code(net::HTTP_CREATED);
 +      response->set_content(std::string("{\"installId\":\"") + kInstallId +
 +                            "\",\"installToken\":\"" + kInstallToken + "\"}");
 +      return response;
 +    }
-+    if (request.relative_url != "/api/sandbox") {
++    if (request.relative_url != "/api/sandbox/") {
 +      response->set_code(net::HTTP_NOT_FOUND);
 +      return response;
 +    }
@@ -35117,10 +35118,10 @@ index 0000000000000000000000000000000000000000..f2e8da02a0adcc57f5024f27a87234a2
 +}  // namespace cloud_chrome::launcher
 diff --git a/chrome/browser/cloud_chrome/launcher/cloud_launcher_client.cc b/chrome/browser/cloud_chrome/launcher/cloud_launcher_client.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b1e1b492b275a895ee76c2e5286d0ce263303c75
+index 0000000000000000000000000000000000000000..e985a3f97c9ffb5e12243ffacfc9dbe482b89c63
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/launcher/cloud_launcher_client.cc
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,343 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -35296,7 +35297,9 @@ index 0000000000000000000000000000000000000000..b1e1b492b275a895ee76c2e5286d0ce2
 +
 +void CloudLauncherClient::Register() {
 +  step_ = Step::kRegistering;
-+  Post("/api/installs", std::string(),
++  // The site serves every route with a trailing slash (Astro
++  // trailingSlash: "always"); the bare path is a 308 this client refuses.
++  Post("/api/installs/", std::string(),
 +       base::BindOnce(&CloudLauncherClient::OnRegistered,
 +                      weak_factory_.GetWeakPtr()));
 +}
@@ -35329,7 +35332,7 @@ index 0000000000000000000000000000000000000000..b1e1b492b275a895ee76c2e5286d0ce2
 +
 +void CloudLauncherClient::RequestSandbox() {
 +  step_ = Step::kRequesting;
-+  Post("/api/sandbox", install_token_,
++  Post("/api/sandbox/", install_token_,
 +       base::BindOnce(&CloudLauncherClient::OnSandbox,
 +                      weak_factory_.GetWeakPtr()));
 +}
