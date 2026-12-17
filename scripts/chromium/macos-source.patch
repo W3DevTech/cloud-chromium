@@ -34840,10 +34840,10 @@ index 0000000000000000000000000000000000000000..8f3899db092471ada03a9bb48966c167
 +}  // namespace cloud_chrome
 diff --git a/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc b/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..21ff4b605fcd633863fb3bbed02706f331fab6e7
+index 0000000000000000000000000000000000000000..2060209f0cbda8af94bd83eda963fdc8531dd939
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/command_bar_browsertest.cc
-@@ -0,0 +1,1901 @@
+@@ -0,0 +1,1899 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -35596,25 +35596,6 @@ index 0000000000000000000000000000000000000000..21ff4b605fcd633863fb3bbed02706f3
 +  ASSERT_TRUE(base::test::RunUntil(
 +      [&] { return tabs->count() == tab_count_before + 2; }));
 +  EXPECT_EQ(0, CountBarWidgets(incognito));
-+}
-+
-+// A window that is not a registered Space window keeps the stock tab even
-+// though the flag is on and the window owns a bar model.
-+IN_PROC_BROWSER_TEST_F(CommandBarBrowserTest,
-+                       UnregisteredWindowKeepsStockNewTab) {
-+  BrowserWindowInterface* window = browser();
-+  ASSERT_FALSE(
-+      GetSpaceService()->registry()->GetSpaceForBrowserWindow(window));
-+  TabStripModel* tabs = window->GetTabStripModel();
-+  const int tab_count_before = tabs->count();
-+
-+  ASSERT_TRUE(chrome::ExecuteCommand(window, IDC_NEW_TAB));
-+  ASSERT_TRUE(base::test::RunUntil(
-+      [&] { return tabs->count() == tab_count_before + 1; }));
-+  EXPECT_EQ(0, CountBarWidgets(window));
-+  if (CommandBarService* bar = GetBar(window)) {
-+    EXPECT_FALSE(bar->IsShowing());
-+  }
 +}
 +
 +// SP-05 (spaces layout spec decision 1): a second Space window in one profile
@@ -36575,6 +36556,23 @@ index 0000000000000000000000000000000000000000..21ff4b605fcd633863fb3bbed02706f3
 +// (the command Cmd+T dispatches) opens it instead of a blank tab, and the "+"
 +// action opens the same bar. Labs (cloud browsing) is off, so the experimental
 +// cloud tab and Move rows are absent.
++// The window the browser opens at startup, with no Space created by the test:
++// this is what a user gets on a fresh install, and Cmd+T must open the bar
++// there too, not a blank tab.
++IN_PROC_BROWSER_TEST_F(CommandBarLabsBrowserTest, StartupWindowOpensBarOnCmdT) {
++  BrowserWindowInterface* window = browser();
++  Activate(window);
++  ASSERT_NE(GetBar(window), nullptr);
++  TabStripModel* tabs = window->GetTabStripModel();
++  const int tabs_before = tabs->count();
++
++  ASSERT_TRUE(chrome::ExecuteCommand(window, IDC_NEW_TAB));
++  EXPECT_EQ(tabs_before, tabs->count());
++  EXPECT_TRUE(GetBar(window)->IsShowing());
++  EXPECT_TRUE(base::test::RunUntil(
++      [&] { return FindBarWidget(window) != nullptr; }));
++}
++
 +IN_PROC_BROWSER_TEST_F(CommandBarLabsBrowserTest, SpacesOnByDefaultOpenBarOnCmdT) {
 +  const std::string space_id = CreateLocalSpace();
 +  ASSERT_FALSE(space_id.empty());
@@ -36945,10 +36943,10 @@ index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c067
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..0ca1199f6dc38c60263d33f6306ab3f59a4e1aca
+index 0000000000000000000000000000000000000000..3697220a317dbe9b2784ea1135e48cdf6bb05909
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
-@@ -0,0 +1,663 @@
+@@ -0,0 +1,665 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -37007,6 +37005,8 @@ index 0000000000000000000000000000000000000000..0ca1199f6dc38c60263d33f6306ab3f5
 +  LoadLocalSpaces();
 +  LoadNativeSpaceBindings();
 +  RestoreLocalSpaceProfiles();
++  // After the saved Spaces are loaded, so a restored Space keeps its window.
++  registry_.ObserveBrowserWindows();
 +}
 +
 +SpaceBrowserService::~SpaceBrowserService() {
@@ -39777,10 +39777,10 @@ index 0000000000000000000000000000000000000000..69b12899df45291dd542a3ba6163e8dd
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_INPUT_GATE_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6c700a326391bdfb6bfb7be84d62a2a4acbb7c3
+index 0000000000000000000000000000000000000000..9ae9f7b061f112a17f316a6f2746d4e79b80f25d
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_layout_browsertest.cc
-@@ -0,0 +1,2213 @@
+@@ -0,0 +1,2269 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -39811,6 +39811,7 @@ index 0000000000000000000000000000000000000000..b6c700a326391bdfb6bfb7be84d62a2a
 +#include "base/threading/thread_restrictions.h"
 +#include "base/time/time.h"
 +#include "chrome/app/chrome_command_ids.h"
++#include "chrome/app/vector_icons/vector_icons.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/cloud_browsing.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
@@ -39824,7 +39825,9 @@ index 0000000000000000000000000000000000000000..b6c700a326391bdfb6bfb7be84d62a2a
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/profiles/profile_test_util.h"
++#include "chrome/browser/ui/actions/chrome_action_id.h"
 +#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/browser_actions.h"
 +#include "chrome/browser/ui/browser_commands.h"
 +#include "chrome/browser/ui/browser_live_tab_context.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -39864,13 +39867,16 @@ index 0000000000000000000000000000000000000000..b6c700a326391bdfb6bfb7be84d62a2a
 +#include "net/base/net_errors.h"
 +#include "net/test/embedded_test_server/controllable_http_response.h"
 +#include "testing/gtest/include/gtest/gtest.h"
++#include "ui/actions/actions.h"
 +#include "ui/base/accelerators/accelerator.h"
 +#include "ui/base/base_window.h"
++#include "ui/base/models/image_model.h"
 +#include "ui/base/page_transition_types.h"
 +#include "ui/compositor/compositor.h"
 +#include "ui/compositor/layer.h"
 +#include "ui/events/event.h"
 +#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/views/controls/textfield/textfield.h"
 +#include "ui/gfx/geometry/rounded_corners_f.h"
 +#include "ui/views/controls/button/button.h"
 +#include "ui/views/controls/scroll_view.h"
@@ -40065,6 +40071,27 @@ index 0000000000000000000000000000000000000000..b6c700a326391bdfb6bfb7be84d62a2a
 +  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser());
 +  EXPECT_TRUE(view->IsSpaceLayout());
 +  EXPECT_TRUE(view->toolbar()->spaces_button_for_testing());
++}
++
++// Each Space has its own profile, so CloudChromium starts in the last-used
++// profile instead of showing "Who's using CloudChromium?" on every launch.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutDefaultBrowserTest,
++                       ProfilePickerIsNotShownAtStartupByDefault) {
++  EXPECT_FALSE(g_browser_process->local_state()->GetBoolean(
++      prefs::kBrowserShowProfilePickerOnStartup));
++}
++
++// The Space sidebar's collapse button uses the sidebar icon, like the
++// toolbar's "Show sidebar" button, not Chromium's menu icon.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutDefaultBrowserTest,
++                       CollapseButtonUsesSidebarIcon) {
++  actions::ActionItem* collapse = actions::ActionManager::Get().FindAction(
++      kActionToggleCollapseVertical,
++      BrowserActions::From(browser())->root_action_item());
++  ASSERT_TRUE(collapse);
++  const ui::ImageModel image = collapse->GetImage();
++  ASSERT_TRUE(image.IsVectorIcon());
++  EXPECT_EQ(&kDockToLeftIcon, image.GetVectorIcon().vector_icon());
 +}
 +
 +// Turning the Spaces preference off applies to windows created afterwards:
@@ -40528,6 +40555,35 @@ index 0000000000000000000000000000000000000000..b6c700a326391bdfb6bfb7be84d62a2a
 +  }
 +  EXPECT_EQ(4u, first_row_x.size());
 +  EXPECT_EQ(2u, rows.size());
++}
++
++// Regression: committing a name used to make the overview rebuild its grid
++// from inside the tile, which freed the tile (and the tile list being walked
++// when Esc leaves edit mode) and crashed on macOS.
++IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, RenamingASpaceDoesNotCrash) {
++  SpaceOverviewView* overview = OpenOverview(browser());
++  ASSERT_TRUE(overview);
++
++  // Enter commits the name and keeps edit mode on.
++  overview->SetEditMode(true);
++  ::views::Textfield* field = overview->tile_name_field_for_testing(0);
++  ASSERT_TRUE(field);
++  field->SetText(u"Work");
++  static_cast<::views::View*>(field)->OnKeyPressed(ui::KeyEvent(
++      ui::EventType::kKeyPressed, ui::VKEY_RETURN, ui::EF_NONE));
++  EXPECT_EQ(u"Work", switcher()->GetName(browser()));
++  EXPECT_EQ(1u, overview->tile_count_for_testing());
++
++  // Esc leaves edit mode and commits every tile's pending name.
++  field = overview->tile_name_field_for_testing(0);
++  ASSERT_TRUE(field);
++  field->SetText(u"Personal");
++  overview->OnKeyPressed(ui::KeyEvent(ui::EventType::kKeyPressed,
++                                      ui::VKEY_ESCAPE, ui::EF_NONE));
++  EXPECT_FALSE(overview->edit_mode_for_testing());
++  EXPECT_EQ(u"Personal", switcher()->GetName(browser()));
++  EXPECT_EQ(1u, overview->tile_count_for_testing());
++  EXPECT_EQ(browser(), overview->tile_window_for_testing(0));
 +}
 +
 +IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, OverviewOpensAndCloses) {
@@ -42254,10 +42310,10 @@ index 0000000000000000000000000000000000000000..1c31187b5151ab69876bf36a9fd72577
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_PROFILE_MANAGER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc b/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d51718d30af99e5144c12bcd7babf312bd8f374
+index 0000000000000000000000000000000000000000..57c345750d3c92760a6033e347db3fdb7840da8b
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_profile_manager_browsertest.cc
-@@ -0,0 +1,878 @@
+@@ -0,0 +1,884 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -42694,7 +42750,13 @@ index 0000000000000000000000000000000000000000..3d51718d30af99e5144c12bcd7babf31
 +  EXPECT_EQ(profile_b, registry.GetProfile(*child_b_space));
 +  EXPECT_FALSE(registry.Find("space-child-a")->child_windows.contains(child_a));
 +  EXPECT_FALSE(registry.Find("space-child-b")->child_windows.contains(child_b));
-+  EXPECT_FALSE(registry.GetSpaceForBrowserWindow(unbound_window));
++  // A Space-layout window of a profile with no Space yet is a Space of its
++  // own, like the first window of a fresh profile.
++  const std::optional<std::string> unbound_space =
++      registry.GetSpaceForBrowserWindow(unbound_window);
++  ASSERT_TRUE(unbound_space.has_value());
++  EXPECT_EQ(unbound_window, registry.GetBrowserWindow(*unbound_space));
++  EXPECT_EQ(unbound_profile, registry.GetProfile(*unbound_space));
 +
 +#if BUILDFLAG(IS_LINUX)
 +  ASSERT_TRUE(registry.Find("space-child-a")
@@ -42744,7 +42806,7 @@ index 0000000000000000000000000000000000000000..3d51718d30af99e5144c12bcd7babf31
 +            input_gate.CheckAgentInput(canonical_a, "agent-child-a", 2, 10));
 +  EXPECT_EQ(SpaceInputGate::Decision::kRuntimeReplaced,
 +            input_gate.CheckAgentInput(canonical_a, "agent-child-a", 3, 11));
-+  EXPECT_EQ(SpaceInputGate::Decision::kUnknownWindow,
++  EXPECT_EQ(SpaceInputGate::Decision::kNoLease,
 +            input_gate.CheckHumanInput(unbound_window));
 +
 +  child_a->GetWindow()->Activate();
@@ -43138,10 +43200,10 @@ index 0000000000000000000000000000000000000000..3d51718d30af99e5144c12bcd7babf31
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.cc b/chrome/browser/cloud_chrome/spaces/space_registry.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..172cb01b6481315b35030c555a3a155021099df6
+index 0000000000000000000000000000000000000000..d5b91787ba0c7703f3ee67c545ed783f672a8793
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.cc
-@@ -0,0 +1,614 @@
+@@ -0,0 +1,631 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -43468,6 +43530,18 @@ index 0000000000000000000000000000000000000000..172cb01b6481315b35030c555a3a1550
 +  browser_collection_observation_.Observe(collection);
 +}
 +
++void SpaceRegistry::ObserveBrowserWindows() {
++  EnsureBrowserCollectionObservation();
++  GlobalBrowserCollection* collection = GlobalBrowserCollection::GetInstance();
++  if (!collection) {
++    return;
++  }
++  collection->ForEach([this](BrowserWindowInterface* browser) {
++    OnBrowserCreated(browser);
++    return true;
++  });
++}
++
 +void SpaceRegistry::AttachExistingWindows(Profile* profile) {
 +  EnsureBrowserCollectionObservation();
 +  GlobalBrowserCollection* collection = GlobalBrowserCollection::GetInstance();
@@ -43497,7 +43571,12 @@ index 0000000000000000000000000000000000000000..172cb01b6481315b35030c555a3a1550
 +  for (const auto& [space_id, binding] : bindings_) {
 +    profile_has_space |= binding.profile == profile;
 +  }
-+  if (!profile_has_space) {
++  // A Space-layout window of a profile that has no Space yet (the first window
++  // of a fresh profile) still becomes a Space below: it restores its saved
++  // Space id or gets a new one. Without this the window has no Space, and Space
++  // features such as the Cmd+T command bar fall back to stock behavior. Other
++  // windows of such a profile stay unregistered.
++  if (!profile_has_space && !IsSpaceWindowCandidate(browser)) {
 +    return;
 +  }
 +
@@ -43758,10 +43837,10 @@ index 0000000000000000000000000000000000000000..172cb01b6481315b35030c555a3a1550
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_registry.h b/chrome/browser/cloud_chrome/spaces/space_registry.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..09ef18e48e1c07c66363598848488b1da29eadca
+index 0000000000000000000000000000000000000000..3c8fa2da17d75d6ca7da169037d31a8b1ccef9bd
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_registry.h
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,182 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -43893,6 +43972,11 @@ index 0000000000000000000000000000000000000000..09ef18e48e1c07c66363598848488b1d
 +  // BrowserCollectionObserver:
 +  void OnBrowserCreated(BrowserWindowInterface* browser) override;
 +  void OnBrowserClosed(BrowserWindowInterface* browser) override;
++
++  // Starts watching browser windows and registers the ones already open. A
++  // Space-layout window whose profile has no Space yet becomes a Space of its
++  // own, so the first window of a fresh profile is a Space like any other.
++  void ObserveBrowserWindows();
 +
 + private:
 +  void EnsureBrowserCollectionObservation();
@@ -46851,10 +46935,10 @@ index 0000000000000000000000000000000000000000..cebcc99c8550e5a923e391c3cf073cc2
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_WINDOW_SWITCHER_H_
 diff --git a/chrome/browser/cloud_chrome/status/cloud_status_browsertest.cc b/chrome/browser/cloud_chrome/status/cloud_status_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..387e1896d0dac71e881f1fb290f7926ade8d6a19
+index 0000000000000000000000000000000000000000..4ceb1d97ceaff3e6702abd4201fd1b8cc5570ce9
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/status/cloud_status_browsertest.cc
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,399 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -47027,11 +47111,13 @@ index 0000000000000000000000000000000000000000..387e1896d0dac71e881f1fb290f7926a
 +  ASSERT_NE(nullptr, control_plane);
 +  EXPECT_EQ("Not configured", control_plane->detail);
 +
-+  // The shell profile is not a registered Space, so this row is honest
-+  // about not knowing the runtime rather than inventing a generation.
++  // The startup window is a Space of its own, with no cloud runtime and no
++  // lease: the row names that instead of inventing a generation.
 +  const RenderedCheck* active_space = FindCheck(checks, "Active Space");
 +  ASSERT_NE(nullptr, active_space);
-+  EXPECT_EQ("unknown", active_space->state);
++  EXPECT_EQ("pass", active_space->state);
++  EXPECT_NE(std::string::npos,
++            active_space->detail.find("no cloud runtime yet"));
 +}
 +
 +// A registered local Space window reports its identity and has no fake
@@ -48157,6 +48243,23 @@ index 5582ae1d0febd9ad2d9ecc9d62c64390b89fb992..267f3b6c410c489d0bffb2445f956f6f
  };
  // LINT.ThenChange(/tools/metrics/histograms/metadata/profile/enums.xml)
  
+diff --git a/chrome/browser/profiles/profiles_state.cc b/chrome/browser/profiles/profiles_state.cc
+index d1fcd93ded73cd102f7a2e257860eea701fed453..66439b6164996141770dcd5d54dc34a8c3bf70ca 100644
+--- a/chrome/browser/profiles/profiles_state.cc
++++ b/chrome/browser/profiles/profiles_state.cc
+@@ -83,8 +83,11 @@ void RegisterPrefs(PrefRegistrySimple* registry) {
+   registry->RegisterBooleanPref(prefs::kBrowserGuestModeEnforced, false);
+   registry->RegisterBooleanPref(prefs::kBrowserAddPersonEnabled, true);
+   registry->RegisterBooleanPref(prefs::kForceBrowserSignin, false);
++  // CloudChromium: every Space has its own profile, so the picker would show
++  // on almost every launch. Start straight in the last-used profile instead;
++  // the picker's "Show on startup" checkbox can still turn it back on.
+   registry->RegisterBooleanPref(prefs::kBrowserShowProfilePickerOnStartup,
+-                                true);
++                                false);
+   registry->RegisterIntegerPref(
+       prefs::kBrowserProfilePickerAvailabilityOnStartup,
+       static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled));
 diff --git a/chrome/browser/resources/BUILD.gn b/chrome/browser/resources/BUILD.gn
 index c76bba135901cf2ff205e59ffe58a74a4031eae3..47608667971cc16a9181cb9068a8a4136be3c22d 100644
 --- a/chrome/browser/resources/BUILD.gn
@@ -53396,7 +53499,7 @@ index b46ad7ecdfff7f3cf106d6bdfe72230245f4aba1..cc825ae6472a298a78d60f64861e295d
  struct VerticalTabStripState {
    // Whether the vertical tab strip is collapsed.
 diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
-index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..4aa8d516ab27f531ecef1c91274dd41daef3c9f8 100644
+index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..518f9dc90a0a1a69bfc4e4e66ef257d53f2670f3 100644
 --- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
 +++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
 @@ -4,6 +4,7 @@
@@ -53407,7 +53510,7 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..4aa8d516ab27f531ecef1c91274dd41d
  #include <optional>
  
  #include "base/i18n/rtl.h"
-@@ -182,7 +183,26 @@ bool VerticalTabStripStateController::ShouldDisplayVerticalTabs() const {
+@@ -182,7 +183,28 @@ bool VerticalTabStripStateController::ShouldDisplayVerticalTabs() const {
    return is_vertical_tabs_enabled_;
  }
  
@@ -53425,6 +53528,8 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..4aa8d516ab27f531ecef1c91274dd41d
 +  if (clamped_width != state_.uncollapsed_width) {
 +    SetUncollapsedWidth(clamped_width);
 +  }
++  // The Space sidebar uses its own sidebar icon for collapse and expand.
++  UpdateCollapseActionItem();
 +}
 +
  void VerticalTabStripStateController::SetVerticalTabsEnabled(bool enabled) {
@@ -53434,7 +53539,7 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..4aa8d516ab27f531ecef1c91274dd41d
    // If the user already has a pending mode switch, but tries to change tab
    // strip mode again, ensure the toast is displayed.
    if (enable_state_lock_count_ > 0 && enabled != is_vertical_tabs_enabled_ &&
-@@ -243,7 +263,7 @@ void VerticalTabStripStateController::SetUncollapsedWidth(int width) {
+@@ -243,7 +265,7 @@ void VerticalTabStripStateController::SetUncollapsedWidth(int width) {
  }
  
  bool VerticalTabStripStateController::IsExpandOnHoverEnabled() const {
@@ -53443,7 +53548,7 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..4aa8d516ab27f531ecef1c91274dd41d
  }
  
  void VerticalTabStripStateController::SetExpandOnHoverEnabled(bool enabled) {
-@@ -310,6 +330,9 @@ void VerticalTabStripStateController::NotifyModeChanged() {
+@@ -310,6 +332,9 @@ void VerticalTabStripStateController::NotifyModeChanged() {
  }
  
  void VerticalTabStripStateController::OnModeChanged() {
@@ -53453,6 +53558,18 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..4aa8d516ab27f531ecef1c91274dd41d
    const bool new_enabled =
        pref_service_->GetBoolean(prefs::kVerticalTabsEnabled);
    if (new_enabled &&
+@@ -397,7 +422,10 @@ void VerticalTabStripStateController::UpdateCollapseActionItem() {
+   const bool is_collapsed =
+       GetCollapseState() != VerticalTabStripCollapseState::kExpanded;
+ 
+-  const gfx::VectorIcon& icon = (is_collapsed == base::i18n::IsRTL())
++  // CloudChromium: in the Space layout, collapse uses the same sidebar icon
++  // as the toolbar's "Show sidebar" button instead of Chromium's menu icon.
++  const gfx::VectorIcon& icon = space_layout_ ? kDockToLeftIcon
++                                : (is_collapsed == base::i18n::IsRTL())
+                                     ? features::IsRoundedIconsEnabled()
+                                           ? views::kMenuOpenIcon
+                                           : views::kMenuOpenOldIcon
 diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
 index f6ed0cbec397c92379a7ec9669226d99ab5f70e1..0f6c0c466188ab161f124851ab1c62ef861fcd39 100644
 --- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
@@ -54235,10 +54352,10 @@ index 0000000000000000000000000000000000000000..a44342f53862c6b8ac4c28a405174782
 +#endif  // CHROME_BROWSER_UI_VIEWS_CLOUD_CHROME_SPACE_CONTROL_INDICATOR_H_
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_overview_view.cc b/chrome/browser/ui/views/cloud_chrome/space_overview_view.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..a3e28c0214c8684faad8bad86ba512ba68c0d0af
+index 0000000000000000000000000000000000000000..1e8bd0999a6395ae038646ebc25f4eeea12aeb26
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_overview_view.cc
-@@ -0,0 +1,1385 @@
+@@ -0,0 +1,1396 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -54535,6 +54652,7 @@ index 0000000000000000000000000000000000000000..a3e28c0214c8684faad8bad86ba512ba
 +  ~TileView() override = default;
 +
 +  BrowserWindowInterface* window() const { return window_; }
++  ::views::Textfield* name_field() const { return name_field_; }
 +  ThumbnailView* thumbnail() const { return thumbnail_; }
 +
 +  void Refresh() {
@@ -54569,7 +54687,12 @@ index 0000000000000000000000000000000000000000..a3e28c0214c8684faad8bad86ba512ba
 +
 +  void CommitName() {
 +    std::u16string text(name_field_->GetText());
-+    overview_->switcher_->SetName(window_, std::move(text));
++    {
++      // The tile already shows the new name, so the overview must not rebuild
++      // (and delete this tile) when the switcher reports the change.
++      base::AutoReset<bool> committing(&overview_->committing_name_, true);
++      overview_->switcher_->SetName(window_, std::move(text));
++    }
 +    name_->SetText(overview_->switcher_->GetName(window_));
 +  }
 +
@@ -54962,7 +55085,7 @@ index 0000000000000000000000000000000000000000..a3e28c0214c8684faad8bad86ba512ba
 +  switcher_subscription_ = switcher_->RegisterOnChanged(base::BindRepeating(
 +      [](SpaceOverviewView* overview) {
 +        if (!overview->animating_ && !overview->closing_ &&
-+            !overview->reordering_) {
++            !overview->reordering_ && !overview->committing_name_) {
 +          overview->Rebuild();
 +        }
 +      },
@@ -54978,6 +55101,11 @@ index 0000000000000000000000000000000000000000..a3e28c0214c8684faad8bad86ba512ba
 +
 +::views::View* SpaceOverviewView::add_tile_for_testing() const {
 +  return add_tile_;
++}
++
++::views::Textfield* SpaceOverviewView::tile_name_field_for_testing(
++    size_t index) const {
++  return index < tiles_.size() ? tiles_[index]->name_field() : nullptr;
 +}
 +
 +::views::View* SpaceOverviewView::tile_view_for_testing(size_t index) const {
@@ -55626,10 +55754,10 @@ index 0000000000000000000000000000000000000000..a3e28c0214c8684faad8bad86ba512ba
 +}  // namespace cloud_chrome::views
 diff --git a/chrome/browser/ui/views/cloud_chrome/space_overview_view.h b/chrome/browser/ui/views/cloud_chrome/space_overview_view.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..401be0077cee55445786e5f059db83fe7aaeaad0
+index 0000000000000000000000000000000000000000..283cebae79f9f9deccdd1b355a62ec0210cb086e
 --- /dev/null
 +++ b/chrome/browser/ui/views/cloud_chrome/space_overview_view.h
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,216 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -55669,6 +55797,7 @@ index 0000000000000000000000000000000000000000..401be0077cee55445786e5f059db83fe
 +class Label;
 +class LabelButton;
 +class MenuRunner;
++class Textfield;
 +class Widget;
 +}  // namespace views
 +
@@ -55763,6 +55892,8 @@ index 0000000000000000000000000000000000000000..401be0077cee55445786e5f059db83fe
 +  }
 +  BrowserWindowInterface* tile_window_for_testing(size_t index) const;
 +  ::views::View* tile_view_for_testing(size_t index) const;
++  ::views::Textfield* tile_name_field_for_testing(size_t index) const;
++  bool edit_mode_for_testing() const { return edit_mode_; }
 +  ::views::View* add_tile_for_testing() const;
 +  ::views::LabelButton* profile_pill_for_testing() const {
 +    return profile_pill_;
@@ -55832,6 +55963,10 @@ index 0000000000000000000000000000000000000000..401be0077cee55445786e5f059db83fe
 +  // Set while ReorderTile updates the switcher, so the change subscription does
 +  // not Rebuild the grid and destroy the tile being dragged.
 +  bool reordering_ = false;
++  // Set while a tile commits its name, so the switcher change does not
++  // Rebuild the grid and destroy the tile (or the tile list being iterated)
++  // part-way through.
++  bool committing_name_ = false;
 +  base::CallbackListSubscription switcher_subscription_;
 +  base::WeakPtrFactory<SpaceOverviewView> weak_ptr_factory_{this};
 +};
