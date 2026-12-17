@@ -90,6 +90,30 @@ no launch switches. See [decision D6](../../2026-09-11/01-prototype/decisions.md
   - `approve.ts --install` was run against a local Postgres.
 - Browser (steps 5–9): not started.
 
+### Browser side (2026-12-17)
+
+Done, in `scripts/chromium/macos-source.patch`:
+
+- `cloud_chrome/launcher/cloud_launcher_client.{h,cc}`: registers the install
+  (POST /api/installs), keeps the system ID in Local State and the token
+  OSCrypt-encrypted, asks POST /api/sandbox and polls until running,
+  re-registers once on 401, only accepts `https://*.on.boat.dev` workers.
+- chrome://cloud-chrome-remote: with Cloud browsing on in Labs and no worker
+  switch, the page is in launcher mode ("Connect to cloud"). The worker
+  origin comes with the session; waitlist/errors show the message plus the
+  system ID (`LastSignInMessage`).
+- chrome://cloud-chrome-status: "System ID" and "Cloud sandbox" rows replace
+  the Sign-in / Control plane placeholders when the launcher client exists.
+- Tab context menu "Move Tab to Cloud Space…" (website tabs, Cloud browsing on)
+  opens chrome://cloud-chrome-remote/?move=<url>; the move panel opens with
+  that tab preselected.
+
+Verified on Linux: `CloudLauncherBrowserTest.*` (fake launcher: waitlist,
+polling, foreign worker rejected, 401 re-register, menu item) and the
+regression filter, 205/206 (only the pre-existing
+`AppMenuModelTest.ModelHasIcons`). Not verified: a real Mac against the live
+service.
+
 ## Production steps that need the user
 
 - Applying migration `0002_install` to the production Neon database (needs the
