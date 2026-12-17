@@ -1,6 +1,7 @@
 import { IdentityProviderError } from "@cloud-chrome/identity";
 import type { BetterAuthLoginProvider, ProductAuthRoutes } from "@cloud-chrome/auth";
 import { BoatApiError } from "./boat";
+import { installKey, type InstallRegistry } from "./installs";
 import { Launcher, LauncherError } from "./launcher";
 import { constantTimeEqual } from "./secret";
 
@@ -8,6 +9,10 @@ export interface LauncherHandlerOptions {
   provider: BetterAuthLoginProvider;
   authRoutes: ProductAuthRoutes;
   launcher: Launcher;
+  /** Browser installations that use Cloud browsing without an account (decision D6). */
+  installs: InstallRegistry;
+  /** Most installs that may register in any 24 hours. */
+  installDailyCap?: number;
   /** Bearer the scheduler sends to `/api/cron/reap` (Vercel sends `CRON_SECRET`). */
   cronSecret: string;
 }
@@ -16,6 +21,9 @@ export type LauncherHandler = (request: Request) => Promise<Response | undefined
 
 const MAX_BODY_BYTES = 16 * 1024;
 const INTROSPECT_CACHE_HINT_SECONDS = 30;
+const DEFAULT_INSTALL_DAILY_CAP = 50;
+/** Install tokens do not expire; a worker re-checks them after this long. */
+const INSTALL_TOKEN_CHECK_MS = 3600_000;
 
 /**
  * Request handling for the launcher at cloudchromium.w3dev.app. Returns
@@ -25,14 +33,28 @@ const INTROSPECT_CACHE_HINT_SECONDS = 30;
  * - `POST /api/product/login/start`   start a loopback sign-in
  * - `POST /api/product/login/complete` exchange the code for a product session
  * - `POST /api/product/logout`        revoke the product session
- * - `GET  /api/sandbox`               the account's sandbox state
- * - `POST /api/sandbox`               start the account's sandbox; poll until `running`
- * - `POST /api/sessions/introspect`   a worker checks a product session
+ * - `POST /api/installs`              register a browser install; returns its id and token once
+ * - `GET  /api/sandbox`               the account's or install's sandbox state
+ * - `POST /api/sandbox`               start that sandbox; poll until `running`
+ * - `POST /api/sessions/introspect`   a worker checks a product session or install token
  * - `POST /api/sandboxes/heartbeat`   a worker reports idle time
  * - `GET|POST /api/cron/reap`         stop quiet or stuck sandboxes
  */
 export function createLauncherHandler(options: LauncherHandlerOptions): LauncherHandler {
-  const { provider, launcher } = options;
+  const { provider, launcher, installs } = options;
+  const installDailyCap = options.installDailyCap ?? DEFAULT_INSTALL_DAILY_CAP;
+
+  /** The sandbox key and owner of a bearer: an install token or a product session. */
+  async function caller(token: string): Promise<{ key: string; subjectId: string } | undefined> {
+    const installId = (await installs.resolve(token, Date.now()))?.installId;
+    if (installId !== undefined) {
+      // Same subject format as accounts (`<origin>/auth#<id>`), which workers require.
+      return { key: installKey(installId), subjectId: provider.subjectFor(installKey(installId)) };
+    }
+    const session = await provider.getSession(token);
+    const userId = session === undefined ? undefined : provider.userIdFor(session.subjectId);
+    return session === undefined || userId === undefined ? undefined : { key: userId, subjectId: session.subjectId };
+  }
   if (options.cronSecret.length < 16) {
     throw new Error("cron_secret_too_short");
   }
@@ -65,18 +87,25 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         await provider.revokeSession(bearer(request));
         return json({ status: "revoked" });
       }
+      if (path === "/api/installs") {
+        requireMethod(request, "POST");
+        const registration = await installs.register(Date.now(), installDailyCap);
+        if (registration === "cap_reached") {
+          throw new LauncherError(429, "INSTALL_CAP_REACHED", "Too many new installs today; retry tomorrow");
+        }
+        return json(registration, 201);
+      }
       if (path === "/api/sandbox") {
         if (request.method !== "GET" && request.method !== "POST") {
           throw new LauncherError(405, "METHOD_NOT_ALLOWED", "Use GET or POST");
         }
-        const session = await provider.getSession(bearer(request));
-        const userId = session === undefined ? undefined : provider.userIdFor(session.subjectId);
-        if (session === undefined || userId === undefined) {
+        const owner = await caller(bearer(request));
+        if (owner === undefined) {
           throw new LauncherError(401, "NOT_AUTHORIZED", "Sign in again");
         }
         const status = request.method === "GET"
-          ? await launcher.describe(userId)
-          : await launcher.ensure(userId, session.subjectId);
+          ? await launcher.describe(owner.key)
+          : await launcher.ensure(owner.key, owner.subjectId);
         const headers: Record<string, string> = "retryAfterSeconds" in status
           ? { "retry-after": String(status.retryAfterSeconds) } : {};
         return json(status, status.state === "busy" ? 503 : 200, headers);
@@ -85,7 +114,24 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         requireMethod(request, "POST");
         const body = await readJson(request);
         const record = await launcher.authenticateSandbox(field(body, "sandboxId"), bearer(request));
-        const session = await provider.getSession(field(body, "token"));
+        const token = field(body, "token");
+        const install = await installs.resolve(token, Date.now());
+        if (install !== undefined) {
+          const { installId } = install;
+          if (installKey(installId) !== record.userId) {
+            return json({ active: false });
+          }
+          const now = Date.now();
+          return json({
+            active: true,
+            subjectId: provider.subjectFor(installKey(installId)),
+            // Workers read their clock before asking, so "now" here would be in their future.
+            issuedAtMs: install.createdAtMs,
+            expiresAtMs: now + INSTALL_TOKEN_CHECK_MS,
+            cacheSeconds: INTROSPECT_CACHE_HINT_SECONDS
+          });
+        }
+        const session = await provider.getSession(token);
         if (session === undefined || provider.userIdFor(session.subjectId) !== record.userId) {
           return json({ active: false });
         }

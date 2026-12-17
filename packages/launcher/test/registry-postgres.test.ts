@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { inArray } from "drizzle-orm";
-import { createAuthDatabaseClient, user } from "@cloud-chrome/auth";
-import { DrizzleSandboxRegistry } from "../src";
+import { cloudSandbox, createAuthDatabaseClient, user } from "@cloud-chrome/auth";
+import { DrizzleInstallRegistry, DrizzleSandboxRegistry, installKey } from "../src";
 
 const databaseUrl = process.env.CLOUD_CHROME_AUTH_TEST_DATABASE_URL;
 
@@ -17,6 +17,8 @@ describe.skipIf(databaseUrl === undefined)("sandbox registry on Postgres", () =>
   });
 
   afterAll(async () => {
+    // Sandbox rows no longer cascade from users (install keys have no user row).
+    await client?.db.delete(cloudSandbox).where(inArray(cloudSandbox.userId, ids));
     await client?.db.delete(user).where(inArray(user.id, ids));
     await client?.close();
   });
@@ -40,5 +42,22 @@ describe.skipIf(databaseUrl === undefined)("sandbox registry on Postgres", () =>
     expect(cleared.lastError).toBeUndefined();
     expect((await registry.revokeApproval(waiting))?.userId).toBe(waiting);
     expect(await registry.get(waiting)).toBeUndefined();
+  }, 30_000);
+
+  test("installs register, resolve by token, respect the daily cap and own a sandbox row", async () => {
+    const installs = new DrizzleInstallRegistry(client.db);
+    const now = Date.now();
+    const first = await installs.register(now, 1000);
+    if (first === "cap_reached") throw new Error("cap reached");
+    expect(await installs.resolve(first.installToken, now)).toEqual({ installId: first.installId, createdAtMs: now });
+    expect(await installs.resolve("cci_" + "B".repeat(43), now)).toBeUndefined();
+    expect(await installs.exists(first.installId)).toBe(true);
+    // The cap counts installs from the last 24 hours, including this one.
+    expect(await installs.register(now, 1)).toBe("cap_reached");
+    // An install key is a sandbox owner without a user row.
+    const registry = new DrizzleSandboxRegistry(client.db);
+    await registry.approve(installKey(first.installId), now);
+    expect((await registry.get(installKey(first.installId)))?.status).toBe("stopped");
+    await registry.revokeApproval(installKey(first.installId));
   }, 30_000);
 });

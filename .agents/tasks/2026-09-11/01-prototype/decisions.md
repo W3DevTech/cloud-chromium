@@ -71,6 +71,18 @@ On December 10 the user settled **D1** and **D2**:
   issuer. `cloudchromium.w3dev.app` remains the product site. See
   [packages/auth](../../../../packages/auth/README.md).
 
+On December 17 the user settled how the browser gets a cloud sandbox:
+
+- **D6:** cloud sandboxes are keyed to the **installation, not a user
+  account**. When Cloud browsing is turned on, the browser creates a system ID
+  for that install, registers it with the launcher on Vercel (which holds the
+  boat.dev key and records the ID in Neon) and gets one boat.dev sandbox for
+  that install. There is no sign-in step in the browser. Reason given: the only
+  sign-in the user saw in the browser was Google's, and an account step is not
+  wanted. This changes WP-13: the launcher's `/api/sandbox` is keyed by user
+  session today; it needs an install-registration route and install tokens, and
+  budget limits move to per-install and daily caps.
+
 ## Open decisions
 
 | ID | Missing input / evidence | Work that can proceed |

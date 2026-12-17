@@ -1,6 +1,7 @@
 import { productAuthFromEnvironment } from "@cloud-chrome/auth";
 import { BoatHttpClient } from "./boat";
 import { createLauncherHandler, type LauncherHandler } from "./handler";
+import { DrizzleInstallRegistry } from "./installs";
 import { Launcher } from "./launcher";
 import { DrizzleSandboxRegistry } from "./registry";
 
@@ -18,7 +19,7 @@ export interface LauncherService {
  * - sandboxes: `BOAT_API_KEY`, `CLOUD_CHROME_GOLDEN_SNAPSHOT`,
  *   `CLOUD_CHROME_LAUNCHER_SECRET`, `CRON_SECRET`, and optionally
  *   `CLOUD_CHROME_MAX_RUNNING_SANDBOXES` (3), `CLOUD_CHROME_IDLE_STOP_MINUTES` (15),
- *   `CLOUD_CHROME_SANDBOX_TYPE` (small)
+ *   `CLOUD_CHROME_SANDBOX_TYPE` (small), `CLOUD_CHROME_INSTALL_DAILY_CAP` (50)
  */
 export function launcherFromEnvironment(
   environment: Record<string, string | undefined>,
@@ -54,6 +55,8 @@ export function launcherFromEnvironment(
       provider: accounts.provider,
       authRoutes: accounts.routes,
       launcher,
+      installs: new DrizzleInstallRegistry(accounts.database),
+      installDailyCap: positiveInteger(environment.CLOUD_CHROME_INSTALL_DAILY_CAP, 50),
       cronSecret: environment.CRON_SECRET!
     }),
     close: accounts.close

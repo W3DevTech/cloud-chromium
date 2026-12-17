@@ -9,7 +9,9 @@ import {
 } from "@cloud-chrome/auth";
 import {
   createLauncherHandler,
+  installKey,
   Launcher,
+  MemoryInstallRegistry,
   MemorySandboxRegistry,
   sandboxSecret,
   type BoatApi,
@@ -56,9 +58,10 @@ interface World {
   handle: (request: Request) => Promise<Response | undefined>;
   provider: BetterAuthLoginProvider;
   launcher: Launcher;
+  installs: MemoryInstallRegistry;
 }
 
-function world(maxRunning = 3): World {
+function world(maxRunning = 3, installDailyCap = 50): World {
   const boat = new FakeBoat();
   const registry = new MemorySandboxRegistry();
   const healthy = new Set<string>();
@@ -76,11 +79,12 @@ function world(maxRunning = 3): World {
     registry, boat, launcherSecret: LAUNCHER_SECRET, launcherOrigin: ORIGIN, goldenSnapshot: "golden",
     maxRunning, fetch: fakeFetch, now: () => clock.now
   });
+  const installs = new MemoryInstallRegistry();
   const handle = createLauncherHandler({
-    provider, launcher, cronSecret: CRON,
+    provider, launcher, cronSecret: CRON, installs, installDailyCap,
     authRoutes: createProductAuthRoutes({ auth, provider, publicOrigin: ORIGIN, signUpOpen: true })
   });
-  return { boat, registry, healthy, clock, handle, provider, launcher };
+  return { boat, registry, healthy, clock, handle, provider, launcher, installs };
 }
 
 let ip = 0;
@@ -169,6 +173,42 @@ describe("launcher", () => {
     expect(again.body).toEqual({ state: "running", workerOrigin: run.workerOrigin });
     expect(w.boat.commands).toHaveLength(1);
     expect((await call(w, "/api/sandbox", { bearer: alice.token })).body.state).toBe("running");
+  });
+
+  test("an install registers, waits for approval, then gets its own sandbox", async () => {
+    const w = world();
+    const registered = await call(w, "/api/installs", { method: "POST" });
+    expect(registered.status).toBe(201);
+    const { installId, installToken } = registered.body as { installId: string; installToken: string };
+    expect(installId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(installToken).toMatch(/^cci_[A-Za-z0-9_-]{43}$/);
+
+    expect((await call(w, "/api/sandbox", { method: "POST", bearer: installToken })).body).toEqual({ state: "waitlist" });
+    expect(w.boat.creates).toHaveLength(0);
+
+    await w.registry.approve(installKey(installId), w.clock.now);
+    const run = await startUntilRunning(w, installToken);
+    expect(w.boat.creates[0]).toMatchObject({ idempotencyKey: "cloudchromium-install:" + installId + "-0" });
+    expect(w.boat.commands[0]!.command.env!.CLOUD_CHROME_PRINCIPAL_ID).toBe(ORIGIN + "/auth#" + encodeURIComponent(installKey(installId)));
+    expect((await call(w, "/api/sandbox", { bearer: installToken })).body)
+      .toEqual({ state: "running", workerOrigin: run.workerOrigin });
+
+    // A second install is a different key and gets no access to the first sandbox.
+    const other = (await call(w, "/api/installs", { method: "POST" })).body as { installToken: string };
+    expect((await call(w, "/api/sandbox", { bearer: other.installToken })).body).toEqual({ state: "waitlist" });
+    // A made-up token in the install format is not an install.
+    const fake = "cci_" + "A".repeat(43);
+    expect((await call(w, "/api/sandbox", { bearer: fake })).status).toBe(401);
+  });
+
+  test("install registration stops at the daily cap", async () => {
+    const w = world(3, 2);
+    expect((await call(w, "/api/installs", { method: "POST" })).status).toBe(201);
+    expect((await call(w, "/api/installs", { method: "POST" })).status).toBe(201);
+    const third = await call(w, "/api/installs", { method: "POST" });
+    expect(third.status).toBe(429);
+    expect(third.body.errorCode).toBe("INSTALL_CAP_REACHED");
+    expect((await call(w, "/api/installs")).status).toBe(405);
   });
 
   test("anonymous and logged-out callers cannot start sandboxes", async () => {

@@ -82,13 +82,26 @@ export const productLoginFlow = pgTable("product_login_flow", {
 }, (table) => [index("product_login_flow_expires_at_idx").on(table.expiresAt)]);
 
 /**
- * One row per account approved for a cloud sandbox. A row exists only after
- * an operator approves the account; the launcher fills in the boat sandbox.
+ * One row per installation of the browser that turned on Cloud browsing
+ * (decision D6). The browser keeps the token; only its SHA-256 is stored.
+ */
+export const cloudInstall = pgTable("cloud_install", {
+  installId: text("install_id").primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+}, (table) => [index("cloud_install_created_at_idx").on(table.createdAt)]);
+
+/**
+ * One row per account or installation approved for a cloud sandbox. A row
+ * exists only after an operator approves it; the launcher fills in the boat
+ * sandbox. `user_id` is a Better Auth user id, or `install:<installId>` for an
+ * installation, so it no longer references the user table.
  *
  * status: stopped | starting | running | stopping | error
  */
 export const cloudSandbox = pgTable("cloud_sandbox", {
-  userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  userId: text("user_id").primaryKey(),
   approvedAt: timestamp("approved_at", { withTimezone: true }).notNull(),
   sandboxId: text("sandbox_id").unique(),
   workerOrigin: text("worker_origin"),
@@ -103,5 +116,5 @@ export const cloudSandbox = pgTable("cloud_sandbox", {
 }, (table) => [index("cloud_sandbox_status_idx").on(table.status)]);
 
 export const authSchema = {
-  user, session, account, verification, productSession, productLoginFlow, cloudSandbox
+  user, session, account, verification, productSession, productLoginFlow, cloudInstall, cloudSandbox
 };

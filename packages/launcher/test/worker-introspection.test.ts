@@ -12,7 +12,9 @@ import { WorkerActivity } from "../../../services/control-plane/src/activity";
 import {
   LauncherSessionProvider, startLauncherHeartbeat
 } from "../../../services/control-plane/src/auth/launcher-session-provider";
-import { createLauncherHandler, Launcher, MemorySandboxRegistry, sandboxSecret, type BoatApi } from "../src";
+import {
+  createLauncherHandler, installKey, Launcher, MemoryInstallRegistry, MemorySandboxRegistry, sandboxSecret, type BoatApi
+} from "../src";
 
 const LAUNCHER_SECRET = "launcher-secret-that-is-at-least-32-chars";
 const SANDBOX = "bx_worker01";
@@ -34,8 +36,9 @@ async function launcherServer() {
   const launcher = new Launcher({
     registry, boat: {} as BoatApi, launcherSecret: LAUNCHER_SECRET, launcherOrigin: origin, goldenSnapshot: "golden"
   });
+  const installs = new MemoryInstallRegistry();
   const handle = createLauncherHandler({
-    provider, launcher, cronSecret: "cron-secret-0123456789",
+    provider, launcher, installs, cronSecret: "cron-secret-0123456789",
     authRoutes: createProductAuthRoutes({ auth, provider, publicOrigin: origin, signUpOpen: true })
   });
   listener.reload({ fetch: async (request) => await handle(request) ?? new Response("nf", { status: 404 }) });
@@ -55,7 +58,7 @@ async function launcherServer() {
     })).json() as any;
     return { token: session.sessionId as string, subjectId: session.subjectId as string };
   }
-  return { origin, registry, provider, signIn, post };
+  return { origin, registry, provider, installs, signIn, post };
 }
 
 describe("worker sessions through the launcher", () => {
@@ -97,6 +100,35 @@ describe("worker sessions through the launcher", () => {
     expect(logout.status).toBe(200);
     expect(await l.provider.getSession(owner.token)).toBeUndefined();
     expect((await spaces(owner.token)).status).toBe(403);
+  });
+
+  test("an install token reaches its own worker and no other", async () => {
+    const l = await launcherServer();
+    const mine = await (await l.post("/api/installs", {})).json() as { installId: string; installToken: string };
+    const theirs = await (await l.post("/api/installs", {})).json() as { installId: string; installToken: string };
+    const key = installKey(mine.installId);
+    await l.registry.approve(key, Date.now());
+    await l.registry.update(key, { sandboxId: SANDBOX, status: "running" });
+
+    const worker = createStandaloneControlPlane({
+      authToken: "operator-token-for-tests",
+      hostname: "127.0.0.1",
+      port: 0,
+      principalId: l.provider.subjectFor(key),
+      activity: new WorkerActivity(),
+      productIdentityProvider: new LauncherSessionProvider({
+        launcherOrigin: l.origin, sandboxId: SANDBOX, sandboxSecret: await sandboxSecret(LAUNCHER_SECRET, SANDBOX), cacheMs: 0
+      })
+    });
+    cleanups.push(() => worker.stop());
+    const spaces = (token: string) => fetch(new URL("/product/spaces", worker.commandUrl), {
+      headers: { authorization: "Bearer " + token }
+    });
+
+    const allowed = await spaces(mine.installToken);
+    expect(allowed.status).toBe(200);
+    expect(JSON.stringify(await allowed.json())).toContain(worker.spaceId);
+    expect((await spaces(theirs.installToken)).status).toBe(403);
   });
 
   test("a wrong sandbox secret is refused by the launcher", async () => {
