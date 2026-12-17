@@ -173,7 +173,8 @@ describe("launcher", () => {
     // Running is stable and makes no further boat calls.
     const again = await call(w, "/api/sandbox", { method: "POST", bearer: alice.token });
     expect(again.body).toEqual({
-      state: "running", workerOrigin: run.workerOrigin, nativeBridgeToken: w.boat.commands[0]!.command.env!.CLOUD_CHROME_BRIDGE_VALUE
+      state: "running", workerOrigin: run.workerOrigin, nativeBridgeToken: w.boat.commands[0]!.command.env!.CLOUD_CHROME_BRIDGE_VALUE,
+      subjectId: alice.subjectId
     });
     // The bridge credential goes to a private file before the worker starts.
     expect(w.boat.commands[0]!.command.command.startsWith(BRIDGE_FILE_PREFIX)).toBe(true);
@@ -198,7 +199,8 @@ describe("launcher", () => {
     expect(w.boat.commands[0]!.command.env!.CLOUD_CHROME_PRINCIPAL_ID).toBe(ORIGIN + "/auth#" + encodeURIComponent(installKey(installId)));
     expect((await call(w, "/api/sandbox", { bearer: installToken })).body).toEqual({
       state: "running", workerOrigin: run.workerOrigin,
-      nativeBridgeToken: w.boat.commands[0]!.command.env!.CLOUD_CHROME_BRIDGE_VALUE
+      nativeBridgeToken: w.boat.commands[0]!.command.env!.CLOUD_CHROME_BRIDGE_VALUE,
+      subjectId: ORIGIN + "/auth#" + encodeURIComponent(installKey(installId))
     });
 
     // A second install is a different key and gets no access to the first sandbox.

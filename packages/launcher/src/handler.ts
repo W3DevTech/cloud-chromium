@@ -108,7 +108,9 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
           : await launcher.ensure(owner.key, owner.subjectId);
         const headers: Record<string, string> = "retryAfterSeconds" in status
           ? { "retry-after": String(status.retryAfterSeconds) } : {};
-        return json(status, status.state === "busy" ? 503 : 200, headers);
+        // A running sandbox also names the subject its worker knows the caller as.
+        const body = status.state === "running" ? { ...status, subjectId: owner.subjectId } : status;
+        return json(body, status.state === "busy" ? 503 : 200, headers);
       }
       if (path === "/api/sessions/introspect") {
         requireMethod(request, "POST");
