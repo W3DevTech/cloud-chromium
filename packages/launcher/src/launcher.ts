@@ -1,7 +1,7 @@
 import { BOOTING_STATES, READY_STATES, type BoatApi } from "./boat";
 import type { SandboxRecord, SandboxRegistry } from "./registry";
 import { installKey } from "./installs";
-import { nativeBridgeToken, sandboxSecret, verifySandboxSecret } from "./secret";
+import { nativeBridgeToken, principalProof, sandboxSecret, verifySandboxSecret } from "./secret";
 
 /** What `/api/sandbox` tells the app. The app polls until `running`. */
 export type LaunchStatus =
@@ -186,11 +186,18 @@ export class Launcher {
       origin = await boat.host(sandbox.id, this.workerPort);
       await registry.update(userId, { workerOrigin: origin });
     }
-    if (await this.healthy(origin)) {
+    const handover = record.previousPrincipal !== undefined;
+    // During an owner handover a healthy worker proves nothing until the start
+    // command has run since the re-key: an old worker that survived a quick
+    // resume still runs under the previous owner. Then it must also show the
+    // new owner's proof.
+    const startedSinceRekey = record.workerStartedAtMs !== undefined;
+    if ((!handover || startedSinceRekey) &&
+      await this.healthy(origin, handover ? await principalProof(subjectId) : undefined)) {
       if (record.status !== "running") {
         await registry.update(userId, { status: "running", lastActiveAtMs: now, lastError: null });
       }
-      if (record.previousPrincipal !== undefined) {
+      if (handover) {
         // The worker is up under its new owner, so its migration has run.
         await registry.update(userId, { previousPrincipal: null });
       }
@@ -249,7 +256,8 @@ export class Launcher {
    * - the account has none: the install's sandbox (stopped first) becomes the
    *   account's, and its next start migrates the worker's owner;
    * - the account has one: the install's is stopped and deleted after 7 days.
-   * Safe to repeat; the install's row is gone after the first call.
+   * Safe to repeat: the adopted install's row is gone after the first call,
+   * and a kept sandbox's deletion deadline is set once and never pushed back.
    */
   async linkInstall(installId: string, userId: string, installSubjectId: string): Promise<LinkOutcome> {
     const { registry } = this.options;
@@ -265,6 +273,9 @@ export class Launcher {
     if (account === undefined || account.sandboxId === undefined) {
       const result = await registry.rekey(fromKey, userId, install.sandboxId === undefined ? undefined : installSubjectId);
       if (result === "rekeyed") {
+        // A worker found before the move runs under the install's owner. Forget
+        // it, so the next start replaces it rather than trusting its health.
+        await registry.update(userId, { workerOrigin: null, workerStartedAtMs: null });
         return install.sandboxId === undefined ? "approval_only" : "adopted";
       }
     }
@@ -273,7 +284,10 @@ export class Launcher {
       await registry.revokeApproval(fromKey);
       return "kept_account";
     }
-    await registry.update(fromKey, { deleteAfterMs: this.now() + INSTALL_SANDBOX_KEEP_MS });
+    // Set once: repeating the link (sign in again, a retry) must not push the deletion back.
+    if (install.deleteAfterMs === undefined) {
+      await registry.update(fromKey, { deleteAfterMs: this.now() + INSTALL_SANDBOX_KEEP_MS });
+    }
     return "kept_account";
   }
 
@@ -329,13 +343,15 @@ export class Launcher {
     });
   }
 
-  private async healthy(origin: string): Promise<boolean> {
+  /** A 200 from /healthz; with `proof`, also the worker's owner proof header. */
+  private async healthy(origin: string, proof?: string): Promise<boolean> {
     try {
       const response = await this.fetchImpl(new URL("/healthz", origin), {
         signal: AbortSignal.timeout(3_000), redirect: "manual"
       });
       await response.body?.cancel();
-      return response.status === 200;
+      return response.status === 200 &&
+        (proof === undefined || response.headers.get("x-cloud-chrome-principal") === proof);
     } catch {
       return false;
     }

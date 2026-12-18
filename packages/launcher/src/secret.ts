@@ -37,3 +37,13 @@ export function constantTimeEqual(left: string, right: string): boolean {
   }
   return difference === 0;
 }
+
+/**
+ * What a worker shows on /healthz (header `x-cloud-chrome-principal`) to prove
+ * the owner it runs under: the first 32 hex characters of SHA-256(principal id).
+ * The worker computes the same value in services/control-plane.
+ */
+export async function principalProof(principalId: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(principalId));
+  return Buffer.from(digest).toString("hex").slice(0, 32);
+}

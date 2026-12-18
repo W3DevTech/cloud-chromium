@@ -9,6 +9,7 @@ import {
   standaloneConfigFromEnvironment
 } from "../src";
 import type { ChromiumRuntimeConfig } from "../src/chromium-runtime";
+import { principalProof } from "../src/standalone-server";
 
 function command(instance: ReturnType<typeof createStandaloneControlPlane>) {
   return {
@@ -66,6 +67,8 @@ describe("standalone control-plane server", () => {
       const health = await fetch(instance.healthUrl);
       expect(health.status).toBe(200);
       expect(await health.json()).toEqual({ status: "ok" });
+      // The launcher reads this to tell which owner the worker runs under.
+      expect(health.headers.get("x-cloud-chrome-principal")).toBe(principalProof("manual-user"));
 
       const unauthorized = await fetch(instance.commandUrl, {
         method: "POST",

@@ -188,6 +188,49 @@ function syncScenarios(label: string, make: () => Promise<{ t: Harness; reapAll?
       expect(bobProfiles[0]).toMatchObject({ name: "Bob's" });
     });
 
+    test("unlinking an install takes its tabs and Spaces off the account's other devices", async () => {
+      const { t } = await make();
+      const alice = await t.signIn("u-" + crypto.randomUUID() + "@example.test");
+      const laptop = await t.install(alice);
+      const desktop = await t.install(alice);
+      const phone = await t.install(alice);
+      const put = (who: typeof laptop, name: string) => t.call("/api/sync/spaces", {
+        method: "PUT", bearer: who.installToken,
+        body: { installId: who.installId, deviceName: name, spaces: [{ spaceId: "s", name: "W", tabs: [tab("https://example.test/" + name)] }] }
+      });
+      for (const [who, name] of [[laptop, "Laptop"], [desktop, "Desktop"], [phone, "Phone"]] as const) {
+        expect((await put(who, name)).status).toBe(200);
+      }
+      const ids = async (bearer: string, query = "") =>
+        ((await t.call("/api/sync/spaces" + query, { bearer })).body.devices as any[]).map((d) => d.installId).sort();
+      expect(await ids(desktop.installToken)).toEqual([laptop.installId, phone.installId].sort());
+
+      // Signed out with its own token.
+      expect((await t.call("/api/installs/unlink", { bearer: laptop.installToken, body: {} })).status).toBe(200);
+      expect(await ids(desktop.installToken)).toEqual([phone.installId]);
+      expect(await ids(alice.token)).toEqual([desktop.installId, phone.installId].sort());
+      // Removed from the account by its session.
+      expect((await t.call("/api/installs/unlink", { bearer: alice.token, body: { installId: phone.installId } })).status).toBe(200);
+      expect(await ids(desktop.installToken)).toEqual([]);
+      expect(await ids(alice.token)).toEqual([desktop.installId]);
+      // An unlinked install no longer reaches sync, so it cannot put the snapshot back.
+      expect((await put(laptop, "Laptop")).status).toBe(403);
+      expect(await ids(alice.token)).toEqual([desktop.installId]);
+    });
+
+    test("profile avatars are limited to Chromium's default icons", async () => {
+      const { t } = await make();
+      const alice = await t.signIn("a-" + crypto.randomUUID() + "@example.test");
+      const device = await t.install(alice);
+      const put = (avatarIndex: number) => t.call("/api/sync/profiles", {
+        method: "PUT", bearer: device.installToken,
+        body: { profiles: [{ profileSyncId: crypto.randomUUID(), name: "P", avatarIndex }] }
+      });
+      expect((await put(55)).status).toBe(200);
+      expect((await put(56)).status).toBe(400);
+      expect((await put(1000)).status).toBe(400);
+    });
+
     test("uploads are validated", async () => {
       const { t } = await make();
       const alice = await t.signIn("v-" + crypto.randomUUID() + "@example.test");
@@ -373,6 +416,22 @@ describe.skipIf(databaseUrl === undefined)("synced spaces and profiles on Postgr
     const left = (await store.listSnapshots(alice.userId)).map((s) => s.installId).sort();
     expect(left).toEqual([recent.installId, seen.installId].sort());
     expect((await store.listProfiles(alice.userId)).map((p) => p.profileSyncId)).toEqual([liveProfile]);
+  });
+
+  test("reap also drops the snapshot of an install that is no longer linked, however fresh", async () => {
+    const t = postgresHarness();
+    const alice = await t.signIn("unl-" + crypto.randomUUID() + "@example.test");
+    await client.db.insert(user).values({ id: alice.userId, name: "S", email: alice.userId + "@sync.example.test" }).onConflictDoNothing();
+    emails.push(alice.userId);
+    const linked = await t.install(alice);
+    const gone = await t.install(alice);
+    const store = new DrizzleSyncStore(client.db);
+    for (const install of [linked, gone]) {
+      await store.putSnapshot(alice.userId, install.installId, "D", [], Date.now());
+    }
+    await new DrizzleInstallRegistry(client.db).unlink(gone.installId);
+    expect(await store.reap(Date.now() - SYNC_SNAPSHOT_TTL_MS)).toBe(1);
+    expect((await store.listSnapshots(alice.userId)).map((s) => s.installId)).toEqual([linked.installId]);
   });
 
   test("deleting the account removes its snapshots and profiles", async () => {

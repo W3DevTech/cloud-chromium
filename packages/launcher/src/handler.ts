@@ -206,9 +206,12 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
           }
           installId = field(await readJson(request), "installId");
         }
-        if (await installs.unlink(installId, onlyUserId) === undefined) {
+        const previousUserId = await installs.unlink(installId, onlyUserId);
+        if (previousUserId === undefined) {
           throw new LauncherError(404, "INSTALL_NOT_LINKED", "This install is not linked to your account");
         }
+        // Its open tabs and Spaces must not stay listed on the account's other devices.
+        await sync?.deleteSnapshot(previousUserId, installId);
         await launcher.unlinkInstall(installId);
         return json({ status: "unlinked", installId, subjectId: provider.subjectFor(installKey(installId)) });
       }

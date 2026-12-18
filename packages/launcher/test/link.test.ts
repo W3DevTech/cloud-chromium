@@ -22,6 +22,7 @@ import {
   Launcher,
   MemoryInstallRegistry,
   MemorySandboxRegistry,
+  principalProof,
   sandboxSecret,
   type BoatApi,
   type BoatCommand,
@@ -38,6 +39,8 @@ class FakeBoat implements BoatApi {
   readonly sandboxes = new Map<string, BoatSandbox>();
   readonly commands: Array<{ id: string; command: BoatCommand }> = [];
   readonly deleted: string[] = [];
+  /** The owner each sandbox's running worker was started under; undefined until a start command ran. */
+  readonly workers = new Map<string, string>();
   async create() {
     // Unique across stacks: Postgres keeps sandbox ids unique across the whole table.
     const sandbox = { id: "bx_" + crypto.randomUUID().replaceAll("-", "").slice(0, 16), state: "idle" };
@@ -47,7 +50,11 @@ class FakeBoat implements BoatApi {
   async get(id: string) { const s = this.sandboxes.get(id); return s === undefined ? undefined : { ...s }; }
   async resume(id: string) { this.sandboxes.get(id)!.state = "idle"; }
   async stop(id: string) { this.sandboxes.get(id)!.state = "archived"; }
-  async run(id: string, command: BoatCommand) { this.commands.push({ id, command }); }
+  async run(id: string, command: BoatCommand) {
+    this.commands.push({ id, command });
+    // start-worker.sh replaces a worker that runs under another owner.
+    this.workers.set(id, command.env!.CLOUD_CHROME_PRINCIPAL_ID!);
+  }
   async delete(id: string) { this.deleted.push(id); this.sandboxes.delete(id); }
   async host(id: string) { return "https://" + id.replace("_", "-") + "-8787.on.boat.dev"; }
 }
@@ -63,11 +70,16 @@ interface Stack {
 function stack(registry: SandboxRegistry, installs: InstallRegistry): Stack {
   const boat = new FakeBoat();
   const clock = { now: Date.parse("2026-12-10T12:00:00Z") };
-  // Every worker answers its health check as soon as it is asked.
-  // A worker answers its health check once the launcher has run its start command.
+  // A worker answers its health check, naming its owner, once a start command
+  // ran for its sandbox or when a test planted one that survived a resume.
   const fakeFetch = (async (input: string | URL | Request) => {
     const host = new URL(input instanceof Request ? input.url : input).hostname;
-    return new Response(null, { status: boat.commands.some(({ id }) => host.startsWith(id.replace("_", "-"))) ? 200 : 502 });
+    for (const [id, principal] of boat.workers) {
+      if (host.startsWith(id.replace("_", "-"))) {
+        return new Response(null, { status: 200, headers: { "x-cloud-chrome-principal": await principalProof(principal) } });
+      }
+    }
+    return new Response(null, { status: 502 });
   }) as typeof fetch;
   const launcher = new Launcher({
     registry, boat, launcherSecret: LAUNCHER_SECRET, launcherOrigin: ORIGIN, goldenSnapshot: "golden",
@@ -129,6 +141,57 @@ function linkScenarios(label: string, make: () => Promise<{ s: Stack; newUser: (
       expect((await s.registry.get(userId))!.previousPrincipal).toBeUndefined();
     });
 
+    test("a worker that survived the stop and resume under the old owner is replaced, not trusted", async () => {
+      const { s, newUser } = await make();
+      const userId = await newUser();
+      const installId = await newInstall(s, true);
+      const sandboxId = await runUntilHealthy(s, installKey(installId));
+      await s.installs.link(installId, userId, s.clock.now);
+      await s.launcher.linkInstall(installId, userId, subject(installKey(installId)));
+      // Boat's quick resume keeps the old process, still owned by the install's subject.
+      expect((await s.registry.get(userId))!.workerStartedAtMs).toBeUndefined();
+      expect((await s.registry.get(userId))!.workerOrigin).toBeUndefined();
+      s.boat.commands.length = 0;
+      expect(s.boat.workers.get(sandboxId)).toBe(subject(installKey(installId)));
+
+      // The old worker answers /healthz with 200, but the start command must still run
+      // with the previous owner named, and the hint stays until the new owner answers.
+      expect((await s.launcher.ensure(userId, subject(userId))).state).toBe("starting"); // resumes the sandbox
+      expect(s.boat.commands).toHaveLength(0);
+      expect((await s.launcher.ensure(userId, subject(userId))).state).toBe("starting");
+      expect(s.boat.commands).toHaveLength(1);
+      expect(s.boat.commands[0]!.command.env!.CLOUD_CHROME_PREVIOUS_PRINCIPAL_ID).toBe(subject(installKey(installId)));
+      expect(s.boat.workers.get(sandboxId)).toBe(subject(userId));
+      expect((await s.registry.get(userId))!.previousPrincipal).toBe(subject(installKey(installId)));
+      expect((await s.launcher.ensure(userId, subject(userId))).state).toBe("running");
+      expect((await s.registry.get(userId))!.previousPrincipal).toBeUndefined();
+    });
+
+    test("during a handover, a worker still answering under the old owner is not accepted", async () => {
+      const { s, newUser } = await make();
+      const userId = await newUser();
+      const installId = await newInstall(s, true);
+      const sandboxId = await runUntilHealthy(s, installKey(installId));
+      await s.installs.link(installId, userId, s.clock.now);
+      await s.launcher.linkInstall(installId, userId, subject(installKey(installId)));
+      // The start command ran, but the old worker has not gone yet.
+      const run = s.boat.run.bind(s.boat);
+      s.boat.run = async (id, command) => { s.boat.commands.push({ id, command }); };
+      s.boat.workers.set(sandboxId, subject(installKey(installId)));
+      s.boat.commands.length = 0;
+      for (let poll = 0; poll < 3; poll += 1) {
+        expect((await s.launcher.ensure(userId, subject(userId))).state).toBe("starting");
+      }
+      expect(s.boat.commands).toHaveLength(1);
+      expect((await s.registry.get(userId))!.previousPrincipal).toBe(subject(installKey(installId)));
+      // After the restart window the start command runs again and the new owner takes over.
+      s.boat.run = run;
+      s.clock.now += 100_000;
+      expect((await s.launcher.ensure(userId, subject(userId))).state).toBe("starting");
+      expect((await s.launcher.ensure(userId, subject(userId))).state).toBe("running");
+      expect((await s.registry.get(userId))!.previousPrincipal).toBeUndefined();
+    });
+
     test("an approved install without a sandbox hands its approval to the account", async () => {
       const { s, newUser } = await make();
       const userId = await newUser();
@@ -176,9 +239,14 @@ function linkScenarios(label: string, make: () => Promise<{ s: Stack; newUser: (
       expect(kept).toMatchObject({ sandboxId: installSandbox, status: "stopped" });
       expect(kept.deleteAfterMs).toBe(s.clock.now + INSTALL_SANDBOX_KEEP_MS);
 
-      // Repeating the link is harmless, and the reaper waits out the 7 days.
+      // Repeating the link, even days later, does not push the deletion back, so the
+      // reaper still waits out the original 7 days and no longer.
+      const deadline = kept.deleteAfterMs;
       expect(await s.launcher.reapDetailed()).toEqual({ stopped: [], deleted: [] });
-      s.clock.now += 6 * DAY;
+      s.clock.now += 3 * DAY;
+      expect(await s.launcher.linkInstall(installId, userId, subject(installKey(installId)))).toBe("kept_account");
+      expect((await s.registry.get(installKey(installId)))!.deleteAfterMs).toBe(deadline);
+      s.clock.now += 3 * DAY;
       expect((await s.launcher.reapDetailed()).deleted).toEqual([]);
       expect(s.boat.deleted).toEqual([]);
       s.clock.now += 2 * DAY;
@@ -447,6 +515,22 @@ describe("link and unlink routes", () => {
     const secret = await sandboxSecret(LAUNCHER_SECRET, sandboxId);
     expect((await t.call("/api/sessions/introspect", { bearer: secret, body: { sandboxId, token: device.installToken } })).body)
       .toEqual({ active: false });
+  });
+
+  test("linking again later does not push back the deletion of a kept install sandbox", async () => {
+    const t = server();
+    const erin = await t.signIn("erin@example.test");
+    const device = await t.install();
+    await t.s.registry.approve(erin.userId, t.s.clock.now);
+    await runUntilHealthy(t.s, erin.userId);
+    await t.s.registry.approve(installKey(device.installId), t.s.clock.now);
+    await runUntilHealthy(t.s, installKey(device.installId));
+    const link = () => t.call("/api/installs/link", { bearer: erin.token, body: { installToken: device.installToken } });
+    expect((await link()).status).toBe(200);
+    const deadline = (await t.s.registry.get(installKey(device.installId)))!.deleteAfterMs!;
+    t.s.clock.now += 3 * DAY;
+    expect((await link()).status).toBe(200);
+    expect((await t.s.registry.get(installKey(device.installId)))!.deleteAfterMs).toBe(deadline);
   });
 
   test("unlink with a session needs the install to be that account's", async () => {

@@ -117,6 +117,15 @@ export interface StandaloneControlPlane {
   stop(): Promise<void>;
 }
 
+/**
+ * What a worker shows on /healthz to prove which owner it runs under: the
+ * first 32 hex characters of SHA-256(principal id). The launcher computes the
+ * same value (packages/launcher/src/secret.ts) to check a handover finished.
+ */
+export function principalProof(principalId: string): string {
+  return createHash("sha256").update(principalId).digest("hex").slice(0, 32);
+}
+
 const DEFAULTS = {
   chromeBinary: "deps/chromium/out/Default/CloudChromium",
   headless: true,
@@ -374,6 +383,7 @@ function createStandaloneControlPlaneWithRuntime(
   const server = new BunCommandServer(new HttpCommandEndpoint(transport), {
     authentication: { token: authToken },
     healthPath: config.healthPath ?? DEFAULTS.healthPath,
+    healthPrincipalProof: principalProof(principalId),
     hostname: config.hostname ?? DEFAULTS.hostname,
     path: config.path ?? DEFAULTS.path,
     port: config.port ?? 8787,

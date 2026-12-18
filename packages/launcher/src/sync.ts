@@ -1,4 +1,4 @@
-import { and, eq, gte, lt, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, gte, lt, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { accountProfile, cloudInstall, deviceSpaceSnapshot, type AuthDatabase } from "@cloud-chrome/auth";
 
 /** Limits on what one install may upload (design section D). */
@@ -8,6 +8,8 @@ export const SYNC_MAX_PAYLOAD_BYTES = 256 * 1024;
 /** Snapshots of installs not seen for this long are dropped by the reaper. */
 export const SYNC_SNAPSHOT_TTL_MS = 30 * 24 * 3600_000;
 export const SYNC_MAX_PROFILES = 100;
+/** Chromium has 56 default avatar icons (indexes 0 to 55); anything else crashes icon lookups. */
+export const SYNC_MAX_AVATAR_INDEX = 55;
 
 export interface SyncedTab {
   title: string;
@@ -47,7 +49,13 @@ export interface SyncStore {
   putSnapshot(userId: string, installId: string, deviceName: string, spaces: SyncedSpace[], nowMs: number): Promise<void>;
   /** The account's snapshots, except the one for `exceptInstallId`. */
   listSnapshots(userId: string, exceptInstallId?: string): Promise<DeviceSnapshot[]>;
-  /** Drops snapshots of installs not seen since `cutoffMs` and profile tombstones older than it. Returns how many snapshots went. */
+  /** Removes one install's snapshot from an account, as when the install unlinks. */
+  deleteSnapshot(userId: string, installId: string): Promise<void>;
+  /**
+   * Drops snapshots of installs not seen since `cutoffMs`, snapshots of installs
+   * no longer linked to their account, and profile tombstones older than the
+   * cutoff. Returns how many snapshots went.
+   */
   reap(cutoffMs: number): Promise<number>;
   listProfiles(userId: string): Promise<SyncedProfile[]>;
   upsertProfiles(userId: string, profiles: ProfileUpsert[], nowMs: number): Promise<void>;
@@ -145,7 +153,7 @@ export function parseProfileUpserts(value: unknown): ProfileUpsert[] {
     }
     seen.add(profileSyncId);
     const avatarIndex = profile.avatarIndex;
-    if (typeof avatarIndex !== "number" || !Number.isInteger(avatarIndex) || avatarIndex < 0 || avatarIndex > 1000) {
+    if (typeof avatarIndex !== "number" || !Number.isInteger(avatarIndex) || avatarIndex < 0 || avatarIndex > SYNC_MAX_AVATAR_INDEX) {
       throw new SyncValidationError("avatarIndex is invalid");
     }
     const deleted = profile.deleted ?? false;
@@ -162,6 +170,10 @@ export class MemorySyncStore implements SyncStore {
 
   async putSnapshot(userId: string, installId: string, deviceName: string, spaces: SyncedSpace[], nowMs: number): Promise<void> {
     this.snapshots.set(userId + "\0" + installId, { userId, installId, deviceName, spaces, updatedAtMs: nowMs });
+  }
+
+  async deleteSnapshot(userId: string, installId: string): Promise<void> {
+    this.snapshots.delete(userId + "\0" + installId);
   }
 
   async listSnapshots(userId: string, exceptInstallId?: string): Promise<DeviceSnapshot[]> {
@@ -211,6 +223,11 @@ export class DrizzleSyncStore implements SyncStore {
       });
   }
 
+  async deleteSnapshot(userId: string, installId: string): Promise<void> {
+    await this.db.delete(deviceSpaceSnapshot)
+      .where(and(eq(deviceSpaceSnapshot.userId, userId), eq(deviceSpaceSnapshot.installId, installId)));
+  }
+
   async listSnapshots(userId: string, exceptInstallId?: string): Promise<DeviceSnapshot[]> {
     const rows = await this.db.select().from(deviceSpaceSnapshot).where(
       exceptInstallId === undefined
@@ -230,8 +247,16 @@ export class DrizzleSyncStore implements SyncStore {
     // An install is seen when it called the launcher or uploaded since the cutoff.
     const seen = this.db.select({ installId: cloudInstall.installId }).from(cloudInstall)
       .where(gte(cloudInstall.lastSeenAt, cutoff));
+    // A snapshot also goes when its install is no longer linked to its account
+    // (it signed out some other way than the unlink route), however fresh.
+    const stillLinked = this.db.select({ one: sql`1` }).from(cloudInstall).where(and(
+      eq(cloudInstall.installId, deviceSpaceSnapshot.installId), eq(cloudInstall.userId, deviceSpaceSnapshot.userId)
+    ));
     const dropped = await this.db.delete(deviceSpaceSnapshot)
-      .where(and(lt(deviceSpaceSnapshot.updatedAt, cutoff), notInArray(deviceSpaceSnapshot.installId, seen)))
+      .where(or(
+        and(lt(deviceSpaceSnapshot.updatedAt, cutoff), notInArray(deviceSpaceSnapshot.installId, seen)),
+        notExists(stillLinked)
+      ))
       .returning({ installId: deviceSpaceSnapshot.installId });
     await this.db.delete(accountProfile)
       .where(and(eq(accountProfile.deleted, true), lt(accountProfile.updatedAt, cutoff)));

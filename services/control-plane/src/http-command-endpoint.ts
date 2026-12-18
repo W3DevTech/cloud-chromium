@@ -383,6 +383,11 @@ export interface BunCommandServerOptions {
     token: string;
   };
   healthPath?: string;
+  /**
+   * Sent as `x-cloud-chrome-principal` on health checks, so the launcher can
+   * tell which owner a worker runs under (see `principalProof`).
+   */
+  healthPrincipalProof?: string;
   hostname?: string;
   path?: string;
   port?: number;
@@ -729,7 +734,9 @@ export class BunCommandServer {
               message: "Health endpoint only accepts GET"
             }, 405, { allow: "GET" });
           }
-          return jsonResponse({ status: "ok" });
+          return jsonResponse({ status: "ok" }, 200,
+            this.options.healthPrincipalProof === undefined
+              ? {} : { "x-cloud-chrome-principal": this.options.healthPrincipalProof });
         }
         const artifactId = requestPath.startsWith(artifactPath + "/")
           ? requestPath.slice(artifactPath.length + 1)

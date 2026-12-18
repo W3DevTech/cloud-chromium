@@ -16671,10 +16671,10 @@ index 0000000000000000000000000000000000000000..7cbd2f0396fe4f09039800e1407bab01
 +}
 diff --git a/chrome/browser/cloud_chrome/account/cloud_account_browsertest.cc b/chrome/browser/cloud_chrome/account/cloud_account_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b42131c58d
+index 0000000000000000000000000000000000000000..7948041095ea3304fccc4a672cd2a76c47d82637
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/account/cloud_account_browsertest.cc
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,684 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -16687,6 +16687,7 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +#include <atomic>
 +#include <memory>
 +#include <string>
++#include <string_view>
 +
 +#include "base/base64.h"
 +#include "base/command_line.h"
@@ -16724,9 +16725,15 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +namespace cloud_chrome::account {
 +namespace {
 +
-+// The fake launcher keeps the same port in the PRE_ test and the test that
-+// follows, because a session is only valid for the origin that issued it.
-+constexpr int kLauncherPort = 39517;
++// A PRE_ test and the test that follows it must see the same origin, because a
++// session is only valid for the origin that issued it. Only those chains use a
++// fixed port (each its own, none shared with another suite); every other test
++// takes an ephemeral one, so parallel test processes never race for a port.
++constexpr int kRestartPort = 39517;
++constexpr int kExpiredLinkedPort = 39523;
++constexpr int kExpiredUnlinkedPort = 39524;
++constexpr int kOtherOriginPreTestPort = 39525;
++constexpr int kOtherOriginTestPort = 39526;
 +
 +constexpr char kInstallId[] = "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
 +constexpr char kInstallToken[] =
@@ -16742,11 +16749,15 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +// only the trailing-slash routes and checks Origin on POSTs.
 +class CloudAccountBrowserTest : public InProcessBrowserTest {
 + protected:
++  // 0 is an ephemeral port.
++  virtual int Port() const { return 0; }
++  virtual base::TimeDelta SessionLifetime() const { return base::Days(1); }
++
 +  void SetUpCommandLine(base::CommandLine* command_line) override {
 +    InProcessBrowserTest::SetUpCommandLine(command_line);
 +    launcher_.RegisterRequestHandler(base::BindRepeating(
 +        &CloudAccountBrowserTest::Serve, base::Unretained(this)));
-+    ASSERT_TRUE(launcher_.InitializeAndListen(kLauncherPort));
++    ASSERT_TRUE(launcher_.InitializeAndListen(Port()));
 +    command_line->AppendSwitchASCII(
 +        "cloudchromium-launcher-origin-for-testing",
 +        launcher_.base_url().GetWithEmptyPath().spec());
@@ -16811,7 +16822,7 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +          "\",\"subjectId\":\"" + kSubject + "\",\"email\":\"" + kEmail +
 +          "\",\"credentialType\":\"product-session\",\"expiresAtMs\":" +
 +          base::NumberToString(
-+              (base::Time::Now() + base::Days(1))
++              (base::Time::Now() + SessionLifetime())
 +                  .InMillisecondsFSinceUnixEpoch()) +
 +          "}");
 +    } else if (request.relative_url == "/api/installs/link/") {
@@ -16827,6 +16838,10 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +          !install_token || *install_token != kInstallToken) {
 +        response->set_code(net::HTTP_UNAUTHORIZED);
 +        response->set_content("{\"error\":\"NOT_AUTHORIZED\"}");
++      } else if (linked_elsewhere_) {
++        response->set_code(net::HTTP_CONFLICT);
++        response->set_content(
++            "{\"errorCode\":\"INSTALL_LINKED_TO_OTHER_ACCOUNT\"}");
 +      } else {
 +        response->set_code(static_cast<net::HttpStatusCode>(link_status_.load()));
 +        response->set_content("{\"status\":\"linked\"}");
@@ -16837,12 +16852,18 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +        base::AutoLock lock(lock_);
 +        last_unlink_bearer_ = bearer;
 +      }
++      response->set_code(
++          static_cast<net::HttpStatusCode>(unlink_status_.load()));
++      if (unlink_status_ == 200) {
++        linked_elsewhere_ = false;
++      }
 +      response->set_content("{\"status\":\"unlinked\"}");
 +    } else if (request.relative_url == "/api/product/logout/") {
 +      ++revoke_calls_;
-+      response->set_code(bearer == std::string("Bearer ") + kSessionToken
-+                             ? net::HTTP_OK
-+                             : net::HTTP_UNAUTHORIZED);
++      response->set_code(
++          bearer != std::string("Bearer ") + kSessionToken
++              ? net::HTTP_UNAUTHORIZED
++              : static_cast<net::HttpStatusCode>(revoke_status_.load()));
 +      response->set_content("{\"status\":\"revoked\"}");
 +    } else {
 +      response->set_code(net::HTTP_NOT_FOUND);
@@ -16920,13 +16941,59 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +  std::atomic<int> unlink_calls_{0};
 +  std::atomic<int> revoke_calls_{0};
 +  std::atomic<int> link_status_{200};
++  std::atomic<int> unlink_status_{200};
++  std::atomic<int> revoke_status_{200};
++  // The server still has this install linked to another account until an
++  // unlink succeeds.
++  std::atomic<bool> linked_elsewhere_{false};
 +  std::atomic<bool> foreign_authorization_{false};
++};
++
++// Restart chains: each keeps the same origin before and after the restart.
++class CloudAccountRestartBrowserTest : public CloudAccountBrowserTest {
++ protected:
++  int Port() const override { return kRestartPort; }
++};
++
++// A session that runs out within seconds, as the real one does within
++// minutes to hours (15 minutes by default, 24 hours at most).
++class CloudAccountShortSessionBrowserTest : public CloudAccountBrowserTest {
++ protected:
++  base::TimeDelta SessionLifetime() const override { return base::Seconds(3); }
++  bool SessionHasExpired() {
++    return base::test::RunUntil([&] { return !service()->session_valid(); });
++  }
++};
++
++class CloudAccountExpiredLinkedBrowserTest
++    : public CloudAccountShortSessionBrowserTest {
++ protected:
++  int Port() const override { return kExpiredLinkedPort; }
++};
++
++class CloudAccountExpiredUnlinkedBrowserTest
++    : public CloudAccountShortSessionBrowserTest {
++ protected:
++  int Port() const override { return kExpiredUnlinkedPort; }
++};
++
++// The saved session was issued by another product origin.
++class CloudAccountOtherOriginBrowserTest : public CloudAccountBrowserTest {
++ protected:
++  int Port() const override {
++    return std::string_view(::testing::UnitTest::GetInstance()
++                                ->current_test_info()
++                                ->name())
++                   .starts_with("PRE_")
++               ? kOtherOriginPreTestPort
++               : kOtherOriginTestPort;
++  }
 +};
 +
 +// Signing in works end to end and links this install, with the install token
 +// from the install client. The session is stored encrypted. The next test
 +// restarts the browser and finds it again.
-+IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest,
++IN_PROC_BROWSER_TEST_F(CloudAccountRestartBrowserTest,
 +                       PRE_SessionPersistsAcrossRestart) {
 +  ASSERT_TRUE(base::test::RunUntil([&] { return service()->loaded(); }));
 +  EXPECT_FALSE(service()->signed_in());
@@ -16977,7 +17044,8 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +  EXPECT_NE(nullptr, Find(checks, "Cloud sandbox"));
 +}
 +
-+IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, SessionPersistsAcrossRestart) {
++IN_PROC_BROWSER_TEST_F(CloudAccountRestartBrowserTest,
++                       SessionPersistsAcrossRestart) {
 +  ASSERT_TRUE(base::test::RunUntil([&] { return service()->loaded(); }));
 +  EXPECT_TRUE(service()->signed_in());
 +  EXPECT_EQ(kEmail, service()->email());
@@ -17051,6 +17119,205 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +            Find(StatusChecks(), "Linked")->state);
 +}
 +
++// The unlink failing (server error) must not forget the account: the server
++// still has the install linked, so sign-out reports failure and everything
++// stays for a retry.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, SignOutKeepsAccountWhenUnlinkFails) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++  unlink_status_ = 500;
++
++  base::test::TestFuture<bool> failed;
++  service()->SignOut(failed.GetCallback());
++  EXPECT_FALSE(failed.Get());
++  EXPECT_EQ(1, unlink_calls_.load());
++  EXPECT_EQ(0, revoke_calls_.load());
++  EXPECT_TRUE(service()->signed_in());
++  EXPECT_TRUE(service()->linked());
++  EXPECT_EQ(kSessionToken, service()->session_token());
++  EXPECT_TRUE(
++      g_browser_process->local_state()->GetBoolean("cloud_chrome.account.linked"));
++  EXPECT_FALSE(service()->sign_out_in_progress());
++
++  // Retrying once the server answers finishes the sign-out.
++  unlink_status_ = 200;
++  base::test::TestFuture<bool> retried;
++  service()->SignOut(retried.GetCallback());
++  EXPECT_TRUE(retried.Get());
++  EXPECT_FALSE(service()->signed_in());
++  EXPECT_EQ(1, revoke_calls_.load());
++}
++
++// Revoking the session failing keeps the session so the user can retry. The
++// install is already unlinked by then.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, SignOutKeepsSessionWhenRevokeFails) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++  revoke_status_ = 500;
++
++  base::test::TestFuture<bool> failed;
++  service()->SignOut(failed.GetCallback());
++  EXPECT_FALSE(failed.Get());
++  EXPECT_EQ(1, unlink_calls_.load());
++  EXPECT_EQ(1, revoke_calls_.load());
++  EXPECT_FALSE(service()->linked());
++  EXPECT_TRUE(service()->signed_in());
++  EXPECT_EQ(kSessionToken, service()->session_token());
++  EXPECT_FALSE(
++      g_browser_process->local_state()
++          ->GetString("cloud_chrome.account.session_encrypted")
++          .empty());
++
++  revoke_status_ = 200;
++  base::test::TestFuture<bool> retried;
++  service()->SignOut(retried.GetCallback());
++  EXPECT_TRUE(retried.Get());
++  EXPECT_FALSE(service()->signed_in());
++  EXPECT_TRUE(g_browser_process->local_state()
++                  ->GetString("cloud_chrome.account.session_encrypted")
++                  .empty());
++}
++
++// The server refusing the session on link (revoked) forgets it.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, LinkUnauthorizedClearsTheSession) {
++  link_status_ = 401;
++  ASSERT_TRUE(SignIn());
++  ASSERT_TRUE(base::test::RunUntil([&] { return !service()->signed_in(); }));
++  EXPECT_TRUE(service()->session_token().empty());
++  EXPECT_FALSE(service()->linked());
++  EXPECT_TRUE(g_browser_process->local_state()
++                  ->GetString("cloud_chrome.account.session_encrypted")
++                  .empty());
++  EXPECT_EQ(1, link_calls_.load());
++}
++
++// The install is still linked to another account on the server (that
++// account's session ran out here): signing in as someone else releases the old
++// link with the install token and links again.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, LinkConflictReleasesTheOldLink) {
++  linked_elsewhere_ = true;
++  ASSERT_TRUE(SignInAndWaitForLink());
++  EXPECT_EQ(2, link_calls_.load());
++  EXPECT_EQ(1, unlink_calls_.load());
++  {
++    base::AutoLock lock(lock_);
++    EXPECT_EQ(std::string("Bearer ") + kInstallToken, last_unlink_bearer_);
++  }
++  EXPECT_TRUE(service()->link_error().empty());
++}
++
++// If the old link cannot be released, the user is told and nothing is linked.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, LinkConflictThatCannotBeReleasedIsReported) {
++  linked_elsewhere_ = true;
++  unlink_status_ = 500;
++  ASSERT_TRUE(SignIn());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !service()->link_error().empty(); }));
++  EXPECT_FALSE(service()->linked());
++  EXPECT_EQ(1, link_calls_.load());
++  EXPECT_EQ(1, unlink_calls_.load());
++}
++
++// The product session lasts minutes to hours; the install stays linked, still
++// shows the account, and signing out still unlinks it with the install token.
++IN_PROC_BROWSER_TEST_F(CloudAccountShortSessionBrowserTest,
++                       SignOutAfterTheSessionExpiredStillUnlinks) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++  ASSERT_TRUE(SessionHasExpired());
++  EXPECT_FALSE(service()->session_valid());
++  EXPECT_TRUE(service()->signed_in());
++  EXPECT_TRUE(service()->linked());
++  EXPECT_EQ(kEmail, service()->display_name());
++  const auto checks = StatusChecks();
++  EXPECT_EQ(kEmail, Find(checks, "Account")->detail);
++  EXPECT_EQ(status::CloudStatusState::kPass, Find(checks, "Linked")->state);
++
++  base::test::TestFuture<bool> result;
++  service()->SignOut(result.GetCallback());
++  EXPECT_TRUE(result.Get());
++  EXPECT_EQ(1, unlink_calls_.load());
++  {
++    base::AutoLock lock(lock_);
++    EXPECT_EQ(std::string("Bearer ") + kInstallToken, last_unlink_bearer_);
++  }
++  // The expired session is not sent for revoking.
++  EXPECT_EQ(0, revoke_calls_.load());
++  EXPECT_FALSE(service()->signed_in());
++  EXPECT_FALSE(service()->linked());
++  EXPECT_FALSE(g_browser_process->local_state()->GetBoolean(
++      "cloud_chrome.account.linked"));
++}
++
++// An expired session while linked survives a restart: the account stays, and
++// sign-out then unlinks the install.
++IN_PROC_BROWSER_TEST_F(CloudAccountExpiredLinkedBrowserTest,
++                       PRE_ExpiredSessionStaysLinkedAcrossRestart) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++  ASSERT_TRUE(SessionHasExpired());
++}
++
++IN_PROC_BROWSER_TEST_F(CloudAccountExpiredLinkedBrowserTest,
++                       ExpiredSessionStaysLinkedAcrossRestart) {
++  ASSERT_TRUE(base::test::RunUntil([&] { return service()->loaded(); }));
++  EXPECT_FALSE(service()->session_valid());
++  EXPECT_TRUE(service()->signed_in());
++  EXPECT_TRUE(service()->linked());
++  EXPECT_EQ(kEmail, service()->email());
++  // Nothing signed in or linked again, and nothing was unlinked behind the
++  // user's back.
++  EXPECT_EQ(0, link_calls_.load());
++  EXPECT_EQ(0, unlink_calls_.load());
++
++  base::test::TestFuture<bool> result;
++  service()->SignOut(result.GetCallback());
++  EXPECT_TRUE(result.Get());
++  EXPECT_EQ(1, unlink_calls_.load());
++  EXPECT_FALSE(service()->signed_in());
++}
++
++// An expired session that never got linked leaves nothing on the server, so
++// the next start forgets it.
++IN_PROC_BROWSER_TEST_F(CloudAccountExpiredUnlinkedBrowserTest,
++                       PRE_ExpiredUnlinkedSessionIsCleared) {
++  link_status_ = 500;
++  ASSERT_TRUE(SignIn());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !service()->link_error().empty(); }));
++  ASSERT_TRUE(SessionHasExpired());
++  EXPECT_FALSE(service()->signed_in());
++  EXPECT_FALSE(g_browser_process->local_state()
++                   ->GetString("cloud_chrome.account.session_encrypted")
++                   .empty());
++}
++
++IN_PROC_BROWSER_TEST_F(CloudAccountExpiredUnlinkedBrowserTest,
++                       ExpiredUnlinkedSessionIsCleared) {
++  ASSERT_TRUE(base::test::RunUntil([&] { return service()->loaded(); }));
++  EXPECT_FALSE(service()->signed_in());
++  EXPECT_TRUE(service()->session_token().empty());
++  PrefService* local_state = g_browser_process->local_state();
++  EXPECT_TRUE(
++      local_state->GetString("cloud_chrome.account.session_encrypted").empty());
++  EXPECT_FALSE(local_state->GetBoolean("cloud_chrome.account.linked"));
++  EXPECT_EQ(0, unlink_calls_.load());
++}
++
++// A session from another product origin is left alone, and is not ours.
++IN_PROC_BROWSER_TEST_F(CloudAccountOtherOriginBrowserTest,
++                       PRE_SessionOfAnotherOriginIsKeptButNotUsed) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++}
++
++IN_PROC_BROWSER_TEST_F(CloudAccountOtherOriginBrowserTest,
++                       SessionOfAnotherOriginIsKeptButNotUsed) {
++  ASSERT_TRUE(base::test::RunUntil([&] { return service()->loaded(); }));
++  EXPECT_FALSE(service()->signed_in());
++  EXPECT_TRUE(service()->session_token().empty());
++  EXPECT_FALSE(g_browser_process->local_state()
++                   ->GetString("cloud_chrome.account.session_encrypted")
++                   .empty());
++  EXPECT_EQ(0, unlink_calls_.load());
++  EXPECT_EQ(0, link_calls_.load());
++}
++
 +// An authorization URL on another origin is never opened.
 +IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, ForeignAuthorizationIsRejected) {
 +  foreign_authorization_ = true;
@@ -17094,10 +17361,10 @@ index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b4
 +}  // namespace cloud_chrome::account
 diff --git a/chrome/browser/cloud_chrome/account/cloud_account_service.cc b/chrome/browser/cloud_chrome/account/cloud_account_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112aa61fc0f3
+index 0000000000000000000000000000000000000000..10cbdcf2d477d9be75c7d6d23fba4bcff2e0d1c5
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/account/cloud_account_service.cc
-@@ -0,0 +1,729 @@
+@@ -0,0 +1,849 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17113,6 +17380,7 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +#include "base/json/json_writer.h"
 +#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_util.h"
++#include "base/task/single_thread_task_runner.h"
 +#include "base/task/thread_pool.h"
 +#include "base/values.h"
 +#include "chrome/browser/browser_process.h"
@@ -17290,12 +17558,19 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +  return !CustomProductOrigin().has_value();
 +}
 +
-+bool CloudAccountService::signed_in() const {
++bool CloudAccountService::session_valid() const {
 +  return !session_token_.empty() && expires_at_ > base::Time::Now();
 +}
 +
++bool CloudAccountService::signed_in() const {
++  return linked_ || session_valid();
++}
++
 +std::string CloudAccountService::display_name() const {
-+  return email_.empty() ? subject_id_ : email_;
++  if (!email_.empty()) {
++    return email_;
++  }
++  return subject_id_.empty() ? "CloudChromium account" : subject_id_;
 +}
 +
 +std::string CloudAccountService::LoginPath(const std::string& step) const {
@@ -17351,10 +17626,13 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +  loading_ = false;
 +  PrefService* local_state =
 +      g_browser_process ? g_browser_process->local_state() : nullptr;
++  bool leftover_link = false;
 +  if (local_state && encryptor_) {
 +    const std::string stored = local_state->GetString(kSessionPref);
 +    std::string ciphertext;
 +    std::string plaintext;
++    bool foreign_origin = false;
++    bool restored = false;
 +    if (!stored.empty()) {
 +      std::optional<base::DictValue> blob;
 +      if (base::Base64Decode(stored, &ciphertext) &&
@@ -17369,24 +17647,46 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +          blob ? blob->FindDouble("expiresAtMs") : std::nullopt;
 +      const bool current_origin =
 +          origin && *origin == url::Origin::Create(product_origin()).Serialize();
-+      if (token && !token->empty() && subject && !subject->empty() && expiry &&
-+          current_origin &&
-+          base::Time::FromMillisecondsSinceUnixEpoch(*expiry) >
-+              base::Time::Now()) {
-+        session_token_ = *token;
-+        subject_id_ = *subject;
-+        email_ = email ? *email : std::string();
-+        session_origin_ = *origin;
-+        expires_at_ = base::Time::FromMillisecondsSinceUnixEpoch(*expiry);
-+        linked_ = local_state->GetBoolean(kLinkedPref);
-+      } else if (!current_origin) {
++      const bool readable = token && !token->empty() && subject &&
++                            !subject->empty() && expiry && current_origin;
++      if (readable) {
++        // An expired session is kept while the install is linked: the link
++        // (and the install token) outlive it, and the account stays shown.
++        const bool expired = base::Time::FromMillisecondsSinceUnixEpoch(
++                                 *expiry) <= base::Time::Now();
++        const bool linked = local_state->GetBoolean(kLinkedPref);
++        if (!expired || linked) {
++          session_token_ = *token;
++          subject_id_ = *subject;
++          email_ = email ? *email : std::string();
++          session_origin_ = *origin;
++          expires_at_ = base::Time::FromMillisecondsSinceUnixEpoch(*expiry);
++          linked_ = linked;
++          restored = true;
++        }
++      } else if (!current_origin && origin) {
 +        // Another product origin's session: keep it, but it is not ours.
-+      } else {
-+        // Unreadable or expired: forget it.
++        foreign_origin = true;
++      }
++      if (!restored && !foreign_origin) {
++        // Unreadable, or expired and never linked: nothing on the server to
++        // undo through the session, so forget it.
 +        local_state->ClearPref(kSessionPref);
-+        local_state->ClearPref(kLinkedPref);
 +      }
 +    }
++    // The saved session could not be read but the install is still linked on
++    // the server: unlink it with the install token rather than leave the
++    // account's sandbox and tabs reachable from a browser that shows nothing.
++    // The flag stays until that succeeds, so a failure is retried next start.
++    leftover_link = !restored && !foreign_origin &&
++                    local_state->GetBoolean(kLinkedPref) && uses_launcher();
++    if (!restored && !foreign_origin && !leftover_link) {
++      local_state->ClearPref(kLinkedPref);
++    }
++  }
++  if (leftover_link) {
++    linked_ = true;
++    forgetting_ = true;
 +  }
 +  loaded_ = true;
 +  std::vector<base::OnceClosure> waiters;
@@ -17395,6 +17695,19 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +    std::move(waiter).Run();
 +  }
 +  Notify();
++  // Not from inside the OSCrypt callback that got us here: the launcher client
++  // asks OSCrypt for its own instance, which must not happen re-entrantly.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&CloudAccountService::ResumePendingWork,
++                     weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountService::ResumePendingWork() {
++  if (forgetting_) {
++    BeginUnlink();
++    return;
++  }
 +  Link();
 +}
 +
@@ -17522,7 +17835,7 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +    std::move(callback).Run(false, "Sign-in is already in progress.");
 +    return;
 +  }
-+  if (signed_in()) {
++  if (session_valid()) {
 +    std::move(callback).Run(true, std::string());
 +    return;
 +  }
@@ -17626,12 +17939,17 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +    FailSignIn("Sign-in could not be completed.");
 +    return;
 +  }
++  // Signing in again as the account this browser is already linked to keeps
++  // the link; another account cannot inherit it (its link then waits for the
++  // old one to be released, see OnLinkResponse).
++  const bool still_linked = linked_ && subject_id_ == *subject_id;
 +  session_token_ = *session_id;
 +  subject_id_ = *subject_id;
 +  email_ = email ? *email : std::string();
 +  session_origin_ = url::Origin::Create(product_origin()).Serialize();
 +  expires_at_ = base::Time::FromMillisecondsSinceUnixEpoch(*expiry);
-+  linked_ = false;
++  linked_ = still_linked;
++  conflict_retried_ = false;
 +  link_error_.clear();
 +  SaveLinked();
 +  if (!SaveSession()) {
@@ -17671,7 +17989,7 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +// --- Linking this install to the account ---
 +
 +void CloudAccountService::Link() {
-+  if (!signed_in() || linked_ || link_in_flight_ || !uses_launcher()) {
++  if (!session_valid() || linked_ || link_in_flight_ || !uses_launcher()) {
 +    return;
 +  }
 +  launcher::CloudLauncherClient* client = launcher::CloudLauncherClient::Get();
@@ -17688,7 +18006,7 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +void CloudAccountService::OnInstallCredentials(
 +    uint64_t generation,
 +    std::optional<launcher::InstallCredentials> credentials) {
-+  if (generation != generation_ || !signed_in()) {
++  if (generation != generation_ || !session_valid()) {
 +    return;
 +  }
 +  if (!credentials) {
@@ -17721,12 +18039,67 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +  } else if (status == 401) {
 +    // The session was revoked or has expired on the server.
 +    ClearSession();
++  } else if (status == 409 && !conflict_retried_) {
++    // This install is still linked to another account (it signed in here
++    // earlier and its session ran out). Whoever signs in here now takes the
++    // install over: release the old link with the install token, then retry.
++    conflict_retried_ = true;
++    ReleaseConflictingLink();
++    return;
++  } else if (status == 409) {
++    link_error_ =
++        "This browser is linked to another CloudChromium account and could "
++        "not be released. Sign out, then sign in again.";
 +  } else {
 +    link_error_ = status > 0
 +                      ? "The cloud service could not link this browser "
 +                        "(HTTP " + base::NumberToString(status) + ")."
 +                      : "The cloud service did not answer.";
 +  }
++  Notify();
++}
++
++void CloudAccountService::ReleaseConflictingLink() {
++  launcher::CloudLauncherClient* client = launcher::CloudLauncherClient::Get();
++  if (!client) {
++    link_in_flight_ = false;
++    link_error_ = "This browser is linked to another CloudChromium account.";
++    Notify();
++    return;
++  }
++  link_in_flight_ = true;
++  client->EnsureRegistered(
++      base::BindOnce(&CloudAccountService::OnConflictCredentials,
++                     weak_factory_.GetWeakPtr(), generation_));
++}
++
++void CloudAccountService::OnConflictCredentials(
++    uint64_t generation,
++    std::optional<launcher::InstallCredentials> credentials) {
++  if (generation != generation_ || !session_valid()) {
++    return;
++  }
++  if (!credentials) {
++    link_in_flight_ = false;
++    link_error_ = "This browser is linked to another CloudChromium account.";
++    Notify();
++    return;
++  }
++  Post("/api/installs/unlink/", credentials->install_token, "{}",
++       base::BindOnce(&CloudAccountService::OnConflictReleased,
++                      weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountService::OnConflictReleased(std::optional<std::string> body,
++                                             int status) {
++  link_in_flight_ = false;
++  if (IsSuccess(status) || status == 404) {
++    Link();
++    return;
++  }
++  link_error_ =
++      "This browser is linked to another CloudChromium account and could not "
++      "be released.";
 +  Notify();
 +}
 +
@@ -17750,17 +18123,23 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +    return;
 +  }
 +  sign_out_callbacks_.push_back(std::move(callback));
-+  if (sign_out_callbacks_.size() > 1) {
++  if (sign_out_callbacks_.size() > 1 || forgetting_) {
 +    return;  // The running sign-out answers every caller.
 +  }
 +  BumpGeneration();
++  // Sync stops now, not when the unlink is answered.
++  Notify();
 +  BeginUnlink();
 +}
 +
 +void CloudAccountService::BeginUnlink() {
 +  launcher::CloudLauncherClient* client = launcher::CloudLauncherClient::Get();
-+  if (!linked_ || !uses_launcher() || !client) {
++  if (!linked_ || !uses_launcher()) {
 +    Revoke();
++    return;
++  }
++  if (!client) {
++    FinishSignOut(false);  // Still linked: do not forget what we cannot undo.
 +    return;
 +  }
 +  client->EnsureRegistered(
@@ -17797,6 +18176,13 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +}
 +
 +void CloudAccountService::Revoke() {
++  if (!session_valid()) {
++    // Nothing to revoke: it has expired (or was never readable), and the
++    // unlink above did not need it.
++    ClearSession();
++    FinishSignOut(true);
++    return;
++  }
 +  Post(LoginPath("logout"), session_token_, "{}",
 +       base::BindOnce(&CloudAccountService::OnRevoked,
 +                      weak_factory_.GetWeakPtr()));
@@ -17818,6 +18204,7 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +}
 +
 +void CloudAccountService::FinishSignOut(bool success) {
++  forgetting_ = false;
 +  std::vector<SignOutCallback> callbacks;
 +  callbacks.swap(sign_out_callbacks_);
 +  Notify();
@@ -17829,10 +18216,10 @@ index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112a
 +}  // namespace cloud_chrome::account
 diff --git a/chrome/browser/cloud_chrome/account/cloud_account_service.h b/chrome/browser/cloud_chrome/account/cloud_account_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d353fb7c6a
+index 0000000000000000000000000000000000000000..bace7a8f042bf33cddaf040bf523f861c227e4e4
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/account/cloud_account_service.h
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,223 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17913,7 +18300,13 @@ index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d3
 +  void WhenLoaded(base::OnceClosure callback);
 +  bool loaded() const { return loaded_; }
 +
++  // This browser has a CloudChromium account: it is linked to one (which
++  // outlives the product session), or a session is still valid.
 +  bool signed_in() const;
++  // The product session is present and unexpired. It lasts minutes to hours,
++  // while the link and the install token (what sync uses) do not expire, so
++  // an expired session does not sign the browser out.
++  bool session_valid() const;
 +  const std::string& email() const { return email_; }
 +  const std::string& subject_id() const { return subject_id_; }
 +  // The product session token; the bearer for the product origin. Keep it out
@@ -17922,6 +18315,8 @@ index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d3
 +  base::Time expires_at() const { return expires_at_; }
 +  // The email, or the subject when the server did not tell us the email.
 +  std::string display_name() const;
++  // True while a sign-out (unlink, then revoke) is running. Sync pauses then.
++  bool sign_out_in_progress() const { return !sign_out_callbacks_.empty() || forgetting_; }
 +
 +  // Whether this install is linked to the account (POST /api/installs/link
 +  // succeeded and no unlink has happened since).
@@ -17944,8 +18339,10 @@ index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d3
 +  void CancelSignIn();
 +  bool sign_in_in_progress() const { return !!sign_in_callback_; }
 +
-+  // Unlinks this install and revokes the session, then forgets it. When the
-+  // server cannot be reached the session stays, so the user can try again.
++  // Unlinks this install and revokes the session, then forgets it. The unlink
++  // needs only the install token, so it runs even when the session has expired.
++  // When the server cannot be reached the account stays (still linked), so the
++  // user can try again; it is retried at the next start when it was a leftover.
 +  void SignOut(SignOutCallback callback);
 +
 +  // Links this install to the account now (also run after sign-in and at
@@ -17961,6 +18358,8 @@ index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d3
 +
 +  void OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor);
 +  void FinishLoading();
++  // Retries what a restart interrupted: undoing a leftover link, or linking.
++  void ResumePendingWork();
 +  void Post(const std::string& path,
 +            const std::string& bearer,
 +            std::string body,
@@ -17980,6 +18379,13 @@ index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d3
 +      uint64_t generation,
 +      std::optional<launcher::InstallCredentials> credentials);
 +  void OnLinkResponse(std::optional<std::string> body, int status);
++  // The install is linked to another account on the server: release it with
++  // the install token, then link again (once).
++  void ReleaseConflictingLink();
++  void OnConflictCredentials(
++      uint64_t generation,
++      std::optional<launcher::InstallCredentials> credentials);
++  void OnConflictReleased(std::optional<std::string> body, int status);
 +
 +  void BeginUnlink();
 +  void OnUnlinkCredentials(
@@ -18010,6 +18416,10 @@ index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d3
 +  bool linked_ = false;
 +  std::string link_error_;
 +  bool link_in_flight_ = false;
++  // The link was already retried after releasing another account's link.
++  bool conflict_retried_ = false;
++  // A leftover link (its session could not be read) is being undone.
++  bool forgetting_ = false;
 +
 +  // Sign-in in flight.
 +  SignInCallback sign_in_callback_;
@@ -18035,10 +18445,10 @@ index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d3
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_ACCOUNT_CLOUD_ACCOUNT_SERVICE_H_
 diff --git a/chrome/browser/cloud_chrome/account/cloud_account_settings_browsertest.cc b/chrome/browser/cloud_chrome/account/cloud_account_settings_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f485456129ac628ac008cb24a9aaa2f73ca1c55
+index 0000000000000000000000000000000000000000..76f080f9745a9f7217608201a8b7704529f65c78
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/account/cloud_account_settings_browsertest.cc
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,352 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -18093,8 +18503,6 @@ index 0000000000000000000000000000000000000000..5f485456129ac628ac008cb24a9aaa2f
 +namespace cloud_chrome::account {
 +namespace {
 +
-+constexpr int kLauncherPort = 39518;
-+
 +constexpr char kInstallId[] = "5d0a4a52-1c58-4d6c-bd0b-6f1c0a9d7e11";
 +constexpr char kInstallToken[] =
 +    "cci_settingsabcdefghijklmnopqrstuvwxyzABCDEF";
@@ -18131,7 +18539,7 @@ index 0000000000000000000000000000000000000000..5f485456129ac628ac008cb24a9aaa2f
 +    InProcessBrowserTest::SetUpCommandLine(command_line);
 +    launcher_.RegisterRequestHandler(base::BindRepeating(
 +        &CloudAccountSettingsBrowserTest::Serve, base::Unretained(this)));
-+    ASSERT_TRUE(launcher_.InitializeAndListen(kLauncherPort));
++    ASSERT_TRUE(launcher_.InitializeAndListen());
 +    command_line->AppendSwitchASCII(
 +        "cloudchromium-launcher-origin-for-testing",
 +        launcher_.base_url().GetWithEmptyPath().spec());
@@ -52316,10 +52724,10 @@ index 0000000000000000000000000000000000000000..4e0b73b22eeb8b42252da777abb9dd0e
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591dd51f769
+index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543b8ec8008
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc
-@@ -0,0 +1,799 @@
+@@ -0,0 +1,860 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -52364,6 +52772,9 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
 +#include "chrome/browser/global_features.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_avatar_icon_util.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/ui/browser.h"
 +#include "chrome/browser/ui/browser_commands.h"
@@ -52397,10 +52808,6 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +using command_bar::CommandBarItemKind;
 +using command_bar::CommandBarService;
 +using command_bar::CommandBarSnapshot;
-+
-+// A different port from the account test: a session is only valid for the
-+// origin that issued it.
-+constexpr int kLauncherPort = 39518;
 +
 +constexpr char kInstallId[] = "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
 +constexpr char kInstallToken[] =
@@ -52486,7 +52893,7 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +    InProcessBrowserTest::SetUpCommandLine(command_line);
 +    launcher_.RegisterRequestHandler(base::BindRepeating(
 +        &CloudTabSyncBrowserTest::Serve, base::Unretained(this)));
-+    ASSERT_TRUE(launcher_.InitializeAndListen(kLauncherPort));
++    ASSERT_TRUE(launcher_.InitializeAndListen());
 +    command_line->AppendSwitchASCII(
 +        "cloudchromium-launcher-origin-for-testing",
 +        launcher_.base_url().GetWithEmptyPath().spec());
@@ -52526,7 +52933,9 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +            request.method == net::test_server::METHOD_PUT ? "PUT" : "GET",
 +            request.relative_url, bearer, request.content});
 +      }
-+      if (bearer != std::string("Bearer ") + kSessionToken) {
++      // Sync speaks with the install's own token, which does not expire like
++      // the product session does.
++      if (bearer != std::string("Bearer ") + kInstallToken) {
 +        response->set_code(net::HTTP_UNAUTHORIZED);
 +        response->set_content("{\"errorCode\":\"NOT_AUTHORIZED\"}");
 +        return response;
@@ -52592,14 +53001,16 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +          std::string("{\"sessionId\":\"") + kSessionToken +
 +          "\",\"subjectId\":\"" + kSubject + "\",\"email\":\"" + kEmail +
 +          "\",\"credentialType\":\"product-session\",\"expiresAtMs\":" +
-+          base::NumberToString((base::Time::Now() + base::Days(1))
-+                                   .InMillisecondsFSinceUnixEpoch()) +
++          base::NumberToString(
++              (base::Time::Now() + base::Seconds(session_lifetime_seconds_.load()))
++                  .InMillisecondsFSinceUnixEpoch()) +
 +          "}");
 +    } else if (path == "/api/installs/link/") {
 +      response->set_content("{\"status\":\"linked\"}");
-+    } else if (path == "/api/installs/unlink/" ||
-+               path == "/api/product/logout/") {
-+      response->set_content("{\"status\":\"ok\"}");
++    } else if (path == "/api/installs/unlink/") {
++      response->set_content("{\"status\":\"unlinked\"}");
++    } else if (path == "/api/product/logout/") {
++      response->set_content("{\"status\":\"revoked\"}");
 +    } else {
 +      response->set_code(net::HTTP_NOT_FOUND);
 +    }
@@ -52781,6 +53192,7 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +  std::unique_ptr<network::SimpleURLLoader> approval_loader_;
 +  base::Lock lock_;
 +  std::vector<Recorded> recorded_;
++  std::atomic<int> session_lifetime_seconds_{24 * 3600};
 +  std::string devices_json_ = "{\"devices\":[]}";
 +  std::map<std::string, base::DictValue> profiles_;
 +  base::test::ScopedFeatureList feature_list_;
@@ -52826,7 +53238,7 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +
 +  const std::vector<Recorded> puts = Requests("PUT", "/api/sync/spaces/");
 +  const Recorded& upload = puts.back();
-+  EXPECT_EQ(std::string("Bearer ") + kSessionToken, upload.bearer);
++  EXPECT_EQ(std::string("Bearer ") + kInstallToken, upload.bearer);
 +  const std::optional<base::DictValue> body = ParseBody(upload);
 +  ASSERT_TRUE(body);
 +  EXPECT_EQ(kInstallId, *body->FindString("installId"));
@@ -52917,6 +53329,54 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +  EXPECT_EQ(std::string::npos, cleared.back().body.find("title2.html"));
 +  SpinFor(base::Milliseconds(1500));
 +  EXPECT_EQ(cleared.size(), Count("PUT", "/api/sync/spaces/"));
++}
++
++// Signing out stops sync at once: nothing more is sent or polled, and the
++// other devices' tabs are dropped from memory.
++IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest, SignOutStopsSyncAndClearsDevices) {
++  SetDevicesJson(RemoteDevicesJson());
++  ASSERT_TRUE(SignInAndWaitForLink());
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  OpenTab(WindowOf(space_id), Page("/title2.html"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return Count("PUT", "/api/sync/spaces/") >= 1 && !sync()->devices().empty();
++  }));
++
++  base::test::TestFuture<bool> signed_out;
++  account()->SignOut(signed_out.GetCallback());
++  ASSERT_TRUE(signed_out.Get());
++  EXPECT_FALSE(sync()->active());
++  EXPECT_TRUE(sync()->devices().empty());
++  EXPECT_TRUE(sync()->account_profiles().empty());
++
++  const size_t after_sign_out = SyncRequestCount();
++  OpenTab(WindowOf(space_id), Page("/simple.html"));
++  SpinFor(base::Seconds(1));
++  EXPECT_EQ(after_sign_out, SyncRequestCount());
++}
++
++// The product session runs out within minutes to hours; sync goes on, with the
++// install's token, for as long as the install is linked.
++IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest, SyncContinuesAfterTheSessionExpires) {
++  session_lifetime_seconds_ = 2;
++  SetDevicesJson(RemoteDevicesJson());
++  ASSERT_TRUE(SignInAndWaitForLink());
++  ASSERT_TRUE(base::test::RunUntil([&] { return !account()->session_valid(); }));
++  EXPECT_TRUE(account()->signed_in());
++  EXPECT_TRUE(sync()->active());
++
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  OpenTab(WindowOf(space_id), Page("/title2.html"));
++  const std::string expected = Page("/title2.html").spec();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    const auto urls = LastUploadedUrls(space_id);
++    return urls && std::ranges::find(*urls, expected) != urls->end();
++  }));
++  EXPECT_FALSE(sync()->devices().empty());
++  EXPECT_EQ(std::string("Bearer ") + kInstallToken,
++            Requests("PUT", "/api/sync/spaces/").back().bearer);
 +}
 +
 +// The other devices' tabs appear in the command bar's "Other devices" section;
@@ -53036,7 +53496,8 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +  EXPECT_TRUE(prefs->GetString(prefs::kCloudChromeProfileSyncId).empty());
 +
 +  const std::string other_id = NewProfileSyncId();
-+  AddAccountProfile(other_id, "Work laptop", 4);
++  // An index no icon has, as a tampered answer could carry.
++  AddAccountProfile(other_id, "Work laptop", 1000);
 +  ASSERT_TRUE(SignInAndWaitForLink());
 +
 +  // The profile got its ID once, and was published under it.
@@ -53048,7 +53509,7 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +  EXPECT_TRUE(IsValidProfileSyncId(id));
 +  {
 +    const std::vector<Recorded> puts = Requests("PUT", "/api/sync/profiles/");
-+    EXPECT_EQ(std::string("Bearer ") + kSessionToken, puts.back().bearer);
++    EXPECT_EQ(std::string("Bearer ") + kInstallToken, puts.back().bearer);
 +    const std::optional<base::DictValue> body = ParseBody(puts.back());
 +    ASSERT_TRUE(body);
 +    bool found = false;
@@ -53105,6 +53566,14 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +  }
 +  ASSERT_NE(nullptr, bound);
 +  EXPECT_NE(profile, bound);
++  {
++    ProfileAttributesEntry* entry =
++        g_browser_process->profile_manager()
++            ->GetProfileAttributesStorage()
++            .GetProfileAttributesWithPath(bound->GetPath());
++    ASSERT_NE(nullptr, entry);
++    EXPECT_TRUE(profiles::IsDefaultAvatarIconIndex(entry->GetAvatarIconIndex()));
++  }
 +  EXPECT_TRUE(bound->GetPrefs()->GetBoolean(
 +      prefs::kCloudChromeProfileSyncEnabled));
 +  // It is no longer on offer, and an unknown ID creates nothing.
@@ -53121,10 +53590,10 @@ index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc4f6d6dec07b856b27d6fe4ddd04a9c0b822a8a
+index 0000000000000000000000000000000000000000..522062781556b71ce3396e72c2f375b66be99b84
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.cc
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,403 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53460,7 +53929,8 @@ index 0000000000000000000000000000000000000000..bc4f6d6dec07b856b27d6fe4ddd04a9c
 +    }
 +    std::string name(base::TrimWhitespaceASCII(profile.name, base::TRIM_ALL));
 +    profile.name = name.empty() ? "Profile" : Truncated(name, kMaxNameBytes);
-+    profile.avatar_index = std::clamp(profile.avatar_index, 0, 1000);
++    profile.avatar_index =
++        std::clamp(profile.avatar_index, 0, kMaxAvatarIndex);
 +    result.push_back(std::move(profile));
 +  }
 +  return result;
@@ -53520,7 +53990,7 @@ index 0000000000000000000000000000000000000000..bc4f6d6dec07b856b27d6fe4ddd04a9c
 +        .profile_sync_id = *id,
 +        .name = Truncated(*name, kMaxNameBytes),
 +        .avatar_index = std::clamp(entry->FindInt("avatarIndex").value_or(0),
-+                                   0, 1000),
++                                   0, kMaxAvatarIndex),
 +        .deleted = entry->FindBool("deleted").value_or(false)});
 +  }
 +  return result;
@@ -53529,10 +53999,10 @@ index 0000000000000000000000000000000000000000..bc4f6d6dec07b856b27d6fe4ddd04a9c
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3be9cf62d13189c2c9efbd029f7b46d94519a19
+index 0000000000000000000000000000000000000000..5b65eb318f0761298f7767b799b4cbbc1a7a2414
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,191 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53570,6 +54040,9 @@ index 0000000000000000000000000000000000000000..e3be9cf62d13189c2c9efbd029f7b46d
 +inline constexpr size_t kMaxNameBytes = 200;
 +inline constexpr size_t kMaxDeviceNameBytes = 100;
 +inline constexpr size_t kMaxProfiles = 100;
++// Chromium has at most 56 default avatar icons (indexes 0..55, fewer on some
++// platforms); a larger index crashes icon lookups, so none is stored.
++inline constexpr int kMaxAvatarIndex = 55;
 +
 +// How often the service uploads at most, and polls while a window is focused.
 +inline constexpr base::TimeDelta kUploadInterval = base::Seconds(30);
@@ -53707,7 +54180,7 @@ index 0000000000000000000000000000000000000000..e3be9cf62d13189c2c9efbd029f7b46d
 +
 +// Cuts the name to the server limit; "Profile" when empty. Drops entries with
 +// an invalid ID, entries beyond kMaxProfiles, and clamps the avatar index to
-+// the server's 0..1000.
++// the real icon range, 0..kMaxAvatarIndex.
 +std::vector<SyncedProfile> CleanProfiles(std::vector<SyncedProfile> profiles);
 +
 +// The body of PUT /api/sync/profiles.
@@ -53723,10 +54196,10 @@ index 0000000000000000000000000000000000000000..e3be9cf62d13189c2c9efbd029f7b46d
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_TAB_SYNC_MODEL_H_
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model_unittest.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc70d6c9b763964833ff9f5963717128110f0438
+index 0000000000000000000000000000000000000000..51975da8e807ef05c2b6ed89d45a135ed9e0f80b
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model_unittest.cc
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,326 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -54012,7 +54485,7 @@ index 0000000000000000000000000000000000000000..bc70d6c9b763964833ff9f5963717128
 +  EXPECT_EQ("Profile", cleaned[0].name);
 +  EXPECT_EQ(0, cleaned[0].avatar_index);
 +  EXPECT_EQ(kMaxNameBytes, cleaned[1].name.size());
-+  EXPECT_EQ(1000, cleaned[1].avatar_index);
++  EXPECT_EQ(kMaxAvatarIndex, cleaned[1].avatar_index);
 +  EXPECT_TRUE(cleaned[1].deleted);
 +}
 +
@@ -54041,16 +54514,24 @@ index 0000000000000000000000000000000000000000..bc70d6c9b763964833ff9f5963717128
 +  ASSERT_EQ(1u, parsed->size());
 +  EXPECT_EQ((SyncedProfile{id, "Work", 3, true}), (*parsed)[0]);
 +  EXPECT_FALSE(ParseProfilesResponse("{}"));
++
++  // An avatar index outside Chromium's icon range never reaches a profile.
++  const auto wild = ParseProfilesResponse(
++      R"({"profiles":[{"profileSyncId":")" + id +
++      R"(","name":"W","avatarIndex":1000,"deleted":false}]})");
++  ASSERT_TRUE(wild);
++  ASSERT_EQ(1u, wild->size());
++  EXPECT_EQ(kMaxAvatarIndex, (*wild)[0].avatar_index);
 +}
 +
 +}  // namespace
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207e8725f45
+index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f4418c69137
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.cc
-@@ -0,0 +1,667 @@
+@@ -0,0 +1,747 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -54066,6 +54547,7 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_split.h"
 +#include "base/strings/utf_string_conversions.h"
++#include "base/task/single_thread_task_runner.h"
 +#include "base/values.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
@@ -54076,6 +54558,7 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_attributes_entry.h"
 +#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_avatar_icon_util.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/profiles/profile_window.h"
 +#include "chrome/browser/tab_list/tab_list_interface.h"
@@ -54111,6 +54594,10 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +// (published or created from the account), so "Profiles on your account" does
 +// not offer them again, also while their profile is not loaded.
 +constexpr char kBoundProfilesPref[] = "cloud_chrome.tab_sync.bound_profile_ids";
++// Whether the server may hold a non-empty snapshot of this install's tabs. It
++// survives a restart, so turning "Sync open tabs" off and restarting before the
++// empty snapshot went out still takes the old tabs off the account.
++constexpr char kSpacesUploadedPref[] = "cloud_chrome.tab_sync.spaces_uploaded";
 +
 +constexpr size_t kMaxBodyBytes = 1024 * 1024;
 +
@@ -54191,6 +54678,22 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +void CloudTabSyncService::RegisterLocalStatePrefs(
 +    PrefRegistrySimple* registry) {
 +  registry->RegisterListPref(kBoundProfilesPref);
++  registry->RegisterBooleanPref(kSpacesUploadedPref, false);
++}
++
++// static
++bool CloudTabSyncService::SpacesMayBeOnServer() {
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  return local_state && local_state->GetBoolean(kSpacesUploadedPref);
++}
++
++// static
++void CloudTabSyncService::SetSpacesMayBeOnServer(bool value) {
++  if (PrefService* local_state =
++          g_browser_process ? g_browser_process->local_state() : nullptr) {
++    local_state->SetBoolean(kSpacesUploadedPref, value);
++  }
 +}
 +
 +// static
@@ -54210,8 +54713,8 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +
 +bool CloudTabSyncService::active() const {
 +  account::CloudAccountService* account = account::CloudAccountService::Get();
-+  return account && account->loaded() && account->signed_in() &&
-+         account->linked() && account->uses_launcher();
++  return account && account->loaded() && account->linked() &&
++         !account->sign_out_in_progress() && account->uses_launcher();
 +}
 +
 +void CloudTabSyncService::AddObserver(Observer* observer) {
@@ -54246,6 +54749,8 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +  was_active_ = false;
 +  ++generation_;
 +  tick_timer_.Stop();
++  install_token_.clear();
++  credentials_in_flight_ = false;
 +  spaces_up_loader_.reset();
 +  profiles_up_loader_.reset();
 +  devices_loader_.reset();
@@ -54267,8 +54772,56 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +  OnTick();
 +}
 +
++bool CloudTabSyncService::EnsureCredentials() {
++  if (!install_token_.empty()) {
++    return true;
++  }
++  launcher::CloudLauncherClient* client = launcher::CloudLauncherClient::Get();
++  if (credentials_in_flight_ || !client) {
++    return false;
++  }
++  credentials_in_flight_ = true;
++  // On a fresh task: this can run inside the account service's OSCrypt
++  // callback, and the launcher client asks OSCrypt for its own instance.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&CloudTabSyncService::FetchCredentials,
++                     weak_factory_.GetWeakPtr(), generation_));
++  return false;
++}
++
++void CloudTabSyncService::FetchCredentials(uint64_t generation) {
++  launcher::CloudLauncherClient* client = launcher::CloudLauncherClient::Get();
++  if (generation != generation_ || !client) {
++    if (generation == generation_) {
++      credentials_in_flight_ = false;
++    }
++    return;
++  }
++  client->EnsureRegistered(base::BindOnce(&CloudTabSyncService::OnCredentials,
++                                          weak_factory_.GetWeakPtr(),
++                                          generation_));
++}
++
++void CloudTabSyncService::OnCredentials(
++    uint64_t generation,
++    std::optional<launcher::InstallCredentials> credentials) {
++  if (generation != generation_) {
++    return;  // Went inactive meanwhile; BecomeInactive() reset the flag.
++  }
++  credentials_in_flight_ = false;
++  if (credentials && !credentials->install_token.empty() && active()) {
++    install_token_ = credentials->install_token;
++    OnTick();
++  }
++}
++
 +void CloudTabSyncService::OnTick() {
 +  if (!active()) {
++    return;
++  }
++  if (!EnsureCredentials()) {
++    ScheduleTick();  // Try again if the token could not be had.
 +    return;
 +  }
 +  MaybeUploadSpaces();
@@ -54410,7 +54963,8 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +  const std::vector<LocalSpace> locals = CollectLocalSpaces(&any_enabled);
 +  // Nothing is sent while no Space has "Sync open tabs" on, unless something was
 +  // sent before: then one empty snapshot takes the old tabs off the account.
-+  if (!any_enabled && !spaces_tracker_.has_uploaded()) {
++  if (!any_enabled && !spaces_tracker_.has_uploaded() &&
++      !SpacesMayBeOnServer()) {
 +    return;
 +  }
 +  const std::string device_name = DeviceName();
@@ -54423,19 +54977,23 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +  }
 +  spaces_tracker_.OnAttempt(now);
 +  spaces_in_flight_ = true;
++  const bool uploads_something = !spaces.empty();
 +  Send("PUT", "/api/sync/spaces/",
 +       BuildSpacesUploadBody(install_id, device_name, spaces),
 +       &spaces_up_loader_,
 +       base::BindOnce(&CloudTabSyncService::OnSpacesUploaded,
-+                      weak_factory_.GetWeakPtr(), std::move(fingerprint)));
++                      weak_factory_.GetWeakPtr(), std::move(fingerprint),
++                      uploads_something));
 +}
 +
 +void CloudTabSyncService::OnSpacesUploaded(std::string fingerprint,
++                                           bool uploaded_something,
 +                                           std::optional<std::string> body,
 +                                           int status) {
 +  spaces_in_flight_ = false;
 +  if (IsSuccess(status)) {
 +    spaces_tracker_.OnUploaded(fingerprint);
++    SetSpacesMayBeOnServer(uploaded_something);
 +  }
 +}
 +
@@ -54636,7 +55194,10 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +  // second profile for it.
 +  RememberBoundProfile(profile_sync_id);
 +  ProfileManager::CreateMultiProfileAsync(
-+      base::UTF8ToUTF16(it->name), static_cast<size_t>(it->avatar_index),
++      base::UTF8ToUTF16(it->name),
++      // The server's number is not trusted: an index with no icon crashes
++      // later lookups, so only a real one is passed on.
++      profiles::GetSanitizedAvatarIndex(it->avatar_index),
 +      /*is_hidden=*/false,
 +      base::BindOnce(
 +          [](base::WeakPtr<CloudTabSyncService> service,
@@ -54669,7 +55230,7 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +    std::unique_ptr<network::SimpleURLLoader>* slot,
 +    ResponseCallback callback) {
 +  account::CloudAccountService* account = account::CloudAccountService::Get();
-+  if (!account || !account->signed_in()) {
++  if (!account || !active() || install_token_.empty()) {
 +    return;
 +  }
 +  const GURL origin = account->product_origin();
@@ -54685,7 +55246,7 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +                               url::Origin::Create(origin).Serialize());
 +  }
 +  request->headers.SetHeader(net::HttpRequestHeaders::kAuthorization,
-+                             "Bearer " + account->session_token());
++                             "Bearer " + install_token_);
 +  *slot = network::SimpleURLLoader::Create(std::move(request),
 +                                           kTabSyncTrafficAnnotation);
 +  if (method != "GET") {
@@ -54720,10 +55281,10 @@ index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..38a31037d3c7af03a2785afa43e18eb579993e17
+index 0000000000000000000000000000000000000000..a4f0ed5a1fcbace6c52da5c7896510e5a4189f86
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,198 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -54743,6 +55304,7 @@ index 0000000000000000000000000000000000000000..38a31037d3c7af03a2785afa43e18eb5
 +#include "base/scoped_observation.h"
 +#include "base/timer/timer.h"
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
 +
 +class PrefRegistrySimple;
@@ -54797,7 +55359,9 @@ index 0000000000000000000000000000000000000000..38a31037d3c7af03a2785afa43e18eb5
 +  // Starts watching the account. Call after CloudAccountService::Start().
 +  void Start();
 +
-+  // Signed in and linked: the only state in which anything is sent or read.
++  // Linked to the account (and not signing out): the only state in which
++  // anything is sent or read. It does not depend on the product session, which
++  // expires within hours; sync uses this install's own token instead.
 +  bool active() const;
 +
 +  // The other installs' open tabs, as of the last poll. Empty while inactive.
@@ -54845,6 +55409,17 @@ index 0000000000000000000000000000000000000000..38a31037d3c7af03a2785afa43e18eb5
 +  std::vector<SyncedProfile> CollectProfiles(bool* any_enabled);
 +  std::string DeviceName() const;
 +
++  // True when the install token is known. Otherwise starts fetching it and
++  // runs OnTick() once it arrives.
++  bool EnsureCredentials();
++  void FetchCredentials(uint64_t generation);
++  void OnCredentials(uint64_t generation,
++                     std::optional<launcher::InstallCredentials> credentials);
++  // Whether the account may still hold a non-empty snapshot of this install
++  // (kept across restarts, so an empty one can take it off).
++  static bool SpacesMayBeOnServer();
++  static void SetSpacesMayBeOnServer(bool value);
++
 +  void Send(const std::string& method,
 +            const std::string& path,
 +            std::string body,
@@ -54856,6 +55431,7 @@ index 0000000000000000000000000000000000000000..38a31037d3c7af03a2785afa43e18eb5
 +                  std::optional<std::string> body);
 +
 +  void OnSpacesUploaded(std::string fingerprint,
++                        bool uploaded_something,
 +                        std::optional<std::string> body,
 +                        int status);
 +  void OnProfilesUploaded(std::string fingerprint,
@@ -54884,6 +55460,10 @@ index 0000000000000000000000000000000000000000..38a31037d3c7af03a2785afa43e18eb5
 +
 +  std::vector<DeviceSnapshot> devices_;
 +  std::vector<SyncedProfile> account_profiles_;
++
++  // This install's token, the bearer for /api/sync/*; kept in memory only.
++  std::string install_token_;
++  bool credentials_in_flight_ = false;
 +
 +  // Bumped on sign-out and unlink, so answers to old requests are dropped.
 +  uint64_t generation_ = 0;
@@ -68241,7 +68821,7 @@ index 0000000000000000000000000000000000000000..a05aa48e35818b2ea4d268516fc39f23
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..9bf71b8e17912b5bb8c50a862d92ce512890ac3c
+index 0000000000000000000000000000000000000000..51dfab435b9162ecc6503e08c9aec7068b3e2d2b
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 @@ -0,0 +1,2130 @@
@@ -68956,7 +69536,7 @@ index 0000000000000000000000000000000000000000..9bf71b8e17912b5bb8c50a862d92ce51
 +  if (!sign_in_callback_ || !account) {
 +    return;  // Canceled meanwhile.
 +  }
-+  if (account->signed_in() &&
++  if (account->session_valid() &&
 +      url::Origin::Create(account->product_origin()).Serialize() ==
 +          product_origin_) {
 +    OnAccountSignIn(true, std::string());
@@ -68989,7 +69569,7 @@ index 0000000000000000000000000000000000000000..9bf71b8e17912b5bb8c50a862d92ce51
 +  if (!sign_in_callback_) {
 +    return;
 +  }
-+  if (!success || !account || !account->signed_in()) {
++  if (!success || !account || !account->session_valid()) {
 +    last_sign_in_message_ = message;
 +    RejectLogin(message.empty() ? "Product sign-in could not be completed"
 +                                : message);
