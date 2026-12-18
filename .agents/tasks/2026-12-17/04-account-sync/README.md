@@ -312,6 +312,28 @@ not been investigated. Review the B2 commit before relying on it. Only
 `scripts/chromium/macos-source.patch` is in the B2 and B3 commits; deps/chromium
 was never staged.
 
+### Known failures accepted before part 2 (checked 2026-12-18)
+
+- `cloud_chrome_unit_tests` link failure: present before part 1. At a64350a
+  the target already depended on `:spaces` and `:automation`, and every
+  undefined symbol (TabStripModel, ProfileManager, SessionService,
+  GlobalBrowserCollection, TabStyle, viz FrameSinkVideoConsumer...) is
+  referenced from spaces/, automation/ or chrome/browser/ui/thumbnails
+  sources, none from account or sync code. Accepted as a known, pre-existing
+  failure; the per-area binaries (`cloud_chrome_tab_sync_unittests`,
+  `cloud_chrome_command_bar_unittests`, `cloud_chrome_status_unittests`) are
+  the ones to run.
+- The three B3 regression tests that fail only with 2 parallel jobs:
+  `CommandBarBrowserTest.SwitchingToATabDoesNotActivateAnotherSpace`,
+  `CommandBarBrowserTest.AllSpacesBackgroundChangesNeverStealFocus` and
+  `CloudAccountBrowserTest.CancelSignInReportsFailure`. Rebuilt and rerun
+  serially on 2026-12-18: all 3 pass. Cause: the sign-in loopback server
+  always binds 127.0.0.1:49152 (the registered PKCE redirect), so two test
+  processes that sign in collide; the two command bar tests take about 33 s
+  each serially and run out of time under parallel load and shared window
+  focus. Accepted as known parallel-only failures: run these suites with
+  `--test-launcher-jobs=1`.
+
 ### Review findings (Opus) and outcome
 
 The review fix commit 911cfcf is reported as addressing the review. The
