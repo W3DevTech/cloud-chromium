@@ -14,6 +14,7 @@ git -C "$fork" read-tree HEAD
 git -C "$fork" add -u -- chrome content third_party/blink/public/devtools_protocol tools/gritsettings \
   ':(glob)components/*strings*.grd' ':(glob)components/*strings*.grdp' \
   ':(glob)extensions/strings/*.grdp' \
+  components/tabs/public/tab_context_menu_command.h \
   tools/metrics/histograms/metadata/page/histograms.xml \
   tools/metrics/histograms/metadata/profile/enums.xml \
   tools/metrics/histograms/metadata/ui/histograms.xml
