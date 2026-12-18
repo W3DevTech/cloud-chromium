@@ -278,6 +278,7 @@ Workflow({ scriptPath: ".agents/tasks/2026-12-17/04-account-sync/workflow-sync.j
 
 Both scripts hold the confirmed decisions as defaults.
 
-Both workflows use only Sonnet and Haiku agents. They work on `main` in place
+In both workflows Sonnet and Haiku agents implement, and Opus reviews the result
+and checks the review fixes. They work on `main` in place
 (no worktrees, no PRs), commit locally after each verified stage and never
 push, tag or touch production.

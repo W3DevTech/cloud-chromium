@@ -1,6 +1,6 @@
 export const meta = {
   name: 'account-sync-part2',
-  description: 'Part 2 of CloudChromium accounts: Chromium sync (bookmarks, history, passwords, ...) against our own sync server (Sonnet/Haiku only)',
+  description: 'Part 2 of CloudChromium accounts: Chromium sync (bookmarks, history, passwords, ...) against our own sync server (Sonnet/Haiku implement, Opus reviews)',
   whenToUse: 'After part 1 (workflow.js) is committed on main',
   phases: [
     { title: 'Gate', detail: 'part 1 committed, clean tree, no build running', model: 'haiku' },
@@ -8,7 +8,7 @@ export const meta = {
     { title: 'Server', detail: 'sync protocol server in the launcher', model: 'sonnet' },
     { title: 'Browser', detail: 'auth seam, Settings sync controls, passphrase', model: 'sonnet' },
     { title: 'End to end', detail: 'real browser against the local sync server, all types', model: 'sonnet' },
-    { title: 'Review', detail: 'security/privacy, design conformance, tests; fix; re-verify', model: 'sonnet' },
+    { title: 'Review', detail: 'security/privacy, design conformance, tests; Sonnet fixes; re-verify', model: 'opus' },
     { title: 'Report', detail: 'update the task README', model: 'sonnet' },
   ],
 }
@@ -238,7 +238,7 @@ const reviews = changed.length === 0 ? [] : await parallel(LENSES.map((l) => () 
 
 Review these changes for ${l.ask}. Read the code; use git -C ${ROOT} log -${done.length} -p and the Chromium working tree. Report only real, specific problems with a concrete fix; no style nits.
 Files: ${changed.join(', ')}`,
-  { label: 'review:' + l.key, phase: 'Review', model: 'sonnet', schema: FINDINGS })))
+  { label: 'review:' + l.key, phase: 'Review', model: 'opus', schema: FINDINGS })))
 const findings = reviews.filter(Boolean).flatMap((r) => r.findings).filter((f) => f.severity !== 'minor')
 const minor = reviews.filter(Boolean).flatMap((r) => r.findings).filter((f) => f.severity === 'minor')
 if (minor.length) log(`${minor.length} minor findings recorded, not fixed`)
@@ -254,10 +254,15 @@ ${JSON.stringify(findings, null, 2)}`,
   if (fixed) {
     const check = await agent(`${RULES}
 
-Verify the review fixes. Do not edit source files. Run:
+Verify the review fixes. Do not edit source files. Read the changed code and check that each finding below is really resolved, or that the reason given for not fixing it holds. Then run every command.
+Findings:
+${JSON.stringify(findings, null, 2)}
+What the fixer reported:
+${JSON.stringify(fixed, null, 2)}
+Commands:
 ${fixed.verify.join('\n')}
-pass=true only if all succeed.`,
-      { label: 'review:verify', phase: 'Review', model: 'haiku', schema: VERIFY_RESULT })
+pass=true only if every finding is settled and every command succeeds. List each unsettled finding and each failing command in failures.`,
+      { label: 'review:verify', phase: 'Review', model: 'opus', schema: VERIFY_RESULT })
     const touchesChromium = fixed.files.some((f) => f.startsWith('deps/chromium'))
     const files = touchesChromium ? fixed.files.concat(['scripts/chromium/macos-source.patch']) : fixed.files
     reviewFix = { fixed, check, commit: check && check.pass ? await commit('review', files, 'Address review findings for CloudChromium sync', 'Review') : 'not committed: verification failed' }
