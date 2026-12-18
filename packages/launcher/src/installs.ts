@@ -1,4 +1,4 @@
-import { count, eq, gte } from "drizzle-orm";
+import { and, count, eq, gte, isNotNull, isNull } from "drizzle-orm";
 import { cloudInstall, type AuthDatabase } from "@cloud-chrome/auth";
 
 /**
@@ -15,7 +15,12 @@ export interface ResolvedInstall {
   installId: string;
   /** When the install registered; the start of its token's life. */
   createdAtMs: number;
+  /** The account the install is linked to, when it is. */
+  userId?: string;
 }
+
+/** `conflict`: the install already belongs to another account. */
+export type LinkResult = "linked" | "unchanged" | "conflict" | "unknown";
 
 export interface InstallRegistry {
   /** Registers a new install, unless `dailyCap` installs registered in the last 24 hours. */
@@ -23,6 +28,13 @@ export interface InstallRegistry {
   /** The install a token belongs to, or undefined. Records that the install was seen. */
   resolve(token: string, nowMs: number): Promise<ResolvedInstall | undefined>;
   exists(installId: string): Promise<boolean>;
+  /** Links an install to an account. Linking to the same account again changes nothing. */
+  link(installId: string, userId: string, nowMs: number): Promise<LinkResult>;
+  /**
+   * Unlinks an install; with `onlyUserId`, only when it is linked to that
+   * account. Returns the account it was linked to, or undefined if it was not.
+   */
+  unlink(installId: string, onlyUserId?: string): Promise<string | undefined>;
 }
 
 /** The sandbox registry key of an install. User ids never contain a colon. */
@@ -47,7 +59,7 @@ export async function hashInstallToken(token: string): Promise<string> {
 }
 
 export class MemoryInstallRegistry implements InstallRegistry {
-  private readonly installs = new Map<string, { tokenHash: string; createdAtMs: number; lastSeenAtMs?: number }>();
+  private readonly installs = new Map<string, { tokenHash: string; createdAtMs: number; lastSeenAtMs?: number; userId?: string; linkedAtMs?: number }>();
 
   async register(nowMs: number, dailyCap: number): Promise<InstallRegistration | "cap_reached"> {
     const recent = [...this.installs.values()].filter((install) => install.createdAtMs >= nowMs - DAY_MS).length;
@@ -69,7 +81,9 @@ export class MemoryInstallRegistry implements InstallRegistry {
     for (const [installId, install] of this.installs) {
       if (install.tokenHash === tokenHash) {
         install.lastSeenAtMs = nowMs;
-        return { installId, createdAtMs: install.createdAtMs };
+        return install.userId === undefined
+          ? { installId, createdAtMs: install.createdAtMs }
+          : { installId, createdAtMs: install.createdAtMs, userId: install.userId };
       }
     }
     return undefined;
@@ -77,6 +91,27 @@ export class MemoryInstallRegistry implements InstallRegistry {
 
   async exists(installId: string): Promise<boolean> {
     return this.installs.has(installId);
+  }
+
+  async link(installId: string, userId: string, nowMs: number): Promise<LinkResult> {
+    const install = this.installs.get(installId);
+    if (install === undefined) return "unknown";
+    if (install.userId === userId) return "unchanged";
+    if (install.userId !== undefined) return "conflict";
+    install.userId = userId;
+    install.linkedAtMs = nowMs;
+    return "linked";
+  }
+
+  async unlink(installId: string, onlyUserId?: string): Promise<string | undefined> {
+    const install = this.installs.get(installId);
+    const previous = install?.userId;
+    if (install === undefined || previous === undefined || (onlyUserId !== undefined && previous !== onlyUserId)) {
+      return undefined;
+    }
+    delete install.userId;
+    delete install.linkedAtMs;
+    return previous;
   }
 }
 
@@ -105,9 +140,38 @@ export class DrizzleInstallRegistry implements InstallRegistry {
     const rows = await this.db.update(cloudInstall)
       .set({ lastSeenAt: new Date(nowMs) })
       .where(eq(cloudInstall.tokenHash, await hashInstallToken(token)))
-      .returning({ installId: cloudInstall.installId, createdAt: cloudInstall.createdAt });
+      .returning({ installId: cloudInstall.installId, createdAt: cloudInstall.createdAt, userId: cloudInstall.userId });
     const row = rows[0];
-    return row === undefined ? undefined : { installId: row.installId, createdAtMs: row.createdAt.getTime() };
+    if (row === undefined) return undefined;
+    return row.userId === null
+      ? { installId: row.installId, createdAtMs: row.createdAt.getTime() }
+      : { installId: row.installId, createdAtMs: row.createdAt.getTime(), userId: row.userId };
+  }
+
+  async link(installId: string, userId: string, nowMs: number): Promise<LinkResult> {
+    // One conditional update, so two accounts racing for one install cannot both win.
+    const changed = await this.db.update(cloudInstall)
+      .set({ userId, linkedAt: new Date(nowMs) })
+      .where(and(eq(cloudInstall.installId, installId), isNull(cloudInstall.userId)))
+      .returning({ installId: cloudInstall.installId });
+    if (changed.length > 0) return "linked";
+    const rows = await this.db.select({ userId: cloudInstall.userId }).from(cloudInstall)
+      .where(eq(cloudInstall.installId, installId)).limit(1);
+    if (rows[0] === undefined) return "unknown";
+    return rows[0].userId === userId ? "unchanged" : "conflict";
+  }
+
+  async unlink(installId: string, onlyUserId?: string): Promise<string | undefined> {
+    const owner = onlyUserId === undefined ? isNotNull(cloudInstall.userId) : eq(cloudInstall.userId, onlyUserId);
+    // Read the account first, then clear only if it is still that account.
+    const before = await this.db.select({ userId: cloudInstall.userId }).from(cloudInstall)
+      .where(and(eq(cloudInstall.installId, installId), owner)).limit(1);
+    const previous = before[0]?.userId;
+    if (previous === undefined || previous === null) return undefined;
+    const changed = await this.db.update(cloudInstall).set({ userId: null, linkedAt: null })
+      .where(and(eq(cloudInstall.installId, installId), eq(cloudInstall.userId, previous)))
+      .returning({ installId: cloudInstall.installId });
+    return changed.length > 0 ? previous : undefined;
   }
 
   async exists(installId: string): Promise<boolean> {

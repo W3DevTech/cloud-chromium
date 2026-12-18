@@ -34,6 +34,8 @@ const INSTALL_TOKEN_CHECK_MS = 3600_000;
  * - `POST /api/product/login/complete` exchange the code for a product session
  * - `POST /api/product/logout`        revoke the product session
  * - `POST /api/installs`              register a browser install; returns its id and token once
+ * - `POST /api/installs/link`         link an install (body `installToken`) to the signed-in account
+ * - `POST /api/installs/unlink`       unlink; bearer is the install token, or a session with body `installId`
  * - `GET  /api/sandbox`               the account's or install's sandbox state
  * - `POST /api/sandbox`               start that sandbox; poll until `running`
  * - `POST /api/sessions/introspect`   a worker checks a product session or install token
@@ -46,10 +48,12 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
 
   /** The sandbox key and owner of a bearer: an install token or a product session. */
   async function caller(token: string): Promise<{ key: string; subjectId: string } | undefined> {
-    const installId = (await installs.resolve(token, Date.now()))?.installId;
-    if (installId !== undefined) {
+    const install = await installs.resolve(token, Date.now());
+    if (install !== undefined) {
+      // A linked install is its account's; an unlinked one keeps its own key.
       // Same subject format as accounts (`<origin>/auth#<id>`), which workers require.
-      return { key: installKey(installId), subjectId: provider.subjectFor(installKey(installId)) };
+      const key = install.userId ?? installKey(install.installId);
+      return { key, subjectId: provider.subjectFor(key) };
     }
     const session = await provider.getSession(token);
     const userId = session === undefined ? undefined : provider.userIdFor(session.subjectId);
@@ -95,6 +99,46 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         }
         return json(registration, 201);
       }
+      if (path === "/api/installs/link") {
+        requireMethod(request, "POST");
+        const session = await provider.getSession(bearer(request));
+        const userId = session === undefined ? undefined : provider.userIdFor(session.subjectId);
+        if (userId === undefined) {
+          throw new LauncherError(401, "NOT_AUTHORIZED", "Sign in again");
+        }
+        const install = await installs.resolve(field(await readJson(request), "installToken"), Date.now());
+        if (install === undefined) {
+          throw new LauncherError(404, "INSTALL_NOT_FOUND", "Unknown install token");
+        }
+        // Holding the token proves the install is yours, unless another account already has it.
+        if (await installs.link(install.installId, userId, Date.now()) === "conflict") {
+          throw new LauncherError(409, "INSTALL_LINKED_TO_OTHER_ACCOUNT", "This install belongs to another account");
+        }
+        await launcher.linkInstall(install.installId, userId, provider.subjectFor(installKey(install.installId)));
+        return json({ status: "linked", installId: install.installId, subjectId: provider.subjectFor(userId) });
+      }
+      if (path === "/api/installs/unlink") {
+        requireMethod(request, "POST");
+        const token = bearer(request);
+        const install = await installs.resolve(token, Date.now());
+        let installId: string;
+        let onlyUserId: string | undefined;
+        if (install !== undefined) {
+          installId = install.installId;
+        } else {
+          const session = await provider.getSession(token);
+          onlyUserId = session === undefined ? undefined : provider.userIdFor(session.subjectId);
+          if (onlyUserId === undefined) {
+            throw new LauncherError(401, "NOT_AUTHORIZED", "Sign in again");
+          }
+          installId = field(await readJson(request), "installId");
+        }
+        if (await installs.unlink(installId, onlyUserId) === undefined) {
+          throw new LauncherError(404, "INSTALL_NOT_LINKED", "This install is not linked to your account");
+        }
+        await launcher.unlinkInstall(installId);
+        return json({ status: "unlinked", installId, subjectId: provider.subjectFor(installKey(installId)) });
+      }
       if (path === "/api/sandbox") {
         if (request.method !== "GET" && request.method !== "POST") {
           throw new LauncherError(405, "METHOD_NOT_ALLOWED", "Use GET or POST");
@@ -119,14 +163,14 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         const token = field(body, "token");
         const install = await installs.resolve(token, Date.now());
         if (install !== undefined) {
-          const { installId } = install;
-          if (installKey(installId) !== record.userId) {
+          const key = install.userId ?? installKey(install.installId);
+          if (key !== record.userId) {
             return json({ active: false });
           }
           const now = Date.now();
           return json({
             active: true,
-            subjectId: provider.subjectFor(installKey(installId)),
+            subjectId: provider.subjectFor(key),
             // Workers read their clock before asking, so "now" here would be in their future.
             issuedAtMs: install.createdAtMs,
             expiresAtMs: now + INSTALL_TOKEN_CHECK_MS,
@@ -159,7 +203,7 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         if (!constantTimeEqual(bearer(request), options.cronSecret)) {
           throw new LauncherError(401, "NOT_AUTHORIZED", "Unknown scheduler");
         }
-        return json({ stopped: await launcher.reap() });
+        return json(await launcher.reapDetailed());
       }
       return json({ errorCode: "NOT_FOUND" }, 404);
     } catch (error) {

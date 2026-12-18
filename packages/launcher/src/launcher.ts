@@ -1,5 +1,6 @@
 import { BOOTING_STATES, READY_STATES, type BoatApi } from "./boat";
 import type { SandboxRecord, SandboxRegistry } from "./registry";
+import { installKey } from "./installs";
 import { nativeBridgeToken, sandboxSecret, verifySandboxSecret } from "./secret";
 
 /** What `/api/sandbox` tells the app. The app polls until `running`. */
@@ -76,6 +77,11 @@ const WORKER_RESTART_AFTER_MS = 90_000;
 const START_GIVE_UP_MS = 10 * 60_000;
 const HEARTBEAT_GRACE_MS = 5 * 60_000;
 const BACKSTOP_TTL_SECONDS = 12 * 3600;
+/** How long an install's sandbox is kept after the account's sandbox won (decision Q4). */
+export const INSTALL_SANDBOX_KEEP_MS = 7 * 24 * 3600_000;
+
+/** What `linkInstall` did with the install's own sandbox. */
+export type LinkOutcome = "none" | "adopted" | "kept_account" | "approval_only";
 
 /**
  * Starts, finds and stops one boat sandbox per approved account.
@@ -184,6 +190,10 @@ export class Launcher {
       if (record.status !== "running") {
         await registry.update(userId, { status: "running", lastActiveAtMs: now, lastError: null });
       }
+      if (record.previousPrincipal !== undefined) {
+        // The worker is up under its new owner, so its migration has run.
+        await registry.update(userId, { previousPrincipal: null });
+      }
       return {
         state: "running", workerOrigin: origin,
         nativeBridgeToken: await nativeBridgeToken(this.options.launcherSecret, sandbox.id)
@@ -198,7 +208,8 @@ export class Launcher {
           CLOUD_CHROME_LAUNCHER_ORIGIN: this.options.launcherOrigin,
           CLOUD_CHROME_SANDBOX_ID: sandbox.id,
           CLOUD_CHROME_SANDBOX_SECRET: await sandboxSecret(this.options.launcherSecret, sandbox.id),
-          CLOUD_CHROME_PRINCIPAL_ID: subjectId
+          CLOUD_CHROME_PRINCIPAL_ID: subjectId,
+          ...(record.previousPrincipal === undefined ? {} : { CLOUD_CHROME_PREVIOUS_PRINCIPAL_ID: record.previousPrincipal })
         }
       });
       await registry.update(userId, { workerStartedAtMs: now });
@@ -234,12 +245,63 @@ export class Launcher {
   }
 
   /**
-   * Stop sandboxes whose worker went quiet (no heartbeat) or never came up.
-   * Run from a scheduler; returns the ids it stopped.
+   * An install signed in to an account. The account keeps one sandbox:
+   * - the account has none: the install's sandbox (stopped first) becomes the
+   *   account's, and its next start migrates the worker's owner;
+   * - the account has one: the install's is stopped and deleted after 7 days.
+   * Safe to repeat; the install's row is gone after the first call.
+   */
+  async linkInstall(installId: string, userId: string, installSubjectId: string): Promise<LinkOutcome> {
+    const { registry } = this.options;
+    const fromKey = installKey(installId);
+    const install = await registry.get(fromKey);
+    if (install === undefined) {
+      return "none";
+    }
+    if (install.sandboxId !== undefined && (install.status === "starting" || install.status === "running")) {
+      await this.stop(install, "linked to an account");
+    }
+    const account = await registry.get(userId);
+    if (account === undefined || account.sandboxId === undefined) {
+      const result = await registry.rekey(fromKey, userId, install.sandboxId === undefined ? undefined : installSubjectId);
+      if (result === "rekeyed") {
+        return install.sandboxId === undefined ? "approval_only" : "adopted";
+      }
+    }
+    // The account's sandbox wins. Keep the install's for a week in case of unlink.
+    if (install.sandboxId === undefined) {
+      await registry.revokeApproval(fromKey);
+      return "kept_account";
+    }
+    await registry.update(fromKey, { deleteAfterMs: this.now() + INSTALL_SANDBOX_KEEP_MS });
+    return "kept_account";
+  }
+
+  /** An install signed out of its account: its own key works again, and a kept sandbox is no longer to be deleted. */
+  async unlinkInstall(installId: string): Promise<void> {
+    await this.options.registry.update(installKey(installId), { deleteAfterMs: null });
+  }
+
+  /**
+   * Stop sandboxes whose worker went quiet (no heartbeat) or never came up,
+   * and delete install sandboxes whose 7 days are over. Run from a scheduler;
+   * returns the ids it stopped.
    */
   async reap(): Promise<string[]> {
+    return (await this.reapDetailed()).stopped;
+  }
+
+  async reapDetailed(): Promise<{ stopped: string[]; deleted: string[] }> {
     const now = this.now();
     const stopped: string[] = [];
+    const deleted: string[] = [];
+    for (const record of await this.options.registry.listExpired(now)) {
+      if (record.sandboxId !== undefined) {
+        await this.options.boat.delete(record.sandboxId);
+        deleted.push(record.sandboxId);
+      }
+      await this.options.registry.revokeApproval(record.userId);
+    }
     for (const record of await this.options.registry.listActive()) {
       const lastActive = record.lastActiveAtMs ?? record.startRequestedAtMs ?? 0;
       const stale = record.status === "running" && now - lastActive >= this.idleStopMs + HEARTBEAT_GRACE_MS;
@@ -249,7 +311,7 @@ export class Launcher {
         stopped.push(record.sandboxId ?? record.userId);
       }
     }
-    return stopped;
+    return { stopped, deleted };
   }
 
   /** Stop an account's sandbox now, keeping its disk. */

@@ -29,6 +29,8 @@ export interface BoatApi {
   resume(sandboxId: string): Promise<void>;
   stop(sandboxId: string): Promise<void>;
   run(sandboxId: string, command: BoatCommand): Promise<void>;
+  /** Delete the sandbox and its disk. A sandbox that is already gone is not an error. */
+  delete(sandboxId: string): Promise<void>;
   /** Expose a port publicly and return its HTTPS origin. */
   host(sandboxId: string, port: number): Promise<string>;
 }
@@ -88,6 +90,16 @@ export class BoatHttpClient implements BoatApi {
 
   async stop(sandboxId: string): Promise<void> {
     await this.request("POST", "/sandboxes/" + id(sandboxId) + "/stop", {});
+  }
+
+  async delete(sandboxId: string): Promise<void> {
+    try {
+      await this.request("DELETE", "/sandboxes/" + id(sandboxId));
+    } catch (error) {
+      if (!(error instanceof BoatApiError && error.status === 404)) {
+        throw error;
+      }
+    }
   }
 
   async run(sandboxId: string, command: BoatCommand): Promise<void> {

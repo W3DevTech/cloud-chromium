@@ -22,6 +22,13 @@
       "when": 1797523991623,
       "tag": "0002_install",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797567416289,
+      "tag": "0003_install_account",
+      "breakpoints": true
     }
   ]
 }

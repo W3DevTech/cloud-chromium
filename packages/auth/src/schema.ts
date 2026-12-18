@@ -1,4 +1,4 @@
-import { boolean, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 
 // Better Auth core tables. Property names are the field names Better Auth
 // expects; column names follow Postgres snake_case.
@@ -89,8 +89,29 @@ export const cloudInstall = pgTable("cloud_install", {
   installId: text("install_id").primaryKey(),
   tokenHash: text("token_hash").notNull().unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
-}, (table) => [index("cloud_install_created_at_idx").on(table.createdAt)]);
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  /** The account this install is signed in to; null while unlinked. */
+  userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+  linkedAt: timestamp("linked_at", { withTimezone: true })
+}, (table) => [
+  index("cloud_install_created_at_idx").on(table.createdAt),
+  index("cloud_install_user_id_idx").on(table.userId)
+]);
+
+/**
+ * The Spaces and open tabs one install last uploaded for its account, shown
+ * on the account's other installs. Removed with the account or the install.
+ */
+export const deviceSpaceSnapshot = pgTable("device_space_snapshot", {
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  installId: text("install_id").notNull().references(() => cloudInstall.installId, { onDelete: "cascade" }),
+  deviceName: text("device_name").notNull(),
+  payload: jsonb("payload").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.installId] }),
+  index("device_space_snapshot_updated_at_idx").on(table.updatedAt)
+]);
 
 /**
  * One row per account or installation approved for a cloud sandbox. A row
@@ -112,9 +133,13 @@ export const cloudSandbox = pgTable("cloud_sandbox", {
   workerStartedAt: timestamp("worker_started_at", { withTimezone: true }),
   lastActiveAt: timestamp("last_active_at", { withTimezone: true }),
   lastError: text("last_error"),
+  /** Set when an install's sandbox became the account's: the worker owner it must migrate from on next start. */
+  previousPrincipal: text("previous_principal"),
+  /** Set on an install's sandbox that lost to the account's; the reaper deletes the sandbox after this time. */
+  deleteAfter: timestamp("delete_after", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
 }, (table) => [index("cloud_sandbox_status_idx").on(table.status)]);
 
 export const authSchema = {
-  user, session, account, verification, productSession, productLoginFlow, cloudInstall, cloudSandbox
+  user, session, account, verification, productSession, productLoginFlow, cloudInstall, deviceSpaceSnapshot, cloudSandbox
 };

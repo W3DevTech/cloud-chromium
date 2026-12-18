@@ -48,6 +48,7 @@ class FakeBoat implements BoatApi {
   async resume(id: string) { this.sandboxes.get(id)!.state = "provisioning"; }
   async stop(id: string) { this.sandboxes.get(id)!.state = "archiving"; }
   async run(id: string, command: BoatCommand) { this.commands.push({ id, command }); }
+  async delete(id: string) { this.sandboxes.delete(id); }
   async host(id: string) { this.hosted.add(id); return "https://" + id.replace("_", "-") + "-8787.on.boat.dev"; }
   set(id: string, state: string) { this.sandboxes.get(id)!.state = state; }
 }
@@ -305,7 +306,7 @@ describe("launcher", () => {
     expect(pending.body.state).toBe("starting");
 
     expect((await call(w, "/api/cron/reap", { bearer: "wrong-secret-000000" })).status).toBe(401);
-    expect((await call(w, "/api/cron/reap", { bearer: CRON })).body).toEqual({ stopped: [] });
+    expect((await call(w, "/api/cron/reap", { bearer: CRON })).body).toEqual({ stopped: [], deleted: [] });
     w.clock.now += 21 * 60_000;
     const reaped = await call(w, "/api/cron/reap", { bearer: CRON });
     expect(reaped.body.stopped).toHaveLength(2);
