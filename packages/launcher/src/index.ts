@@ -6,3 +6,7 @@ export * from "./launcher";
 export * from "./registry";
 export * from "./secret";
 export * from "./sync";
+export * from "./sync-backend";
+export * from "./sync-engine";
+export * from "./sync-keystore";
+export * from "./sync-proto";

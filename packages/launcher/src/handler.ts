@@ -8,6 +8,8 @@ import {
   type SyncStore
 } from "./sync";
 import { constantTimeEqual } from "./secret";
+import { SyncProtocolError, type SyncProtocolServer } from "./sync-engine";
+import { gunzipSync } from "node:zlib";
 
 export interface LauncherHandlerOptions {
   provider: BetterAuthLoginProvider;
@@ -19,6 +21,13 @@ export interface LauncherHandlerOptions {
   installDailyCap?: number;
   /** Synced Spaces and profiles (design D and E); the `/api/sync/*` routes answer 404 without it. */
   sync?: SyncStore;
+  /**
+   * Chromium's sync protocol (design F), at `POST /api/sync/<profileSyncId>/command/`.
+   * Needs `sync` to check that the account owns the profile. Without it the
+   * route answers 503, which is also what a launcher without
+   * `CLOUD_CHROME_SYNC_KEYSTORE_SECRET` does.
+   */
+  syncProtocol?: SyncProtocolServer;
   /** Bearer the scheduler sends to `/api/cron/reap` (Vercel sends `CRON_SECRET`). */
   cronSecret: string;
 }
@@ -26,6 +35,9 @@ export interface LauncherHandlerOptions {
 export type LauncherHandler = (request: Request) => Promise<Response | undefined>;
 
 const MAX_BODY_BYTES = 16 * 1024;
+/** Sync protocol requests: under Vercel's 4.5 MB body limit, and the same after decompression. */
+const SYNC_COMMAND_MAX_BYTES = 4_500_000;
+const SYNC_COMMAND_PATH = /^\/api\/sync\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/command\/?$/;
 const INTROSPECT_CACHE_HINT_SECONDS = 30;
 const DEFAULT_INSTALL_DAILY_CAP = 50;
 /** Install tokens do not expire; a worker re-checks them after this long. */
@@ -44,6 +56,7 @@ const INSTALL_TOKEN_CHECK_MS = 3600_000;
  * - `POST /api/installs/unlink`       unlink; bearer is the install token, or a session with body `installId`
  * - `PUT|GET /api/sync/spaces`       a linked install's Spaces and tabs, and the account's other installs'
  * - `PUT|GET /api/sync/profiles`      the account's synced profiles
+ * - `POST /api/sync/<profileSyncId>/command/` Chromium sync protocol for one synced profile
  * - `GET  /api/sandbox`               the account's or install's sandbox state
  * - `POST /api/sandbox`               start that sandbox; poll until `running`
  * - `POST /api/sessions/introspect`   a worker checks a product session or install token
@@ -97,6 +110,27 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
       throw new LauncherError(403, "INSTALL_NOT_LINKED", "That install is not linked to your account");
     }
     return claimedInstallId === undefined ? { userId } : { userId, installId: claimedInstallId };
+  }
+  if (options.syncProtocol !== undefined && options.sync === undefined) {
+    throw new Error("sync_protocol_needs_sync_store");
+  }
+  async function handleSyncCommand(request: Request, profileSyncId: string): Promise<Response> {
+    if (request.method !== "POST") {
+      throw new LauncherError(405, "METHOD_NOT_ALLOWED", "Use POST");
+    }
+    if (options.syncProtocol === undefined || sync === undefined) {
+      return json({ errorCode: "SYNC_UNAVAILABLE", message: "Browser sync is not configured on this server" }, 503);
+    }
+    const { userId } = await syncCaller(request, undefined);
+    const id = profileSyncId.toLowerCase();
+    const owned = (await sync.listProfiles(userId)).some((profile) => profile.profileSyncId.toLowerCase() === id && !profile.deleted);
+    if (!owned) {
+      throw new LauncherError(403, "PROFILE_NOT_FOUND", "That profile is not on your account");
+    }
+    const reply = await options.syncProtocol.handle(id, await readBinary(request, SYNC_COMMAND_MAX_BYTES));
+    return new Response(reply as Uint8Array<ArrayBuffer>, {
+      status: 200, headers: { "content-type": "application/octet-stream", "cache-control": "no-store" }
+    });
   }
   if (options.cronSecret.length < 16) {
     throw new Error("cron_secret_too_short");
@@ -215,6 +249,10 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         await launcher.unlinkInstall(installId);
         return json({ status: "unlinked", installId, subjectId: provider.subjectFor(installKey(installId)) });
       }
+      const command = SYNC_COMMAND_PATH.exec(path);
+      if (command !== null) {
+        return await handleSyncCommand(request, command[1]!);
+      }
       if (path === "/api/sync/spaces" || path === "/api/sync/profiles") {
         if (sync === undefined) {
           return json({ errorCode: "NOT_FOUND" }, 404);
@@ -303,6 +341,9 @@ function errorResponse(error: unknown): Response {
   if (error instanceof LauncherError) {
     return json({ errorCode: error.code, message: error.message }, error.status);
   }
+  if (error instanceof SyncProtocolError) {
+    return json({ errorCode: error.code, message: error.message }, error.status);
+  }
   if (error instanceof IdentityProviderError) {
     return json({ errorCode: error.code, message: error.message }, 400);
   }
@@ -361,6 +402,30 @@ async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Re
     throw new LauncherError(400, "INVALID_ARGUMENT", "Body must be an object");
   }
   return value as Record<string, unknown>;
+}
+
+/** A binary request body, gunzipped when the client compressed it (Chromium does). */
+async function readBinary(request: Request, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > maxBytes) {
+    throw new LauncherError(413, "INVALID_ARGUMENT", "Body too large");
+  }
+  const raw = new Uint8Array(await request.arrayBuffer());
+  if (raw.length > maxBytes) {
+    throw new LauncherError(413, "INVALID_ARGUMENT", "Body too large");
+  }
+  const encoding = (request.headers.get("content-encoding") ?? "").toLowerCase();
+  if (encoding === "" || encoding === "identity") {
+    return raw;
+  }
+  if (encoding !== "gzip") {
+    throw new LauncherError(415, "INVALID_ARGUMENT", "Unsupported content-encoding");
+  }
+  try {
+    return new Uint8Array(gunzipSync(raw, { maxOutputLength: maxBytes }));
+  } catch {
+    throw new LauncherError(400, "INVALID_ARGUMENT", "Body is not valid gzip");
+  }
 }
 
 function field(body: Record<string, unknown>, name: string): string {

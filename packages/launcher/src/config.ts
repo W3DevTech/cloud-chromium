@@ -4,6 +4,8 @@ import { createLauncherHandler, type LauncherHandler } from "./handler";
 import { DrizzleInstallRegistry } from "./installs";
 import { Launcher } from "./launcher";
 import { DrizzleSyncStore } from "./sync";
+import { DrizzleSyncBackend } from "./sync-backend";
+import { SyncProtocolServer } from "./sync-engine";
 import { DrizzleSandboxRegistry } from "./registry";
 
 export interface LauncherService {
@@ -21,6 +23,9 @@ export interface LauncherService {
  *   `CLOUD_CHROME_LAUNCHER_SECRET`, `CRON_SECRET`, and optionally
  *   `CLOUD_CHROME_MAX_RUNNING_SANDBOXES` (3), `CLOUD_CHROME_IDLE_STOP_MINUTES` (15),
  *   `CLOUD_CHROME_SANDBOX_TYPE` (small), `CLOUD_CHROME_INSTALL_DAILY_CAP` (50)
+ * - Chromium sync protocol: `CLOUD_CHROME_SYNC_KEYSTORE_SECRET` (32 or more
+ *   characters; seals the per-profile keystore keys). Without it the sync
+ *   route answers 503; a secret that is set but too short stops the launcher.
  */
 export function launcherFromEnvironment(
   environment: Record<string, string | undefined>,
@@ -50,6 +55,10 @@ export function launcherFromEnvironment(
     sandboxType: type,
     ...(options.fetch ? { fetch: options.fetch } : {})
   });
+  const keystoreSecret = environment.CLOUD_CHROME_SYNC_KEYSTORE_SECRET;
+  const syncProtocol = keystoreSecret === undefined || keystoreSecret === ""
+    ? undefined
+    : new SyncProtocolServer({ backend: new DrizzleSyncBackend(accounts.database), keystoreSecret });
   return {
     launcher,
     handle: createLauncherHandler({
@@ -58,6 +67,7 @@ export function launcherFromEnvironment(
       launcher,
       installs: new DrizzleInstallRegistry(accounts.database),
       sync: new DrizzleSyncStore(accounts.database),
+      ...(syncProtocol === undefined ? {} : { syncProtocol }),
       installDailyCap: positiveInteger(environment.CLOUD_CHROME_INSTALL_DAILY_CAP, 50),
       cronSecret: environment.CRON_SECRET!
     }),

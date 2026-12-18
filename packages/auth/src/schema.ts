@@ -1,4 +1,8 @@
-import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  bigint, boolean, customType, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid
+} from "drizzle-orm/pg-core";
+
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({ dataType: () => "bytea" });
 
 // Better Auth core tables. Property names are the field names Better Auth
 // expects; column names follow Postgres snake_case.
@@ -130,6 +134,53 @@ export const accountProfile = pgTable("account_profile", {
 ]);
 
 /**
+ * Per-profile state of the Chromium sync protocol server (design F). One row
+ * per `account_profile.profile_sync_id`, created on the profile's first sync
+ * request. `keystore_keys` is the AES-GCM sealed JSON list of the profile's
+ * keystore keys (`CLOUD_CHROME_SYNC_KEYSTORE_SECRET`); `next_version` is the
+ * last entity version handed out; `bytes_used` the sum of stored specifics.
+ */
+export const syncProfileState = pgTable("sync_profile_state", {
+  profileSyncId: uuid("profile_sync_id").primaryKey(),
+  storeBirthday: text("store_birthday").notNull(),
+  keystoreKeys: text("keystore_keys").notNull(),
+  nextVersion: bigint("next_version", { mode: "number" }).notNull().default(0),
+  bytesUsed: bigint("bytes_used", { mode: "number" }).notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+});
+
+/**
+ * One Chromium sync entity. `specifics` is the serialized EntitySpecifics,
+ * stored as opaque bytes; `data_type` is its field number. A deleted entity
+ * stays as a tombstone (empty specifics) so other clients learn the deletion.
+ */
+export const syncEntity = pgTable("sync_entity", {
+  profileSyncId: uuid("profile_sync_id").notNull(),
+  idString: text("id_string").notNull(),
+  dataType: integer("data_type").notNull(),
+  parentId: text("parent_id"),
+  version: bigint("version", { mode: "number" }).notNull(),
+  ctime: bigint("ctime", { mode: "number" }).notNull().default(0),
+  mtime: bigint("mtime", { mode: "number" }).notNull().default(0),
+  name: text("name").notNull().default(""),
+  clientTagHash: text("client_tag_hash"),
+  serverDefinedUniqueTag: text("server_defined_unique_tag"),
+  originatorCacheGuid: text("originator_cache_guid"),
+  originatorClientItemId: text("originator_client_item_id"),
+  folder: boolean("folder").notNull().default(false),
+  deleted: boolean("deleted").notNull().default(false),
+  uniquePosition: bytea("unique_position"),
+  specifics: bytea("specifics").notNull()
+}, (table) => [
+  primaryKey({ columns: [table.profileSyncId, table.idString] }),
+  foreignKey({ columns: [table.profileSyncId], foreignColumns: [syncProfileState.profileSyncId], name: "sync_entity_profile_fk" }).onDelete("cascade"),
+  uniqueIndex("sync_entity_client_tag_idx").on(table.profileSyncId, table.dataType, table.clientTagHash),
+  index("sync_entity_version_idx").on(table.profileSyncId, table.dataType, table.version),
+  index("sync_entity_parent_idx").on(table.profileSyncId, table.parentId)
+]);
+
+/**
  * One row per account or installation approved for a cloud sandbox. A row
  * exists only after an operator approves it; the launcher fills in the boat
  * sandbox. `user_id` is a Better Auth user id, or `install:<installId>` for an
@@ -157,5 +208,5 @@ export const cloudSandbox = pgTable("cloud_sandbox", {
 }, (table) => [index("cloud_sandbox_status_idx").on(table.status)]);
 
 export const authSchema = {
-  user, session, account, verification, productSession, productLoginFlow, cloudInstall, deviceSpaceSnapshot, accountProfile, cloudSandbox
+  user, session, account, verification, productSession, productLoginFlow, cloudInstall, deviceSpaceSnapshot, accountProfile, syncProfileState, syncEntity, cloudSandbox
 };

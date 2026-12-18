@@ -1,5 +1,5 @@
 import { and, eq, gte, lt, ne, notExists, notInArray, or, sql } from "drizzle-orm";
-import { accountProfile, cloudInstall, deviceSpaceSnapshot, type AuthDatabase } from "@cloud-chrome/auth";
+import { accountProfile, cloudInstall, deviceSpaceSnapshot, syncProfileState, type AuthDatabase } from "@cloud-chrome/auth";
 
 /** Limits on what one install may upload (design section D). */
 export const SYNC_MAX_SPACES = 64;
@@ -260,6 +260,11 @@ export class DrizzleSyncStore implements SyncStore {
       .returning({ installId: deviceSpaceSnapshot.installId });
     await this.db.delete(accountProfile)
       .where(and(eq(accountProfile.deleted, true), lt(accountProfile.updatedAt, cutoff)));
+    // Chromium sync data (entities go with it, by cascade) of profiles that are deleted or gone.
+    const live = this.db.select({ one: sql`1` }).from(accountProfile).where(and(
+      eq(accountProfile.profileSyncId, syncProfileState.profileSyncId), eq(accountProfile.deleted, false)
+    ));
+    await this.db.delete(syncProfileState).where(notExists(live));
     return dropped.length;
   }
 

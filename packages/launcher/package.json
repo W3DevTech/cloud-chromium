@@ -12,7 +12,8 @@
   "dependencies": {
     "@cloud-chrome/auth": "workspace:*",
     "@cloud-chrome/identity": "workspace:*",
-    "drizzle-orm": "0.45.4"
+    "drizzle-orm": "0.45.4",
+    "protobufjs": "8.8.1"
   },
   "devDependencies": {
     "@cloud-chrome/control-plane": "workspace:*",

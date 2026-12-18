@@ -36,6 +36,13 @@
       "when": 1797568229206,
       "tag": "0004_sync_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797591642144,
+      "tag": "0005_sync_protocol",
+      "breakpoints": true
     }
   ]
 }
