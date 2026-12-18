@@ -88,7 +88,7 @@ no launch switches. See [decision D6](../../2026-09-11/01-prototype/decisions.md
   - `bun test` in `packages/launcher` (with the Postgres URL): 16 pass;
   - `tsc --noEmit` is clean for `launcher` and `auth`;
   - `approve.ts --install` was run against a local Postgres.
-- Browser (steps 5–9): not started.
+- Browser (steps 5–9): done in 7ae0b95 and 90a6a62; see "Browser side (2026-12-17)" below.
 
 ### Browser side (2026-12-17)
 
