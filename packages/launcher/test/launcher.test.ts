@@ -16,9 +16,11 @@ import {
   MemorySandboxRegistry,
   nativeBridgeToken,
   sandboxSecret,
+  BoatApiError,
   type BoatApi,
   type BoatCommand,
   type BoatCreateInput,
+  type SyncStore,
   type BoatSandbox
 } from "../src";
 
@@ -64,7 +66,7 @@ interface World {
   installs: MemoryInstallRegistry;
 }
 
-function world(maxRunning = 3, installDailyCap = 50): World {
+function world(maxRunning = 3, installDailyCap = 50, sync?: SyncStore): World {
   const boat = new FakeBoat();
   const registry = new MemorySandboxRegistry();
   const healthy = new Set<string>();
@@ -84,7 +86,7 @@ function world(maxRunning = 3, installDailyCap = 50): World {
   });
   const installs = new MemoryInstallRegistry();
   const handle = createLauncherHandler({
-    provider, launcher, cronSecret: CRON, installs, installDailyCap,
+    provider, launcher, cronSecret: CRON, installs, installDailyCap, ...(sync === undefined ? {} : { sync }),
     authRoutes: createProductAuthRoutes({ auth, provider, publicOrigin: ORIGIN, signUpOpen: true })
   });
   return { boat, registry, healthy, clock, handle, provider, launcher, installs };
@@ -312,6 +314,127 @@ describe("launcher", () => {
     expect(reaped.body.stopped).toHaveLength(2);
     expect(reaped.body.stopped).toContain(run.sandboxId);
     expect((await w.registry.get(stuck.userId))!.lastError).toBe("start timed out");
+  });
+
+  describe("the reaper isolates failures", () => {
+    /** An expired install sandbox: a record with a sandbox whose deadline has passed. */
+    async function expired(w: World, key: string, sandboxId: string) {
+      await w.registry.approve(key, w.clock.now);
+      await w.registry.update(key, { sandboxId, status: "stopped", deleteAfterMs: w.clock.now - 1 });
+      w.boat.sandboxes.set(sandboxId, { id: sandboxId, state: "archived" });
+    }
+    /** A running sandbox whose worker went quiet, so the reaper stops it. */
+    async function quiet(w: World, key: string, sandboxId: string) {
+      await w.registry.approve(key, w.clock.now);
+      await w.registry.update(key, { sandboxId, status: "running", lastActiveAtMs: w.clock.now - 60 * 60_000 });
+      w.boat.sandboxes.set(sandboxId, { id: sandboxId, state: "running" });
+    }
+    function logged() {
+      const lines: string[] = [];
+      const original = console.error;
+      console.error = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
+      return { lines, restore: () => { console.error = original; } };
+    }
+
+    test("a failing delete does not stop the other deletes, the stops or sync.reap; its record is kept and retried", async () => {
+      let syncReaps = 0;
+      const w = world(3, 50, { reap: async () => { syncReaps += 1; return 4; } } as unknown as SyncStore);
+      await expired(w, "u-bad", "bx_bad0001");
+      await expired(w, "u-good", "bx_good001");
+      await quiet(w, "u-quiet", "bx_quiet01");
+      const realDelete = w.boat.delete.bind(w.boat);
+      let failing = true;
+      w.boat.delete = async (id: string) => {
+        if (failing && id === "bx_bad0001") throw new Error("secret-token-abc user@example.test");
+        return realDelete(id);
+      };
+      const log = logged();
+      let first;
+      try {
+        first = await call(w, "/api/cron/reap", { bearer: CRON });
+      } finally { log.restore(); }
+      expect(first.status).toBe(502);
+      expect(first.body.deleted).toEqual(["bx_good001"]);
+      expect(first.body.stopped).toEqual(["bx_quiet01"]);
+      expect(first.body.snapshotsDropped).toBe(4);
+      expect(syncReaps).toBe(1);
+      expect(first.body.failed).toEqual([{ step: "delete", sandboxId: "bx_bad0001", errorCode: "Error" }]);
+      expect(first.body.counts).toEqual({ stopped: 1, deleted: 1, failed: 1 });
+      expect(log.lines.join("\n")).toContain("bx_bad0001");
+      expect(log.lines.join("\n")).not.toContain("secret-token");
+      expect(log.lines.join("\n")).not.toContain("example.test");
+      // Kept and retried: the failed record is still there with its deadline; the good one is gone.
+      expect((await w.registry.get("u-bad"))!.deleteAfterMs).toBeDefined();
+      expect(await w.registry.get("u-good")).toBeUndefined();
+      failing = false;
+      const second = await call(w, "/api/cron/reap", { bearer: CRON });
+      expect(second.status).toBe(200);
+      expect(second.body.deleted).toEqual(["bx_bad0001"]);
+      expect(await w.registry.get("u-bad")).toBeUndefined();
+    });
+
+    test("a failing stop does not stop the other stops, the deletes or sync.reap, and is retried", async () => {
+      const w = world(3, 50, { reap: async () => 1 } as unknown as SyncStore);
+      await quiet(w, "u-a", "bx_stopa001");
+      await quiet(w, "u-b", "bx_stopb001");
+      await expired(w, "u-del", "bx_del00001");
+      const realStop = w.boat.stop.bind(w.boat);
+      let failing = true;
+      w.boat.stop = async (id: string) => {
+        if (failing && id === "bx_stopa001") throw new BoatApiError(500, "boat_down", "internal detail");
+        return realStop(id);
+      };
+      const log = logged();
+      let first;
+      try { first = await call(w, "/api/cron/reap", { bearer: CRON }); } finally { log.restore(); }
+      expect(first.status).toBe(502);
+      expect(first.body.stopped).toEqual(["bx_stopb001"]);
+      expect(first.body.deleted).toEqual(["bx_del00001"]);
+      expect(first.body.snapshotsDropped).toBe(1);
+      expect(first.body.failed).toEqual([{ step: "stop", sandboxId: "bx_stopa001", errorCode: "boat_down" }]);
+      expect(log.lines.join("\n")).not.toContain("internal detail");
+      expect((await w.registry.get("u-a"))!.status).toBe("running");
+      failing = false;
+      const second = await call(w, "/api/cron/reap", { bearer: CRON });
+      expect(second.status).toBe(200);
+      expect(second.body.stopped).toEqual(["bx_stopa001"]);
+    });
+
+    test("a failing sync.reap still reports the sandbox results, with a 502", async () => {
+      const w = world(3, 50, { reap: async () => { throw Object.assign(new Error("select * from secrets"), { code: "57P01" }); } } as unknown as SyncStore);
+      await expired(w, "u-del", "bx_del00002");
+      await quiet(w, "u-q", "bx_quiet02");
+      const log = logged();
+      let result;
+      try { result = await call(w, "/api/cron/reap", { bearer: CRON }); } finally { log.restore(); }
+      expect(result.status).toBe(502);
+      expect(result.body.deleted).toEqual(["bx_del00002"]);
+      expect(result.body.stopped).toEqual(["bx_quiet02"]);
+      expect(result.body.failed).toEqual([{ step: "sync-reap", errorCode: "57P01" }]);
+      expect(result.body.errorCode).toBe("REAP_INCOMPLETE");
+      expect(log.lines.join("\n")).not.toContain("secrets");
+    });
+
+    test("a failing listing does not skip the other step, and reap() still works for other callers", async () => {
+      const w = world();
+      await quiet(w, "u-q", "bx_quiet03");
+      w.registry.listExpired = async () => { throw new Error("db down"); };
+      const log = logged();
+      let detailed;
+      try { detailed = await w.launcher.reapDetailed(); } finally { log.restore(); }
+      expect(detailed.stopped).toEqual(["bx_quiet03"]);
+      expect(detailed.failed).toEqual([{ step: "list-expired", errorCode: "Error" }]);
+      await quiet(w, "u-q2", "bx_quiet04");
+      expect(await w.launcher.reap()).toEqual(["bx_quiet04"]);
+    });
+
+    test("a clean run answers 200 and keeps the old body", async () => {
+      const w = world();
+      await expired(w, "u-ok", "bx_ok000001");
+      const result = await call(w, "/api/cron/reap", { bearer: CRON });
+      expect(result.status).toBe(200);
+      expect(result.body).toEqual({ stopped: [], deleted: ["bx_ok000001"] });
+    });
   });
 
   test("a sandbox deleted outside the launcher is replaced with a new idempotency key", async () => {

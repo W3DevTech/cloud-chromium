@@ -83,7 +83,17 @@ export interface SyncProtocolServerOptions {
 type Wire = Record<string, any>;
 
 /** A stored history visit as the directive logic sees it; `lastUrl` is the chain-end URL. */
-interface HistoryVisit { time: bigint; urls: string[]; lastUrl: string | undefined; appId: string | undefined }
+interface HistoryVisit {
+  time: bigint; urls: string[]; lastUrl: string | undefined; appId: string | undefined;
+  /** originator_cache_guid, the client the visit ids below belong to. */
+  guid: string | undefined;
+  /** originator_visit_id of every redirect entry (0 and unset are not ids). */
+  visitIds: string[];
+  startIncomplete: boolean;
+  /** originator_referring_visit_id, when set. */
+  referring: string | undefined;
+}
+interface HistoryRecord { row: SyncEntityRow; visit: HistoryVisit }
 
 interface CommitResult {
   response_type: number;
@@ -469,7 +479,21 @@ export class SyncProtocolServer {
    * field is ignored, bounds are inclusive, a time range with start >= end is
    * ignored, and a time range removes entries of every app unless it names an
    * app_id. A global id directive removes every visit in its range whose final
-   * (chain end) URL is the final URL of a visit it names; redirect sources are ignored. A URL directive ignores app_id, as the client's does.
+   * (chain end) URL is the final URL of a visit it names; redirect sources are not matched by URL.
+   *
+   * Global id and time range directives also remove redirect parents. A redirect that
+   * Chromium uploads in pieces (a client redirect such as location.replace or a meta refresh)
+   * is two entities: the source (redirect_chain_end_incomplete) and the destination
+   * (redirect_chain_start_incomplete, with originator_referring_visit_id set to the source's
+   * originator_visit_id). The client's ExpireHistoryBackend deletes every redirect parent back
+   * to the chain start whatever its time, so here each matched entity with
+   * redirect_chain_start_incomplete adds the live entity of the same originator_cache_guid
+   * that has that visit id in one of its redirect entries, repeatedly, across pages, times and
+   * app_ids. A plain referrer (the destination without the flag) is never followed.
+   *
+   * A URL directive does not follow parents (the client's DeleteURLs does not). It matches
+   * any redirect entry's URL, so one naming only a redirect source deliberately deletes the
+   * whole entity, destination included. It ignores app_id, as the client's does.
    */
   private async applyHistoryDirective(tx: SyncTransaction, specifics: Uint8Array): Promise<void> {
     let directive: Wire | undefined;
@@ -486,6 +510,8 @@ export class SyncProtocolServer {
     const windows = (unixUsec: bigint) => unixUsec + UNIX_TO_WINDOWS_USEC;
     const inRange = (visit: bigint, start: bigint, end: bigint) => visit >= start && visit <= end;
     let test: (visit: bigint, urls: string[], appId: string | undefined, lastUrl: string | undefined) => boolean;
+    let followParents = false;
+    let records: HistoryRecord[] | undefined;
     if (directive.global_id_directive !== undefined) {
       const global = directive.global_id_directive;
       const ids = new Set<string>(((global.global_id ?? []) as unknown[]).map(String));
@@ -499,12 +525,12 @@ export class SyncProtocolServer {
       // Chromium compares only chain-end URLs (QueryHistoryBasic returns CHAIN_END visits), so a
       // shared redirect source must not pull in visits that ended on another page.
       const urls = new Set<string>();
-      await this.scanHistory(tx, (visit) => {
+      for (const { visit } of records ??= await this.loadHistory(tx)) {
         if (visit.lastUrl !== undefined && ids.has(visit.time.toString()) && inRange(visit.time, start, end)) urls.add(visit.lastUrl);
-        return false;
-      });
+      }
       if (urls.size === 0) return;
       test = (visit, _urls, _appId, lastUrl) => inRange(visit, start, end) && lastUrl !== undefined && urls.has(lastUrl);
+      followParents = true;
     } else if (directive.time_range_directive !== undefined) {
       const range = directive.time_range_directive;
       const unixStart = big(range.start_time_usec);
@@ -514,6 +540,7 @@ export class SyncProtocolServer {
       const end = windows(unixEnd);
       const app: string | undefined = typeof range.app_id === "string" ? range.app_id : undefined;
       test = (visit, _urls, appId) => inRange(visit, start, end) && (app === undefined || app === appId);
+      followParents = true;
     } else if (directive.url_directive !== undefined) {
       const url = directive.url_directive;
       const unixEnd = big(url.end_time_usec);
@@ -524,34 +551,61 @@ export class SyncProtocolServer {
     } else {
       return;
     }
-    await this.scanHistory(tx, (visit) => test(visit.time, visit.urls, visit.appId, visit.lastUrl), true);
+    records ??= await this.loadHistory(tx);
+    const doomed = new Set<HistoryRecord>();
+    for (const record of records) {
+      const v = record.visit;
+      if (test(v.time, v.urls, v.appId, v.lastUrl)) doomed.add(record);
+    }
+    if (followParents && doomed.size > 0) {
+      // Index by (client, visit id) once, so the walk is linear in the number of entities.
+      const byVisit = new Map<string, HistoryRecord[]>();
+      for (const record of records) {
+        for (const id of record.visit.visitIds) {
+          const key = `${record.visit.guid}\0${id}`;
+          const list = byVisit.get(key);
+          if (list === undefined) byVisit.set(key, [record]); else list.push(record);
+        }
+      }
+      const queue = [...doomed];
+      for (let record = queue.pop(); record !== undefined; record = queue.pop()) {
+        const v = record.visit;
+        if (!v.startIncomplete || v.referring === undefined || v.guid === undefined) continue;
+        for (const parent of byVisit.get(`${v.guid}\0${v.referring}`) ?? []) {
+          if (doomed.has(parent)) continue; // also ends cycles
+          doomed.add(parent);
+          queue.push(parent);
+        }
+      }
+    }
+    await this.tombstoneHistory(tx, [...doomed].map((record) => record.row));
   }
 
-  /** Walks every live HISTORY entity page by page; with `remove` the ones `matches` accepts are tombstoned. */
-  private async scanHistory(
-    tx: SyncTransaction, matches: (visit: HistoryVisit) => boolean, remove = false
-  ): Promise<void> {
+  /** Every live HISTORY entity, page by page. */
+  private async loadHistory(tx: SyncTransaction): Promise<HistoryRecord[]> {
+    const records: HistoryRecord[] = [];
     let after = 0;
     for (;;) {
       const { rows, more } = await tx.listUpdates(
         [{ dataType: this.history, afterVersion: after, includeTombstones: false }], 500, SYNC_MAX_RESPONSE_BYTES
       );
-      const doomed: SyncEntityRow[] = [];
       for (const row of rows) {
         after = Math.max(after, row.version);
         const visit = this.historyVisit(row.specifics);
-        if (visit !== undefined && matches(visit) && remove) doomed.push(row);
+        if (visit !== undefined) records.push({ row, visit });
       }
-      if (doomed.length > 0) {
-        const tombstones: SyncEntityRow[] = [];
-        for (const row of doomed) tombstones.push(this.tombstone(row, await this.nextVersion(tx)));
-        for (let i = 0; i < doomed.length; i += 1) {
-          tx.profile.bytesUsed = Math.max(0, tx.profile.bytesUsed + rowBytes(tombstones[i]!) - rowBytes(doomed[i]!));
-        }
-        await tx.putMany(tombstones);
-      }
-      if (!more) return;
+      if (!more) return records;
     }
+  }
+
+  private async tombstoneHistory(tx: SyncTransaction, doomed: SyncEntityRow[]): Promise<void> {
+    if (doomed.length === 0) return;
+    const tombstones: SyncEntityRow[] = [];
+    for (const row of doomed) tombstones.push(this.tombstone(row, await this.nextVersion(tx)));
+    for (let i = 0; i < doomed.length; i += 1) {
+      tx.profile.bytesUsed = Math.max(0, tx.profile.bytesUsed + rowBytes(tombstones[i]!) - rowBytes(doomed[i]!));
+    }
+    await tx.putMany(tombstones);
   }
 
   private historyVisit(specifics: Uint8Array): HistoryVisit | undefined {
@@ -565,7 +619,12 @@ export class SyncProtocolServer {
         time: BigInt(history.visit_time_windows_epoch_micros),
         urls: entries.map((entry) => entry.url).filter((url): url is string => typeof url === "string"),
         lastUrl: typeof last === "string" ? last : undefined,
-        appId: history.app_id ?? undefined
+        appId: history.app_id ?? undefined,
+        guid: typeof history.originator_cache_guid === "string" ? history.originator_cache_guid : undefined,
+        visitIds: entries.map((entry) => entry.originator_visit_id).filter((id) => id !== undefined && id !== null && String(id) !== "0").map(String),
+        startIncomplete: history.redirect_chain_start_incomplete === true,
+        referring: history.originator_referring_visit_id === undefined || String(history.originator_referring_visit_id) === "0"
+          ? undefined : String(history.originator_referring_visit_id)
       };
     } catch {
       return undefined;

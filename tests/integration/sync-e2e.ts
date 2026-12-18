@@ -23,17 +23,17 @@
 //      nothing readable.
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
-import { rm } from "node:fs/promises";
 import { queryRows } from "../../packages/auth/src/test-database";
 import {
-  createAccount, Install, scratchDirectory, startLauncher, SYNC_TYPES, type TestLauncher,
+  createAccount, Install, runWithCleanup, scratchDirectory, startLauncher, SYNC_TYPES, type TestLauncher,
 } from "../fixtures/sync-e2e-harness";
 
 const adminUrl = process.env.CLOUD_CHROME_AUTH_TEST_DATABASE_URL;
 const binary = resolve(process.env.CLOUD_CHROME_TEST_CHROME_BINARY ??
   "deps/chromium/out/WP07-R1-Coherent/CloudChromium");
 const headless = process.env.CLOUD_CHROME_TEST_HEADFUL !== "1";
-const keepScratch = process.env.CLOUD_CHROME_TEST_KEEP_SCRATCH === "1";
+// The whole run is limited, so a hang ends in the same cleanup as a failure (browsers, launcher, scratch directory).
+const timeoutMs = Number(process.env.CLOUD_CHROME_TEST_TIMEOUT_MS ?? 40 * 60_000);
 assert(adminUrl, "Set CLOUD_CHROME_AUTH_TEST_DATABASE_URL to a throwaway Postgres (see the header of this file)");
 assert(await Bun.file(binary).exists(), `No browser at ${binary}; build CloudChromium or set CLOUD_CHROME_TEST_CHROME_BINARY`);
 
@@ -52,23 +52,23 @@ function pass(label: string) {
 const web = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   fetch(request) {
-    const path = new URL(request.url).pathname;
-    return new Response(`<!doctype html><title>Page ${path}</title><p>${path}</p>`, { headers: { "content-type": "text/html" } });
+    const { pathname: path, port } = new URL(request.url);
+    // A client redirect (not an HTTP one): Chromium records the source and the destination as one chain
+    // and uploads two history entities, linked by originator_referring_visit_id.
+    const script = path === "/redirect-source" ? `<script>location.replace(${JSON.stringify(`http://histdest.sync.test:${port}/redirect-dest`)})</script>` : "";
+    return new Response(`<!doctype html><title>Page ${path}</title>${script}<p>${path}</p>`, { headers: { "content-type": "text/html" } });
   },
 });
 const page = (host: string, path: string) => `http://${host}.sync.test:${web.port}${path}`;
 
 const directory = await scratchDirectory();
-const installs: Install[] = [];
 let launcher: TestLauncher | undefined;
-let failed = false;
 
 async function start(name: string, profileSyncId?: string): Promise<Install> {
   const install = await Install.start({
     name, binary, directory, launcherOrigin: launcher!.origin, headless,
     ...(profileSyncId === undefined ? {} : { profileSyncId }),
   });
-  installs.push(install);
   return install;
 }
 
@@ -84,7 +84,7 @@ async function entityCount(profileSyncId: string): Promise<number> {
   return Number(rows[0]!.n);
 }
 
-try {
+const exitCode = await runWithCleanup(async () => {
   launcher = await startLauncher(adminUrl, [ALICE, BOB, CAROL]);
   console.log(`launcher ${launcher.origin}, browser ${binary}`);
   for (const email of [ALICE, BOB, CAROL]) await createAccount(launcher.origin, email, PASSWORD);
@@ -127,6 +127,13 @@ try {
   for (const url of [clearedUrl, keptUrl]) {
     const tab = await a.openTab(url);
     await Bun.sleep(1500);
+    await a.browser.close(tab);
+  }
+  const redirectSource = page("histsource", "/redirect-source");
+  const redirectDest = page("histdest", "/redirect-dest");
+  {
+    const tab = await a.openTab(redirectSource);
+    await Bun.sleep(4000); // long enough for the script to navigate and the visit to be recorded
     await a.browser.close(tab);
   }
   await a.addAddress({ NAME_FULL: "Ada Lovelace", ADDRESS_HOME_STREET_ADDRESS: "12 Analytical Street", ADDRESS_HOME_CITY: "London",
@@ -177,6 +184,18 @@ try {
     180_000); // the client sends the delete directive after its own backoff, which can take a while
   assert((await liveHistory("histkeep.sync.test")) > 0, "an uncleared page is still on the server");
   pass("clearing history: the server has no live history row for the cleared page, and still has the other");
+
+  // A page reached through a client redirect is two rows on the server: the source (chain end incomplete)
+  // and the destination (chain start incomplete, referring to the source). Clearing the destination
+  // removes the source on the client, so neither row may stay live and a new install must not get the source.
+  await a.eventually("both rows of the client redirect reach the server", async () =>
+    (await liveHistory("histdest.sync.test")) > 0 && (await liveHistory("histsource.sync.test")) > 0);
+  assert.notEqual(await a.visitsOf(redirectSource), "[]", "A has the redirect source before it is cleared");
+  await a.removeFromHistoryPage(redirectDest, "histdest.sync.test");
+  assert.equal(await a.visitsOf(redirectSource), "[]", "A no longer has a visit to the redirect source");
+  await a.eventually("server forgets both rows of the client redirect", async () =>
+    (await liveHistory("histdest.sync.test")) === 0 && (await liveHistory("histsource.sync.test")) === 0, 180_000);
+  pass("clearing a page reached by a client redirect: neither the destination nor the redirect source stays live on the server");
   await b.eventually("B drops the cleared page", async () => !(await b.history()).some((entry) => entry.endsWith(clearedUrl)));
   const f = await start("alice-f", aliceProfile);
   await f.signIn(ALICE, PASSWORD);
@@ -187,6 +206,9 @@ try {
   await Bun.sleep(3000);
   assert(!(await f.history()).some((entry) => entry.endsWith(clearedUrl)), "a new install never receives the cleared page");
   pass("a new install on the account gets the uncleared page and not the cleared one");
+  assert.equal(await f.visitsOf(redirectSource), "[]", "a new install has no visit to the redirect source");
+  assert(!(await f.history()).some((entry) => entry.endsWith(redirectDest) || entry.endsWith(redirectSource)));
+  pass("a new install has no visits to the cleared client redirect's source or destination");
   await f.stop();
 
   // The server keeps passwords encrypted, but can read the keystore-encrypted rest.
@@ -306,15 +328,7 @@ try {
   assert((await entityCount(carolProfile)) > 0);
   pass("server: with a custom passphrase none of the data is stored readable");
   console.log(`\nverified ${verified.length} checks`);
-} catch (error) {
-  failed = true;
-  console.error("\nFAILED:", error instanceof Error ? error.stack ?? error.message : error);
-} finally {
-  for (const install of installs) await install.stop().catch(() => undefined);
-  await launcher?.stop().catch(() => undefined);
-  web.stop(true);
-  if (!keepScratch && !failed) await rm(directory, { recursive: true, force: true });
-  else console.log("scratch kept at " + directory);
-}
+}, { timeoutMs });
+web.stop(true);
 if (notVerified.length > 0) console.log("not verified:\n  " + notVerified.join("\n  "));
-process.exit(failed ? 1 : 0);
+process.exit(exitCode);

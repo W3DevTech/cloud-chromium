@@ -2,6 +2,7 @@
 // real launcher served on loopback, accounts, and built browsers driven over CDP.
 import { createServer } from "node:net";
 import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,131 @@ export async function freePort(): Promise<number> {
   });
 }
 
+
+// --- Cleanup: nothing the harness starts may outlive it ---
+//
+// Every browser, launcher and scratch directory registers here when it is created. `shutdown`
+// stops them in order (browsers, then launchers, then directories) and runs on success,
+// on a failed assertion, on a timeout and on SIGINT/SIGTERM/SIGHUP. As a last resort a
+// synchronous `exit` hook SIGKILLs the process groups of browsers that are still alive.
+// Only processes this harness spawned are touched: a browser's own process group (it is
+// started with `detached`, so it leads one) plus anything under its unique user-data dir.
+
+interface Cleanup { rank: number; run: () => Promise<void>; sync?: () => void }
+const cleanups = new Set<Cleanup>();
+let shutdownPromise: Promise<void> | undefined;
+let signalsInstalled = false;
+
+function register(entry: Cleanup): () => void {
+  installSignalHandlers();
+  cleanups.add(entry);
+  return () => { cleanups.delete(entry); };
+}
+
+/** Stops everything the harness started; safe to call more than once. */
+export function shutdown(): Promise<void> {
+  shutdownPromise ??= (async () => {
+    for (const rank of [0, 1, 2]) {
+      const group = [...cleanups].filter((entry) => entry.rank === rank);
+      await Promise.all(group.map((entry) => entry.run().catch((error) => {
+        console.error("cleanup failed:", error instanceof Error ? error.message : error);
+      })));
+    }
+  })();
+  return shutdownPromise;
+}
+
+function installSignalHandlers(): void {
+  if (signalsInstalled) return;
+  signalsInstalled = true;
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+    process.on(signal, () => {
+      console.error(`\n${signal}: stopping the browsers and the launcher`);
+      // A second signal must not leave things behind either: it sweeps synchronously.
+      if (shutdownPromise !== undefined) { runSyncCleanups(); process.exit(code); }
+      void shutdown().finally(() => process.exit(code));
+    });
+  }
+  process.on("exit", runSyncCleanups);
+}
+
+function runSyncCleanups(): void {
+  for (const entry of cleanups) {
+    try { entry.sync?.(); } catch { /* best effort */ }
+  }
+}
+
+/** Runs `main`, then always cleans up; a throw, a timeout or a signal all end in the same cleanup. */
+export async function runWithCleanup(main: () => Promise<void>, options: { timeoutMs: number }): Promise<number> {
+  let code = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      main(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`timed out after ${Math.round(options.timeoutMs / 1000)}s`)), options.timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    code = 1;
+    console.error("\nFAILED:", error instanceof Error ? error.stack ?? error.message : error);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    await shutdown();
+  }
+  return code;
+}
+
+/** One /proc entry: pid, parent, group, session, state, and the command line. */
+interface ProcessInfo { pid: number; ppid: number; pgrp: number; session: number; state: string }
+
+function listProcesses(): ProcessInfo[] {
+  const found: ProcessInfo[] = [];
+  let names: string[];
+  try { names = readdirSync("/proc"); } catch { return found; }
+  for (const name of names) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+      // "pid (comm) state ppid pgrp session ..." and comm may contain spaces and parentheses.
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      found.push({ pid: Number(name), ppid: Number(fields[1]), pgrp: Number(fields[2]), session: Number(fields[3]), state: fields[0]! });
+    } catch { /* gone */ }
+  }
+  return found;
+}
+
+function commandLine(pid: number): string {
+  try { return readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { return ""; }
+}
+
+/**
+ * The live processes of one browser: its process group and session, the processes whose command
+ * line names its (unique) user-data dir, and everything below any of those.
+ */
+export function browserProcesses(groupId: number, profileDir: string): number[] {
+  const all = listProcesses().filter((info) => info.state !== "Z" && info.pid !== process.pid);
+  const owned = new Set<number>();
+  const needle = `--user-data-dir=${profileDir}`;
+  for (const info of all) {
+    if (info.pgrp === groupId || info.session === groupId || commandLine(info.pid).includes(needle)) owned.add(info.pid);
+  }
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const info of all) {
+      if (!owned.has(info.pid) && owned.has(info.ppid)) { owned.add(info.pid); grew = true; }
+    }
+  }
+  owned.delete(process.pid);
+  return [...owned];
+}
+
+function signalAll(pids: number[], signal: NodeJS.Signals): void {
+  for (const pid of pids) {
+    try { process.kill(pid, signal); } catch { /* already gone */ }
+  }
+}
+
 export interface TestLauncher {
   origin: string;
   databaseUrl: string;
@@ -30,6 +156,15 @@ export interface TestLauncher {
 /** A new database on the throwaway Postgres, migrated, with the launcher served over it. */
 export async function startLauncher(adminUrl: string, signUpAllowlist: string[]): Promise<TestLauncher> {
   const database = await createThrowawayDatabase(adminUrl);
+  try {
+    return await serveLauncher(database, signUpAllowlist);
+  } catch (error) {
+    await database.drop().catch(() => undefined);
+    throw error;
+  }
+}
+
+async function serveLauncher(database: Awaited<ReturnType<typeof createThrowawayDatabase>>, signUpAllowlist: string[]): Promise<TestLauncher> {
   const databaseUrl = database.url;
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
@@ -51,14 +186,15 @@ export async function startLauncher(adminUrl: string, signUpAllowlist: string[])
       return await service.handle(await withoutTrailingSlash(request)) ?? new Response("Not found", { status: 404 });
     },
   });
-  return {
-    origin, databaseUrl, service,
-    async stop() {
-      await server.stop(true);
-      await service.close();
-      await database.drop();
-    },
-  };
+  let stopped: Promise<void> | undefined;
+  const stop = () => stopped ??= (async () => {
+    unregister();
+    await server.stop(true);
+    await service.close();
+    await database.drop();
+  })();
+  const unregister = register({ rank: 1, run: stop });
+  return { origin, databaseUrl, service, stop };
 }
 
 /**
@@ -118,8 +254,11 @@ export interface BrowserTarget { id: string; title: string; url: string; type: s
 export class TestBrowser {
   private constructor(
     readonly name: string, readonly proc: ReturnType<typeof Bun.spawn>, readonly profileDir: string,
-    readonly debugPort: number,
+    public debugPort: number,
   ) {}
+
+  /** The browser's own process group (it leads one: `detached` starts it as a session leader). */
+  get groupId(): number { return this.proc.pid; }
 
   static async launch(options: {
     name: string; binary: string; profileDir: string; flags: string[]; env?: Record<string, string>;
@@ -132,14 +271,33 @@ export class TestBrowser {
       ...(options.headless ? ["--headless=new"] : []),
       `--user-data-dir=${options.profileDir}`, "--remote-debugging-port=0", ...options.flags, "about:blank",
     ], { stdin: "ignore", stdout: "ignore", stderr: Bun.file(join(options.profileDir, "..", options.name + ".stderr.log")),
-      env: { ...process.env, ...options.env } });
-    const portText = await waitFor(async () => {
-      if (proc.exitCode !== null) throw new Error(`${options.name} exited early (${proc.exitCode})`);
-      const file = Bun.file(join(options.profileDir, "DevToolsActivePort"));
-      return await file.exists() ? (await file.text()).split("\n")[0] : undefined;
-    }, `${options.name} DevTools port`, 60_000);
-    return new TestBrowser(options.name, proc, options.profileDir, Number(portText));
+      env: { ...process.env, ...options.env }, detached: true });
+    // Registered before anything can fail, so a browser that never gets its DevTools port is still stopped.
+    // One instance from the start, so every stop() (cleanup, failure path, caller) shares one promise.
+    const browser = new TestBrowser(options.name, proc, options.profileDir, 0);
+    const kill = (signal: NodeJS.Signals) => signalAll(browserProcesses(proc.pid, options.profileDir), signal);
+    const unregister = register({
+      rank: 0,
+      run: async () => { await browser.stop(); },
+      sync: () => { kill("SIGKILL"); },
+    });
+    try {
+      const portText = await waitFor(async () => {
+        if (proc.exitCode !== null) throw new Error(`${options.name} exited early (${proc.exitCode})`);
+        const file = Bun.file(join(options.profileDir, "DevToolsActivePort"));
+        return await file.exists() ? (await file.text()).split("\n")[0] : undefined;
+      }, `${options.name} DevTools port`, 60_000);
+      browser.debugPort = Number(portText);
+      browser.unregister = unregister;
+      return browser;
+    } catch (error) {
+      await browser.stop();
+      unregister();
+      throw error;
+    }
   }
+
+  unregister?: () => void;
 
   async targets(): Promise<BrowserTarget[]> {
     return await (await fetch(`http://127.0.0.1:${this.debugPort}/json/list`)).json() as BrowserTarget[];
@@ -177,17 +335,42 @@ export class TestBrowser {
     return await this.evaluate<T>(target, `(async () => { ${DEEP_QUERY}\n${body}\n})()`);
   }
 
-  async stop(): Promise<void> {
-    if (this.proc.exitCode !== null) return;
-    this.proc.kill("SIGTERM");
-    const exited = await Promise.race([this.proc.exited.then(() => true), Bun.sleep(15_000).then(() => false)]);
-    if (!exited) this.proc.kill("SIGKILL");
-    await this.proc.exited;
+  /** Stops the browser and every process of its tree: SIGTERM, then SIGKILL for what is left after 10s. */
+  stop(): Promise<void> {
+    this.stopping ??= this.stopNow();
+    return this.stopping;
+  }
+
+  private stopping: Promise<void> | undefined;
+
+  private async stopNow(): Promise<void> {
+    const alive = () => browserProcesses(this.groupId, this.profileDir);
+    signalAll(alive(), "SIGTERM");
+    const deadline = Date.now() + 10_000;
+    while (alive().length > 0 && Date.now() < deadline) await Bun.sleep(100);
+    // Repeat: a child that was starting up during the first sweep must go too.
+    for (let round = 0; round < 5 && alive().length > 0; round += 1) {
+      signalAll(alive(), "SIGKILL");
+      await Bun.sleep(200);
+    }
+    await Promise.race([this.proc.exited, Bun.sleep(2_000)]);
+    const left = alive();
+    if (left.length > 0) throw new Error(`${this.name}: processes survived SIGKILL: ${left.join(", ")}`);
+    // Only now is the browser dead; until then the synchronous exit sweep and shutdown() still know it.
+    this.unregister?.();
   }
 }
 
+/** A new temp directory, removed on shutdown (unless CLOUD_CHROME_TEST_KEEP_SCRATCH=1). */
 export async function scratchDirectory(): Promise<string> {
-  return await mkdtemp(join(tmpdir(), "cloud-chrome-sync-e2e-"));
+  const directory = await mkdtemp(join(tmpdir(), "cloud-chrome-sync-e2e-"));
+  const keep = process.env.CLOUD_CHROME_TEST_KEEP_SCRATCH === "1";
+  register({
+    rank: 2,
+    run: async () => { if (keep) console.log("scratch kept at " + directory); else await rm(directory, { recursive: true, force: true }); },
+    sync: () => { if (!keep) rmSync(directory, { recursive: true, force: true }); },
+  });
+  return directory;
 }
 
 /** Seeds a profile's Preferences before the first start, so two installs name one synced profile. */
@@ -391,6 +574,10 @@ export class Install {
     return JSON.parse(await this.browser.run<string>(this.probe, `
       const devices = await chrome.sessions.getDevices();
       return JSON.stringify(devices.flatMap((d) => d.sessions.flatMap((s) => s.window.tabs ?? [])).map((t) => t.title + ' | ' + t.url));`));
+  }
+  /** chrome.history.getVisits for one URL, as JSON text ("[]" when there are none). */
+  async visitsOf(url: string): Promise<string> {
+    return await this.browser.run<string>(this.probe, `return JSON.stringify(await chrome.history.getVisits({ url: ${JSON.stringify(url)} }))`);
   }
   async history(): Promise<string[]> {
     return JSON.parse(await this.browser.run<string>(this.probe,

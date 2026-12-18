@@ -2,7 +2,7 @@ import { IdentityProviderError } from "@cloud-chrome/identity";
 import type { BetterAuthLoginProvider, ProductAuthRoutes } from "@cloud-chrome/auth";
 import { BoatApiError } from "./boat";
 import { installKey, type InstallRegistry } from "./installs";
-import { Launcher, LauncherError } from "./launcher";
+import { errorCodeOf, Launcher, LauncherError } from "./launcher";
 import {
   parseProfileUpserts, parseSyncedSpaces, SYNC_MAX_PAYLOAD_BYTES, SYNC_SNAPSHOT_TTL_MS, SyncProfileLimitError, SyncProfileTakenError, SyncValidationError,
   type SyncStore
@@ -365,9 +365,26 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         if (!constantTimeEqual(bearer(request), options.cronSecret)) {
           throw new LauncherError(401, "NOT_AUTHORIZED", "Unknown scheduler");
         }
+        // Do every part of the work, then report: a failure in one part must not skip the others.
         const reaped = await launcher.reapDetailed();
-        const snapshotsDropped = sync === undefined ? 0 : await sync.reap(Date.now() - SYNC_SNAPSHOT_TTL_MS);
-        return json(sync === undefined ? reaped : { ...reaped, snapshotsDropped });
+        const failed = [...(reaped.failed ?? [])];
+        let snapshotsDropped: number | undefined;
+        if (sync !== undefined) {
+          try {
+            snapshotsDropped = await sync.reap(Date.now() - SYNC_SNAPSHOT_TTL_MS);
+          } catch (error) {
+            const failure = { step: "sync-reap" as const, errorCode: errorCodeOf(error) };
+            failed.push(failure);
+            console.error(JSON.stringify({ service: "cloudchromium-launcher", reap: failure.step, sandboxId: null, error: failure.errorCode }));
+          }
+        }
+        const body = { stopped: reaped.stopped, deleted: reaped.deleted, ...(snapshotsDropped === undefined ? {} : { snapshotsDropped }) };
+        if (failed.length === 0) return json(body);
+        // A 5xx makes the scheduler's `curl --fail-with-body` go red, while the body says what did get done.
+        return json({
+          ...body, errorCode: "REAP_INCOMPLETE", failed,
+          counts: { stopped: reaped.stopped.length, deleted: reaped.deleted.length, failed: failed.length }
+        }, 502);
       }
       return json({ errorCode: "NOT_FOUND" }, 404);
     } catch (error) {

@@ -305,27 +305,64 @@ export class Launcher {
     return (await this.reapDetailed()).stopped;
   }
 
-  async reapDetailed(): Promise<{ stopped: string[]; deleted: string[] }> {
+  /**
+   * One failing record never stops the run: each delete, each stop and each of the two
+   * listings fails on its own and is reported in `failed` (only when something failed).
+   * A record whose delete failed keeps its approval and deadline, so the next run retries it.
+   * Failures are logged with the sandbox id and an error code only, never a message, token or user id.
+   */
+  async reapDetailed(): Promise<ReapResult> {
     const now = this.now();
     const stopped: string[] = [];
     const deleted: string[] = [];
-    for (const record of await this.options.registry.listExpired(now)) {
+    const failed: ReapFailure[] = [];
+    const fail = (step: ReapFailure["step"], error: unknown, sandboxId?: string) => {
+      const failure: ReapFailure = { step, errorCode: errorCodeOf(error), ...(sandboxId === undefined ? {} : { sandboxId }) };
+      failed.push(failure);
+      console.error(JSON.stringify({ service: "cloudchromium-launcher", reap: failure.step, sandboxId: sandboxId ?? null, error: failure.errorCode }));
+    };
+    let expired: SandboxRecord[] = [];
+    try {
+      expired = await this.options.registry.listExpired(now);
+    } catch (error) {
+      fail("list-expired", error);
+    }
+    for (const record of expired) {
       if (record.sandboxId !== undefined) {
-        await this.options.boat.delete(record.sandboxId);
+        try {
+          await this.options.boat.delete(record.sandboxId);
+        } catch (error) {
+          fail("delete", error, record.sandboxId);
+          continue; // keep the record (and its approval) so the next run tries again
+        }
         deleted.push(record.sandboxId);
       }
-      await this.options.registry.revokeApproval(record.userId);
+      try {
+        await this.options.registry.revokeApproval(record.userId);
+      } catch (error) {
+        fail("revoke", error, record.sandboxId); // the delete is idempotent, so the retry is harmless
+      }
     }
-    for (const record of await this.options.registry.listActive()) {
+    let active: SandboxRecord[] = [];
+    try {
+      active = await this.options.registry.listActive();
+    } catch (error) {
+      fail("list-active", error);
+    }
+    for (const record of active) {
       const lastActive = record.lastActiveAtMs ?? record.startRequestedAtMs ?? 0;
       const stale = record.status === "running" && now - lastActive >= this.idleStopMs + HEARTBEAT_GRACE_MS;
       const stuck = record.status === "starting" && now - (record.startRequestedAtMs ?? 0) >= START_GIVE_UP_MS;
       if (stale || stuck) {
-        await this.stop(record, stale ? "idle" : "start timed out");
-        stopped.push(record.sandboxId ?? record.userId);
+        try {
+          await this.stop(record, stale ? "idle" : "start timed out");
+          stopped.push(record.sandboxId ?? record.userId);
+        } catch (error) {
+          fail("stop", error, record.sandboxId);
+        }
       }
     }
-    return { stopped, deleted };
+    return failed.length === 0 ? { stopped, deleted } : { stopped, deleted, failed };
   }
 
   /** Stop an account's sandbox now, keeping its disk. */
@@ -361,6 +398,22 @@ export class Launcher {
 function starting(phase: LaunchPhase, retryAfterSeconds: number): LaunchStatus {
   return { state: "starting", phase, retryAfterSeconds };
 }
+
+/** A short machine code for an error: never its message, which may carry tokens or user data. */
+export function errorCodeOf(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  const candidate = typeof code === "string" || typeof code === "number" ? String(code) : error instanceof Error ? error.name : "UNKNOWN";
+  return /^[A-Za-z0-9_.-]{1,64}$/.test(candidate) ? candidate : "UNKNOWN";
+}
+
+export interface ReapFailure {
+  step: "delete" | "revoke" | "stop" | "list-expired" | "list-active" | "sync-reap";
+  /** Absent for a record with no sandbox and for whole-step failures. */
+  sandboxId?: string;
+  errorCode: string;
+}
+
+export interface ReapResult { stopped: string[]; deleted: string[]; failed?: ReapFailure[] }
 
 function describeError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);

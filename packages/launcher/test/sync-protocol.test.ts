@@ -635,6 +635,110 @@ function protocolScenarios(
         expect(await names()).toEqual(["https://site.test/", "https://site.test/"]);
       });
 
+      describe("client redirects: the redirect parents of a deleted visit go too", () => {
+        /** One entity as Chromium uploads a piece of a redirect chain. */
+        const piece = (unix: bigint, name: string, o: { guid?: string; id?: number; ref?: number; startIncomplete?: boolean; app?: string } = {}) => {
+          const v = visit(unix, name, o.app === undefined ? {} : { app_id: o.app });
+          const h = v.specifics.history as Plain;
+          h.originator_cache_guid = o.guid ?? "g";
+          h.redirect_entries = [{ url: "https://a.test/" + name, originator_visit_id: String(o.id ?? 0) }];
+          if (o.ref !== undefined) h.originator_referring_visit_id = String(o.ref);
+          if (o.startIncomplete === true) h.redirect_chain_start_incomplete = true;
+          return v;
+        };
+        const everything = (unix: bigint) => range(unix, unix + 1n);
+        const global = (unix: bigint, from: bigint, to: bigint) =>
+          ({ global_id_directive: { global_id: [String(winTime(unix))], start_time_usec: String(from), end_time_usec: String(to) } });
+
+        test("a time range deletes the source of a destination it removes, whatever the source's time and app", async () => {
+          const { names, send } = await setup([
+            piece(UNIX_BASE - 5_000_000n, "source", { id: 10, app: "other" }),
+            piece(UNIX_BASE, "dest", { id: 11, ref: 10, startIncomplete: true, app: "app" }),
+            piece(UNIX_BASE - 4_000_000n, "unrelated", { id: 12 })
+          ]);
+          await send(range(UNIX_BASE, UNIX_BASE + 1n, { app_id: "app" }));
+          expect(await names()).toEqual(["unrelated"]);
+        });
+
+        test("a global id directive deletes the parent, which is on another page of history", async () => {
+          const filler: Plain[] = [];
+          for (let n = 0; n < 600; n += 1) filler.push(piece(UNIX_BASE + 100n + BigInt(n), "filler" + n, { id: 1000 + n }));
+          const { names, send } = await setup([
+            piece(UNIX_BASE - 9_000_000n, "source", { id: 10 }), ...filler,
+            piece(UNIX_BASE, "dest", { id: 11, ref: 10, startIncomplete: true })
+          ]);
+          await send(global(UNIX_BASE, UNIX_BASE, UNIX_BASE));
+          const left = await names();
+          expect(left).not.toContain("source");
+          expect(left).not.toContain("dest");
+          expect(left.length).toBe(600);
+        }, 60_000);
+
+        test("a chain of several steps is deleted back to its start", async () => {
+          const { names, send } = await setup([
+            piece(UNIX_BASE - 3_000_000n, "first", { id: 1 }),
+            piece(UNIX_BASE - 2_000_000n, "second", { id: 2, ref: 1, startIncomplete: true }),
+            piece(UNIX_BASE - 1_000_000n, "third", { id: 3, ref: 2, startIncomplete: true }),
+            piece(UNIX_BASE, "last", { id: 4, ref: 3, startIncomplete: true }),
+            piece(UNIX_BASE + 100n, "keep", { id: 5 })
+          ]);
+          await send(global(UNIX_BASE, UNIX_BASE, UNIX_BASE));
+          expect(await names()).toEqual(["keep"]);
+        });
+
+        test("a plain referrer survives: the destination without the start flag does not follow its referrer", async () => {
+          const { names, send } = await setup([
+            piece(UNIX_BASE - 1_000_000n, "referrer", { id: 10 }),
+            piece(UNIX_BASE, "dest", { id: 11, ref: 10 })
+          ]);
+          await send(everything(UNIX_BASE));
+          expect(await names()).toEqual(["referrer"]);
+        });
+
+        test("a parent chain stops at the first entity without the start flag", async () => {
+          const { names, send } = await setup([
+            piece(UNIX_BASE - 2_000_000n, "link", { id: 1 }),
+            piece(UNIX_BASE - 1_000_000n, "middle", { id: 2, ref: 1 }), // plain referrer of the next, so the chain ends here
+            piece(UNIX_BASE, "dest", { id: 3, ref: 2, startIncomplete: true })
+          ]);
+          await send(everything(UNIX_BASE));
+          expect(await names()).toEqual(["link"]);
+        });
+
+        test("the same visit id from another originator is not a parent", async () => {
+          const { names, send } = await setup([
+            piece(UNIX_BASE - 1_000_000n, "other-device", { id: 10, guid: "someone-else" }),
+            piece(UNIX_BASE - 2_000_000n, "mine", { id: 10 }),
+            piece(UNIX_BASE, "dest", { id: 11, ref: 10, startIncomplete: true })
+          ]);
+          await send(everything(UNIX_BASE));
+          expect(await names()).toEqual(["other-device"]);
+        });
+
+        test("a cycle of parents terminates and deletes the members", async () => {
+          const { names, send } = await setup([
+            piece(UNIX_BASE - 1_000_000n, "a", { id: 1, ref: 2, startIncomplete: true }),
+            piece(UNIX_BASE, "b", { id: 2, ref: 1, startIncomplete: true }),
+            piece(UNIX_BASE + 100n, "keep", { id: 3 })
+          ]);
+          await send(everything(UNIX_BASE));
+          expect(await names()).toEqual(["keep"]);
+        });
+
+        test("a url directive does not follow parents, and one naming only a redirect source deletes the whole entity", async () => {
+          const chain = piece(UNIX_BASE, "dest", { id: 11, ref: 10, startIncomplete: true });
+          (chain.specifics.history as Plain).redirect_entries = [
+            { url: "https://a.test/dest", originator_visit_id: "11" }, { url: "https://a.test/final", originator_visit_id: "12" }
+          ];
+          const { names, send } = await setup([piece(UNIX_BASE - 1_000_000n, "source", { id: 10 }), chain]);
+          await send({ url_directive: { url: "https://a.test/final", end_time_usec: String(UNIX_BASE + 10n) } });
+          expect(await names()).toEqual(["source"]); // the parent stays
+          const second = await setup([piece(UNIX_BASE - 1_000_000n, "source", { id: 10 }), { ...chain, id_string: uuid(), client_tag_hash: tagHash(HISTORY, "again") }]);
+          await second.send({ url_directive: { url: "https://a.test/dest", end_time_usec: String(UNIX_BASE + 10n) } });
+          expect(await second.names()).toEqual(["source"]); // naming the first entry removes the entity, final URL included
+        });
+      });
+
       test("a global id directive that names no visit in its range, or is incomplete, deletes nothing", async () => {
         const { names, send } = await setup([visit(UNIX_BASE + 1n, "one")]);
         const id = String(winTime(UNIX_BASE + 1n));
