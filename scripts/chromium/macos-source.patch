@@ -15862,20 +15862,21 @@ zqMP_>gG=zmm`6O-86P>EXY5K_ck2>Zm%zFN)+MkmfprP2OJH3B>k?R(z`6w1C9p1m
 cODTc>57e-BV7}QS^#A|>07*qoM6N<$g4N9%TL1t6
 
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..fcadaf158f7c88f0efc1ebe9561ade240a5c4a5c 100644
+index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..47f5714ec187d532c0ba01c7bda774d1e85428d5 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -947,6 +947,9 @@ source_set("core") {
+@@ -947,6 +947,10 @@ source_set("core") {
      "//chrome/browser/browsing_data:constants",
      "//chrome/browser/btm",
      "//chrome/browser/component_updater",
++    "//chrome/browser/cloud_chrome:account",
 +    "//chrome/browser/cloud_chrome:spaces",
 +    "//chrome/browser/cloud_chrome:launcher",
 +    "//chrome/browser/cloud_chrome:update",
      "//chrome/browser/content_settings",
      "//chrome/browser/content_settings:content_settings_factory",
      "//chrome/browser/context_hub",
-@@ -1272,6 +1275,13 @@ source_set("core") {
+@@ -1272,6 +1276,13 @@ source_set("core") {
      "//ui/webui/tracked_element",
    ]
  
@@ -15889,7 +15890,7 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..fcadaf158f7c88f0efc1ebe9561ade24
    if (!is_android) {
      public_deps = [
        "//chrome/browser/ui/omnibox/omnibox_everywhere:impl",
-@@ -2090,6 +2100,7 @@ source_set("browser") {
+@@ -2090,6 +2101,7 @@ source_set("browser") {
      "//chrome/browser/btm",
      "//chrome/browser/btm:impl",
      "//chrome/browser/client_hints",
@@ -15897,7 +15898,7 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..fcadaf158f7c88f0efc1ebe9561ade24
      "//chrome/browser/collaboration:impl",
      "//chrome/browser/collaboration/comments:impl",
      "//chrome/browser/collaboration/messaging:impl",
-@@ -2617,6 +2628,7 @@ source_set("browser") {
+@@ -2617,6 +2629,7 @@ source_set("browser") {
        "//chrome/browser/ui/tabs/saved_tab_groups:impl",
        "//chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl",
        "//chrome/browser/ui/views/app_menu:impl",
@@ -15967,10 +15968,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..22b5172a8f90d9f2c24892c25f8bfcdabaf2f78e
+index 0000000000000000000000000000000000000000..4bbd2bfe3c08a50a95cee633ee3da51375cc1b26
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,505 @@
+@@ -0,0 +1,539 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -16021,6 +16022,33 @@ index 0000000000000000000000000000000000000000..22b5172a8f90d9f2c24892c25f8bfcda
 +  ]
 +  public_deps = [ "//base" ]
 +  deps = [ "//url" ]
++}
++
++# The browser-wide CloudChromium account: PKCE loopback sign-in, an encrypted
++# session in Local State and linking of this install to the account.
++source_set("account") {
++  sources = [
++    "account/cloud_account_service.cc",
++    "account/cloud_account_service.h",
++    "account/loopback_callback_server.cc",
++    "account/loopback_callback_server.h",
++  ]
++  public_deps = [
++    ":identity",
++    ":launcher",
++    "//base",
++    "//url",
++  ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser:global_features",
++    "//components/os_crypt/async/browser",
++    "//components/os_crypt/async/common",
++    "//components/prefs",
++    "//net",
++    "//services/network/public/cpp",
++    "//services/network/public/mojom",
++  ]
 +}
 +
 +source_set("automation") {
@@ -16188,6 +16216,8 @@ index 0000000000000000000000000000000000000000..22b5172a8f90d9f2c24892c25f8bfcda
 +    "//chrome/browser/lifetime",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/profiles/keep_alive",
++    "//components/os_crypt/async/browser",
++    "//components/os_crypt/async/common",
 +    "//chrome/browser/sessions",
 +    "//chrome/browser/ui:browser_init_state",
 +    "//ui/base",
@@ -16305,10 +16335,12 @@ index 0000000000000000000000000000000000000000..22b5172a8f90d9f2c24892c25f8bfcda
 +    ":space_control_lease",
 +  ]
 +  deps = [
++    ":account",
 +    ":launcher",
 +    ":spaces",
 +    "//base",
 +    "//chrome/browser:browser_process",
++    "//chrome/browser:global_features",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/ui/browser_window",
 +    "//url",
@@ -16424,9 +16456,11 @@ index 0000000000000000000000000000000000000000..22b5172a8f90d9f2c24892c25f8bfcda
 +    if (is_mac || is_linux) {
 +      sources += [
 +        "spaces/command_bar_browsertest.cc",
++        "spaces/native_binding_storage_browsertest.cc",
 +        "spaces/space_layout_browsertest.cc",
 +        "spaces/space_restore_browsertest.cc",
 +        "spaces/space_sidebar_browsertest.cc",
++        "account/cloud_account_browsertest.cc",
 +        "launcher/cloud_launcher_browsertest.cc",
 +        "status/cloud_status_browsertest.cc",
 +        "update/cloud_update_browsertest.cc",
@@ -16441,6 +16475,7 @@ index 0000000000000000000000000000000000000000..22b5172a8f90d9f2c24892c25f8bfcda
 +      "automation/snapshot_refs_browsertest.cc",
 +    ]
 +    deps = [
++      ":account",
 +      ":automation",
 +      ":cloud_browsing",
 +      ":cloud_status",
@@ -16476,6 +16511,1597 @@ index 0000000000000000000000000000000000000000..22b5172a8f90d9f2c24892c25f8bfcda
 +    }
 +  }
 +}
+diff --git a/chrome/browser/cloud_chrome/account/cloud_account_browsertest.cc b/chrome/browser/cloud_chrome/account/cloud_account_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..c3ace7e53dc05a8598d86555161524b42131c58d
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/account/cloud_account_browsertest.cc
+@@ -0,0 +1,417 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser tests for CloudAccountService against a fake launcher on an
++// EmbeddedTestServer: the PKCE loopback sign-in, the encrypted session that
++// survives a restart (the PRE_ test), linking this install to the account,
++// sign-out and the account rows of chrome://cloud-chrome-status.
++
++#include <atomic>
++#include <memory>
++#include <string>
++
++#include "base/base64.h"
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/synchronization/lock.h"
++#include "base/test/run_until.h"
++#include "base/test/test_future.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "chrome/browser/cloud_chrome/status/cloud_status_model.h"
++#include "chrome/browser/cloud_chrome/status/cloud_status_provider.h"
++#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/common/chrome_switches.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "chrome/test/base/ui_test_utils.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/storage_partition.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/test/browser_test.h"
++#include "content/public/test/browser_test_utils.h"
++#include "net/base/url_util.h"
++#include "net/test/embedded_test_server/embedded_test_server.h"
++#include "net/test/embedded_test_server/http_request.h"
++#include "net/test/embedded_test_server/http_response.h"
++#include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "url/origin.h"
++
++namespace cloud_chrome::account {
++namespace {
++
++// The fake launcher keeps the same port in the PRE_ test and the test that
++// follows, because a session is only valid for the origin that issued it.
++constexpr int kLauncherPort = 39517;
++
++constexpr char kInstallId[] = "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
++constexpr char kInstallToken[] =
++    "cci_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
++constexpr char kSessionToken[] = "session-token-0123456789abcdefghijklmnop";
++constexpr char kEmail[] = "ada@example.test";
++constexpr char kSubject[] = "https://example.test/auth#user-1";
++constexpr char kState[] = "state-0123456789abcdefghijklmnop";
++constexpr char kCode[] = "code-0123456789abcdefghijklmnop";
++constexpr char kFlowId[] = "flow-0123456789abcdefghijklmnop";
++
++// Stands in for https://cloudchromium.w3dev.app. Like the real site it serves
++// only the trailing-slash routes and checks Origin on POSTs.
++class CloudAccountBrowserTest : public InProcessBrowserTest {
++ protected:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    launcher_.RegisterRequestHandler(base::BindRepeating(
++        &CloudAccountBrowserTest::Serve, base::Unretained(this)));
++    ASSERT_TRUE(launcher_.InitializeAndListen(kLauncherPort));
++    command_line->AppendSwitchASCII(
++        "cloudchromium-launcher-origin-for-testing",
++        launcher_.base_url().GetWithEmptyPath().spec());
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
++
++  void SetUpOnMainThread() override {
++    launcher_.StartAcceptingConnections();
++    InProcessBrowserTest::SetUpOnMainThread();
++  }
++
++  void TearDownOnMainThread() override {
++    approval_loader_.reset();
++    EXPECT_TRUE(launcher_.ShutdownAndWaitUntilComplete());
++    InProcessBrowserTest::TearDownOnMainThread();
++  }
++
++  std::unique_ptr<net::test_server::HttpResponse> Serve(
++      const net::test_server::HttpRequest& request) {
++    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
++    response->set_content_type("application/json");
++    const auto origin = request.headers.find("Origin");
++    if (request.method != net::test_server::METHOD_POST ||
++        origin == request.headers.end() ||
++        origin->second !=
++            url::Origin::Create(launcher_.base_url()).Serialize()) {
++      response->set_code(net::HTTP_FORBIDDEN);
++      return response;
++    }
++    const std::string bearer = Header(request, "Authorization");
++    const std::optional<base::DictValue> body =
++        base::JSONReader::ReadDict(request.content, base::JSON_PARSE_RFC);
++
++    if (request.relative_url == "/api/installs/") {
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(std::string("{\"installId\":\"") + kInstallId +
++                            "\",\"installToken\":\"" + kInstallToken + "\"}");
++    } else if (request.relative_url == "/api/product/login/start/") {
++      ++login_starts_;
++      response->set_code(net::HTTP_CREATED);
++      const std::string authorization =
++          foreign_authorization_
++              ? "https://evil.example/auth/authorize?flow=x"
++              : launcher_.GetURL(std::string("/auth/authorize?flow=") +
++                                 kFlowId + "&state=" + kState)
++                    .spec();
++      response->set_content(std::string("{\"flowId\":\"") + kFlowId +
++                            "\",\"state\":\"" + kState +
++                            "\",\"authorizationUrl\":\"" + authorization +
++                            "\"}");
++    } else if (request.relative_url == "/api/product/login/complete/") {
++      const std::string* code = body ? body->FindString("code") : nullptr;
++      const std::string* flow = body ? body->FindString("flowId") : nullptr;
++      if (!code || *code != kCode || !flow || *flow != kFlowId) {
++        response->set_code(net::HTTP_BAD_REQUEST);
++        response->set_content("{\"error\":\"LOGIN_CODE_INVALID\"}");
++        return response;
++      }
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(
++          std::string("{\"sessionId\":\"") + kSessionToken +
++          "\",\"subjectId\":\"" + kSubject + "\",\"email\":\"" + kEmail +
++          "\",\"credentialType\":\"product-session\",\"expiresAtMs\":" +
++          base::NumberToString(
++              (base::Time::Now() + base::Days(1))
++                  .InMillisecondsFSinceUnixEpoch()) +
++          "}");
++    } else if (request.relative_url == "/api/installs/link/") {
++      const std::string* install_token =
++          body ? body->FindString("installToken") : nullptr;
++      {
++        base::AutoLock lock(lock_);
++        last_link_bearer_ = bearer;
++        last_link_install_token_ = install_token ? *install_token : "";
++      }
++      ++link_calls_;
++      if (bearer != std::string("Bearer ") + kSessionToken ||
++          !install_token || *install_token != kInstallToken) {
++        response->set_code(net::HTTP_UNAUTHORIZED);
++        response->set_content("{\"error\":\"NOT_AUTHORIZED\"}");
++      } else {
++        response->set_code(static_cast<net::HttpStatusCode>(link_status_.load()));
++        response->set_content("{\"status\":\"linked\"}");
++      }
++    } else if (request.relative_url == "/api/installs/unlink/") {
++      ++unlink_calls_;
++      {
++        base::AutoLock lock(lock_);
++        last_unlink_bearer_ = bearer;
++      }
++      response->set_content("{\"status\":\"unlinked\"}");
++    } else if (request.relative_url == "/api/product/logout/") {
++      ++revoke_calls_;
++      response->set_code(bearer == std::string("Bearer ") + kSessionToken
++                             ? net::HTTP_OK
++                             : net::HTTP_UNAUTHORIZED);
++      response->set_content("{\"status\":\"revoked\"}");
++    } else {
++      response->set_code(net::HTTP_NOT_FOUND);
++    }
++    return response;
++  }
++
++  static std::string Header(const net::test_server::HttpRequest& request,
++                            const std::string& name) {
++    const auto it = request.headers.find(name);
++    return it == request.headers.end() ? std::string() : it->second;
++  }
++
++  CloudAccountService* service() { return CloudAccountService::Get(); }
++
++  // Stands in for the user's browser: after the user approves on the sign-in
++  // page, the site redirects the browser to the loopback callback.
++  void ApproveInBrowser(const GURL& authorization) {
++    std::string state;
++    ASSERT_TRUE(net::GetValueForKeyInQuery(authorization, "state", &state));
++    auto request = std::make_unique<network::ResourceRequest>();
++    request->url = GURL(std::string("http://127.0.0.1:49152/callback?code=") +
++                        kCode + "&state=" + state);
++    approval_loader_ = network::SimpleURLLoader::Create(
++        std::move(request), TRAFFIC_ANNOTATION_FOR_TESTS);
++    approval_loader_->DownloadToString(
++        g_browser_process->shared_url_loader_factory().get(),
++        base::BindOnce([](std::optional<std::string>) {}), 4096);
++  }
++
++  // Signs in through the real loopback flow. Returns the callback's result.
++  bool SignIn(std::string* message = nullptr) {
++    base::test::TestFuture<bool, const std::string&> result;
++    service()->SignIn(
++        base::BindOnce(&CloudAccountBrowserTest::ApproveInBrowser,
++                       base::Unretained(this)),
++        result.GetCallback());
++    if (message) {
++      *message = result.Get<1>();
++    }
++    return result.Get<0>();
++  }
++
++  bool SignInAndWaitForLink() {
++    if (!SignIn()) {
++      return false;
++    }
++    return base::test::RunUntil([&] { return service()->linked(); });
++  }
++
++  std::vector<status::CloudStatusCheck> StatusChecks() {
++    return status::ComputeCloudStatusChecks(
++        status::ComputeCloudStatusInputs(browser()));
++  }
++
++  static const status::CloudStatusCheck* Find(
++      const std::vector<status::CloudStatusCheck>& checks,
++      std::string_view label) {
++    for (const status::CloudStatusCheck& check : checks) {
++      if (check.label == label) {
++        return &check;
++      }
++    }
++    return nullptr;
++  }
++
++  net::EmbeddedTestServer launcher_;
++  std::unique_ptr<network::SimpleURLLoader> approval_loader_;
++  base::Lock lock_;
++  std::string last_link_bearer_;
++  std::string last_link_install_token_;
++  std::string last_unlink_bearer_;
++  std::atomic<int> login_starts_{0};
++  std::atomic<int> link_calls_{0};
++  std::atomic<int> unlink_calls_{0};
++  std::atomic<int> revoke_calls_{0};
++  std::atomic<int> link_status_{200};
++  std::atomic<bool> foreign_authorization_{false};
++};
++
++// Signing in works end to end and links this install, with the install token
++// from the install client. The session is stored encrypted. The next test
++// restarts the browser and finds it again.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest,
++                       PRE_SessionPersistsAcrossRestart) {
++  ASSERT_TRUE(base::test::RunUntil([&] { return service()->loaded(); }));
++  EXPECT_FALSE(service()->signed_in());
++  const auto before = StatusChecks();
++  ASSERT_NE(nullptr, Find(before, "Account"));
++  EXPECT_EQ("Not signed in", Find(before, "Account")->detail);
++  EXPECT_EQ(status::CloudStatusState::kUnknown, Find(before, "Account")->state);
++
++  ASSERT_TRUE(SignInAndWaitForLink());
++  EXPECT_TRUE(service()->signed_in());
++  EXPECT_EQ(kEmail, service()->email());
++  EXPECT_EQ(kSubject, service()->subject_id());
++  EXPECT_EQ(1, login_starts_.load());
++
++  // The link carried the account session as bearer and this install's token.
++  EXPECT_EQ(1, link_calls_.load());
++  {
++    base::AutoLock lock(lock_);
++    EXPECT_EQ(std::string("Bearer ") + kSessionToken, last_link_bearer_);
++    EXPECT_EQ(kInstallToken, last_link_install_token_);
++  }
++
++  // The session, email and subject are in Local State only as ciphertext.
++  PrefService* local_state = g_browser_process->local_state();
++  const std::string stored =
++      local_state->GetString("cloud_chrome.account.session_encrypted");
++  ASSERT_FALSE(stored.empty());
++  std::string raw;
++  ASSERT_TRUE(base::Base64Decode(stored, &raw));
++  for (const std::string_view secret : {std::string_view(kSessionToken),
++                                        std::string_view(kEmail),
++                                        std::string_view(kSubject)}) {
++    EXPECT_EQ(std::string::npos, stored.find(secret)) << secret;
++    EXPECT_EQ(std::string::npos, raw.find(secret)) << secret;
++  }
++  EXPECT_TRUE(local_state->GetBoolean("cloud_chrome.account.linked"));
++
++  // Status rows.
++  const auto checks = StatusChecks();
++  const status::CloudStatusCheck* account = Find(checks, "Account");
++  ASSERT_NE(nullptr, account);
++  EXPECT_EQ(status::CloudStatusState::kPass, account->state);
++  EXPECT_EQ(kEmail, account->detail);
++  const status::CloudStatusCheck* linked = Find(checks, "Linked");
++  ASSERT_NE(nullptr, linked);
++  EXPECT_EQ(status::CloudStatusState::kPass, linked->state);
++  EXPECT_EQ("Yes", linked->detail);
++  EXPECT_NE(nullptr, Find(checks, "Cloud sandbox"));
++}
++
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, SessionPersistsAcrossRestart) {
++  ASSERT_TRUE(base::test::RunUntil([&] { return service()->loaded(); }));
++  EXPECT_TRUE(service()->signed_in());
++  EXPECT_EQ(kEmail, service()->email());
++  EXPECT_EQ(kSubject, service()->subject_id());
++  EXPECT_EQ(kSessionToken, service()->session_token());
++  EXPECT_TRUE(service()->linked());
++
++  // Nothing signed in again, and a linked install does not link twice.
++  EXPECT_EQ(0, login_starts_.load());
++  EXPECT_EQ(0, link_calls_.load());
++
++  const auto checks = StatusChecks();
++  EXPECT_EQ(kEmail, Find(checks, "Account")->detail);
++  EXPECT_EQ(status::CloudStatusState::kPass, Find(checks, "Linked")->state);
++}
++
++// Signing out unlinks this install (with its own token), revokes the session
++// and forgets everything.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, SignOutClearsTheSession) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++
++  base::test::TestFuture<bool> result;
++  service()->SignOut(result.GetCallback());
++  EXPECT_TRUE(result.Get());
++
++  EXPECT_EQ(1, unlink_calls_.load());
++  {
++    base::AutoLock lock(lock_);
++    EXPECT_EQ(std::string("Bearer ") + kInstallToken, last_unlink_bearer_);
++  }
++  EXPECT_EQ(1, revoke_calls_.load());
++  EXPECT_FALSE(service()->signed_in());
++  EXPECT_FALSE(service()->linked());
++  EXPECT_TRUE(service()->session_token().empty());
++  EXPECT_TRUE(service()->email().empty());
++
++  PrefService* local_state = g_browser_process->local_state();
++  EXPECT_TRUE(
++      local_state->GetString("cloud_chrome.account.session_encrypted").empty());
++  EXPECT_FALSE(local_state->GetBoolean("cloud_chrome.account.linked"));
++
++  const auto checks = StatusChecks();
++  EXPECT_EQ("Not signed in", Find(checks, "Account")->detail);
++  EXPECT_EQ("No", Find(checks, "Linked")->detail);
++
++  // Signing out again is a no-op that still succeeds.
++  base::test::TestFuture<bool> again;
++  service()->SignOut(again.GetCallback());
++  EXPECT_TRUE(again.Get());
++  EXPECT_EQ(1, revoke_calls_.load());
++}
++
++// A failed link is reported on the status page, and Link() retries it.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, LinkFailureIsRetried) {
++  link_status_ = 500;
++  ASSERT_TRUE(SignIn());
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !service()->link_error().empty(); }));
++  EXPECT_TRUE(service()->signed_in());
++  EXPECT_FALSE(service()->linked());
++  const auto failed = StatusChecks();
++  EXPECT_EQ(status::CloudStatusState::kPass, Find(failed, "Account")->state);
++  EXPECT_EQ(status::CloudStatusState::kFail, Find(failed, "Linked")->state);
++
++  link_status_ = 200;
++  service()->Link();
++  ASSERT_TRUE(base::test::RunUntil([&] { return service()->linked(); }));
++  EXPECT_TRUE(service()->link_error().empty());
++  EXPECT_EQ(2, link_calls_.load());
++  EXPECT_EQ(status::CloudStatusState::kPass,
++            Find(StatusChecks(), "Linked")->state);
++}
++
++// An authorization URL on another origin is never opened.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, ForeignAuthorizationIsRejected) {
++  foreign_authorization_ = true;
++  std::string message;
++  EXPECT_FALSE(SignIn(&message));
++  EXPECT_FALSE(message.empty());
++  EXPECT_FALSE(service()->signed_in());
++  EXPECT_FALSE(service()->sign_in_in_progress());
++  EXPECT_EQ(0, link_calls_.load());
++}
++
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, CancelSignInReportsFailure) {
++  base::test::TestFuture<bool, const std::string&> result;
++  // The "browser" never approves.
++  service()->SignIn(base::BindOnce([](const GURL&) {}), result.GetCallback());
++  ASSERT_TRUE(base::test::RunUntil([&] { return login_starts_.load() == 1; }));
++  service()->CancelSignIn();
++  EXPECT_FALSE(result.Get<0>());
++  EXPECT_FALSE(service()->signed_in());
++
++  // The loopback port is free again for the next sign-in.
++  EXPECT_TRUE(SignIn());
++}
++
++// The cloud page says who is signed in.
++IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, CloudPageShowsSignedInAs) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      browser(), GURL("chrome://cloud-chrome-remote/")));
++  content::WebContents* web_contents =
++      browser()->tab_strip_model()->GetActiveWebContents();
++  EXPECT_TRUE(base::test::RunUntil([&] {
++    return content::EvalJs(
++               web_contents,
++               "document.querySelector('#account-status')?.textContent || ''")
++               .ExtractString() == std::string("Signed in as ") + kEmail;
++  }));
++}
++
++}  // namespace
++}  // namespace cloud_chrome::account
+diff --git a/chrome/browser/cloud_chrome/account/cloud_account_service.cc b/chrome/browser/cloud_chrome/account/cloud_account_service.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..bef021e7492fd1fd4a8fc38defb5112aa61fc0f3
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/account/cloud_account_service.cc
+@@ -0,0 +1,729 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++
++#include <utility>
++
++#include "base/base64.h"
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/task/thread_pool.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/account/loopback_callback_server.h"
++#include "chrome/browser/global_features.h"
++#include "components/os_crypt/async/browser/os_crypt_async.h"
++#include "components/os_crypt/async/common/encryptor.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++#include "net/base/load_flags.h"
++#include "net/http/http_request_headers.h"
++#include "net/http/http_response_headers.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/fetch_api.mojom.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "url/origin.h"
++
++namespace cloud_chrome::account {
++namespace {
++
++constexpr char kDefaultProductOrigin[] = "https://cloudchromium.w3dev.app";
++constexpr char kProductOriginSwitch[] = "cloud-chrome-product-origin";
++constexpr char kProductIssuerSwitch[] = "cloud-chrome-product-issuer";
++
++// The session, email and subject, as one OSCrypt-encrypted JSON blob.
++constexpr char kSessionPref[] = "cloud_chrome.account.session_encrypted";
++// Whether this install is linked to the account. Not secret.
++constexpr char kLinkedPref[] = "cloud_chrome.account.linked";
++
++constexpr size_t kMaxBodyBytes = 64 * 1024;
++
++constexpr net::NetworkTrafficAnnotationTag kAccountTrafficAnnotation =
++    net::DefineNetworkTrafficAnnotation("cloudchromium_account", R"(
++        semantics {
++          sender: "CloudChromium account"
++          description:
++            "Signs the user in to their CloudChromium account with a PKCE "
++            "loopback flow, links this installation to the account and "
++            "revokes the session on sign-out."
++          trigger:
++            "The user chooses sign in or sign out, or the browser starts "
++            "while this installation is signed in but not yet linked."
++          data:
++            "An OAuth authorization code, the account session and the "
++            "installation's cloud token. No browsing data."
++          destination: OTHER
++          destination_other: "The CloudChromium service at cloudchromium.w3dev.app"
++        }
++        policy {
++          cookies_allowed: NO
++          setting: "Sign-in is optional and only starts on an explicit user action."
++          policy_exception_justification:
++            "CloudChromium development builds have no policy for this yet."
++        })");
++
++bool IsLoopback(const GURL& url) {
++  return url.SchemeIs("http") && url.host() == "127.0.0.1" && url.has_port();
++}
++
++// The origin named by --cloud-chrome-product-origin, when it is valid.
++std::optional<GURL> CustomProductOrigin() {
++  const base::CommandLine& command_line =
++      *base::CommandLine::ForCurrentProcess();
++  if (!command_line.HasSwitch(kProductOriginSwitch)) {
++    return std::nullopt;
++  }
++  const std::string configured =
++      command_line.GetSwitchValueASCII(kProductOriginSwitch);
++  if (configured.empty() ||
++      configured.find_first_of("@\\ \t\r\n?#") != std::string::npos) {
++    return std::nullopt;
++  }
++  const GURL url(configured);
++  if (!url.is_valid() || url.has_username() || url.has_password() ||
++      url.has_query() || url.has_ref() || url.path() != "/") {
++    return std::nullopt;
++  }
++  if ((url.SchemeIs("https") && url.has_host()) || IsLoopback(url)) {
++    return GURL(url::Origin::Create(url).Serialize());
++  }
++  return std::nullopt;
++}
++
++std::optional<GURL> ProductIssuer() {
++  const std::string configured =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++          kProductIssuerSwitch);
++  if (configured.empty() ||
++      configured.find_first_of("@\\ \t\r\n?#") != std::string::npos) {
++    return std::nullopt;
++  }
++  const GURL issuer(configured);
++  if (!issuer.is_valid() || !issuer.SchemeIs("https") ||
++      issuer.has_username() || issuer.has_password() || issuer.has_query() ||
++      issuer.has_ref() || !issuer.has_host()) {
++    return std::nullopt;
++  }
++  return issuer;
++}
++
++bool IsIssuerAuthorizationUrl(const GURL& authorization) {
++  const auto issuer = ProductIssuer();
++  if (!issuer || !authorization.is_valid() ||
++      !authorization.SchemeIs("https") || authorization.has_username() ||
++      authorization.has_password() || authorization.has_ref() ||
++      !authorization.has_query() ||
++      url::Origin::Create(*issuer) != url::Origin::Create(authorization)) {
++    return false;
++  }
++  std::string issuer_path(issuer->path());
++  if (base::EndsWith(issuer_path, "/", base::CompareCase::SENSITIVE)) {
++    issuer_path.pop_back();
++  }
++  return base::StartsWith(authorization.path(), issuer_path + "/",
++                          base::CompareCase::SENSITIVE);
++}
++
++std::optional<base::DictValue> ParseDict(
++    const std::optional<std::string>& body) {
++  if (!body) {
++    return std::nullopt;
++  }
++  return base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC);
++}
++
++std::string ToJson(const base::DictValue& dict) {
++  std::string json;
++  base::JSONWriter::Write(dict, &json);
++  return json;
++}
++
++bool IsSuccess(int status) {
++  return status >= 200 && status < 300;
++}
++
++}  // namespace
++
++CloudAccountService::CloudAccountService() = default;
++CloudAccountService::~CloudAccountService() {
++  if (callback_cancelled_) {
++    callback_cancelled_->store(true);
++  }
++}
++
++// static
++CloudAccountService* CloudAccountService::Get() {
++  if (!g_browser_process || !g_browser_process->GetFeatures()) {
++    return nullptr;
++  }
++  return g_browser_process->GetFeatures()->cloud_account_service();
++}
++
++// static
++void CloudAccountService::RegisterLocalStatePrefs(
++    PrefRegistrySimple* registry) {
++  registry->RegisterStringPref(kSessionPref, std::string());
++  registry->RegisterBooleanPref(kLinkedPref, false);
++}
++
++GURL CloudAccountService::product_origin() const {
++  if (std::optional<GURL> custom = CustomProductOrigin()) {
++    return *custom;
++  }
++  if (launcher::CloudLauncherClient* client =
++          launcher::CloudLauncherClient::Get()) {
++    return client->launcher_origin();
++  }
++  return GURL(kDefaultProductOrigin);
++}
++
++bool CloudAccountService::uses_launcher() const {
++  return !CustomProductOrigin().has_value();
++}
++
++bool CloudAccountService::signed_in() const {
++  return !session_token_.empty() && expires_at_ > base::Time::Now();
++}
++
++std::string CloudAccountService::display_name() const {
++  return email_.empty() ? subject_id_ : email_;
++}
++
++std::string CloudAccountService::LoginPath(const std::string& step) const {
++  // The site serves every launcher route with a trailing slash (Astro
++  // trailingSlash: "always"); the bare path is a 308 this client refuses.
++  return uses_launcher() ? "/api/product/" + step + "/"
++                         : "/product/" + step;
++}
++
++void CloudAccountService::AddObserver(Observer* observer) {
++  observers_.AddObserver(observer);
++}
++
++void CloudAccountService::RemoveObserver(Observer* observer) {
++  observers_.RemoveObserver(observer);
++}
++
++void CloudAccountService::Notify() {
++  for (Observer& observer : observers_) {
++    observer.OnCloudAccountChanged();
++  }
++}
++
++void CloudAccountService::BumpGeneration() {
++  ++generation_;
++  loader_.reset();
++  link_in_flight_ = false;
++}
++
++// --- Loading and saving the encrypted session ---
++
++void CloudAccountService::Start() {
++  if (loading_ || loaded_) {
++    return;
++  }
++  if (!g_browser_process || !g_browser_process->os_crypt_async() ||
++      !g_browser_process->local_state()) {
++    FinishLoading();
++    return;
++  }
++  loading_ = true;
++  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(
++      &CloudAccountService::OnEncryptor, weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountService::OnEncryptor(
++    scoped_refptr<os_crypt_async::Encryptor> encryptor) {
++  encryptor_ = std::move(encryptor);
++  FinishLoading();
++}
++
++void CloudAccountService::FinishLoading() {
++  loading_ = false;
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (local_state && encryptor_) {
++    const std::string stored = local_state->GetString(kSessionPref);
++    std::string ciphertext;
++    std::string plaintext;
++    if (!stored.empty()) {
++      std::optional<base::DictValue> blob;
++      if (base::Base64Decode(stored, &ciphertext) &&
++          encryptor_->DecryptString(ciphertext, &plaintext)) {
++        blob = base::JSONReader::ReadDict(plaintext, base::JSON_PARSE_RFC);
++      }
++      const std::string* token = blob ? blob->FindString("token") : nullptr;
++      const std::string* origin = blob ? blob->FindString("origin") : nullptr;
++      const std::string* subject = blob ? blob->FindString("subject") : nullptr;
++      const std::string* email = blob ? blob->FindString("email") : nullptr;
++      const std::optional<double> expiry =
++          blob ? blob->FindDouble("expiresAtMs") : std::nullopt;
++      const bool current_origin =
++          origin && *origin == url::Origin::Create(product_origin()).Serialize();
++      if (token && !token->empty() && subject && !subject->empty() && expiry &&
++          current_origin &&
++          base::Time::FromMillisecondsSinceUnixEpoch(*expiry) >
++              base::Time::Now()) {
++        session_token_ = *token;
++        subject_id_ = *subject;
++        email_ = email ? *email : std::string();
++        session_origin_ = *origin;
++        expires_at_ = base::Time::FromMillisecondsSinceUnixEpoch(*expiry);
++        linked_ = local_state->GetBoolean(kLinkedPref);
++      } else if (!current_origin) {
++        // Another product origin's session: keep it, but it is not ours.
++      } else {
++        // Unreadable or expired: forget it.
++        local_state->ClearPref(kSessionPref);
++        local_state->ClearPref(kLinkedPref);
++      }
++    }
++  }
++  loaded_ = true;
++  std::vector<base::OnceClosure> waiters;
++  waiters.swap(load_waiters_);
++  for (base::OnceClosure& waiter : waiters) {
++    std::move(waiter).Run();
++  }
++  Notify();
++  Link();
++}
++
++void CloudAccountService::WhenLoaded(base::OnceClosure callback) {
++  if (loaded_) {
++    std::move(callback).Run();
++    return;
++  }
++  load_waiters_.push_back(std::move(callback));
++}
++
++bool CloudAccountService::SaveSession() {
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (!local_state || !encryptor_) {
++    return false;
++  }
++  base::DictValue blob;
++  blob.Set("origin", session_origin_);
++  blob.Set("token", session_token_);
++  blob.Set("subject", subject_id_);
++  blob.Set("email", email_);
++  blob.Set("expiresAtMs", expires_at_.InMillisecondsFSinceUnixEpoch());
++  std::string ciphertext;
++  if (!encryptor_->EncryptString(ToJson(blob), &ciphertext)) {
++    return false;
++  }
++  local_state->SetString(kSessionPref, base::Base64Encode(ciphertext));
++  return true;
++}
++
++void CloudAccountService::SaveLinked() {
++  if (PrefService* local_state =
++          g_browser_process ? g_browser_process->local_state() : nullptr) {
++    local_state->SetBoolean(kLinkedPref, linked_);
++  }
++}
++
++void CloudAccountService::ClearSession() {
++  session_token_.clear();
++  email_.clear();
++  subject_id_.clear();
++  session_origin_.clear();
++  expires_at_ = base::Time();
++  linked_ = false;
++  link_error_.clear();
++  if (PrefService* local_state =
++          g_browser_process ? g_browser_process->local_state() : nullptr) {
++    local_state->ClearPref(kSessionPref);
++    local_state->ClearPref(kLinkedPref);
++  }
++}
++
++// --- HTTP ---
++
++void CloudAccountService::Post(const std::string& path,
++                               const std::string& bearer,
++                               std::string body,
++                               PostCallback callback) {
++  const GURL origin = product_origin();
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = origin.Resolve(path);
++  request->method = "POST";
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  request->redirect_mode = network::mojom::RedirectMode::kError;
++  request->load_flags = net::LOAD_DISABLE_CACHE;
++  if (uses_launcher()) {
++    // The launcher checks Origin on POSTs; this request speaks for its site.
++    request->headers.SetHeader(net::HttpRequestHeaders::kOrigin,
++                               url::Origin::Create(origin).Serialize());
++  }
++  if (!bearer.empty()) {
++    request->headers.SetHeader(net::HttpRequestHeaders::kAuthorization,
++                               "Bearer " + bearer);
++  }
++  loader_ = network::SimpleURLLoader::Create(std::move(request),
++                                             kAccountTrafficAnnotation);
++  loader_->AttachStringForUpload(std::move(body), "application/json");
++  loader_->SetAllowHttpErrorResults(true);
++  loader_->SetTimeoutDuration(base::Seconds(30));
++  loader_->DownloadToString(
++      g_browser_process->shared_url_loader_factory().get(),
++      base::BindOnce(&CloudAccountService::OnPostComplete,
++                     weak_factory_.GetWeakPtr(), generation_,
++                     std::move(callback)),
++      kMaxBodyBytes);
++}
++
++void CloudAccountService::OnPostComplete(uint64_t generation,
++                                         PostCallback callback,
++                                         std::optional<std::string> body) {
++  if (generation != generation_) {
++    return;  // Canceled while in flight.
++  }
++  int status = -1;
++  if (loader_ && loader_->ResponseInfo() && loader_->ResponseInfo()->headers) {
++    status = loader_->ResponseInfo()->headers->response_code();
++  }
++  loader_.reset();
++  std::move(callback).Run(std::move(body), status);
++}
++
++// --- Sign-in ---
++
++bool CloudAccountService::IsAuthorizationUrl(const GURL& url) const {
++  if (!uses_launcher()) {
++    return IsIssuerAuthorizationUrl(url);
++  }
++  // The launcher serves its own sign-in page.
++  return url.is_valid() && !url.has_username() && !url.has_password() &&
++         !url.has_ref() && url.has_query() &&
++         url::Origin::Create(url) == url::Origin::Create(product_origin());
++}
++
++void CloudAccountService::SignIn(OpenUrlCallback open_url,
++                                 SignInCallback callback) {
++  if (!loaded_) {
++    WhenLoaded(base::BindOnce(&CloudAccountService::SignIn,
++                              weak_factory_.GetWeakPtr(), std::move(open_url),
++                              std::move(callback)));
++    Start();
++    return;
++  }
++  if (sign_in_callback_) {
++    std::move(callback).Run(false, "Sign-in is already in progress.");
++    return;
++  }
++  if (signed_in()) {
++    std::move(callback).Run(true, std::string());
++    return;
++  }
++  if (!encryptor_) {
++    std::move(callback).Run(false, "Secure storage is not available.");
++    return;
++  }
++  sign_in_callback_ = std::move(callback);
++  open_url_ = std::move(open_url);
++  ++sign_in_id_;
++  callback_cancelled_ = std::make_shared<std::atomic_bool>(false);
++  base::ScopedFD listener = CreateCallbackSocket();
++  if (!listener.is_valid()) {
++    FailSignIn("Could not start the secure loopback callback.");
++    return;
++  }
++  callback_listener_ = std::make_unique<base::ScopedFD>(std::move(listener));
++  base::DictValue body;
++  body.Set("redirectUri", kLoopbackRedirectUri);
++  Post(LoginPath("login/start"), std::string(), ToJson(body),
++       base::BindOnce(&CloudAccountService::OnLoginStart,
++                      weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountService::OnLoginStart(std::optional<std::string> body,
++                                       int status) {
++  const std::optional<base::DictValue> response =
++      status == 201 ? ParseDict(body) : std::nullopt;
++  if (!response) {
++    FailSignIn("The CloudChromium service did not start sign-in.");
++    return;
++  }
++  const std::string* authorization_url =
++      response->FindString("authorizationUrl");
++  const std::string* flow_id = response->FindString("flowId");
++  const std::string* state = response->FindString("state");
++  const GURL authorization(authorization_url ? *authorization_url
++                                             : std::string());
++  if (!IsAuthorizationUrl(authorization) || !flow_id || flow_id->empty() ||
++      !state || state->empty() || !callback_listener_) {
++    FailSignIn("The CloudChromium service returned an invalid sign-in request.");
++    return;
++  }
++  flow_id_ = *flow_id;
++  state_ = *state;
++  base::ScopedFD server = std::move(*callback_listener_);
++  callback_listener_.reset();
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&WaitForCallback, std::move(server), state_,
++                     callback_cancelled_),
++      base::BindOnce(&CloudAccountService::OnCallback,
++                     weak_factory_.GetWeakPtr(), sign_in_id_));
++  if (open_url_) {
++    std::move(open_url_).Run(authorization);
++  }
++}
++
++void CloudAccountService::OnCallback(
++    uint64_t sign_in_id,
++    std::optional<identity::LoginCallback> callback) {
++  if (sign_in_id != sign_in_id_ || !sign_in_callback_) {
++    return;  // Canceled or replaced.
++  }
++  if (!callback || callback->state != state_) {
++    FailSignIn("Sign-in was canceled or timed out.");
++    return;
++  }
++  if (callback->error) {
++    FailSignIn("Sign-in was declined.");
++    return;
++  }
++  base::DictValue body;
++  body.Set("flowId", flow_id_);
++  body.Set("redirectUri", kLoopbackRedirectUri);
++  body.Set("state", callback->state);
++  body.Set("code", callback->code);
++  if (callback->issuer) {
++    body.Set("authorizationResponseIssuer", *callback->issuer);
++  }
++  Post(LoginPath("login/complete"), std::string(), ToJson(body),
++       base::BindOnce(&CloudAccountService::OnLoginComplete,
++                      weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountService::OnLoginComplete(std::optional<std::string> body,
++                                          int status) {
++  const std::optional<base::DictValue> response =
++      status == 201 ? ParseDict(body) : std::nullopt;
++  const std::string* session_id =
++      response ? response->FindString("sessionId") : nullptr;
++  const std::string* subject_id =
++      response ? response->FindString("subjectId") : nullptr;
++  const std::string* email = response ? response->FindString("email") : nullptr;
++  const std::optional<double> expiry =
++      response ? response->FindDouble("expiresAtMs") : std::nullopt;
++  if (!response || !session_id || session_id->empty() || !subject_id ||
++      subject_id->empty() || !expiry ||
++      base::Time::FromMillisecondsSinceUnixEpoch(*expiry) <=
++          base::Time::Now()) {
++    FailSignIn("Sign-in could not be completed.");
++    return;
++  }
++  session_token_ = *session_id;
++  subject_id_ = *subject_id;
++  email_ = email ? *email : std::string();
++  session_origin_ = url::Origin::Create(product_origin()).Serialize();
++  expires_at_ = base::Time::FromMillisecondsSinceUnixEpoch(*expiry);
++  linked_ = false;
++  link_error_.clear();
++  SaveLinked();
++  if (!SaveSession()) {
++    ClearSession();
++    FailSignIn("The sign-in could not be stored securely.");
++    return;
++  }
++  SignInCallback callback = std::move(sign_in_callback_);
++  sign_in_callback_.Reset();
++  callback_cancelled_->store(true);
++  Notify();
++  std::move(callback).Run(true, std::string());
++  Link();
++}
++
++void CloudAccountService::FailSignIn(const std::string& message) {
++  BumpGeneration();
++  if (callback_cancelled_) {
++    callback_cancelled_->store(true);
++  }
++  callback_listener_.reset();
++  open_url_.Reset();
++  if (!sign_in_callback_) {
++    return;
++  }
++  SignInCallback callback = std::move(sign_in_callback_);
++  sign_in_callback_.Reset();
++  std::move(callback).Run(false, message);
++}
++
++void CloudAccountService::CancelSignIn() {
++  if (sign_in_callback_) {
++    FailSignIn("Sign-in canceled.");
++  }
++}
++
++// --- Linking this install to the account ---
++
++void CloudAccountService::Link() {
++  if (!signed_in() || linked_ || link_in_flight_ || !uses_launcher()) {
++    return;
++  }
++  launcher::CloudLauncherClient* client = launcher::CloudLauncherClient::Get();
++  if (!client) {
++    return;
++  }
++  link_in_flight_ = true;
++  link_error_.clear();
++  client->EnsureRegistered(
++      base::BindOnce(&CloudAccountService::OnInstallCredentials,
++                     weak_factory_.GetWeakPtr(), generation_));
++}
++
++void CloudAccountService::OnInstallCredentials(
++    uint64_t generation,
++    std::optional<launcher::InstallCredentials> credentials) {
++  if (generation != generation_ || !signed_in()) {
++    return;
++  }
++  if (!credentials) {
++    link_in_flight_ = false;
++    link_error_ = "Could not register this browser with the cloud service.";
++    Notify();
++    return;
++  }
++  base::DictValue body;
++  body.Set("installToken", credentials->install_token);
++  Post("/api/installs/link/", session_token_, ToJson(body),
++       base::BindOnce(&CloudAccountService::OnLinkResponse,
++                      weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountService::OnLinkResponse(std::optional<std::string> body,
++                                         int status) {
++  link_in_flight_ = false;
++  if (IsSuccess(status)) {
++    linked_ = true;
++    link_error_.clear();
++    SaveLinked();
++    if (const std::optional<base::DictValue> response = ParseDict(body)) {
++      const std::string* email = response->FindString("email");
++      if (email && !email->empty() && *email != email_) {
++        email_ = *email;
++        SaveSession();
++      }
++    }
++  } else if (status == 401) {
++    // The session was revoked or has expired on the server.
++    ClearSession();
++  } else {
++    link_error_ = status > 0
++                      ? "The cloud service could not link this browser "
++                        "(HTTP " + base::NumberToString(status) + ")."
++                      : "The cloud service did not answer.";
++  }
++  Notify();
++}
++
++// --- Sign-out ---
++
++void CloudAccountService::SignOut(SignOutCallback callback) {
++  if (!loaded_) {
++    WhenLoaded(base::BindOnce(&CloudAccountService::SignOut,
++                              weak_factory_.GetWeakPtr(), std::move(callback)));
++    Start();
++    return;
++  }
++  CancelSignIn();
++  if (!signed_in()) {
++    const bool had_leftovers = !session_token_.empty();
++    ClearSession();
++    if (had_leftovers) {
++      Notify();
++    }
++    std::move(callback).Run(true);
++    return;
++  }
++  sign_out_callbacks_.push_back(std::move(callback));
++  if (sign_out_callbacks_.size() > 1) {
++    return;  // The running sign-out answers every caller.
++  }
++  BumpGeneration();
++  BeginUnlink();
++}
++
++void CloudAccountService::BeginUnlink() {
++  launcher::CloudLauncherClient* client = launcher::CloudLauncherClient::Get();
++  if (!linked_ || !uses_launcher() || !client) {
++    Revoke();
++    return;
++  }
++  client->EnsureRegistered(
++      base::BindOnce(&CloudAccountService::OnUnlinkCredentials,
++                     weak_factory_.GetWeakPtr(), generation_));
++}
++
++void CloudAccountService::OnUnlinkCredentials(
++    uint64_t generation,
++    std::optional<launcher::InstallCredentials> credentials) {
++  if (generation != generation_) {
++    return;
++  }
++  if (!credentials) {
++    FinishSignOut(false);
++    return;
++  }
++  // The install token is this install's own authority to leave the account.
++  Post("/api/installs/unlink/", credentials->install_token, "{}",
++       base::BindOnce(&CloudAccountService::OnUnlinked,
++                      weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountService::OnUnlinked(std::optional<std::string> body,
++                                     int status) {
++  // 401 and 404 mean the server no longer has the install: nothing to undo.
++  if (!IsSuccess(status) && status != 401 && status != 404) {
++    FinishSignOut(false);
++    return;
++  }
++  linked_ = false;
++  SaveLinked();
++  Revoke();
++}
++
++void CloudAccountService::Revoke() {
++  Post(LoginPath("logout"), session_token_, "{}",
++       base::BindOnce(&CloudAccountService::OnRevoked,
++                      weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountService::OnRevoked(std::optional<std::string> body,
++                                    int status) {
++  const std::optional<base::DictValue> response = ParseDict(body);
++  const std::string* result =
++      response ? response->FindString("status") : nullptr;
++  // 401: already revoked or expired, which is what sign-out wants anyway.
++  if (status == 401 || (status == 200 && result && *result == "revoked")) {
++    ClearSession();
++    FinishSignOut(true);
++    return;
++  }
++  // Keep the session so the user can retry.
++  FinishSignOut(false);
++}
++
++void CloudAccountService::FinishSignOut(bool success) {
++  std::vector<SignOutCallback> callbacks;
++  callbacks.swap(sign_out_callbacks_);
++  Notify();
++  for (SignOutCallback& callback : callbacks) {
++    std::move(callback).Run(success);
++  }
++}
++
++}  // namespace cloud_chrome::account
+diff --git a/chrome/browser/cloud_chrome/account/cloud_account_service.h b/chrome/browser/cloud_chrome/account/cloud_account_service.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d353fb7c6a
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/account/cloud_account_service.h
+@@ -0,0 +1,200 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_ACCOUNT_CLOUD_ACCOUNT_SERVICE_H_
++#define CHROME_BROWSER_CLOUD_CHROME_ACCOUNT_CLOUD_ACCOUNT_SERVICE_H_
++
++#include <atomic>
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/files/scoped_file.h"
++#include "base/functional/callback.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/observer_list.h"
++#include "base/observer_list_types.h"
++#include "base/time/time.h"
++#include "chrome/browser/cloud_chrome/identity/login_callback.h"
++#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "url/gurl.h"
++
++class PrefRegistrySimple;
++
++namespace network {
++class SimpleURLLoader;
++}  // namespace network
++
++namespace os_crypt_async {
++class Encryptor;
++}  // namespace os_crypt_async
++
++namespace cloud_chrome::account {
++
++// The browser-wide CloudChromium account (design 04-account-sync, section B).
++//
++// It owns the PKCE loopback sign-in against the product origin
++// (https://cloudchromium.w3dev.app unless --cloud-chrome-product-origin
++// overrides it) and keeps the resulting session in Local State, encrypted with
++// OSCrypt, together with the account's email and subject. After a sign-in it
++// links this install to the account (POST /api/installs/link); signing out
++// unlinks the install and revokes the session.
++//
++// Signing in is optional: an install that never signs in keeps working with
++// its system ID (decision D6).
++class CloudAccountService {
++ public:
++  // Opens the authorization page in the user's browser.
++  using OpenUrlCallback = base::OnceCallback<void(const GURL&)>;
++  // `message` explains a failure in words the user can read.
++  using SignInCallback =
++      base::OnceCallback<void(bool success, const std::string& message)>;
++  using SignOutCallback = base::OnceCallback<void(bool success)>;
++
++  class Observer : public base::CheckedObserver {
++   public:
++    // Signed in, signed out, linked or unlinked.
++    virtual void OnCloudAccountChanged() = 0;
++  };
++
++  CloudAccountService();
++  CloudAccountService(const CloudAccountService&) = delete;
++  CloudAccountService& operator=(const CloudAccountService&) = delete;
++  ~CloudAccountService();
++
++  // The service owned by GlobalFeatures, or null.
++  static CloudAccountService* Get();
++
++  static void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
++
++  // Decrypts the saved session. If it is signed in but not yet linked, it
++  // retries the link.
++  void Start();
++
++  // Runs `callback` once the saved session has been read (now, if it has).
++  void WhenLoaded(base::OnceClosure callback);
++  bool loaded() const { return loaded_; }
++
++  bool signed_in() const;
++  const std::string& email() const { return email_; }
++  const std::string& subject_id() const { return subject_id_; }
++  // The product session token; the bearer for the product origin. Keep it out
++  // of logs and pages.
++  const std::string& session_token() const { return session_token_; }
++  base::Time expires_at() const { return expires_at_; }
++  // The email, or the subject when the server did not tell us the email.
++  std::string display_name() const;
++
++  // Whether this install is linked to the account (POST /api/installs/link
++  // succeeded and no unlink has happened since).
++  bool linked() const { return linked_; }
++  // Why the last link attempt failed; empty otherwise.
++  const std::string& link_error() const { return link_error_; }
++  bool link_in_flight() const { return link_in_flight_; }
++
++  // The product origin. True for `uses_launcher()` when it is the launcher
++  // itself (the default), false when --cloud-chrome-product-origin names a
++  // control plane that speaks /product/* directly.
++  GURL product_origin() const;
++  bool uses_launcher() const;
++
++  // Starts the PKCE loopback sign-in. `open_url` is told where to send the
++  // user; `callback` runs once with the outcome. Does nothing but report if
++  // already signed in or a sign-in is already running.
++  void SignIn(OpenUrlCallback open_url, SignInCallback callback);
++  // Abandons a running sign-in; its callback reports failure.
++  void CancelSignIn();
++  bool sign_in_in_progress() const { return !!sign_in_callback_; }
++
++  // Unlinks this install and revokes the session, then forgets it. When the
++  // server cannot be reached the session stays, so the user can try again.
++  void SignOut(SignOutCallback callback);
++
++  // Links this install to the account now (also run after sign-in and at
++  // startup while unlinked). No-op unless signed in and not linked.
++  void Link();
++
++  void AddObserver(Observer* observer);
++  void RemoveObserver(Observer* observer);
++
++ private:
++  using PostCallback =
++      base::OnceCallback<void(std::optional<std::string> body, int status)>;
++
++  void OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor);
++  void FinishLoading();
++  void Post(const std::string& path,
++            const std::string& bearer,
++            std::string body,
++            PostCallback callback);
++  void OnPostComplete(uint64_t generation, PostCallback callback,
++                      std::optional<std::string> body);
++  std::string LoginPath(const std::string& step) const;
++
++  void OnLoginStart(std::optional<std::string> body, int status);
++  void OnCallback(uint64_t sign_in_id,
++                  std::optional<identity::LoginCallback> callback);
++  void OnLoginComplete(std::optional<std::string> body, int status);
++  void FailSignIn(const std::string& message);
++  bool IsAuthorizationUrl(const GURL& url) const;
++
++  void OnInstallCredentials(
++      uint64_t generation,
++      std::optional<launcher::InstallCredentials> credentials);
++  void OnLinkResponse(std::optional<std::string> body, int status);
++
++  void BeginUnlink();
++  void OnUnlinkCredentials(
++      uint64_t generation,
++      std::optional<launcher::InstallCredentials> credentials);
++  void OnUnlinked(std::optional<std::string> body, int status);
++  void Revoke();
++  void OnRevoked(std::optional<std::string> body, int status);
++  void FinishSignOut(bool success);
++
++  void BumpGeneration();
++  bool SaveSession();
++  void SaveLinked();
++  void ClearSession();
++  void Notify();
++
++  bool loaded_ = false;
++  bool loading_ = false;
++  std::vector<base::OnceClosure> load_waiters_;
++  scoped_refptr<os_crypt_async::Encryptor> encryptor_;
++
++  // The saved session (decrypted).
++  std::string session_token_;
++  std::string email_;
++  std::string subject_id_;
++  std::string session_origin_;
++  base::Time expires_at_;
++  bool linked_ = false;
++  std::string link_error_;
++  bool link_in_flight_ = false;
++
++  // Sign-in in flight.
++  SignInCallback sign_in_callback_;
++  OpenUrlCallback open_url_;
++  std::shared_ptr<std::atomic_bool> callback_cancelled_;
++  std::unique_ptr<base::ScopedFD> callback_listener_;
++  std::string flow_id_;
++  std::string state_;
++  uint64_t sign_in_id_ = 0;
++
++  // Sign-out in flight.
++  std::vector<SignOutCallback> sign_out_callbacks_;
++
++  // Bumped to drop the answers of requests that no longer matter.
++  uint64_t generation_ = 0;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++  base::ObserverList<Observer> observers_;
++  base::WeakPtrFactory<CloudAccountService> weak_factory_{this};
++};
++
++}  // namespace cloud_chrome::account
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_ACCOUNT_CLOUD_ACCOUNT_SERVICE_H_
+diff --git a/chrome/browser/cloud_chrome/account/loopback_callback_server.cc b/chrome/browser/cloud_chrome/account/loopback_callback_server.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..70ca883f55fd0e6fa980aec83545dd22bdb31939
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/account/loopback_callback_server.cc
+@@ -0,0 +1,179 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/account/loopback_callback_server.h"
++
++#include <fcntl.h>
++#include <netinet/in.h>
++#include <poll.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <array>
++#include <string_view>
++#include <utility>
++
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
++#include "base/time/time.h"
++#include "build/build_config.h"
++
++namespace cloud_chrome::account {
++namespace {
++
++constexpr char kCompletedRedirectUri[] = "http://127.0.0.1:49152/complete";
++constexpr size_t kMaxCallbackBytes = 16 * 1024;
++
++void SendCallbackResponse(int client_fd, bool accepted) {
++  if (accepted) {
++    const std::string response =
++        "HTTP/1.1 303 See Other\r\nLocation: " +
++        std::string(kCompletedRedirectUri) +
++        "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
++        "X-Content-Type-Options: nosniff\r\nContent-Length: 0\r\n"
++        "Connection: close\r\n\r\n";
++#if BUILDFLAG(IS_MAC)
++    int no_sigpipe = 1;
++    setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
++               sizeof(no_sigpipe));
++#endif
++#if BUILDFLAG(IS_LINUX)
++    send(client_fd, response.data(), response.size(), MSG_NOSIGNAL);
++#else
++    send(client_fd, response.data(), response.size(), 0);
++#endif
++    return;
++  }
++  const std::string body = "This sign-in callback was rejected.";
++  const std::string response =
++      "HTTP/1.1 " + std::string(accepted ? "200 OK" : "400 Bad Request") +
++      "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: "
++      "no-store\r\n"
++      "Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n"
++      "Connection: close\r\nContent-Length: " +
++      base::NumberToString(body.size()) + "\r\n\r\n" + body;
++#if BUILDFLAG(IS_MAC)
++  int no_sigpipe = 1;
++  setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
++             sizeof(no_sigpipe));
++#endif
++#if BUILDFLAG(IS_LINUX)
++  send(client_fd, response.data(), response.size(), MSG_NOSIGNAL);
++#else
++  send(client_fd, response.data(), response.size(), 0);
++#endif
++}
++
++}  // namespace
++
++base::ScopedFD CreateCallbackSocket() {
++  base::ScopedFD socket_fd(socket(AF_INET, SOCK_STREAM, 0));
++  if (!socket_fd.is_valid()) {
++    return {};
++  }
++  fcntl(socket_fd.get(), F_SETFD, FD_CLOEXEC);
++  sockaddr_in address{};
++  address.sin_family = AF_INET;
++  address.sin_port = htons(49152);
++  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++  int reuse_address = 1;
++  setsockopt(socket_fd.get(), SOL_SOCKET, SO_REUSEADDR, &reuse_address,
++             sizeof(reuse_address));
++  if (bind(socket_fd.get(), reinterpret_cast<sockaddr*>(&address),
++           sizeof(address)) != 0 ||
++      listen(socket_fd.get(), 4) != 0) {
++    return {};
++  }
++  return socket_fd;
++}
++
++std::optional<identity::LoginCallback> WaitForCallback(
++    base::ScopedFD server_fd,
++    std::string expected_state,
++    std::shared_ptr<std::atomic_bool> cancelled) {
++  const base::TimeTicks deadline = base::TimeTicks::Now() + base::Minutes(5);
++  std::optional<identity::LoginCallback> accepted_callback;
++  while (!cancelled->load() && base::TimeTicks::Now() < deadline) {
++    pollfd ready{.fd = server_fd.get(), .events = POLLIN};
++    const int wait_ms = static_cast<int>(std::min<int64_t>(
++        (deadline - base::TimeTicks::Now()).InMilliseconds(), 500));
++    if (poll(&ready, 1, std::max(wait_ms, 1)) <= 0) {
++      continue;
++    }
++    base::ScopedFD client(accept(server_fd.get(), nullptr, nullptr));
++    if (!client.is_valid()) {
++      continue;
++    }
++    timeval timeout{.tv_sec = 2, .tv_usec = 0};
++    setsockopt(client.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout,
++               sizeof(timeout));
++    std::string request;
++    std::array<char, 2048> buffer{};
++    while (request.size() < kMaxCallbackBytes &&
++           request.find("\r\n\r\n") == std::string::npos) {
++      const ssize_t count = recv(client.get(), buffer.data(), buffer.size(), 0);
++      if (count <= 0) {
++        break;
++      }
++      request.append(buffer.data(), static_cast<size_t>(count));
++    }
++    const size_t headers_end = request.find("\r\n\r\n");
++    if (headers_end == std::string::npos) {
++      SendCallbackResponse(client.get(), false);
++      continue;
++    }
++    const std::string_view headers(request.data(), headers_end);
++    const size_t first_end = headers.find("\r\n");
++    const std::string_view request_line = headers.substr(0, first_end);
++    std::string_view host;
++    for (const auto line : base::SplitStringPiece(
++             first_end == std::string_view::npos
++                 ? std::string_view()
++                 : headers.substr(first_end + 2),
++             "\r\n", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL)) {
++      constexpr std::string_view kHostPrefix = "Host: ";
++      if (base::StartsWith(line, kHostPrefix,
++                           base::CompareCase::INSENSITIVE_ASCII)) {
++        if (!host.empty()) {
++          host = {};
++          break;
++        }
++        host = line.substr(kHostPrefix.size());
++      }
++    }
++    if (accepted_callback && host == "127.0.0.1:49152" &&
++        request_line == "GET /complete HTTP/1.1") {
++      const std::string body = "Sign-in complete. Return to Cloud Chromium.";
++      const std::string response =
++          "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
++          "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
++          "X-Content-Type-Options: nosniff\r\nConnection: "
++          "close\r\nContent-Length: " +
++          base::NumberToString(body.size()) + "\r\n\r\n" + body;
++#if BUILDFLAG(IS_MAC)
++      int no_sigpipe = 1;
++      setsockopt(client.get(), SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
++                 sizeof(no_sigpipe));
++#endif
++#if BUILDFLAG(IS_LINUX)
++      send(client.get(), response.data(), response.size(), MSG_NOSIGNAL);
++#else
++      send(client.get(), response.data(), response.size(), 0);
++#endif
++      return accepted_callback;
++    }
++    auto callback = identity::ParseLoginCallbackRequest(
++        request_line, host, expected_state);
++    SendCallbackResponse(client.get(), callback.has_value());
++    if (callback) {
++      accepted_callback = std::move(callback);
++    }
++  }
++  return std::nullopt;
++}
++
++
++}  // namespace cloud_chrome::account
+diff --git a/chrome/browser/cloud_chrome/account/loopback_callback_server.h b/chrome/browser/cloud_chrome/account/loopback_callback_server.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d22f6dadf1b1b15a55f8eb6af68d7bd1efaacde7
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/account/loopback_callback_server.h
+@@ -0,0 +1,36 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_ACCOUNT_LOOPBACK_CALLBACK_SERVER_H_
++#define CHROME_BROWSER_CLOUD_CHROME_ACCOUNT_LOOPBACK_CALLBACK_SERVER_H_
++
++#include <atomic>
++#include <memory>
++#include <optional>
++#include <string>
++
++#include "base/files/scoped_file.h"
++#include "chrome/browser/cloud_chrome/identity/login_callback.h"
++
++namespace cloud_chrome::account {
++
++// The registered PKCE redirect is http://127.0.0.1:49152/callback.
++inline constexpr char kLoopbackRedirectUri[] =
++    "http://127.0.0.1:49152/callback";
++
++// Listens on 127.0.0.1:49152. Returns an invalid fd when the port is taken.
++base::ScopedFD CreateCallbackSocket();
++
++// Blocks (call from a MayBlock thread pool task) until the browser delivers
++// the authorization callback whose state is `expected_state`, `cancelled` is
++// set, or five minutes pass. After accepting the callback it also serves the
++// "Sign-in complete" page the browser is redirected to.
++std::optional<identity::LoginCallback> WaitForCallback(
++    base::ScopedFD server_fd,
++    std::string expected_state,
++    std::shared_ptr<std::atomic_bool> cancelled);
++
++}  // namespace cloud_chrome::account
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_ACCOUNT_LOOPBACK_CALLBACK_SERVER_H_
 diff --git a/chrome/browser/cloud_chrome/automation/action_router.cc b/chrome/browser/cloud_chrome/automation/action_router.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..a5dd0ba39770c3742913f887f4f7f0c8ae53cd13
@@ -34866,7 +36492,7 @@ index 0000000000000000000000000000000000000000..296e609f726dac16778ff26c46873742
 +}  // namespace cloud_chrome::identity
 diff --git a/chrome/browser/cloud_chrome/launcher/cloud_launcher_browsertest.cc b/chrome/browser/cloud_chrome/launcher/cloud_launcher_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..56522563268ce5bf465afdf7798a6a291b30e794
+index 0000000000000000000000000000000000000000..3a11f98f22576a7691be7d67dd3ca24075127eb7
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/launcher/cloud_launcher_browsertest.cc
 @@ -0,0 +1,246 @@
@@ -35044,7 +36670,7 @@ index 0000000000000000000000000000000000000000..56522563268ce5bf465afdf7798a6a29
 +
 +  const auto checks = status::ComputeCloudStatusChecks(
 +      status::ComputeCloudStatusInputs(browser()));
-+  ASSERT_EQ(7u, checks.size());
++  ASSERT_EQ(9u, checks.size());
 +  EXPECT_EQ("System ID", checks[2].label);
 +  EXPECT_EQ(status::CloudStatusState::kPass, checks[2].state);
 +  EXPECT_EQ(kInstallId, checks[2].detail);
@@ -35118,10 +36744,10 @@ index 0000000000000000000000000000000000000000..56522563268ce5bf465afdf7798a6a29
 +}  // namespace cloud_chrome::launcher
 diff --git a/chrome/browser/cloud_chrome/launcher/cloud_launcher_client.cc b/chrome/browser/cloud_chrome/launcher/cloud_launcher_client.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..e985a3f97c9ffb5e12243ffacfc9dbe482b89c63
+index 0000000000000000000000000000000000000000..b18082b4a5068338abfa8aafe72620c8448729e7
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/launcher/cloud_launcher_client.cc
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,395 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -35261,6 +36887,7 @@ index 0000000000000000000000000000000000000000..e985a3f97c9ffb5e12243ffacfc9dbe4
 +  }
 +  polls_ = 0;
 +  reregistered_ = false;
++  register_only_ = false;
 +  if (encryptor_) {
 +    Continue();
 +    return;
@@ -35268,6 +36895,38 @@ index 0000000000000000000000000000000000000000..e985a3f97c9ffb5e12243ffacfc9dbe4
 +  step_ = Step::kLoading;
 +  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(
 +      &CloudLauncherClient::OnEncryptor, weak_factory_.GetWeakPtr()));
++}
++
++void CloudLauncherClient::EnsureRegistered(RegisteredCallback callback) {
++  registered_callbacks_.push_back(std::move(callback));
++  if (step_ != Step::kIdle) {
++    if (!install_token_.empty() && !install_id().empty()) {
++      FlushRegistered(true);  // A sandbox request is already past registration.
++    }
++    return;  // Otherwise answered once the running request knows the token.
++  }
++  polls_ = 0;
++  reregistered_ = false;
++  register_only_ = true;
++  if (encryptor_) {
++    Continue();
++    return;
++  }
++  step_ = Step::kLoading;
++  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(
++      &CloudLauncherClient::OnEncryptor, weak_factory_.GetWeakPtr()));
++}
++
++void CloudLauncherClient::FlushRegistered(bool ok) {
++  std::vector<RegisteredCallback> callbacks;
++  callbacks.swap(registered_callbacks_);
++  for (RegisteredCallback& callback : callbacks) {
++    if (ok) {
++      std::move(callback).Run(InstallCredentials{install_id(), install_token_});
++    } else {
++      std::move(callback).Run(std::nullopt);
++    }
++  }
 +}
 +
 +void CloudLauncherClient::OnEncryptor(
@@ -35291,8 +36950,19 @@ index 0000000000000000000000000000000000000000..e985a3f97c9ffb5e12243ffacfc9dbe4
 +  if (install_token_.empty() || install_id().empty()) {
 +    Register();
 +  } else {
-+    RequestSandbox();
++    ContinueWithToken();
 +  }
++}
++
++void CloudLauncherClient::ContinueWithToken() {
++  FlushRegistered(true);
++  if (callbacks_.empty() && register_only_) {
++    step_ = Step::kIdle;
++    register_only_ = false;
++    return;
++  }
++  register_only_ = false;
++  RequestSandbox();
 +}
 +
 +void CloudLauncherClient::Register() {
@@ -35327,7 +36997,7 @@ index 0000000000000000000000000000000000000000..e985a3f97c9ffb5e12243ffacfc9dbe4
 +    local_state->SetString(kInstallTokenPref, base::Base64Encode(ciphertext));
 +  }
 +  install_token_ = *token;
-+  RequestSandbox();
++  ContinueWithToken();
 +}
 +
 +void CloudLauncherClient::RequestSandbox() {
@@ -35437,6 +37107,14 @@ index 0000000000000000000000000000000000000000..e985a3f97c9ffb5e12243ffacfc9dbe4
 +}
 +
 +void CloudLauncherClient::Fail(std::string message) {
++  FlushRegistered(false);
++  if (register_only_ && callbacks_.empty()) {
++    // Nobody asked for a sandbox, so there is no sandbox status to report.
++    step_ = Step::kIdle;
++    register_only_ = false;
++    return;
++  }
++  register_only_ = false;
 +  SandboxStatus result;
 +  result.kind = SandboxStatus::Kind::kError;
 +  result.install_id = install_id();
@@ -35467,10 +37145,10 @@ index 0000000000000000000000000000000000000000..e985a3f97c9ffb5e12243ffacfc9dbe4
 +}  // namespace cloud_chrome::launcher
 diff --git a/chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h b/chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ced6bb9b54e85c261a464a17779fe2d2f1382588
+index 0000000000000000000000000000000000000000..7411a5888dc264b37c631326c926f9310d97e50f
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,142 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -35518,6 +37196,12 @@ index 0000000000000000000000000000000000000000..ced6bb9b54e85c261a464a17779fe2d2
 +  std::string subject_id;
 +};
 +
++// This install's identity at the launcher.
++struct InstallCredentials {
++  std::string install_id;
++  std::string install_token;  // The bearer for this install; keep it private.
++};
++
 +// Gives this installation its own boat.dev sandbox through the launcher on
 +// Vercel (decision D6): no sign-in, one system ID per install.
 +//
@@ -35528,6 +37212,9 @@ index 0000000000000000000000000000000000000000..ced6bb9b54e85c261a464a17779fe2d2
 +class CloudLauncherClient {
 + public:
 +  using Callback = base::OnceCallback<void(const SandboxStatus&)>;
++  // Null when the install could not be registered.
++  using RegisteredCallback =
++      base::OnceCallback<void(std::optional<InstallCredentials>)>;
 +
 +  CloudLauncherClient();
 +  CloudLauncherClient(const CloudLauncherClient&) = delete;
@@ -35551,6 +37238,10 @@ index 0000000000000000000000000000000000000000..ced6bb9b54e85c261a464a17779fe2d2
 +
 +  void EnsureSandbox(Callback callback);
 +
++  // Registers this install if needed, without asking for a sandbox, and hands
++  // back its credentials. Used to link the install to a CloudChromium account.
++  void EnsureRegistered(RegisteredCallback callback);
++
 +  // The outcome of the last EnsureSandbox, if any (for chrome://cloud-chrome-
 +  // status). Tokens are cleared; only the kind, message and origin remain.
 +  const std::optional<SandboxStatus>& last_status() const {
@@ -35562,6 +37253,7 @@ index 0000000000000000000000000000000000000000..ced6bb9b54e85c261a464a17779fe2d2
 +
 +  void OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor);
 +  void Continue();
++  void ContinueWithToken();
 +  void Register();
 +  void OnRegistered(std::optional<std::string> body, int status);
 +  void RequestSandbox();
@@ -35574,6 +37266,8 @@ index 0000000000000000000000000000000000000000..ced6bb9b54e85c261a464a17779fe2d2
 +                      std::optional<std::string> body);
 +  void Finish(SandboxStatus status);
 +  void Fail(std::string message);
++  // Answers EnsureRegistered() callers once the install token is known.
++  void FlushRegistered(bool ok);
 +  void ClearCredentials();
 +
 +  GURL launcher_origin_;
@@ -35584,6 +37278,10 @@ index 0000000000000000000000000000000000000000..ced6bb9b54e85c261a464a17779fe2d2
 +  int polls_ = 0;
 +  bool reregistered_ = false;
 +  std::vector<Callback> callbacks_;
++  std::vector<RegisteredCallback> registered_callbacks_;
++  // True while a run started by EnsureRegistered() has no sandbox callers; it
++  // ends once the install token is known.
++  bool register_only_ = false;
 +  std::unique_ptr<network::SimpleURLLoader> loader_;
 +  base::OneShotTimer retry_timer_;
 +  std::optional<SandboxStatus> last_status_;
@@ -37579,6 +39277,131 @@ index 0000000000000000000000000000000000000000..2060209f0cbda8af94bd83eda963fdc8
 +}
 +
 +}  // namespace cloud_chrome::command_bar
+diff --git a/chrome/browser/cloud_chrome/spaces/native_binding_storage_browsertest.cc b/chrome/browser/cloud_chrome/spaces/native_binding_storage_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fe566c37e9ad7dadacb015d284cd77c7ea35f6e
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/spaces/native_binding_storage_browsertest.cc
+@@ -0,0 +1,119 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser tests for how the native Space bindings' channel tokens are stored:
++// OSCrypt-encrypted in Local State, with a binding saved by an older build
++// (plain text token) migrated on the first start.
++//
++// A three-step chain across restarts:
++//   PRE_PRE_ seeds Local State the way an older build left it,
++//   PRE_      starts, migrates and checks the saved form,
++//   main      starts again and reads the encrypted form back.
++
++#include <string>
++
++#include "base/base64.h"
++#include "base/test/run_until.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/common/chrome_switches.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/test/browser_test.h"
++
++namespace cloud_chrome::spaces {
++namespace {
++
++constexpr char kLocalSpacesPref[] = "cloud_chrome.local_spaces";
++constexpr char kBindingsPref[] = "cloud_chrome.native_space_bindings";
++constexpr char kLocalSpaceId[] = "local-5c1b3a52-6a0e-4f0a-8d0e-2b1c6d7e8f90";
++constexpr char kProductSpaceId[] = "product-space-1";
++constexpr char kChannelToken[] =
++    "channel-token-0123456789abcdefghijklmnopqrstuvwxyz";
++
++class NativeBindingStorageBrowserTest : public InProcessBrowserTest {
++ protected:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
++
++  SpaceBrowserService* service() {
++    return g_browser_process->GetFeatures()->space_browser_service();
++  }
++
++  // The one saved binding, as Local State holds it.
++  const base::DictValue& SavedBinding() {
++    const base::ListValue& list =
++        g_browser_process->local_state()->GetList(kBindingsPref);
++    EXPECT_EQ(1u, list.size());
++    return list.front().GetDict();
++  }
++
++  void ExpectEncryptedOnDisk() {
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      const base::ListValue& list =
++          g_browser_process->local_state()->GetList(kBindingsPref);
++      return list.size() == 1 &&
++             list.front().GetDict().FindString("channelTokenEncrypted");
++    }));
++    const base::DictValue& saved = SavedBinding();
++    EXPECT_EQ(nullptr, saved.FindString("channelToken"));
++    const std::string* encrypted = saved.FindString("channelTokenEncrypted");
++    ASSERT_TRUE(encrypted);
++    std::string raw;
++    ASSERT_TRUE(base::Base64Decode(*encrypted, &raw));
++    EXPECT_EQ(std::string::npos, encrypted->find(kChannelToken));
++    EXPECT_EQ(std::string::npos, raw.find(kChannelToken));
++  }
++
++  void ExpectBindingLoaded() {
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      return service()->GetNativeSpaceBinding(kLocalSpaceId).has_value();
++    }));
++    const auto binding = service()->GetNativeSpaceBinding(kLocalSpaceId);
++    EXPECT_EQ(kChannelToken, binding->channel_token);
++    EXPECT_EQ(kProductSpaceId, binding->product_space_id);
++    EXPECT_EQ(3u, binding->runtime_generation);
++  }
++};
++
++IN_PROC_BROWSER_TEST_F(NativeBindingStorageBrowserTest,
++                       PRE_PRE_ChannelTokenIsEncryptedAndReadBack) {
++  PrefService* local_state = g_browser_process->local_state();
++  local_state->SetList(
++      kLocalSpacesPref,
++      base::ListValue().Append(
++          base::DictValue().Set("id", kLocalSpaceId).Set("name", "Seeded")));
++  // What a build before this change saved: the token in plain text.
++  local_state->SetList(
++      kBindingsPref,
++      base::ListValue().Append(base::DictValue()
++                                   .Set("localSpaceId", kLocalSpaceId)
++                                   .Set("productSpaceId", kProductSpaceId)
++                                   .Set("profileRef", "profile-ref-1")
++                                   .Set("channelToken", kChannelToken)
++                                   .Set("nativeInstanceId", "native-1")
++                                   .Set("runtimeGeneration", 3)));
++  local_state->CommitPendingWrite();
++}
++
++IN_PROC_BROWSER_TEST_F(NativeBindingStorageBrowserTest,
++                       PRE_ChannelTokenIsEncryptedAndReadBack) {
++  // The old binding still works, and is rewritten encrypted at startup.
++  ExpectBindingLoaded();
++  ExpectEncryptedOnDisk();
++  g_browser_process->local_state()->CommitPendingWrite();
++}
++
++IN_PROC_BROWSER_TEST_F(NativeBindingStorageBrowserTest,
++                       ChannelTokenIsEncryptedAndReadBack) {
++  ExpectBindingLoaded();
++  ExpectEncryptedOnDisk();
++}
++
++}  // namespace
++}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc b/chrome/browser/cloud_chrome/spaces/space_browser_controller.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..c7917dd5d161115af6b3d64e66524c6a1e8aef04
@@ -37779,10 +39602,10 @@ index 0000000000000000000000000000000000000000..c0fe8774030664a48f21ad30f6e2c067
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_CONTROLLER_H_
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.cc b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3697220a317dbe9b2784ea1135e48cdf6bb05909
+index 0000000000000000000000000000000000000000..f97fc58fa2dc9dd236f5d78604fd0739f1027ad1
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.cc
-@@ -0,0 +1,665 @@
+@@ -0,0 +1,710 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -37792,6 +39615,7 @@ index 0000000000000000000000000000000000000000..3697220a317dbe9b2784ea1135e48cdf
 +#include <algorithm>
 +#include <utility>
 +
++#include "base/base64.h"
 +#include "base/functional/bind.h"
 +#include "base/strings/string_number_conversions.h"
 +#include "base/strings/utf_string_conversions.h"
@@ -37806,6 +39630,8 @@ index 0000000000000000000000000000000000000000..3697220a317dbe9b2784ea1135e48cdf
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "components/os_crypt/async/browser/os_crypt_async.h"
++#include "components/os_crypt/async/common/encryptor.h"
 +#include "components/prefs/pref_registry_simple.h"
 +#include "content/public/browser/web_contents.h"
 +#include "components/prefs/pref_service.h"
@@ -38027,53 +39853,82 @@ index 0000000000000000000000000000000000000000..3697220a317dbe9b2784ea1135e48cdf
 +    if (!entry) {
 +      continue;
 +    }
-+    const std::string* local_space_id = entry->FindString("localSpaceId");
-+    const std::string* product_space_id = entry->FindString("productSpaceId");
-+    const std::string* profile_ref = entry->FindString("profileRef");
-+    const std::string* channel_token = entry->FindString("channelToken");
-+    const std::string* native_instance_id =
-+        entry->FindString("nativeInstanceId");
-+    const std::optional<int> runtime_generation =
-+        entry->FindInt("runtimeGeneration");
-+    if (!local_space_id || !product_space_id || !profile_ref ||
-+        !channel_token || !runtime_generation || *runtime_generation < 1 ||
-+        !SpaceProfileManager::IsValidSpaceId(*local_space_id) ||
-+        !SpaceProfileManager::IsValidSpaceId(*product_space_id) ||
-+        // SP-05: durable bindings persist for catalog Spaces (`local-`) and
-+        // for window-scoped Spaces (`window-`, SP-05 session identity).
-+        (!local_space_id->starts_with("local-") &&
-+         !local_space_id->starts_with("window-")) ||
-+        channel_token->empty() || channel_token->size() > 256 ||
-+        (local_space_id->starts_with("local-") &&
-+         GetLocalSpaceName(*local_space_id).empty())) {
-+      continue;
++    if (const std::string* plain = entry->FindString("channelToken")) {
++      // A binding saved before channel tokens were encrypted: load it now. The
++      // first save after the encryptor is ready rewrites it encrypted.
++      AddLoadedNativeBinding(*entry, *plain);
++    } else if (entry->FindString("channelTokenEncrypted")) {
++      // Decrypting needs OSCrypt, which is ready a moment later.
++      pending_encrypted_bindings_.push_back(entry->Clone());
 +    }
-+    NativeSpaceBinding binding{
-+        .local_space_id = *local_space_id,
-+        .product_space_id = *product_space_id,
-+        .profile_ref = *profile_ref,
-+        .channel_token = *channel_token,
-+        .native_instance_id = native_instance_id ? *native_instance_id : "",
-+        .runtime_generation = static_cast<uint64_t>(*runtime_generation),
-+    };
-+    bool collision = false;
-+    for (const auto& [existing_local_id, existing] : native_bindings_) {
-+      // SP-05 review: collide only on the product Space id, exactly like the
-+      // runtime rule in BindProductSpaceForWindow. profile_ref is not unique
-+      // any more (several Spaces of one profile share the profile), so a
-+      // `local-` and a `window-` binding of the same profile are both valid
-+      // and both must survive a restart.
-+      if (existing_local_id != binding.local_space_id &&
-+          existing.product_space_id == binding.product_space_id) {
-+        collision = true;
-+        break;
-+      }
-+    }
-+    if (collision) {
-+      continue;
-+    }
-+    native_bindings_.emplace(binding.local_space_id, std::move(binding));
 +  }
++  if (g_browser_process->os_crypt_async()) {
++    g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(
++        &SpaceBrowserService::OnEncryptor, weak_ptr_factory_.GetWeakPtr()));
++  }
++}
++
++void SpaceBrowserService::OnEncryptor(
++    scoped_refptr<os_crypt_async::Encryptor> encryptor) {
++  encryptor_ = std::move(encryptor);
++  std::vector<base::DictValue> pending;
++  pending.swap(pending_encrypted_bindings_);
++  for (const base::DictValue& entry : pending) {
++    std::string ciphertext;
++    std::string token;
++    if (base::Base64Decode(*entry.FindString("channelTokenEncrypted"),
++                           &ciphertext) &&
++        encryptor_->DecryptString(ciphertext, &token)) {
++      AddLoadedNativeBinding(entry, token);
++    }
++  }
++  // Writes every binding encrypted, which also migrates plaintext entries.
++  PersistNativeSpaceBindings();
++}
++
++void SpaceBrowserService::AddLoadedNativeBinding(
++    const base::DictValue& entry,
++    const std::string& channel_token_value) {
++  const std::string* local_space_id = entry.FindString("localSpaceId");
++  const std::string* product_space_id = entry.FindString("productSpaceId");
++  const std::string* profile_ref = entry.FindString("profileRef");
++  const std::string* channel_token = &channel_token_value;
++  const std::string* native_instance_id = entry.FindString("nativeInstanceId");
++  const std::optional<int> runtime_generation =
++      entry.FindInt("runtimeGeneration");
++  if (!local_space_id || !product_space_id || !profile_ref ||
++      !runtime_generation || *runtime_generation < 1 ||
++      !SpaceProfileManager::IsValidSpaceId(*local_space_id) ||
++      !SpaceProfileManager::IsValidSpaceId(*product_space_id) ||
++      // SP-05: durable bindings persist for catalog Spaces (`local-`) and
++      // for window-scoped Spaces (`window-`, SP-05 session identity).
++      (!local_space_id->starts_with("local-") &&
++       !local_space_id->starts_with("window-")) ||
++      channel_token->empty() || channel_token->size() > 256 ||
++      (local_space_id->starts_with("local-") &&
++       GetLocalSpaceName(*local_space_id).empty())) {
++    return;
++  }
++  NativeSpaceBinding binding{
++      .local_space_id = *local_space_id,
++      .product_space_id = *product_space_id,
++      .profile_ref = *profile_ref,
++      .channel_token = *channel_token,
++      .native_instance_id = native_instance_id ? *native_instance_id : "",
++      .runtime_generation = static_cast<uint64_t>(*runtime_generation),
++  };
++  for (const auto& [existing_local_id, existing] : native_bindings_) {
++    // SP-05 review: collide only on the product Space id, exactly like the
++    // runtime rule in BindProductSpaceForWindow. profile_ref is not unique
++    // any more (several Spaces of one profile share the profile), so a
++    // `local-` and a `window-` binding of the same profile are both valid
++    // and both must survive a restart.
++    if (existing_local_id != binding.local_space_id &&
++        existing.product_space_id == binding.product_space_id) {
++      return;
++    }
++  }
++  native_bindings_.emplace(binding.local_space_id, std::move(binding));
 +}
 +
 +void SpaceBrowserService::PersistLocalSpaces() {
@@ -38093,13 +39948,26 @@ index 0000000000000000000000000000000000000000..3697220a317dbe9b2784ea1135e48cdf
 +  if (!g_browser_process || !g_browser_process->local_state()) {
 +    return;
 +  }
++  if (!encryptor_) {
++    if (g_browser_process->os_crypt_async()) {
++      // The channel tokens are saved encrypted. Until OSCrypt is ready the
++      // saved list stays as it is; OnEncryptor() saves everything once it is.
++      return;
++    }
++  }
 +  base::ListValue entries;
 +  for (const auto& [local_space_id, binding] : native_bindings_) {
++    std::string ciphertext;
++    if (!encryptor_ ||
++        !encryptor_->EncryptString(binding.channel_token, &ciphertext)) {
++      continue;  // A token is never saved in plain text.
++    }
 +    entries.Append(base::DictValue()
 +                       .Set("localSpaceId", local_space_id)
 +                       .Set("productSpaceId", binding.product_space_id)
 +                       .Set("profileRef", binding.profile_ref)
-+                       .Set("channelToken", binding.channel_token)
++                       .Set("channelTokenEncrypted",
++                            base::Base64Encode(ciphertext))
 +                       .Set("nativeInstanceId", binding.native_instance_id)
 +                       .Set("runtimeGeneration",
 +                            static_cast<int>(binding.runtime_generation)));
@@ -38450,10 +40318,10 @@ index 0000000000000000000000000000000000000000..3697220a317dbe9b2784ea1135e48cdf
 +}  // namespace cloud_chrome::spaces
 diff --git a/chrome/browser/cloud_chrome/spaces/space_browser_service.h b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0ecd8fb0f26caf2eea2c634f7d0ed65212be7cb6
+index 0000000000000000000000000000000000000000..a0055138e03a3d6b055a942e38527944d6ba5471
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/spaces/space_browser_service.h
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,199 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -38471,13 +40339,19 @@ index 0000000000000000000000000000000000000000..0ecd8fb0f26caf2eea2c634f7d0ed652
 +#include <utility>
 +#include <vector>
 +
++#include "base/memory/scoped_refptr.h"
 +#include "base/memory/weak_ptr.h"
++#include "base/values.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_controller.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 +#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
 +
 +class PrefRegistrySimple;
++
++namespace os_crypt_async {
++class Encryptor;
++}  // namespace os_crypt_async
 +
 +namespace content {
 +class WebContents;
@@ -38614,6 +40488,10 @@ index 0000000000000000000000000000000000000000..0ecd8fb0f26caf2eea2c634f7d0ed652
 +      local_space_keep_alives_;
 +  std::vector<std::pair<std::string, std::string>> local_spaces_;
 +  std::map<std::string, NativeSpaceBinding, std::less<>> native_bindings_;
++  // Channel tokens are stored OSCrypt-encrypted in Local State. Entries read
++  // before OSCrypt was ready wait here.
++  scoped_refptr<os_crypt_async::Encryptor> encryptor_;
++  std::vector<base::DictValue> pending_encrypted_bindings_;
 +  size_t next_local_space_number_ = 1;
 +  // SP-05: ids the registry knew at the last change notification. A
 +  // window-scoped Space that leaves the registry (its window closed) is pruned
@@ -38626,6 +40504,9 @@ index 0000000000000000000000000000000000000000..0ecd8fb0f26caf2eea2c634f7d0ed652
 +
 +  void LoadLocalSpaces();
 +  void LoadNativeSpaceBindings();
++  void OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor);
++  void AddLoadedNativeBinding(const base::DictValue& entry,
++                              const std::string& channel_token);
 +  void PersistLocalSpaces();
 +  void PersistNativeSpaceBindings();
 +  void RestoreLocalSpaceProfiles();
@@ -47771,10 +49652,10 @@ index 0000000000000000000000000000000000000000..cebcc99c8550e5a923e391c3cf073cc2
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_WINDOW_SWITCHER_H_
 diff --git a/chrome/browser/cloud_chrome/status/cloud_status_browsertest.cc b/chrome/browser/cloud_chrome/status/cloud_status_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ff19662d3443867f9ffd2da34a9c92117e57daf
+index 0000000000000000000000000000000000000000..d9918d44fb7e5cea0519cc883f7cbbda5b838881
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/status/cloud_status_browsertest.cc
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,408 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -47914,16 +49795,19 @@ index 0000000000000000000000000000000000000000..1ff19662d3443867f9ffd2da34a9c921
 +  ASSERT_TRUE(web_contents->GetWebUI());
 +
 +  const std::vector<RenderedCheck> checks = ReadRenderedChecks(web_contents);
-+  ASSERT_EQ(7u, checks.size());
++  ASSERT_EQ(9u, checks.size());
 +  EXPECT_EQ("Cloud browsing", checks[0].label);
 +  EXPECT_EQ("Relaunch", checks[1].label);
 +  // The install is identified by its system ID (D6), so the launcher rows
 +  // replace the old Sign-in and Control plane placeholders.
 +  EXPECT_EQ("System ID", checks[2].label);
 +  EXPECT_EQ("Cloud sandbox", checks[3].label);
-+  EXPECT_EQ("Active Space", checks[4].label);
-+  EXPECT_EQ("Command bar", checks[5].label);
-+  EXPECT_EQ("Last error", checks[6].label);
++  // The optional CloudChromium account and whether this install is linked.
++  EXPECT_EQ("Account", checks[4].label);
++  EXPECT_EQ("Linked", checks[5].label);
++  EXPECT_EQ("Active Space", checks[6].label);
++  EXPECT_EQ("Command bar", checks[7].label);
++  EXPECT_EQ("Last error", checks[8].label);
 +  for (const RenderedCheck& check : checks) {
 +    EXPECT_FALSE(check.reason.empty()) << check.label;
 +  }
@@ -47940,7 +49824,8 @@ index 0000000000000000000000000000000000000000..1ff19662d3443867f9ffd2da34a9c921
 +  // Rows with no native datum are unknown and say why; they never fake a
 +  // pass.
 +  for (std::string_view label :
-+       {"Relaunch", "System ID", "Cloud sandbox", "Last error"}) {
++       {"Relaunch", "System ID", "Cloud sandbox", "Account", "Linked",
++        "Last error"}) {
 +    const RenderedCheck* check = FindCheck(checks, label);
 +    ASSERT_NE(nullptr, check) << label;
 +    EXPECT_EQ("unknown", check->state) << label;
@@ -48074,7 +49959,7 @@ index 0000000000000000000000000000000000000000..1ff19662d3443867f9ffd2da34a9c921
 +      browser()->tab_strip_model()->GetActiveWebContents();
 +  ASSERT_TRUE(web_contents->GetWebUI());
 +  const std::vector<RenderedCheck> checks = ReadRenderedChecks(web_contents);
-+  ASSERT_EQ(7u, checks.size());
++  ASSERT_EQ(9u, checks.size());
 +
 +  const RenderedCheck* command_bar = FindCheck(checks, "Command bar");
 +  ASSERT_NE(nullptr, command_bar);
@@ -48181,10 +50066,10 @@ index 0000000000000000000000000000000000000000..1ff19662d3443867f9ffd2da34a9c921
 +}  // namespace cloud_chrome::status
 diff --git a/chrome/browser/cloud_chrome/status/cloud_status_model.cc b/chrome/browser/cloud_chrome/status/cloud_status_model.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..b9f3d774169d6fd6b0f31127075cccdedecb6974
+index 0000000000000000000000000000000000000000..1c5805373b5ff19fc81f5126cd9121575036ec75
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/status/cloud_status_model.cc
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,286 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -48292,12 +50177,48 @@ index 0000000000000000000000000000000000000000..b9f3d774169d6fd6b0f31127075cccde
 +  }
 +}
 +
++void AppendAccountChecks(const CloudStatusInputs::Account& account,
++                         std::vector<CloudStatusCheck>& checks) {
++  if (account.signed_in) {
++    checks.push_back(MakeCheck(
++        "Account", CloudStatusState::kPass,
++        account.display_name.empty() ? "Signed in" : account.display_name,
++        "Signed in to your CloudChromium account. Cloud Spaces follow the "
++        "account to every browser signed in to it."));
++  } else {
++    checks.push_back(MakeCheck(
++        "Account", CloudStatusState::kUnknown, "Not signed in",
++        "Signing in is optional. Without it this browser keeps working with "
++        "its system ID."));
++  }
++  if (!account.signed_in) {
++    checks.push_back(MakeCheck(
++        "Linked", CloudStatusState::kUnknown, "No",
++        "Sign in to link this browser to your account, so it reaches the "
++        "account's cloud sandbox."));
++  } else if (account.linked) {
++    checks.push_back(MakeCheck(
++        "Linked", CloudStatusState::kPass, "Yes",
++        "This browser is linked to your account and reaches its cloud "
++        "sandbox."));
++  } else if (!account.link_error.empty()) {
++    checks.push_back(MakeCheck("Linked", CloudStatusState::kFail, "No",
++                               account.link_error));
++  } else {
++    checks.push_back(MakeCheck(
++        "Linked", CloudStatusState::kUnknown,
++        account.linking ? "Linking" : "No",
++        "This browser is not linked to your account yet. It links the next "
++        "time the browser starts or you sign in."));
++  }
++}
++
 +}  // namespace
 +
 +std::vector<CloudStatusCheck> ComputeCloudStatusChecks(
 +    const CloudStatusInputs& inputs) {
 +  std::vector<CloudStatusCheck> checks;
-+  checks.reserve(7);
++  checks.reserve(9);
 +
 +  // 1. Cloud browsing enabled.
 +  if (inputs.cloud_browsing_enabled) {
@@ -48363,6 +50284,11 @@ index 0000000000000000000000000000000000000000..b9f3d774169d6fd6b0f31127075cccde
 +          "This build has no control-plane client or endpoint, so there is "
 +          "nothing to reach. The hosted control plane is still scaffolding."));
 +    }
++  }
++
++  // The account and whether this install is linked to it.
++  if (inputs.account.has_value()) {
++    AppendAccountChecks(*inputs.account, checks);
 +  }
 +
 +  // 5. Active Space, runtime generation and lease owner/epoch.
@@ -48432,10 +50358,10 @@ index 0000000000000000000000000000000000000000..b9f3d774169d6fd6b0f31127075cccde
 +}  // namespace cloud_chrome::status
 diff --git a/chrome/browser/cloud_chrome/status/cloud_status_model.h b/chrome/browser/cloud_chrome/status/cloud_status_model.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..dec090e895d2153968b66944124c5b5bac714bee
+index 0000000000000000000000000000000000000000..114e241af4977c4aa41e7a830c1e6651dc3bd041
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/status/cloud_status_model.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,131 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -48510,6 +50436,22 @@ index 0000000000000000000000000000000000000000..dec090e895d2153968b66944124c5b5b
 +  };
 +  std::optional<CloudSandbox> cloud_sandbox;
 +
++  // The browser-wide CloudChromium account (design 04-account-sync). Present
++  // whenever the browser has the account service; signing in is optional, so
++  // "not signed in" is not a failure.
++  struct Account {
++    bool signed_in = false;
++    // The email, or the account subject when the server did not send one.
++    std::string display_name;
++    // This install is linked to the account (it reaches the account's sandbox).
++    bool linked = false;
++    // Why the last link attempt failed; empty when none failed.
++    std::string link_error;
++    // A link request is running.
++    bool linking = false;
++  };
++  std::optional<Account> account;
++
 +  // The Space window the status page is open in.
 +  struct ActiveSpace {
 +    // Display name of the Space (never a raw Space id).
@@ -48553,10 +50495,10 @@ index 0000000000000000000000000000000000000000..dec090e895d2153968b66944124c5b5b
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_MODEL_H_
 diff --git a/chrome/browser/cloud_chrome/status/cloud_status_model_unittest.cc b/chrome/browser/cloud_chrome/status/cloud_status_model_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..f4118e5dfacda11d3af8d9f639651aaba77cd29b
+index 0000000000000000000000000000000000000000..663ce476a7935572714b29ddb68ada4ac4e30091
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/status/cloud_status_model_unittest.cc
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,354 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -48836,13 +50778,87 @@ index 0000000000000000000000000000000000000000..f4118e5dfacda11d3af8d9f639651aab
 +  EXPECT_EQ("https://box-1.on.boat.dev", checks[3].detail);
 +}
 +
++TEST(CloudStatusModelTest, NoAccountService_NoAccountRows) {
++  const auto checks = ComputeCloudStatusChecks(FullPassInputs());
++  EXPECT_EQ(nullptr, FindRow(checks, "Account"));
++  EXPECT_EQ(nullptr, FindRow(checks, "Linked"));
++}
++
++TEST(CloudStatusModelTest, SignedOutAccountIsUnknownNotAFailure) {
++  CloudStatusInputs inputs = FullPassInputs();
++  inputs.cloud_sandbox = CloudStatusInputs::CloudSandbox{};
++  inputs.account = CloudStatusInputs::Account{};
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  ASSERT_EQ(9u, checks.size());
++  // Right after the sandbox rows and before the Space rows.
++  EXPECT_EQ("Cloud sandbox", checks[3].label);
++  EXPECT_EQ("Account", checks[4].label);
++  EXPECT_EQ("Linked", checks[5].label);
++  EXPECT_EQ("Active Space", checks[6].label);
++  EXPECT_EQ(CloudStatusState::kUnknown, checks[4].state);
++  EXPECT_EQ("Not signed in", checks[4].detail);
++  EXPECT_EQ(CloudStatusState::kUnknown, checks[5].state);
++  EXPECT_EQ("No", checks[5].detail);
++  EXPECT_FALSE(checks[4].reason.empty());
++  EXPECT_FALSE(checks[5].reason.empty());
++}
++
++TEST(CloudStatusModelTest, SignedInLinkedAccountPasses) {
++  CloudStatusInputs inputs = FullPassInputs();
++  inputs.account = CloudStatusInputs::Account{
++      .signed_in = true, .display_name = "ada@example.test", .linked = true};
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* account = FindRow(checks, "Account");
++  ASSERT_NE(nullptr, account);
++  EXPECT_EQ(CloudStatusState::kPass, account->state);
++  EXPECT_EQ("ada@example.test", account->detail);
++  const auto* linked = FindRow(checks, "Linked");
++  ASSERT_NE(nullptr, linked);
++  EXPECT_EQ(CloudStatusState::kPass, linked->state);
++  EXPECT_EQ("Yes", linked->detail);
++}
++
++TEST(CloudStatusModelTest, SignedInButUnlinkedAccount) {
++  CloudStatusInputs inputs = FullPassInputs();
++  inputs.account = CloudStatusInputs::Account{
++      .signed_in = true, .display_name = "ada@example.test"};
++
++  // Not linked yet and nothing failed: unknown, with the next step.
++  auto checks = ComputeCloudStatusChecks(inputs);
++  const auto* linked = FindRow(checks, "Linked");
++  ASSERT_NE(nullptr, linked);
++  EXPECT_EQ(CloudStatusState::kUnknown, linked->state);
++  EXPECT_EQ("No", linked->detail);
++
++  inputs.account->linking = true;
++  checks = ComputeCloudStatusChecks(inputs);
++  EXPECT_EQ("Linking", FindRow(checks, "Linked")->detail);
++
++  // A failed link is a failure and carries the server's reason.
++  inputs.account->linking = false;
++  inputs.account->link_error = "The cloud service did not answer.";
++  checks = ComputeCloudStatusChecks(inputs);
++  linked = FindRow(checks, "Linked");
++  EXPECT_EQ(CloudStatusState::kFail, linked->state);
++  EXPECT_EQ("The cloud service did not answer.", linked->reason);
++  // The account itself is still signed in.
++  EXPECT_EQ(CloudStatusState::kPass, FindRow(checks, "Account")->state);
++}
++
++TEST(CloudStatusModelTest, SignedInWithoutDisplayNameStillShowsSignedIn) {
++  CloudStatusInputs inputs = FullPassInputs();
++  inputs.account = CloudStatusInputs::Account{.signed_in = true};
++  const auto checks = ComputeCloudStatusChecks(inputs);
++  EXPECT_EQ("Signed in", FindRow(checks, "Account")->detail);
++}
++
 +}  // namespace cloud_chrome::status
 diff --git a/chrome/browser/cloud_chrome/status/cloud_status_provider.cc b/chrome/browser/cloud_chrome/status/cloud_status_provider.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..db366c2b22e820034fc9cc441cf7bfe93deb369a
+index 0000000000000000000000000000000000000000..c8e6ed6384217b9cdd11b53a7ab57d929c89a2a0
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/status/cloud_status_provider.cc
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,164 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -48856,6 +50872,7 @@ index 0000000000000000000000000000000000000000..db366c2b22e820034fc9cc441cf7bfe9
 +#include "base/strings/utf_string_conversions.h"
 +#include "base/time/time.h"
 +#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/cloud_browsing.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
@@ -48960,6 +50977,22 @@ index 0000000000000000000000000000000000000000..db366c2b22e820034fc9cc441cf7bfe9
 +  return sandbox;
 +}
 +
++std::optional<CloudStatusInputs::Account> ComputeAccount() {
++  account::CloudAccountService* service = account::CloudAccountService::Get();
++  if (!service) {
++    return std::nullopt;
++  }
++  CloudStatusInputs::Account account;
++  account.signed_in = service->signed_in();
++  if (account.signed_in) {
++    account.display_name = service->display_name();
++    account.linked = service->linked();
++    account.link_error = service->link_error();
++    account.linking = service->link_in_flight();
++  }
++  return account;
++}
++
 +}  // namespace
 +
 +CloudStatusInputs ComputeCloudStatusInputs(BrowserWindowInterface* window) {
@@ -48976,6 +51009,7 @@ index 0000000000000000000000000000000000000000..db366c2b22e820034fc9cc441cf7bfe9
 +  if (inputs.cloud_browsing_enabled) {
 +    inputs.cloud_sandbox = ComputeCloudSandbox();
 +  }
++  inputs.account = ComputeAccount();
 +
 +  // relaunch_pending, signed_in, control_plane and last_error have no native
 +  // datum in this build. Leaving them empty is deliberate: the mapping shows
@@ -50262,14 +52296,15 @@ index e41b8472d0f90206424dccf7a76281196ff93be3..7ecb262ed67308c0b70fff9270f08cb9
        settings_api::PrefType::kNumber;
    (*s_allowlist)[::prefs::kShowForwardButton] =
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
-index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..9486c8f652043f4fe8e9e531b5c6dc5cfc646148 100644
+index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..2e83106129dc634776156bc2c68e4b8c26b8ca61 100644
 --- a/chrome/browser/global_features.cc
 +++ b/chrome/browser/global_features.cc
-@@ -14,6 +14,11 @@
+@@ -14,6 +14,12 @@
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
  #include "chrome/browser/browser_process.h"
 +#if !BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
@@ -50277,7 +52312,7 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..9486c8f652043f4fe8e9e531b5c6dc5c
  #include "chrome/browser/glic/glic_profile_manager.h"               // nogncheck
  #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"  // nogncheck
  #include "chrome/browser/glic/public/glic_enabling.h"               // nogncheck
-@@ -269,9 +274,21 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
+@@ -269,9 +275,24 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
  
  void GlobalFeatures::Init() {
    global_browser_collection_ = CreateGlobalBrowserCollection();
@@ -50288,6 +52323,8 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..9486c8f652043f4fe8e9e531b5c6dc5c
 +      std::make_unique<cloud_chrome::update::CloudUpdateService>();
 +  cloud_launcher_client_ =
 +      std::make_unique<cloud_chrome::launcher::CloudLauncherClient>();
++  cloud_account_service_ =
++      std::make_unique<cloud_chrome::account::CloudAccountService>();
 +#endif
  }
  
@@ -50295,11 +52332,12 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..9486c8f652043f4fe8e9e531b5c6dc5c
 +#if !BUILDFLAG(IS_ANDROID)
 +  space_browser_service_->InitializeProfiles();
 +  cloud_update_service_->Start();
++  cloud_account_service_->Start();
 +#endif
  #if BUILDFLAG(IS_MAC)
    if (features::IsGlassFrameEnabled()) {
      glass_frame_service_ =
-@@ -282,6 +299,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
+@@ -282,6 +303,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
  }
  
  void GlobalFeatures::PostMainMessageLoopRun() {
@@ -50314,14 +52352,18 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..9486c8f652043f4fe8e9e531b5c6dc5c
    smart_restart_manager_.reset();
    smart_restart_metrics_observer_.reset();
 diff --git a/chrome/browser/global_features.h b/chrome/browser/global_features.h
-index f55babb07908892bb9cdc5c16f304a49be59bf4f..1472f0dd57dcf9031354ec828f35d734b2dfc5e1 100644
+index f55babb07908892bb9cdc5c16f304a49be59bf4f..d5579c296a7438ba99209d46d9cb8a116069d353 100644
 --- a/chrome/browser/global_features.h
 +++ b/chrome/browser/global_features.h
-@@ -43,6 +43,18 @@ class GlicProfileManager;
+@@ -43,6 +43,22 @@ class GlicProfileManager;
  class GlicSyntheticTrialManager;
  }  // namespace glic
  
 +#if !BUILDFLAG(IS_ANDROID)
++namespace cloud_chrome::account {
++class CloudAccountService;
++}  // namespace cloud_chrome::account
++
 +namespace cloud_chrome::launcher {
 +class CloudLauncherClient;
 +}  // namespace cloud_chrome::launcher
@@ -50336,7 +52378,7 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..1472f0dd57dcf9031354ec828f35d734
  namespace omnibox_everywhere {
  class OmniboxEverywhereController;
  }
-@@ -222,6 +234,18 @@ class GlobalFeatures {
+@@ -222,6 +238,21 @@ class GlobalFeatures {
      return global_browser_collection_.get();
    }
  
@@ -50347,6 +52389,9 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..1472f0dd57dcf9031354ec828f35d734
 +  cloud_chrome::update::CloudUpdateService* cloud_update_service() {
 +    return cloud_update_service_.get();
 +  }
++  cloud_chrome::account::CloudAccountService* cloud_account_service() {
++    return cloud_account_service_.get();
++  }
 +  cloud_chrome::launcher::CloudLauncherClient* cloud_launcher_client() {
 +    return cloud_launcher_client_.get();
 +  }
@@ -50355,7 +52400,7 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..1472f0dd57dcf9031354ec828f35d734
    static ui::UserDataFactoryWithOwner<BrowserProcess>&
    GetUserDataFactoryForTesting();
  
-@@ -285,6 +309,15 @@ class GlobalFeatures {
+@@ -285,6 +316,17 @@ class GlobalFeatures {
  
    std::unique_ptr<GlobalBrowserCollection> global_browser_collection_;
  
@@ -50366,32 +52411,36 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..1472f0dd57dcf9031354ec828f35d734
 +      cloud_update_service_;
 +  std::unique_ptr<cloud_chrome::launcher::CloudLauncherClient>
 +      cloud_launcher_client_;
++  std::unique_ptr<cloud_chrome::account::CloudAccountService>
++      cloud_account_service_;
 +#endif
 +
    std::unique_ptr<system_permission_settings::PlatformHandle>
        system_permissions_platform_handle_;
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
-index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..9d50335becd7ee1b2088c0562f405cf9b0b435fe 100644
+index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..4002fc7e3a5ca3a0040b7fa8bd9b11c50c99954a 100644
 --- a/chrome/browser/prefs/BUILD.gn
 +++ b/chrome/browser/prefs/BUILD.gn
-@@ -62,6 +62,7 @@ source_set("impl") {
+@@ -62,6 +62,8 @@ source_set("impl") {
      ":util",
      "//chrome/browser:browser_process",
      "//chrome/browser:browser_process_impl",
++    "//chrome/browser/cloud_chrome:account",
 +    "//chrome/browser/cloud_chrome:spaces",
      "//chrome/browser:chrome_content_browser_client",
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..4b002707258ba50e9594fa7fa1719f39712c3252 100644
+index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..b16c337a5f41f643fa289ebe6c0559a233c15e98 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -24,6 +24,11 @@
+@@ -24,6 +24,12 @@
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/accessibility/prefers_default_scrollbar_styles_prefs.h"
  #include "chrome/browser/browser_process_impl.h"
 +#if !BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
@@ -50399,7 +52448,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..4b002707258ba50e9594fa7fa1719f39
  #include "chrome/browser/chrome_content_browser_client.h"
  #include "chrome/browser/component_updater/component_updater_prefs.h"
  #include "chrome/browser/context_hub/prefs.h"
-@@ -1418,6 +1423,14 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1418,6 +1424,15 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    autofill::prefs::RegisterLocalStatePrefs(registry);
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
@@ -50407,6 +52456,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..4b002707258ba50e9594fa7fa1719f39
 +  cloud_chrome::spaces::SpaceBrowserService::RegisterLocalStatePrefs(registry);
 +  cloud_chrome::update::CloudUpdateService::RegisterLocalStatePrefs(registry);
 +  cloud_chrome::launcher::CloudLauncherClient::RegisterLocalStatePrefs(registry);
++  cloud_chrome::account::CloudAccountService::RegisterLocalStatePrefs(registry);
 +  // The first-run Cloud browsing hint in the Space sidebar is shown until the
 +  // user dismisses it once, across profiles.
 +  registry->RegisterBooleanPref(prefs::kCloudChromeStatusHintDismissed, false);
@@ -50414,7 +52464,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..4b002707258ba50e9594fa7fa1719f39
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -1740,6 +1753,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1740,6 +1755,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -53968,10 +56018,10 @@ index 0000000000000000000000000000000000000000..db704abff28ce10be27077fb83a9bb18
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_remote/viewer.ts b/chrome/browser/resources/cloud_chrome_remote/viewer.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3d8b76d9f34750e23a3d3e2532c0e35f28e4292
+index 0000000000000000000000000000000000000000..9813479d43f2fd1225b83180478ab5caf5666328
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_remote/viewer.ts
-@@ -0,0 +1,605 @@
+@@ -0,0 +1,624 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -54036,6 +56086,22 @@ index 0000000000000000000000000000000000000000..c3d8b76d9f34750e23a3d3e2532c0e35
 +    loginHandler.$.bindNewPipeAndPassReceiver());
 +
 +const MAX_FRAME_PIXELS = 8192 * 4096;
++
++// "Signed in as <email>" when the browser is signed in to a CloudChromium
++// account (Settings, or an earlier sign-in). Empty otherwise.
++let accountLabel = '';
++
++async function refreshAccountLabel() {
++  try {
++    const {account} = await loginHandler.getAccount();
++    accountLabel = account ? `Signed in as ${account.displayName}` : '';
++  } catch {
++    accountLabel = '';
++  }
++  if (!productSession) {
++    accountStatus.textContent = accountLabel || 'Not signed in';
++  }
++}
 +
 +let selected: Connection|null = null;
 +let productSession: ProductSession|null = null;
@@ -54413,9 +56479,11 @@ index 0000000000000000000000000000000000000000..c3d8b76d9f34750e23a3d3e2532c0e35
 +      throw new Error('invalid_session');
 +    }
 +    productSession = sessionInfo;
-+    accountStatus.textContent = launcherMode ?
-+        'Connected to your cloud sandbox' :
-+        `Signed in · ${sessionInfo.subjectId}`;
++    await refreshAccountLabel();
++    const connected = launcherMode ? 'Connected to your cloud sandbox' :
++                                     `Signed in · ${sessionInfo.subjectId}`;
++    accountStatus.textContent =
++        accountLabel ? `${accountLabel} · ${connected}` : connected;
 +    signIn.hidden = true;
 +    cancelSignIn.hidden = true;
 +    signOut.hidden = false;
@@ -54545,10 +56613,11 @@ index 0000000000000000000000000000000000000000..c3d8b76d9f34750e23a3d3e2532c0e35
 +  signIn.hidden = false;
 +  signIn.disabled = false;
 +  cancelSignIn.hidden = true;
-+  accountStatus.textContent = 'Not signed in';
++  accountStatus.textContent = accountLabel || 'Not signed in';
 +  status.textContent = 'Signed out';
 +});
 +window.addEventListener('pagehide', () => stop('Disconnected', false));
++void refreshAccountLabel();
 +
 +async function refreshPairableSpaces() {
 +  try {
@@ -61945,10 +64014,10 @@ index 0000000000000000000000000000000000000000..53cf717d66264bb1946f5d0df591ea87
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_COMMAND_BAR_COMMAND_BAR_UI_H_
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/BUILD.gn b/chrome/browser/ui/webui/cloud_chrome_remote/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..395fbfa5ee4d6047e2663a67efa2dd194d730a32
+index 0000000000000000000000000000000000000000..a05aa48e35818b2ea4d268516fc39f2393b258c5
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/BUILD.gn
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,48 @@
 +# Copyright 2026 The Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -61980,6 +64049,7 @@ index 0000000000000000000000000000000000000000..395fbfa5ee4d6047e2663a67efa2dd19
 +    "//base",
 +    "//chrome/browser:browser_process",
 +    "//chrome/browser:global_features",
++    "//chrome/browser/cloud_chrome:account",
 +    "//chrome/browser/cloud_chrome:automation",
 +    "//chrome/browser/cloud_chrome:cloud_browsing",
 +    "//chrome/browser/cloud_chrome:launcher",
@@ -61998,10 +64068,10 @@ index 0000000000000000000000000000000000000000..395fbfa5ee4d6047e2663a67efa2dd19
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f977a6730
+index 0000000000000000000000000000000000000000..9bf71b8e17912b5bb8c50a862d92ce512890ac3c
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.cc
-@@ -0,0 +1,2377 @@
+@@ -0,0 +1,2130 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -62042,6 +64112,7 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +#include "base/uuid.h"
 +#include "build/build_config.h"
 +#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/cloud_browsing.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
@@ -62074,12 +64145,8 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +namespace {
 +
 +constexpr char kProductOriginSwitch[] = "cloud-chrome-product-origin";
-+constexpr char kProductIssuerSwitch[] = "cloud-chrome-product-issuer";
 +constexpr char kNativeBridgeTokenFileSwitch[] =
 +    "cloud-chrome-native-bridge-token-file";
-+constexpr char kRedirectUri[] = "http://127.0.0.1:49152/callback";
-+constexpr char kCompletedRedirectUri[] = "http://127.0.0.1:49152/complete";
-+constexpr size_t kMaxCallbackBytes = 16 * 1024;
 +constexpr size_t kMaxNativeBridgeTokenBytes = 256;
 +constexpr base::TimeDelta kNativeControlPollInterval = base::Seconds(2);
 +
@@ -62202,215 +64269,6 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +  return std::nullopt;
 +}
 +
-+std::optional<GURL> ProductIssuer() {
-+  const std::string configured =
-+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-+          kProductIssuerSwitch);
-+  if (configured.empty() ||
-+      configured.find_first_of("@\\ \t\r\n?#") != std::string::npos) {
-+    return std::nullopt;
-+  }
-+  const GURL issuer(configured);
-+  if (!issuer.is_valid() || !issuer.SchemeIs("https") ||
-+      issuer.has_username() || issuer.has_password() || issuer.has_query() ||
-+      issuer.has_ref() || !issuer.has_host()) {
-+    return std::nullopt;
-+  }
-+  return issuer;
-+}
-+
-+bool IsIssuerAuthorizationUrl(const GURL& authorization) {
-+  const auto issuer = ProductIssuer();
-+  if (!issuer || !authorization.is_valid() ||
-+      !authorization.SchemeIs("https") || authorization.has_username() ||
-+      authorization.has_password() || authorization.has_ref() ||
-+      !authorization.has_query() ||
-+      url::Origin::Create(*issuer) != url::Origin::Create(authorization)) {
-+    return false;
-+  }
-+  std::string issuer_path(issuer->path());
-+  if (base::EndsWith(issuer_path, "/", base::CompareCase::SENSITIVE)) {
-+    issuer_path.pop_back();
-+  }
-+  return base::StartsWith(authorization.path(), issuer_path + "/",
-+                          base::CompareCase::SENSITIVE);
-+}
-+
-+base::ScopedFD CreateCallbackSocket() {
-+  base::ScopedFD socket_fd(socket(AF_INET, SOCK_STREAM, 0));
-+  if (!socket_fd.is_valid()) {
-+    return {};
-+  }
-+  fcntl(socket_fd.get(), F_SETFD, FD_CLOEXEC);
-+  sockaddr_in address{};
-+  address.sin_family = AF_INET;
-+  address.sin_port = htons(49152);
-+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-+  int reuse_address = 1;
-+  setsockopt(socket_fd.get(), SOL_SOCKET, SO_REUSEADDR, &reuse_address,
-+             sizeof(reuse_address));
-+  if (bind(socket_fd.get(), reinterpret_cast<sockaddr*>(&address),
-+           sizeof(address)) != 0 ||
-+      listen(socket_fd.get(), 4) != 0) {
-+    return {};
-+  }
-+  return socket_fd;
-+}
-+
-+void SendCallbackResponse(int client_fd, bool accepted) {
-+  if (accepted) {
-+    const std::string response =
-+        "HTTP/1.1 303 See Other\r\nLocation: " +
-+        std::string(kCompletedRedirectUri) +
-+        "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
-+        "X-Content-Type-Options: nosniff\r\nContent-Length: 0\r\n"
-+        "Connection: close\r\n\r\n";
-+#if BUILDFLAG(IS_MAC)
-+    int no_sigpipe = 1;
-+    setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
-+               sizeof(no_sigpipe));
-+#endif
-+#if BUILDFLAG(IS_LINUX)
-+    send(client_fd, response.data(), response.size(), MSG_NOSIGNAL);
-+#else
-+    send(client_fd, response.data(), response.size(), 0);
-+#endif
-+    return;
-+  }
-+  const std::string body = "This sign-in callback was rejected.";
-+  const std::string response =
-+      "HTTP/1.1 " + std::string(accepted ? "200 OK" : "400 Bad Request") +
-+      "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: "
-+      "no-store\r\n"
-+      "Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n"
-+      "Connection: close\r\nContent-Length: " +
-+      base::NumberToString(body.size()) + "\r\n\r\n" + body;
-+#if BUILDFLAG(IS_MAC)
-+  int no_sigpipe = 1;
-+  setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
-+             sizeof(no_sigpipe));
-+#endif
-+#if BUILDFLAG(IS_LINUX)
-+  send(client_fd, response.data(), response.size(), MSG_NOSIGNAL);
-+#else
-+  send(client_fd, response.data(), response.size(), 0);
-+#endif
-+}
-+
-+void RevokeSessionOnTeardown(content::BrowserContext* browser_context,
-+                             const std::string& product_origin,
-+                             const std::string& session_id) {
-+  if (!browser_context || product_origin.empty() || session_id.empty()) {
-+    return;
-+  }
-+  auto request = std::make_unique<network::ResourceRequest>();
-+  request->url = GURL(product_origin + "/product/logout");
-+  request->method = "POST";
-+  request->redirect_mode = network::mojom::RedirectMode::kError;
-+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
-+  request->headers.SetHeader("Authorization", "Bearer " + session_id);
-+  request->headers.SetHeader("Content-Type", "application/json");
-+  auto loader = network::SimpleURLLoader::Create(std::move(request),
-+                                                 kLoginTrafficAnnotation);
-+  loader->AttachStringForUpload("{}", "application/json");
-+  auto factory = browser_context->GetDefaultStoragePartition()
-+                     ->GetURLLoaderFactoryForBrowserProcess();
-+  auto* factory_ptr = factory.get();
-+  auto* loader_ptr = loader.get();
-+  loader_ptr->DownloadToString(
-+      factory_ptr,
-+      base::BindOnce([](std::unique_ptr<network::SimpleURLLoader>,
-+                        scoped_refptr<network::SharedURLLoaderFactory>,
-+                        std::optional<std::string>) {},
-+                     std::move(loader), std::move(factory)),
-+      64 * 1024);
-+}
-+
-+std::optional<cloud_chrome::identity::LoginCallback> WaitForCallback(
-+    base::ScopedFD server_fd,
-+    std::string expected_state,
-+    std::shared_ptr<std::atomic_bool> cancelled) {
-+  const base::TimeTicks deadline = base::TimeTicks::Now() + base::Minutes(5);
-+  std::optional<cloud_chrome::identity::LoginCallback> accepted_callback;
-+  while (!cancelled->load() && base::TimeTicks::Now() < deadline) {
-+    pollfd ready{.fd = server_fd.get(), .events = POLLIN};
-+    const int wait_ms = static_cast<int>(std::min<int64_t>(
-+        (deadline - base::TimeTicks::Now()).InMilliseconds(), 500));
-+    if (poll(&ready, 1, std::max(wait_ms, 1)) <= 0) {
-+      continue;
-+    }
-+    base::ScopedFD client(accept(server_fd.get(), nullptr, nullptr));
-+    if (!client.is_valid()) {
-+      continue;
-+    }
-+    timeval timeout{.tv_sec = 2, .tv_usec = 0};
-+    setsockopt(client.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout,
-+               sizeof(timeout));
-+    std::string request;
-+    std::array<char, 2048> buffer{};
-+    while (request.size() < kMaxCallbackBytes &&
-+           request.find("\r\n\r\n") == std::string::npos) {
-+      const ssize_t count = recv(client.get(), buffer.data(), buffer.size(), 0);
-+      if (count <= 0) {
-+        break;
-+      }
-+      request.append(buffer.data(), static_cast<size_t>(count));
-+    }
-+    const size_t headers_end = request.find("\r\n\r\n");
-+    if (headers_end == std::string::npos) {
-+      SendCallbackResponse(client.get(), false);
-+      continue;
-+    }
-+    const std::string_view headers(request.data(), headers_end);
-+    const size_t first_end = headers.find("\r\n");
-+    const std::string_view request_line = headers.substr(0, first_end);
-+    std::string_view host;
-+    for (const auto line : base::SplitStringPiece(
-+             first_end == std::string_view::npos
-+                 ? std::string_view()
-+                 : headers.substr(first_end + 2),
-+             "\r\n", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL)) {
-+      constexpr std::string_view kHostPrefix = "Host: ";
-+      if (base::StartsWith(line, kHostPrefix,
-+                           base::CompareCase::INSENSITIVE_ASCII)) {
-+        if (!host.empty()) {
-+          host = {};
-+          break;
-+        }
-+        host = line.substr(kHostPrefix.size());
-+      }
-+    }
-+    if (accepted_callback && host == "127.0.0.1:49152" &&
-+        request_line == "GET /complete HTTP/1.1") {
-+      const std::string body = "Sign-in complete. Return to Cloud Chromium.";
-+      const std::string response =
-+          "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
-+          "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
-+          "X-Content-Type-Options: nosniff\r\nConnection: "
-+          "close\r\nContent-Length: " +
-+          base::NumberToString(body.size()) + "\r\n\r\n" + body;
-+#if BUILDFLAG(IS_MAC)
-+      int no_sigpipe = 1;
-+      setsockopt(client.get(), SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
-+                 sizeof(no_sigpipe));
-+#endif
-+#if BUILDFLAG(IS_LINUX)
-+      send(client.get(), response.data(), response.size(), MSG_NOSIGNAL);
-+#else
-+      send(client.get(), response.data(), response.size(), 0);
-+#endif
-+      return accepted_callback;
-+    }
-+    auto callback = cloud_chrome::identity::ParseLoginCallbackRequest(
-+        request_line, host, expected_state);
-+    SendCallbackResponse(client.get(), callback.has_value());
-+    if (callback) {
-+      accepted_callback = std::move(callback);
-+    }
-+  }
-+  return std::nullopt;
-+}
-+
 +}  // namespace
 +
 +CloudChromeLoginHandler::CloudChromeLoginHandler(
@@ -62440,14 +64298,12 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +      }
 +    }
 +  }
-+  if (callback_cancelled_) {
-+    callback_cancelled_->store(true);
-+  }
-+  if (!session_id_.empty() && !launcher_mode_) {
-+    RevokeSessionOnTeardown(web_ui_ && web_ui_->GetWebContents()
-+                                ? web_ui_->GetWebContents()->GetBrowserContext()
-+                                : nullptr,
-+                            product_origin_, session_id_);
++  // The account session belongs to CloudAccountService and outlives this page;
++  // it is revoked only by an explicit sign-out.
++  if (account_sign_in_pending_) {
++    if (auto* account = cloud_chrome::account::CloudAccountService::Get()) {
++      account->CancelSignIn();
++    }
 +  }
 +}
 +
@@ -62910,107 +64766,67 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +        weak_factory_.GetWeakPtr()));
 +    return;
 +  }
++  // A pinned worker: the browser-wide account signs in (or is already signed
++  // in from an earlier page or run) and this page uses that session.
++  auto* account = cloud_chrome::account::CloudAccountService::Get();
++  if (!account) {
++    RejectLogin("Product sign-in is not configured");
++    return;
++  }
 +  product_origin_ = url::Origin::Create(*origin).Serialize();
-+  redirect_uri_ = kRedirectUri;
-+  callback_cancelled_ = std::make_shared<std::atomic_bool>(false);
-+  auto listener = CreateCallbackSocket();
-+  if (!listener.is_valid()) {
-+    RejectLogin("Could not start the secure loopback callback");
-+    return;
-+  }
-+  callback_listener_ = std::make_unique<base::ScopedFD>(std::move(listener));
-+  base::DictValue body;
-+  body.Set("redirectUri", redirect_uri_);
-+  PostJson("/product/login/start", std::move(body),
-+           base::BindOnce(&CloudChromeLoginHandler::OnLoginStart,
-+                          weak_factory_.GetWeakPtr()));
++  account->WhenLoaded(base::BindOnce(&CloudChromeLoginHandler::OnAccountLoaded,
++                                     weak_factory_.GetWeakPtr()));
 +}
 +
-+void CloudChromeLoginHandler::OnLoginStart(
-+    std::optional<std::string> response_body) {
-+  auto response = response_body ? base::JSONReader::ReadDict(
-+                                      *response_body, base::JSON_PARSE_RFC)
-+                                : std::nullopt;
-+  if (!response) {
-+    RejectLogin("The product provider did not start sign-in");
++void CloudChromeLoginHandler::OnAccountLoaded() {
++  auto* account = cloud_chrome::account::CloudAccountService::Get();
++  if (!sign_in_callback_ || !account) {
++    return;  // Canceled meanwhile.
++  }
++  if (account->signed_in() &&
++      url::Origin::Create(account->product_origin()).Serialize() ==
++          product_origin_) {
++    OnAccountSignIn(true, std::string());
 +    return;
 +  }
-+  const std::string* authorization_url =
-+      response->FindString("authorizationUrl");
-+  const std::string* flow_id = response->FindString("flowId");
-+  const std::string* state = response->FindString("state");
-+  const GURL authorization(authorization_url ? *authorization_url : "");
-+  if (!IsIssuerAuthorizationUrl(authorization) || !flow_id ||
-+      flow_id->empty() || !state || state->empty()) {
-+    RejectLogin("The product provider returned an invalid sign-in request");
-+    return;
-+  }
-+  flow_id_ = *flow_id;
-+  state_ = *state;
-+  auto server = std::move(*callback_listener_);
-+  callback_listener_.reset();
-+  base::ThreadPool::PostTaskAndReplyWithResult(
-+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-+      base::BindOnce(&WaitForCallback, std::move(server), state_,
-+                     callback_cancelled_),
-+      base::BindOnce(&CloudChromeLoginHandler::OnCallback,
++  account_sign_in_pending_ = true;
++  account->SignIn(
++      base::BindOnce(
++          [](base::WeakPtr<CloudChromeLoginHandler> handler,
++             const GURL& authorization) {
++            if (handler && handler->web_ui_ &&
++                handler->web_ui_->GetWebContents()) {
++              handler->web_ui_->GetWebContents()->OpenURL(
++                  content::OpenURLParams(
++                      authorization, content::Referrer(),
++                      WindowOpenDisposition::NEW_FOREGROUND_TAB,
++                      ui::PAGE_TRANSITION_LINK, false),
++                  /*navigation_handle_callback=*/{});
++            }
++          },
++          weak_factory_.GetWeakPtr()),
++      base::BindOnce(&CloudChromeLoginHandler::OnAccountSignIn,
 +                     weak_factory_.GetWeakPtr()));
-+
-+  web_ui_->GetWebContents()->OpenURL(
-+      content::OpenURLParams(authorization, content::Referrer(),
-+                             WindowOpenDisposition::NEW_FOREGROUND_TAB,
-+                             ui::PAGE_TRANSITION_LINK, false),
-+      /*navigation_handle_callback=*/{});
 +}
 +
-+void CloudChromeLoginHandler::OnCallback(
-+    std::optional<cloud_chrome::identity::LoginCallback> callback) {
-+  if (callback_cancelled_) {
-+    callback_cancelled_->store(true);
-+  }
-+  if (!callback || callback->state != state_) {
-+    RejectLogin("Sign-in was canceled or timed out");
++void CloudChromeLoginHandler::OnAccountSignIn(bool success,
++                                              const std::string& message) {
++  account_sign_in_pending_ = false;
++  auto* account = cloud_chrome::account::CloudAccountService::Get();
++  if (!sign_in_callback_) {
 +    return;
 +  }
-+  if (callback->error) {
-+    RejectLogin("Sign-in was declined by the identity provider");
++  if (!success || !account || !account->signed_in()) {
++    last_sign_in_message_ = message;
++    RejectLogin(message.empty() ? "Product sign-in could not be completed"
++                                : message);
 +    return;
 +  }
-+  base::DictValue body;
-+  body.Set("flowId", flow_id_);
-+  body.Set("redirectUri", redirect_uri_);
-+  body.Set("state", callback->state);
-+  body.Set("code", callback->code);
-+  if (callback->issuer) {
-+    body.Set("authorizationResponseIssuer", *callback->issuer);
-+  }
-+  PostJson("/product/login/complete", std::move(body),
-+           base::BindOnce(&CloudChromeLoginHandler::OnLoginComplete,
-+                          weak_factory_.GetWeakPtr()));
-+}
-+
-+void CloudChromeLoginHandler::OnLoginComplete(
-+    std::optional<std::string> response_body) {
-+  auto response = response_body ? base::JSONReader::ReadDict(
-+                                      *response_body, base::JSON_PARSE_RFC)
-+                                : std::nullopt;
-+  const std::string* session_id =
-+      response ? response->FindString("sessionId") : nullptr;
-+  const std::string* subject_id =
-+      response ? response->FindString("subjectId") : nullptr;
-+  const std::optional<double> expiry =
-+      response ? response->FindDouble("expiresAtMs") : std::nullopt;
-+  if (!response || !session_id || session_id->empty() || !subject_id ||
-+      subject_id->empty() || !expiry ||
-+      *expiry <= base::Time::Now().InMillisecondsSinceUnixEpoch()) {
-+    RejectLogin("Product sign-in could not be completed");
-+    return;
-+  }
-+  session_id_ = *session_id;
-+  subject_id_ = *subject_id;
++  session_id_ = account->session_token();
++  subject_id_ = account->subject_id();
 +  auto session = mojom::ProductSession::New();
 +  session->subject_id = subject_id_;
-+  session->expires_at_ms = *expiry;
++  session->expires_at_ms = account->expires_at().InMillisecondsFSinceUnixEpoch();
 +  session->credential_type = "product-session";
 +  std::move(sign_in_callback_).Run(std::move(session));
 +  ReattachNativeSpace();
@@ -63046,10 +64862,15 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +  native_control_poll_in_flight_ = false;
 +  CancelNativeTransferRequests();
 +  CancelJsonRequests();
-+  base::DictValue body;
-+  PostJson("/product/logout", std::move(body),
-+           base::BindOnce(&CloudChromeLoginHandler::OnLogout,
-+                          weak_factory_.GetWeakPtr()));
++  // The account service revokes the session; the page's own state is cleared
++  // once that is confirmed.
++  auto* account = cloud_chrome::account::CloudAccountService::Get();
++  if (!account) {
++    OnLogout(false);
++    return;
++  }
++  account->SignOut(base::BindOnce(&CloudChromeLoginHandler::OnLogout,
++                                  weak_factory_.GetWeakPtr()));
 +}
 +
 +void CloudChromeLoginHandler::CreateAndPairNativeSpace(
@@ -63109,6 +64930,12 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +}
 +
 +void CloudChromeLoginHandler::CancelSignIn() {
++  if (account_sign_in_pending_) {
++    account_sign_in_pending_ = false;
++    if (auto* account = cloud_chrome::account::CloudAccountService::Get()) {
++      account->CancelSignIn();
++    }
++  }
 +  RejectLogin("Sign-in canceled");
 +}
 +
@@ -64133,15 +65960,8 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +  }
 +}
 +
-+void CloudChromeLoginHandler::OnLogout(
-+    std::optional<std::string> response_body) {
-+  const auto response =
-+      response_body
-+          ? base::JSONReader::ReadDict(*response_body, base::JSON_PARSE_RFC)
-+          : std::nullopt;
-+  const std::string* status =
-+      response ? response->FindString("status") : nullptr;
-+  if (!status || *status != "revoked") {
++void CloudChromeLoginHandler::OnLogout(bool revoked) {
++  if (!revoked) {
 +    // Keep the existing session and native binding alive when logout fails.
 +    // Resume lease delivery so the local gate cannot get stuck with an
 +    // obsolete lease while the UI still reports that the user is signed in.
@@ -64192,15 +66012,6 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +  session_id_.clear();
 +  subject_id_.clear();
 +  std::move(sign_out_callback_).Run(true);
-+}
-+
-+void CloudChromeLoginHandler::PostJson(
-+    std::string path,
-+    base::DictValue body,
-+    base::OnceCallback<void(std::optional<std::string>)> callback) {
-+  const int expected_status = path == "/product/logout" ? 200 : 201;
-+  RequestJson("POST", std::move(path), std::move(body), expected_status,
-+              std::move(callback));
 +}
 +
 +void CloudChromeLoginHandler::CancelJsonRequests() {
@@ -64339,6 +66150,25 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +  ReattachNativeSpace();
 +}
 +
++void CloudChromeLoginHandler::GetAccount(GetAccountCallback callback) {
++  auto* account = cloud_chrome::account::CloudAccountService::Get();
++  if (!account) {
++    std::move(callback).Run(nullptr);
++    return;
++  }
++  account->WhenLoaded(base::BindOnce(
++      [](GetAccountCallback callback) {
++        auto* account = cloud_chrome::account::CloudAccountService::Get();
++        if (!account || !account->signed_in()) {
++          std::move(callback).Run(nullptr);
++          return;
++        }
++        std::move(callback).Run(mojom::AccountInfo::New(
++            account->email(), account->display_name(), account->linked()));
++      },
++      std::move(callback)));
++}
++
 +void CloudChromeLoginHandler::LastSignInMessage(
 +    LastSignInMessageCallback callback) {
 +  auto* client = cloud_chrome::launcher::CloudLauncherClient::Get();
@@ -64365,13 +66195,6 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +
 +void CloudChromeLoginHandler::RejectLogin(const std::string& reason) {
 +  CancelJsonRequests();
-+  if (callback_cancelled_) {
-+    callback_cancelled_->store(true);
-+  }
-+  callback_listener_.reset();
-+  if (callback_cancelled_) {
-+    callback_cancelled_->store(true);
-+  }
 +  if (!sign_in_callback_) {
 +    return;
 +  }
@@ -64381,10 +66204,10 @@ index 0000000000000000000000000000000000000000..da852d2261d179384465ce761520b43f
 +}  // namespace cloud_chrome::remote
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..85431ec69f864b0b293d3b3add8e1e39856b01f9
+index 0000000000000000000000000000000000000000..1e50baae36514e2fe38fef9e5db64d4761cfe30a
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_login_handler.h
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,231 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -64407,7 +66230,6 @@ index 0000000000000000000000000000000000000000..85431ec69f864b0b293d3b3add8e1e39
 +#include "base/timer/timer.h"
 +#include "base/values.h"
 +#include "chrome/browser/cloud_chrome/automation/native_page_runtime.h"
-+#include "chrome/browser/cloud_chrome/identity/login_callback.h"
 +#include "chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom.h"
 +#include "mojo/public/cpp/bindings/pending_receiver.h"
 +#include "mojo/public/cpp/bindings/receiver.h"
@@ -64440,6 +66262,7 @@ index 0000000000000000000000000000000000000000..85431ec69f864b0b293d3b3add8e1e39
 +  void CancelViewerRequest(uint32_t request_id) override;
 +  void SignIn(SignInCallback callback) override;
 +  void CancelSignIn() override;
++  void GetAccount(GetAccountCallback callback) override;
 +  void LastSignInMessage(LastSignInMessageCallback callback) override;
 +  void SignOut(SignOutCallback callback) override;
 +  void CreateAndPairNativeSpace(
@@ -64457,14 +66280,9 @@ index 0000000000000000000000000000000000000000..85431ec69f864b0b293d3b3add8e1e39
 +                    RunLocalMoveCallback callback) override;
 +
 + private:
-+  void OnLoginStart(std::optional<std::string> response_body);
-+  void OnCallback(
-+      std::optional<cloud_chrome::identity::LoginCallback> callback);
-+  void OnLoginComplete(std::optional<std::string> response_body);
-+  void OnLogout(std::optional<std::string> response_body);
-+  void PostJson(std::string path,
-+                base::DictValue body,
-+                base::OnceCallback<void(std::optional<std::string>)> callback);
++  void OnAccountLoaded();
++  void OnAccountSignIn(bool success, const std::string& message);
++  void OnLogout(bool revoked);
 +  void OnListSpaces(std::optional<std::string> response_body);
 +  enum class JsonRequestKind { kSession, kSidebarList, kCommandPoll };
 +  void CancelJsonRequests();
@@ -64585,11 +66403,8 @@ index 0000000000000000000000000000000000000000..85431ec69f864b0b293d3b3add8e1e39
 +  std::unique_ptr<network::SimpleURLLoader> loader_;
 +  std::unique_ptr<network::SimpleURLLoader> sidebar_list_loader_;
 +  std::unique_ptr<network::SimpleURLLoader> command_poll_loader_;
-+  std::unique_ptr<base::ScopedFD> callback_listener_;
-+  std::shared_ptr<std::atomic_bool> callback_cancelled_;
-+  std::string flow_id_;
-+  std::string state_;
-+  std::string redirect_uri_;
++  // True while CloudAccountService runs a sign-in this page asked for.
++  bool account_sign_in_pending_ = false;
 +  std::string product_origin_;
 +  std::string session_id_;
 +  // Launcher mode (decision D6): no launch switches; the install's sandbox
@@ -64626,10 +66441,10 @@ index 0000000000000000000000000000000000000000..85431ec69f864b0b293d3b3add8e1e39
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_REMOTE_CLOUD_CHROME_LOGIN_HANDLER_H_
 diff --git a/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
 new file mode 100644
-index 0000000000000000000000000000000000000000..537b23201b9606e949c5515296e812452376e4f5
+index 0000000000000000000000000000000000000000..80f141d45ea6c8a66430b20b81609e1457b5694a
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,87 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -64643,6 +66458,14 @@ index 0000000000000000000000000000000000000000..537b23201b9606e949c5515296e81245
 +  // The worker's https origin when the launcher chose it (no launch
 +  // switches); empty when --cloud-chrome-remote-worker-origin pins it.
 +  string worker_origin;
++};
++
++// The browser-wide CloudChromium account, when signed in.
++struct AccountInfo {
++  string email;
++  // The email, or the account subject when the service did not name the email.
++  string display_name;
++  bool linked;
 +};
 +
 +struct ProductSpaceOption {
@@ -64693,6 +66516,8 @@ index 0000000000000000000000000000000000000000..537b23201b9606e949c5515296e81245
 +  // approval), and this install's system ID when the launcher is in use.
 +  LastSignInMessage() => (string message, string system_id);
 +  CancelSignIn();
++  // The CloudChromium account this browser is signed in to, if any.
++  GetAccount() => (AccountInfo? account);
 +  SignOut() => (bool success);
 +  CreateAndPairNativeSpace() => (NativePairingResult result);
 +  ListNativeSpaces() => (array<ProductSpaceOption> spaces);
