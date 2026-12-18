@@ -193,6 +193,35 @@ function protocolScenarios(
       expect(got.client_tag_hash).toBe(tagHash(BOOKMARKS, child));
     });
 
+    test("encrypted entities (custom passphrase) keep their data type: EntitySpecifics.encrypted is not a type", async () => {
+      // Under a custom passphrase every type carries `encrypted` (field 1) in front of an empty message of its own type.
+      const { server, profile } = make();
+      const a = new FakeClient(server, profile());
+      const b = new FakeClient(server, a.profile);
+      await a.sync([BOOKMARKS, PREFERENCES]);
+      const encrypted = { key_name: "custom-key", blob: Buffer.from("ciphertext-not-readable") };
+      const id = uuid();
+      const bookmark = a.bookmark(id, BOOKMARKS + "_bookmark_bar", "encrypted", {
+        name: "encrypted", specifics: { encrypted, bookmark: {} }
+      });
+      const preference = a.preference("encrypted-pref", "x", { name: "encrypted", specifics: { encrypted, preference: {} } });
+      const created = results(await a.commit([bookmark, preference]));
+      expect(created.map((r) => r.response_type)).toEqual([RESPONSE.SUCCESS!, RESPONSE.SUCCESS!]);
+      // Each comes back under its own type, still encrypted.
+      const bookmarks = await b.sync([BOOKMARKS]);
+      const gotBookmark = bookmarks.find((e) => e.id_string === BOOKMARKS + "_" + id)!;
+      expect(gotBookmark.specifics.encrypted.key_name).toBe("custom-key");
+      expect(gotBookmark.specifics.bookmark).toBeDefined();
+      const prefs = await b.sync([PREFERENCES]);
+      expect(prefs.some((e) => e.specifics.encrypted?.key_name === "custom-key" && e.specifics.preference !== undefined)).toBe(true);
+      // An update (re-encryption) of the same entities with their versions succeeds.
+      const again = results(await a.commit([
+        { ...bookmark, id_string: created[0]!.id_string, version: created[0]!.version, specifics: { encrypted: { ...encrypted, key_name: "newer" }, bookmark: {} } },
+        { ...preference, id_string: created[1]!.id_string, version: created[1]!.version, specifics: { encrypted: { ...encrypted, key_name: "newer" }, preference: {} } }
+      ]));
+      expect(again.map((r) => r.response_type)).toEqual([RESPONSE.SUCCESS!, RESPONSE.SUCCESS!]);
+    });
+
     test("bookmarks: updates need the current version, moves cannot make cycles, unknown parents are refused", async () => {
       const { server, profile } = make();
       const a = new FakeClient(server, profile());
@@ -717,7 +746,9 @@ describe("sync command route", () => {
     const profile = uuid();
     await putProfile(t, alice, profile);
     expect((await t.command(profile, bob, getUpdates)).status).toBe(403);
-    expect((await t.command(uuid(), alice, getUpdates)).status).toBe(403);
+    // Registering the profile ID under his own account does not open it either.
+    expect((await t.json("/api/sync/profiles", { method: "PUT", bearer: bob, body: { profiles: [{ profileSyncId: profile, name: "Mine", avatarIndex: 0 }] } })).status).toBe(409);
+    expect((await t.command(profile, bob, getUpdates)).status).toBe(403);
     expect((await t.command(profile, undefined, getUpdates)).status).toBe(401);
     expect((await t.command(profile, "x".repeat(40), getUpdates)).status).toBe(401);
     expect((await t.command(profile, alice, new Uint8Array([1, 2, 3]))).status).toBe(400);
@@ -726,6 +757,29 @@ describe("sync command route", () => {
     expect(t.backend.entities(profile)).toEqual([]);
     await t.json("/api/sync/profiles", { method: "PUT", bearer: alice, body: { profiles: [{ profileSyncId: profile, name: "Work", avatarIndex: 1, deleted: true }] } });
     expect((await t.command(profile, alice, getUpdates)).status).toBe(403);
+  });
+
+  test("a profile's first request registers it to the account; other accounts cannot take it, and a deleted one stays gone", async () => {
+    // The browser's first sync request can arrive before its PUT /api/sync/profiles.
+    const t = httpHarness();
+    const alice = await t.signIn("alice-" + uuid() + "@example.test");
+    const bob = await t.signIn("bob-" + uuid() + "@example.test");
+    const profile = uuid();
+    expect((await t.command(profile, alice, getUpdates)).status).toBe(200);
+    const listed = (await t.json("/api/sync/profiles", { bearer: alice })).body.profiles as any[];
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ profileSyncId: profile, name: "Synced profile", deleted: false });
+    // The browser's own upload then names it.
+    await putProfile(t, alice, profile);
+    expect(((await t.json("/api/sync/profiles", { bearer: alice })).body.profiles as any[])[0].name).not.toBe("Synced profile");
+    // Bob can neither use it nor register it, in either order.
+    expect((await t.command(profile, bob, getUpdates)).status).toBe(403);
+    expect((await t.json("/api/sync/profiles", { method: "PUT", bearer: bob, body: { profiles: [{ profileSyncId: profile, name: "Mine", avatarIndex: 0 }] } })).status).toBe(409);
+    expect((await t.json("/api/sync/profiles", { bearer: bob })).body.profiles).toEqual([]);
+    // A request does not bring back a profile the account deleted.
+    await t.json("/api/sync/profiles", { method: "PUT", bearer: alice, body: { profiles: [{ profileSyncId: profile, name: "Work", avatarIndex: 1, deleted: true }] } });
+    expect((await t.command(profile, alice, getUpdates)).status).toBe(403);
+    expect(((await t.json("/api/sync/profiles", { bearer: alice })).body.profiles as any[])[0].deleted).toBe(true);
   });
 
   test("without the keystore secret the launcher has no sync protocol and answers 503", async () => {

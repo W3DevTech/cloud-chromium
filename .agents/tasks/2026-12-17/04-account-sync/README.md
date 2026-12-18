@@ -482,3 +482,80 @@ fix report supports. Confirm each against the code before treating it as closed.
   Google-only types and FCM; toggles through the Settings page; "Sync
   everything"; passphrase from the UI and a second profile that decrypts;
   sign-out stops sync and clears the account password store; default URL.
+
+## X2: two installs syncing through the real launcher (2026-12-18)
+
+`tests/integration/sync-e2e.ts` (helpers in `tests/fixtures/sync-e2e-harness.ts`,
+a test-only extension in `tests/fixtures/sync-e2e-extension/`, throwaway
+databases in `packages/auth/src/test-database.ts`) runs the launcher handler
+that production runs, on loopback over a throwaway Postgres, and launches the
+built `CloudChromium` several times, one user-data directory per install. The
+browsers sign in through the real PKCE flow (Settings, then the sign-in page,
+approved with the account password), link, and sync through
+`/api/sync/<profileSyncId>/command/`. Nothing is faked on either side. Data is
+added and read through the browser's own APIs (an unpacked test extension for
+bookmarks, reading list, history and `chrome.sessions`, plus the Settings and
+password manager pages), and every wait refreshes from the server first because
+there is no push.
+
+```
+docker run --rm -d --name cc-pg-wf -e POSTGRES_PASSWORD=test -p 127.0.0.1:55433:5432 postgres:16-alpine
+CLOUD_CHROME_AUTH_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres bun tests/integration/sync-e2e.ts
+```
+
+**Verified (23 checks, about 4 minutes):**
+
+| Scenario | What was checked |
+| --- | --- |
+| One account, two installs, keystore encryption | Both link to one account. Only open tabs are on by default. Bookmarks, reading list, history (a page visited in A is in B's history), open tabs (A's tab under Tabs from other devices in B), a preference (Home button) and a password (plaintext read in B) added in A appear in B. Bookmark and reading list entries flow back B to A. A deleted bookmark is deleted in the other install. The server never stores the password in plaintext. |
+| A second account | Its browser has none of the first account's bookmarks, reading list, history, tabs, preference or passwords, and the first account's installs never receive its bookmark. A browser on the second account pointed at the first account's profile ID is not registered, reads nothing, writes nothing, and the ID stays with its owner. |
+| Custom passphrase | D sets it. E is asked for the passphrase (Settings) and reads nothing before it. A wrong passphrase is refused. After the right one E has the bookmark, the password, the reading list entry, the open tab and the preference. History stops syncing, as in Chrome. The server's stored rows contain none of the bookmark, reading list, tab, history or password text. |
+
+**Not verified (no check in the harness):** themes, extensions, autofill
+addresses and saved tab groups (selected on in the run, no data created for
+them); sign-out and server-side unlink; the "Profiles on your account" list and
+creating a local profile from it (the second install shares a profile sync ID
+seeded into its Preferences instead, which is what choosing a profile does);
+history deletion directives; the packaged Mac build; a long-running poll
+(refresh is triggered by the harness, the 5-minute poll interval is not waited
+for).
+
+**What the run found and fixed:**
+
+1. **Another account could take a profile's data** (server). `PUT
+   /api/sync/profiles` let any account register any profile ID, and the sync
+   route only checked that the caller's account listed the ID. An account that
+   learned an ID got that profile's bookmarks, history and the rest. Now one
+   account owns an ID: migration `0006_profile_id_unique` adds a unique index,
+   and a clash is `409 PROFILE_ID_TAKEN` (`SyncProfileTakenError`, atomic for the
+   whole request). The old `sync.test.ts` case that asserted the clash was
+   harmless ("Bob's same-named profile id does not touch Alice's row") now asserts
+   the refusal.
+2. **First sync request of a new profile got 403** (server). The engine starts
+   as soon as the install links, and often beat the profile's `PUT`; the 403
+   stalled sync (no sync controls). The first command now registers an
+   unregistered ID to the caller (`claimProfile`, placeholder name replaced by
+   the next upload); an ID another account owns or this account deleted is still
+   refused. `sync-protocol.test.ts` expected `403` for an unknown profile; it now
+   expects the claim.
+3. **Everything encrypted with a custom passphrase was filed under the wrong
+   data type** (server). `dataTypeOfSpecifics` took `EntitySpecifics.encrypted`
+   (field 1) for a data type. Commits of encrypted bookmarks, tabs and so on were
+   refused with `INVALID_MESSAGE`, so after the passphrase was set nothing new
+   from that install ever reached the server. Field 1 is now skipped. A new test
+   commits encrypted bookmarks and preferences, downloads them under their own
+   types and re-encrypts them.
+4. **A second install never asked for the passphrase** (browser).
+   `PeopleHandler` reports `passphraseRequired` only when
+   `IsInitialSyncFeatureSetupComplete()`, which is never true in transport mode,
+   so Settings never showed the prompt. A CloudChromium account now counts.
+5. **Default sync URL for tests.** `GetSyncServiceURL` takes
+   `--cloudchromium-launcher-origin-for-testing` (https, or http on loopback)
+   as the prefix of the CloudChromium sync URL, so browsers that make their own
+   profile ID reach the local launcher without `--sync-url`. Unit test added in
+   `sync_util_unittest.cc`.
+
+The harness mirrors the site's trailing-slash handling (`withoutTrailingSlash`)
+and gives each request its own client address, because Better Auth rate-limits
+per address.
+

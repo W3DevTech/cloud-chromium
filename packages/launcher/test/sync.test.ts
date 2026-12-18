@@ -23,6 +23,7 @@ import {
   MemorySandboxRegistry,
   MemorySyncStore,
   SYNC_SNAPSHOT_TTL_MS,
+  SyncProfileTakenError,
   type BoatApi,
   type InstallRegistry,
   type SyncStore
@@ -177,15 +178,24 @@ function syncScenarios(label: string, make: () => Promise<{ t: Harness; reapAll?
         body: { installId: aliceDevice.installId, deviceName: "X", spaces: [] } })).status).toBe(403);
       expect((await t.call("/api/sync/spaces", { method: "PUT", bearer: aliceOther.installToken,
         body: { installId: aliceDevice.installId, deviceName: "X", spaces: [] } })).status).toBe(403);
-      // Bob's same-named profile id does not touch Alice's row.
-      await t.call("/api/sync/profiles", { method: "PUT", bearer: bob.token,
+      // Bob cannot register Alice's profile ID: it names her sync data. (This
+      // used to succeed, which handed Bob her bookmarks, history and the rest.)
+      const taken = await t.call("/api/sync/profiles", { method: "PUT", bearer: bob.token,
         body: { profiles: [{ profileSyncId: profileId, name: "Bob's", avatarIndex: 1 }] } });
+      expect(taken.status).toBe(409);
+      expect(taken.body.errorCode).toBe("PROFILE_ID_TAKEN");
+      // The case of a UUID does not make it another ID, and one clash rejects the whole request.
+      const mixed = await t.call("/api/sync/profiles", { method: "PUT", bearer: bobDevice.installToken,
+        body: { profiles: [{ profileSyncId: crypto.randomUUID(), name: "Fresh", avatarIndex: 0 },
+          { profileSyncId: profileId.toUpperCase(), name: "Bob's", avatarIndex: 1 }] } });
+      expect(mixed.status).toBe(409);
       const aliceProfiles = (await t.call("/api/sync/profiles", { bearer: alice.token })).body.profiles;
       expect(aliceProfiles).toHaveLength(1);
       expect(aliceProfiles[0]).toMatchObject({ profileSyncId: profileId, name: "Alice work", avatarIndex: 3, deleted: false });
-      const bobProfiles = (await t.call("/api/sync/profiles", { bearer: bob.token })).body.profiles;
-      expect(bobProfiles).toHaveLength(1);
-      expect(bobProfiles[0]).toMatchObject({ name: "Bob's" });
+      expect((await t.call("/api/sync/profiles", { bearer: bob.token })).body.profiles).toEqual([]);
+      // Alice can still update her own profile.
+      expect((await t.call("/api/sync/profiles", { method: "PUT", bearer: aliceOther.installToken,
+        body: { profiles: [{ profileSyncId: profileId, name: "Alice work 2", avatarIndex: 3 }] } })).status).toBe(200);
     });
 
     test("unlinking an install takes its tabs and Spaces off the account's other devices", async () => {
@@ -432,6 +442,38 @@ describe.skipIf(databaseUrl === undefined)("synced spaces and profiles on Postgr
     await new DrizzleInstallRegistry(client.db).unlink(gone.installId);
     expect(await store.reap(Date.now() - SYNC_SNAPSHOT_TTL_MS)).toBe(1);
     expect((await store.listSnapshots(alice.userId)).map((s) => s.installId)).toEqual([linked.installId]);
+  });
+
+  test("one account owns a profile ID: claims, clashes and concurrent claims on Postgres", async () => {
+    const t = postgresHarness();
+    const alice = await t.signIn("own-a-" + crypto.randomUUID() + "@example.test");
+    const bob = await t.signIn("own-b-" + crypto.randomUUID() + "@example.test");
+    for (const who of [alice, bob]) {
+      await client.db.insert(user).values({ id: who.userId, name: "S", email: who.userId + "@sync.example.test" }).onConflictDoNothing();
+      emails.push(who.userId);
+    }
+    const store = new DrizzleSyncStore(client.db);
+    const id = crypto.randomUUID();
+    expect(await store.claimProfile(alice.userId, id, Date.now())).toBe("claimed");
+    expect(await store.claimProfile(alice.userId, id.toUpperCase(), Date.now())).toBe("owned");
+    expect(await store.claimProfile(bob.userId, id, Date.now())).toBe("taken");
+    await expect(store.upsertProfiles(bob.userId, [{ profileSyncId: id, name: "Mine", avatarIndex: 0, deleted: false }], Date.now()))
+      .rejects.toBeInstanceOf(SyncProfileTakenError);
+    expect((await store.listProfiles(bob.userId))).toEqual([]);
+    await store.upsertProfiles(alice.userId, [{ profileSyncId: id, name: "Work", avatarIndex: 2, deleted: true }], Date.now());
+    expect(await store.claimProfile(alice.userId, id, Date.now())).toBe("deleted");
+    // Two accounts claiming one new ID at once: exactly one wins.
+    const raced = crypto.randomUUID();
+    const results = await Promise.all([alice, bob, alice, bob].map((who) => store.claimProfile(who.userId, raced, Date.now())));
+    expect(results.filter((result) => result === "claimed")).toHaveLength(1);
+    const owner = (await client.db.select().from(accountProfile).where(eq(accountProfile.profileSyncId, raced)));
+    expect(owner).toHaveLength(1);
+    // A racing upload for the same new ID from two accounts: one is refused, nothing throws otherwise.
+    const uploaded = crypto.randomUUID();
+    const uploads = await Promise.allSettled([alice, bob].map((who) =>
+      store.upsertProfiles(who.userId, [{ profileSyncId: uploaded, name: "N", avatarIndex: 0, deleted: false }], Date.now())));
+    expect(uploads.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect((uploads.find((result) => result.status === "rejected") as PromiseRejectedResult).reason).toBeInstanceOf(SyncProfileTakenError);
   });
 
   test("deleting the account removes its snapshots and profiles", async () => {

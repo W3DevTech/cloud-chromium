@@ -1,0 +1,435 @@
+// Building blocks for tests/integration/sync-e2e.ts: a throwaway database, the
+// real launcher served on loopback, accounts, and built browsers driven over CDP.
+import { createServer } from "node:net";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createThrowawayDatabase } from "../../packages/auth/src/test-database";
+import { launcherFromEnvironment, type LauncherService } from "../../packages/launcher/src/config";
+import { connectCdp, waitFor, type CdpConnection } from "./native-cdp";
+
+export async function freePort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => typeof address === "object" && address ? resolve(address.port) : reject(new Error("no port")));
+    });
+  });
+}
+
+export interface TestLauncher {
+  origin: string;
+  databaseUrl: string;
+  service: LauncherService;
+  stop(): Promise<void>;
+}
+
+/** A new database on the throwaway Postgres, migrated, with the launcher served over it. */
+export async function startLauncher(adminUrl: string, signUpAllowlist: string[]): Promise<TestLauncher> {
+  const database = await createThrowawayDatabase(adminUrl);
+  const databaseUrl = database.url;
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const service = launcherFromEnvironment({
+    CLOUD_CHROME_AUTH_DATABASE_URL: databaseUrl,
+    CLOUD_CHROME_PUBLIC_ORIGIN: origin,
+    CLOUD_CHROME_AUTH_SECRET: "sync-e2e-auth-secret-0123456789abcdef",
+    CLOUD_CHROME_AUTH_SIGNUP_ALLOWLIST: signUpAllowlist.join(","),
+    // Sandboxes are never started here; these only satisfy the launcher's configuration.
+    BOAT_API_KEY: "unused-in-sync-e2e",
+    CLOUD_CHROME_GOLDEN_SNAPSHOT: "unused-in-sync-e2e",
+    CLOUD_CHROME_LAUNCHER_SECRET: "sync-e2e-launcher-secret-0123456789ab",
+    CRON_SECRET: "sync-e2e-cron-secret-0123",
+    CLOUD_CHROME_SYNC_KEYSTORE_SECRET: "sync-e2e-keystore-secret-0123456789abcdef",
+  }, { maxConnections: 5 });
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port,
+    async fetch(request) {
+      return await service.handle(await withoutTrailingSlash(request)) ?? new Response("Not found", { status: 404 });
+    },
+  });
+  return {
+    origin, databaseUrl, service,
+    async stop() {
+      await server.stop(true);
+      await service.close();
+      await database.drop();
+    },
+  };
+}
+
+/**
+ * What apps/site/src/server/launcher.ts does: the site answers with trailing
+ * slashes (the browser uses them) and the launcher routes have none.
+ */
+async function withoutTrailingSlash(request: Request): Promise<Request> {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/api/") || !url.pathname.endsWith("/")) return request;
+  url.pathname = url.pathname.replace(/\/+$/, "");
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  return new Request(url, {
+    method: request.method, headers: request.headers, ...(hasBody ? { body: await request.arrayBuffer() } : {}),
+  });
+}
+
+/** Better Auth rate-limits per client address; give each request of the harness its own. */
+function clientAddress(): Record<string, string> {
+  return { "x-forwarded-for": `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` };
+}
+
+/** Creates an account through Better Auth, as the sign-in page does. */
+export async function createAccount(origin: string, email: string, password: string): Promise<void> {
+  const response = await fetch(origin + "/auth/api/sign-up/email", {
+    method: "POST", headers: { "content-type": "application/json", origin, ...clientAddress() },
+    body: JSON.stringify({ email, password, name: email.split("@")[0] }),
+  });
+  if (!response.ok) throw new Error(`sign-up failed with ${response.status}`);
+}
+
+/**
+ * Approves a pending browser sign-in the way the sign-in page does: signs in
+ * with the password, then allows the flow, then opens the loopback redirect
+ * so the browser receives its code.
+ */
+export async function approveSignIn(origin: string, authorizationUrl: string, email: string, password: string): Promise<void> {
+  const flow = new URL(authorizationUrl).searchParams.get("flow");
+  if (!flow || new URL(authorizationUrl).origin !== origin) throw new Error("unexpected authorization URL");
+  const signIn = await fetch(origin + "/auth/api/sign-in/email", {
+    method: "POST", headers: { "content-type": "application/json", origin, ...clientAddress() },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!signIn.ok) throw new Error(`sign-in failed with ${signIn.status}`);
+  const cookie = signIn.headers.getSetCookie().map((entry) => entry.split(";")[0]).join("; ");
+  const decision = await fetch(origin + "/auth/authorize", {
+    method: "POST", headers: { "content-type": "application/json", origin, cookie, ...clientAddress() },
+    body: JSON.stringify({ flow, decision: "allow" }),
+  });
+  if (!decision.ok) throw new Error(`authorize failed with ${decision.status}`);
+  const { redirectTo } = await decision.json() as { redirectTo: string };
+  const callback = await fetch(redirectTo);
+  if (!callback.ok) throw new Error(`loopback callback failed with ${callback.status}`);
+}
+
+export interface BrowserTarget { id: string; title: string; url: string; type: string; webSocketDebuggerUrl: string }
+
+export class TestBrowser {
+  private constructor(
+    readonly name: string, readonly proc: ReturnType<typeof Bun.spawn>, readonly profileDir: string,
+    readonly debugPort: number,
+  ) {}
+
+  static async launch(options: {
+    name: string; binary: string; profileDir: string; flags: string[]; env?: Record<string, string>;
+    headless: boolean;
+  }): Promise<TestBrowser> {
+    await rm(join(options.profileDir, "DevToolsActivePort"), { force: true });
+    const proc = Bun.spawn([
+      options.binary, "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--remote-allow-origins=*",
+      "--password-store=basic", "--use-mock-keychain", "--disable-gpu", "--disable-dev-shm-usage",
+      ...(options.headless ? ["--headless=new"] : []),
+      `--user-data-dir=${options.profileDir}`, "--remote-debugging-port=0", ...options.flags, "about:blank",
+    ], { stdin: "ignore", stdout: "ignore", stderr: Bun.file(join(options.profileDir, "..", options.name + ".stderr.log")),
+      env: { ...process.env, ...options.env } });
+    const portText = await waitFor(async () => {
+      if (proc.exitCode !== null) throw new Error(`${options.name} exited early (${proc.exitCode})`);
+      const file = Bun.file(join(options.profileDir, "DevToolsActivePort"));
+      return await file.exists() ? (await file.text()).split("\n")[0] : undefined;
+    }, `${options.name} DevTools port`, 60_000);
+    return new TestBrowser(options.name, proc, options.profileDir, Number(portText));
+  }
+
+  async targets(): Promise<BrowserTarget[]> {
+    return await (await fetch(`http://127.0.0.1:${this.debugPort}/json/list`)).json() as BrowserTarget[];
+  }
+
+  async open(url: string): Promise<BrowserTarget> {
+    const response = await fetch(`http://127.0.0.1:${this.debugPort}/json/new?${encodeURI(url)}`, { method: "PUT" });
+    if (!response.ok) throw new Error(`could not open ${url}: ${response.status}`);
+    return await response.json() as BrowserTarget;
+  }
+
+  async close(target: BrowserTarget): Promise<void> {
+    await fetch(`http://127.0.0.1:${this.debugPort}/json/close/${target.id}`);
+  }
+
+  /** Evaluates `expression` (a promise is awaited) in a target and returns its value. */
+  async evaluate<T>(target: BrowserTarget, expression: string): Promise<T> {
+    const cdp = await connectCdp(target.webSocketDebuggerUrl);
+    try {
+      const response = await cdp.call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+      if (response.exceptionDetails) {
+        throw new Error("evaluation failed: " + JSON.stringify(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text));
+      }
+      return response.result?.value as T;
+    } finally {
+      cdp.socket.close();
+    }
+  }
+
+  /**
+   * Runs a function body in a target: `deepQuery(selector)` is defined, `return`
+   * gives the result, and `await` works. Nothing leaks into the page's globals.
+   */
+  async run<T>(target: BrowserTarget, body: string): Promise<T> {
+    return await this.evaluate<T>(target, `(async () => { ${DEEP_QUERY}\n${body}\n})()`);
+  }
+
+  async stop(): Promise<void> {
+    if (this.proc.exitCode !== null) return;
+    this.proc.kill("SIGTERM");
+    const exited = await Promise.race([this.proc.exited.then(() => true), Bun.sleep(15_000).then(() => false)]);
+    if (!exited) this.proc.kill("SIGKILL");
+    await this.proc.exited;
+  }
+}
+
+export async function scratchDirectory(): Promise<string> {
+  return await mkdtemp(join(tmpdir(), "cloud-chrome-sync-e2e-"));
+}
+
+/** Seeds a profile's Preferences before the first start, so two installs name one synced profile. */
+export async function seedProfilePreferences(profileDir: string, preferences: Record<string, unknown>): Promise<void> {
+  await mkdir(join(profileDir, "Default"), { recursive: true });
+  await writeFile(join(profileDir, "Default", "Preferences"), JSON.stringify(preferences));
+}
+
+/** The extension id Chromium gives an unpacked extension: the first 16 bytes of sha256(path), as a-p. */
+export async function unpackedExtensionId(directory: string): Promise<string> {
+  const digest = createHash("sha256").update(await realpath(directory)).digest().subarray(0, 16);
+  return Array.from(digest, (byte) => String.fromCharCode(97 + (byte >> 4)) + String.fromCharCode(97 + (byte & 15))).join("");
+}
+
+/** Script text that finds an element through shadow roots, for evaluating inside WebUI pages. */
+export const DEEP_QUERY = `function deepQuery(selector, root = document) {
+  const found = root.querySelector(selector);
+  if (found) return found;
+  for (const element of root.querySelectorAll('*')) {
+    if (element.shadowRoot) { const inner = deepQuery(selector, element.shadowRoot); if (inner) return inner; }
+  }
+  return null;
+}`;
+
+// --- One install: a built browser with its own user-data dir ---
+
+export const EXTENSION_DIRECTORY = new URL("./sync-e2e-extension", import.meta.url).pathname;
+
+/** Every user-selectable type the harness turns on (the settings keys, without "Synced"). */
+export const SYNC_TYPES = ["bookmarks", "preferences", "passwords", "autofill", "themes", "typedUrls", "extensions",
+  "readingList", "tabs", "savedTabGroups"] as const;
+
+export interface InstallOptions {
+  name: string;
+  binary: string;
+  directory: string;
+  launcherOrigin: string;
+  /** Names the profile's sync ID before the first start, so another install can share it. */
+  profileSyncId?: string;
+  headless: boolean;
+}
+
+// Browser sign-in redirects to one fixed loopback port, so only one sign-in may run at a time.
+let signInQueue: Promise<unknown> = Promise.resolve();
+
+export class Install {
+  private constructor(
+    readonly name: string, readonly browser: TestBrowser, readonly settings: BrowserTarget,
+    readonly probe: BrowserTarget, readonly internals: BrowserTarget, readonly origin: string,
+  ) {}
+
+  static async start(options: InstallOptions): Promise<Install> {
+    const profileDir = join(options.directory, options.name);
+    if (options.profileSyncId) {
+      await seedProfilePreferences(profileDir, { cloud_chrome: { profile_sync_id: options.profileSyncId } });
+    }
+    const browser = await TestBrowser.launch({
+      name: options.name, binary: options.binary, profileDir, headless: options.headless,
+      flags: [
+        "--enable-cloud-browsing", `--cloudchromium-launcher-origin-for-testing=${options.launcherOrigin}`,
+        "--host-resolver-rules=MAP *.sync.test 127.0.0.1",
+        "--disable-features=DisableLoadExtensionCommandLineSwitch", `--load-extension=${EXTENSION_DIRECTORY}`,
+      ],
+    });
+    const extensionId = await unpackedExtensionId(EXTENSION_DIRECTORY);
+    const settings = await browser.open("chrome://settings/cloudAccount");
+    const probe = await browser.open(`chrome-extension://${extensionId}/probe.html`);
+    const internals = await browser.open("chrome://sync-internals/");
+    const install = new Install(options.name, browser, settings, probe, internals, options.launcherOrigin);
+    await waitFor(async () => await install.pageReady(), `${options.name} pages`, 30_000);
+    return install;
+  }
+
+  private async pageReady(): Promise<boolean> {
+    return await this.browser.run<boolean>(this.settings, "return !!deepQuery('settings-cloud-account-page')")
+      && await this.browser.run<boolean>(this.probe, "return typeof chrome.bookmarks === 'object' && typeof chrome.readingList === 'object'")
+      && await this.browser.run<boolean>(this.internals, "return !!(await import('./chrome_sync.js'))");
+  }
+
+  /** Signs the browser in to the account the way a person does: Settings, then the sign-in page. */
+  async signIn(email: string, password: string, options: { expectSync?: boolean } = {}): Promise<void> {
+    const run = signInQueue.then(async () => {
+      await this.browser.run(this.settings, "chrome.send('cloudAccountSignIn'); return 1");
+      const page = await waitFor<BrowserTarget | undefined>(async () =>
+        (await this.browser.targets()).find((target) => target.url.startsWith(this.origin + "/auth/authorize")),
+      `${this.name} sign-in page`, 30_000) as BrowserTarget;
+      await approveSignIn(this.origin, page.url, email, password);
+      await this.browser.close(page);
+      await waitFor(async () => (await this.accountState()).linked, `${this.name} link`, 60_000);
+    });
+    signInQueue = run.catch(() => undefined);
+    await run;
+    if (options.expectSync === false) return;
+    await waitFor(async () => await this.browser.run<boolean>(
+      this.settings, "const c = deepQuery('settings-sync-controls'); return !!(c && c.syncPrefs)"), `${this.name} sync controls`, 30_000);
+  }
+
+  async accountState(): Promise<{
+    signedIn: boolean; linked: boolean; email: string; message: string; linkError: string;
+    accountProfiles: Array<{ profileSyncId: string; name: string }>;
+  }> {
+    return JSON.parse(await this.browser.run<string>(this.settings,
+      "return JSON.stringify(deepQuery('settings-cloud-account-page').state_)"));
+  }
+
+  async syncPrefs(): Promise<Record<string, boolean>> {
+    return JSON.parse(await this.browser.run<string>(this.settings,
+      "return JSON.stringify(deepQuery('settings-sync-controls').syncPrefs)"));
+  }
+
+  /** "Manage what you sync": exactly these types on. */
+  async selectTypes(types: readonly string[]): Promise<void> {
+    await this.browser.run(this.settings, `
+      const prefs = deepQuery('settings-sync-controls').syncPrefs;
+      const config = {};
+      for (const key of Object.keys(prefs)) if (key.endsWith('Synced')) config[key] = ${JSON.stringify(types)}.includes(key.slice(0, -6));
+      config.syncAllDataTypes = false;
+      chrome.send('SyncSetupSetDatatypes', ['types' + Math.random(), JSON.stringify(config)]);
+      return 1;`);
+    await waitFor(async () => {
+      const prefs = await this.syncPrefs();
+      return types.every((type) => prefs[type + "Synced"] === true);
+    }, `${this.name} types selected`, 20_000);
+  }
+
+  /** "Encrypt synced data with your own passphrase". */
+  async setPassphrase(passphrase: string): Promise<void> {
+    await this.browser.run(this.settings,
+      `chrome.send('SyncSetupSetEncryptionPassphrase', ['enc' + Math.random(), ${JSON.stringify(passphrase)}]); return 1`);
+    await waitFor(async () => (await this.syncPrefs()).encryptAllData === true, `${this.name} passphrase set`, 30_000);
+  }
+
+  /** The prompt shown on a second device that must enter the passphrase. */
+  async enterPassphrase(passphrase: string): Promise<void> {
+    await this.browser.run(this.settings,
+      `chrome.send('SyncSetupSetDecryptionPassphrase', ['dec' + Math.random(), ${JSON.stringify(passphrase)}]); return 1`);
+  }
+
+  /** Asks the sync engine for updates now; there is no push without Google's messaging service. */
+  async refresh(): Promise<void> {
+    await this.browser.run(this.internals, "chrome.send('triggerRefresh'); return 1");
+  }
+
+  /** Polls `check`, refreshing from the server before each try, until it holds or the time is up. */
+  async eventually<T>(description: string, check: () => Promise<T | false | undefined>, timeoutMs = 60_000): Promise<T> {
+    return await waitFor(async () => {
+      await this.refresh();
+      await Bun.sleep(700);
+      return await check();
+    }, `${this.name}: ${description}`, timeoutMs) as T;
+  }
+
+  async transportState(): Promise<string> {
+    const text = await this.browser.run<string>(this.internals, "return document.body.innerText");
+    return /Transport State\t(.+)/.exec(text)?.[1] ?? "unknown";
+  }
+
+  async syncedEntityCounts(): Promise<Record<string, number>> {
+    return JSON.parse(await this.browser.run<string>(this.internals, `
+      const m = await import('./chrome_sync.js');
+      const nodes = await new Promise((resolve) => m.getAllNodes(resolve));
+      return JSON.stringify(Object.fromEntries(nodes.map((entry) => [entry.type, entry.nodes.length])));`));
+  }
+
+  // Bookmarks, in the bookmark bar (the synced tree).
+  async addBookmark(title: string, url: string): Promise<string> {
+    return await this.browser.run<string>(this.probe,
+      `return (await chrome.bookmarks.create({ parentId: '5', title: ${JSON.stringify(title)}, url: ${JSON.stringify(url)} })).id`);
+  }
+  async removeBookmark(id: string): Promise<void> {
+    await this.browser.run(this.probe, `await chrome.bookmarks.remove(${JSON.stringify(id)}); return 1`);
+  }
+  async bookmarks(): Promise<string[]> {
+    return JSON.parse(await this.browser.run<string>(this.probe,
+      "return JSON.stringify((await chrome.bookmarks.search({})).filter((b) => b.url).map((b) => b.title + ' | ' + b.url))"));
+  }
+
+  // Reading list.
+  async addReadingListEntry(title: string, url: string): Promise<void> {
+    await this.browser.run(this.probe,
+      `await chrome.readingList.addEntry({ title: ${JSON.stringify(title)}, url: ${JSON.stringify(url)}, hasBeenRead: false }); return 1`);
+  }
+  async readingList(): Promise<string[]> {
+    return JSON.parse(await this.browser.run<string>(this.probe,
+      "return JSON.stringify((await chrome.readingList.query({})).map((e) => e.title + ' | ' + e.url))"));
+  }
+
+  // Open tabs, and history (every page visited is history).
+  async openTab(url: string): Promise<BrowserTarget> {
+    return await this.browser.open(url);
+  }
+  /** "Tabs from other devices": the tabs of the account's other devices. */
+  async foreignTabs(): Promise<string[]> {
+    return JSON.parse(await this.browser.run<string>(this.probe, `
+      const devices = await chrome.sessions.getDevices();
+      return JSON.stringify(devices.flatMap((d) => d.sessions.flatMap((s) => s.window.tabs ?? [])).map((t) => t.title + ' | ' + t.url));`));
+  }
+  async history(): Promise<string[]> {
+    return JSON.parse(await this.browser.run<string>(this.probe,
+      "return JSON.stringify((await chrome.history.search({ text: '', maxResults: 200, startTime: 0 })).map((h) => h.title + ' | ' + h.url))"));
+  }
+
+  // A synced preference: the Home button.
+  async homeButton(): Promise<boolean> {
+    return await this.browser.run<boolean>(this.settings,
+      "return (await new Promise((r) => chrome.settingsPrivate.getPref('browser.show_home_button', r))).value");
+  }
+  async setHomeButton(show: boolean): Promise<void> {
+    await this.browser.run(this.settings,
+      `await new Promise((r) => chrome.settingsPrivate.setPref('browser.show_home_button', ${show}, '', r)); return 1`);
+  }
+
+  // Passwords, through the password manager page.
+  private passwordPage?: BrowserTarget;
+  private async passwords_(): Promise<BrowserTarget> {
+    if (!this.passwordPage) {
+      this.passwordPage = await this.browser.open("chrome://password-manager/passwords");
+      await waitFor(async () => await this.browser.run<boolean>(this.passwordPage!, "return typeof chrome.passwordsPrivate === 'object'"),
+        `${this.name} password manager`, 20_000);
+    }
+    return this.passwordPage;
+  }
+  async addPassword(url: string, username: string, password: string): Promise<void> {
+    const page = await this.passwords_();
+    await this.browser.run(page, `await chrome.passwordsPrivate.addPassword({ url: ${JSON.stringify(url)}, username: ${JSON.stringify(username)},
+      password: ${JSON.stringify(password)}, note: '', useAccountStore: true }); return 1`);
+  }
+  /** Saved passwords as `username @ site`, with the plaintext when it can be read. */
+  async passwords(): Promise<Array<{ label: string; password: string }>> {
+    const page = await this.passwords_();
+    return JSON.parse(await this.browser.run<string>(page, `
+      const list = await chrome.passwordsPrivate.getSavedPasswordList();
+      const out = [];
+      for (const entry of list) {
+        let password = '';
+        try { password = await chrome.passwordsPrivate.requestPlaintextPassword(entry.id, 'VIEW'); } catch (e) { password = '(unreadable)'; }
+        out.push({ label: entry.username + ' @ ' + entry.affiliatedDomains[0].name, password });
+      }
+      return JSON.stringify(out);`));
+  }
+
+  async stop(): Promise<void> {
+    await this.browser.stop();
+  }
+}

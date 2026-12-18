@@ -52738,10 +52738,10 @@ index 0000000000000000000000000000000000000000..4e0b73b22eeb8b42252da777abb9dd0e
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc b/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..673d4b784a0d6c44b2c2da28ace843050a48bb78
+index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f3159719076e
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc
-@@ -0,0 +1,865 @@
+@@ -0,0 +1,866 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53578,7 +53578,8 @@ index 0000000000000000000000000000000000000000..673d4b784a0d6c44b2c2da28ace84305
 +}
 +
 +// Without --sync-url the sync server is the CloudChromium one, under the
-+// profile's sync ID.
++// profile's sync ID. The test's launcher stands in for the product origin
++// (--cloudchromium-launcher-origin-for-testing moves the sync server with it).
 +class CloudAccountSyncDefaultUrlBrowserTest
 +    : public CloudAccountSyncBrowserTest {
 + protected:
@@ -53601,7 +53602,7 @@ index 0000000000000000000000000000000000000000..673d4b784a0d6c44b2c2da28ace84305
 +          GetProfile());
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    return impl->GetSyncServiceUrlForDebugging().spec() ==
-+           "https://cloudchromium.w3dev.app/api/sync/" + id;
++           launcher_.GetURL("/api/sync/" + id).spec();
 +  })) << impl->GetSyncServiceUrlForDebugging().spec();
 +}
 +
@@ -73887,7 +73888,7 @@ index 0000000000000000000000000000000000000000..44bf9080aaa4295a97bf3912c0204a8b
 +
 +#endif  // CHROME_BROWSER_UI_WEBUI_SETTINGS_CLOUD_ACCOUNT_HANDLER_H_
 diff --git a/chrome/browser/ui/webui/settings/people_handler.cc b/chrome/browser/ui/webui/settings/people_handler.cc
-index 1169a401e01a6140d010995d3da68db9ba772580..e8d6bb251e0c710941ea0851df98033ab64851d5 100644
+index 1169a401e01a6140d010995d3da68db9ba772580..e18abd52bfcdc50116f7225bf78b52b18385f508 100644
 --- a/chrome/browser/ui/webui/settings/people_handler.cc
 +++ b/chrome/browser/ui/webui/settings/people_handler.cc
 @@ -34,6 +34,7 @@
@@ -73927,6 +73928,27 @@ index 1169a401e01a6140d010995d3da68db9ba772580..e8d6bb251e0c710941ea0851df98033a
    sync_status.Set("hasUnrecoverableError",
                    service && service->HasUnrecoverableError());
  #if BUILDFLAG(IS_CHROMEOS)
+@@ -1336,9 +1351,19 @@ void PeopleHandler::PushSyncPrefs() {
+   // IsInitialSyncFeatureSetupComplete()==false is special-cased to avoid that
+   // the user enters the custom passphrase before confirming they want to
+   // complete the sync setup flow.
++  // CloudChromium: sync runs in transport mode, so there is no first-time
++  // sync setup to confirm and `IsInitialSyncFeatureSetupComplete()` is never
++  // true. Without this a second install of an account that uses its own
++  // passphrase would never be asked for it.
++  cloud_chrome::account::CloudAccountService* cloud_account =
++      cloud_chrome::account::CloudAccountService::Get();
++  const bool cloud_account_syncing =
++      cloud_account && cloud_account->signed_in() && cloud_account->linked() &&
++      !service->GetAccountInfo().IsEmpty();
+   args.Set("passphraseRequired",
+            sync_user_settings->IsPassphraseRequired() &&
+-               sync_user_settings->IsInitialSyncFeatureSetupComplete());
++               (sync_user_settings->IsInitialSyncFeatureSetupComplete() ||
++                cloud_account_syncing));
+ 
+   // Same as above, we call IsTrustedVaultKeyRequired() here instead of.
+   // IsTrustedVaultKeyRequiredForPreferredDataTypes().
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 index 35b8312c5630ec5d275b24d61d542fd1efa7033c..be0cbd928cabaebebf5efc169e12ba9583729ce6 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
@@ -75061,10 +75083,45 @@ index b071895a60c7f05fdafa8ed76b41a9ad970ee60a..150796d6cb99b6454803598b6988848a
      </if>
    </if>
 diff --git a/components/sync/base/sync_util.cc b/components/sync/base/sync_util.cc
-index 89ffbb65f908dc0bdf93dcb91c67a735942bd03c..8784cb7056d7df23a83bd4acd776ff32405e07e6 100644
+index 89ffbb65f908dc0bdf93dcb91c67a735942bd03c..b47a6efd13d94f3bced70025be792ea3536bfc4a 100644
 --- a/components/sync/base/sync_util.cc
 +++ b/components/sync/base/sync_util.cc
-@@ -87,11 +87,13 @@ std::string FormatUserAgentForSync(const std::string& system,
+@@ -19,6 +19,34 @@
+ 
+ namespace {
+ 
++// Test-only: the same switch that moves CloudLauncherClient to a stand-in
++// launcher also moves the sync server there, so a profile that makes its own
++// sync ID syncs with that launcher.
++constexpr char kLauncherOriginForTestingSwitch[] =
++    "cloudchromium-launcher-origin-for-testing";
++
++// The CloudChromium sync URL for `profile_sync_id`: the product origin, or the
++// stand-in launcher named by the test switch (https, or http on loopback).
++GURL CloudSyncServerUrl(const base::CommandLine& command_line,
++                        const std::string& profile_sync_id) {
++  if (command_line.HasSwitch(kLauncherOriginForTestingSwitch)) {
++    const GURL origin(
++        command_line.GetSwitchValueASCII(kLauncherOriginForTestingSwitch));
++    const bool loopback = origin.SchemeIs("http") &&
++                          (origin.host() == "127.0.0.1" ||
++                           origin.host() == "localhost");
++    if (origin.is_valid() && (origin.SchemeIs("https") || loopback) &&
++        !origin.has_username() && !origin.has_password() &&
++        (origin.path().empty() || origin.path() == "/") &&
++        !origin.has_query() && !origin.has_ref()) {
++      return GURL(base::StrCat({origin.GetWithEmptyPath().spec(), "api/sync/",
++                                profile_sync_id}));
++    }
++  }
++  return GURL(base::StrCat(
++      {syncer::internal::kCloudSyncServerUrlPrefix, profile_sync_id}));
++}
++
+ // Returns string that represents system in UserAgent.
+ std::string GetSystemString() {
+   std::string system;
+@@ -87,11 +115,13 @@ std::string FormatUserAgentForSync(const std::string& system,
  }  // namespace internal
  
  GURL GetSyncServiceURL(const base::CommandLine& command_line,
@@ -75080,15 +75137,14 @@ index 89ffbb65f908dc0bdf93dcb91c67a735942bd03c..8784cb7056d7df23a83bd4acd776ff32
  
    // 1. Get the sync server URL from the --sync-url command-line param, if
    // specified.
-@@ -118,7 +120,13 @@ GURL GetSyncServiceURL(const base::CommandLine& command_line,
+@@ -118,7 +148,12 @@ GURL GetSyncServiceURL(const base::CommandLine& command_line,
      }
    }
  
 -  // 3. By default, dev, canary, and unbranded Chromium users will go to the
 +  // 3. CloudChromium: a profile with a sync ID syncs with our server.
 +  if (!profile_sync_id.empty()) {
-+    return GURL(
-+        base::StrCat({internal::kCloudSyncServerUrlPrefix, profile_sync_id}));
++    return CloudSyncServerUrl(command_line, profile_sync_id);
 +  }
 +
 +  // 4. By default, dev, canary, and unbranded Chromium users will go to the
@@ -75126,10 +75182,10 @@ index 7fadea3345059b62b2d9f67b2fc62ac841c29468..1ca36f9e63196cc2d82306a007a7cfd3
  // Helper to construct a user agent string (ASCII) suitable for use by
  // the syncapi for any HTTP communication. This string is used by the sync
 diff --git a/components/sync/base/sync_util_unittest.cc b/components/sync/base/sync_util_unittest.cc
-index 3897f23e4a3dceddfbfc236bd5a7d68b18c945e2..aec4b94f3fddea54de75e2528f5ef88d9a16afe9 100644
+index 3897f23e4a3dceddfbfc236bd5a7d68b18c945e2..25d5af2e11dce84b805427669407fed2e246d819 100644
 --- a/components/sync/base/sync_util_unittest.cc
 +++ b/components/sync/base/sync_util_unittest.cc
-@@ -46,6 +46,22 @@ TEST(SyncUtilTest, GetSyncServiceURLWithBadCommandLineSwitch) {
+@@ -46,6 +46,65 @@ TEST(SyncUtilTest, GetSyncServiceURLWithBadCommandLineSwitch) {
                internal::kSyncDevServerUrl == url);
  }
  
@@ -75147,6 +75203,49 @@ index 3897f23e4a3dceddfbfc236bd5a7d68b18c945e2..aec4b94f3fddea54de75e2528f5ef88d
 +            GetSyncServiceURL(command_line, version_info::Channel::STABLE,
 +                              "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60")
 +                .spec());
++}
++
++TEST(SyncUtilTest, GetSyncServiceURLForProfileSyncIdWithStandInLauncher) {
++  constexpr char kId[] = "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
++  constexpr char kSwitch[] = "cloudchromium-launcher-origin-for-testing";
++  // A loopback launcher takes over the CloudChromium sync URL.
++  {
++    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++    command_line.AppendSwitchASCII(kSwitch, "http://127.0.0.1:8788");
++    EXPECT_EQ(
++        "http://127.0.0.1:8788/api/sync/0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60",
++        GetSyncServiceURL(command_line, version_info::Channel::STABLE, kId)
++            .spec());
++    // --sync-url still wins.
++    command_line.AppendSwitchASCII(kSyncServiceURL, "https://foo/bar");
++    EXPECT_EQ("https://foo/bar",
++              GetSyncServiceURL(command_line, version_info::Channel::STABLE,
++                                kId)
++                  .spec());
++  }
++  // A plain-http origin that is not loopback, one with a path and a bad value
++  // are ignored: the product origin is used.
++  for (const char* bad : {"http://example.com", "https://example.com/x",
++                          "http://127.0.0.1:1/?q", "not a url", ""}) {
++    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++    command_line.AppendSwitchASCII(kSwitch, bad);
++    EXPECT_EQ(
++        "https://cloudchromium.w3dev.app/api/sync/"
++        "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60",
++        GetSyncServiceURL(command_line, version_info::Channel::STABLE, kId)
++            .spec())
++        << bad;
++  }
++  // An https launcher is allowed.
++  {
++    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++    command_line.AppendSwitchASCII(kSwitch, "https://launcher.example");
++    EXPECT_EQ(
++        "https://launcher.example/api/sync/0b6f7c1e-8f3a-4a7e-9a52-"
++        "3c1d2b4e5f60",
++        GetSyncServiceURL(command_line, version_info::Channel::STABLE, kId)
++            .spec());
++  }
 +}
 +
  TEST(SyncUtilTest, FormatUserAgentForSync) {

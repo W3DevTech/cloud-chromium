@@ -1,4 +1,4 @@
-import { and, eq, gte, lt, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { accountProfile, cloudInstall, deviceSpaceSnapshot, syncProfileState, type AuthDatabase } from "@cloud-chrome/auth";
 
 /** Limits on what one install may upload (design section D). */
@@ -58,10 +58,27 @@ export interface SyncStore {
    */
   reap(cutoffMs: number): Promise<number>;
   listProfiles(userId: string): Promise<SyncedProfile[]>;
+  /**
+   * The first sync request of a new profile arrives before (or without) its
+   * `PUT /api/sync/profiles`: an ID nobody has registered is registered to
+   * this account, under a placeholder name that the browser's next profile
+   * upload replaces. An ID another account owns is `taken`; one the account
+   * deleted stays `deleted`.
+   */
+  claimProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"owned" | "claimed" | "taken" | "deleted">;
+  /** Throws SyncProfileTakenError, storing nothing, if any ID belongs to another account. */
   upsertProfiles(userId: string, profiles: ProfileUpsert[], nowMs: number): Promise<void>;
 }
 
 export class SyncValidationError extends Error {}
+
+/** A profile ID that another account already owns; its sync data is not ours to read or write. */
+export class SyncProfileTakenError extends Error {
+  constructor() {
+    super("profile_sync_id_taken");
+    this.name = "SyncProfileTakenError";
+  }
+}
 
 const URL_MAX = 4096;
 const TITLE_MAX = 1024;
@@ -203,12 +220,30 @@ export class MemorySyncStore implements SyncStore {
       .map(({ userId: _owner, ...profile }) => profile);
   }
 
+  async claimProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"owned" | "claimed" | "taken" | "deleted"> {
+    const id = profileSyncId.toLowerCase();
+    const existing = [...this.profiles.values()].find((row) => row.profileSyncId.toLowerCase() === id);
+    if (existing === undefined) {
+      this.profiles.set(userId + "\0" + id, { userId, profileSyncId: id, name: CLAIMED_PROFILE_NAME, avatarIndex: 0, deleted: false, updatedAtMs: nowMs });
+      return "claimed";
+    }
+    return existing.userId !== userId ? "taken" : existing.deleted ? "deleted" : "owned";
+  }
+
   async upsertProfiles(userId: string, profiles: ProfileUpsert[], nowMs: number): Promise<void> {
+    const taken = new Set(profiles.map((profile) => profile.profileSyncId.toLowerCase()));
+    for (const row of this.profiles.values()) {
+      if (row.userId !== userId && taken.has(row.profileSyncId.toLowerCase())) {
+        throw new SyncProfileTakenError();
+      }
+    }
     for (const profile of profiles) {
       this.profiles.set(userId + "\0" + profile.profileSyncId, { userId, ...profile, updatedAtMs: nowMs });
     }
   }
 }
+
+export const CLAIMED_PROFILE_NAME = "Synced profile";
 
 export class DrizzleSyncStore implements SyncStore {
   constructor(private readonly db: AuthDatabase) {}
@@ -279,17 +314,53 @@ export class DrizzleSyncStore implements SyncStore {
     }));
   }
 
+  async claimProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"owned" | "claimed" | "taken" | "deleted"> {
+    const id = profileSyncId.toLowerCase();
+    const claimed = await this.db.insert(accountProfile)
+      .values({ userId, profileSyncId: id, name: CLAIMED_PROFILE_NAME, avatarIndex: 0, deleted: false, updatedAt: new Date(nowMs) })
+      .onConflictDoNothing().returning({ id: accountProfile.profileSyncId });
+    if (claimed.length > 0) {
+      return "claimed";
+    }
+    const [row] = await this.db.select({ userId: accountProfile.userId, deleted: accountProfile.deleted })
+      .from(accountProfile).where(eq(accountProfile.profileSyncId, id)).limit(1);
+    return row === undefined || row.userId !== userId ? "taken" : row.deleted ? "deleted" : "owned";
+  }
+
   async upsertProfiles(userId: string, profiles: ProfileUpsert[], nowMs: number): Promise<void> {
     if (profiles.length === 0) return;
     const updatedAt = new Date(nowMs);
-    await this.db.insert(accountProfile)
-      .values(profiles.map((profile) => ({ userId, ...profile, updatedAt })))
-      .onConflictDoUpdate({
-        target: [accountProfile.userId, accountProfile.profileSyncId],
-        set: {
-          name: sql`excluded.name`, avatarIndex: sql`excluded.avatar_index`,
-          deleted: sql`excluded.deleted`, updatedAt
-        }
-      });
+    const ids = profiles.map((profile) => profile.profileSyncId.toLowerCase());
+    const taken = await this.db.select({ id: accountProfile.profileSyncId }).from(accountProfile)
+      .where(and(inArray(accountProfile.profileSyncId, ids), ne(accountProfile.userId, userId))).limit(1);
+    if (taken.length > 0) {
+      throw new SyncProfileTakenError();
+    }
+    try {
+      await this.db.insert(accountProfile)
+        .values(profiles.map((profile) => ({ userId, ...profile, updatedAt })))
+        .onConflictDoUpdate({
+          target: [accountProfile.userId, accountProfile.profileSyncId],
+          set: {
+            name: sql`excluded.name`, avatarIndex: sql`excluded.avatar_index`,
+            deleted: sql`excluded.deleted`, updatedAt
+          }
+        });
+    } catch (error) {
+      // Two accounts claiming one ID at the same moment: the unique index decides.
+      if (isUniqueViolation(error)) {
+        throw new SyncProfileTakenError();
+      }
+      throw error;
+    }
   }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  for (let current: unknown = error; typeof current === "object" && current !== null; current = (current as { cause?: unknown }).cause) {
+    if ((current as { code?: unknown }).code === "23505") {
+      return true;
+    }
+  }
+  return false;
 }

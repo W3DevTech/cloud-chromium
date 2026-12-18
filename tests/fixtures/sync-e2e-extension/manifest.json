@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "CloudChromium sync e2e probe",
+  "version": "1.0",
+  "description": "Test-only. Lets the sync end-to-end harness add and read browser data over CDP.",
+  "permissions": ["bookmarks", "history", "readingList", "sessions", "tabs"],
+  "background": { "service_worker": "background.js" }
+}

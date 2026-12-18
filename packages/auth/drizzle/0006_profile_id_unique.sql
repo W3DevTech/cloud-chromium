@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "account_profile_profile_sync_id_idx" ON "account_profile" USING btree ("profile_sync_id");

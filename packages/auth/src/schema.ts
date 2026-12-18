@@ -130,7 +130,10 @@ export const accountProfile = pgTable("account_profile", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   deleted: boolean("deleted").notNull().default(false)
 }, (table) => [
-  primaryKey({ columns: [table.userId, table.profileSyncId] })
+  primaryKey({ columns: [table.userId, table.profileSyncId] }),
+  // One owner per profile ID: the ID names the profile's sync data, so a second
+  // account registering it would be handed the first account's data.
+  uniqueIndex("account_profile_profile_sync_id_idx").on(table.profileSyncId)
 ]);
 
 /**

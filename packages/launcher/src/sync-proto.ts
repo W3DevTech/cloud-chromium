@@ -57,7 +57,14 @@ export function syncProtocol(): SyncProtocol {
   return cached;
 }
 
-/** The data type (field number) of serialized EntitySpecifics, or 0 when none is set. */
+/** EntitySpecifics.encrypted: the encrypted payload, not a data type. */
+const ENCRYPTED_FIELD = 1;
+
+/**
+ * The data type (field number) of serialized EntitySpecifics, or 0 when none is
+ * set. An encrypted entity (custom passphrase) carries `encrypted` as well as
+ * an empty message of its own type; the type is the latter.
+ */
 export function dataTypeOfSpecifics(specifics: Uint8Array, known: ReadonlySet<number> = syncProtocol().dataTypes): number {
   const reader = protobuf.Reader.create(specifics);
   try {
@@ -65,7 +72,7 @@ export function dataTypeOfSpecifics(specifics: Uint8Array, known: ReadonlySet<nu
       const tag = reader.uint32();
       const field = tag >>> 3;
       const wire = tag & 7;
-      if (wire === 2 && known.has(field)) {
+      if (wire === 2 && field !== ENCRYPTED_FIELD && known.has(field)) {
         return field;
       }
       reader.skipType(wire);

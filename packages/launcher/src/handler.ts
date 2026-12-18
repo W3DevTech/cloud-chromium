@@ -4,7 +4,7 @@ import { BoatApiError } from "./boat";
 import { installKey, type InstallRegistry } from "./installs";
 import { Launcher, LauncherError } from "./launcher";
 import {
-  parseProfileUpserts, parseSyncedSpaces, SYNC_MAX_PAYLOAD_BYTES, SYNC_SNAPSHOT_TTL_MS, SyncValidationError,
+  parseProfileUpserts, parseSyncedSpaces, SYNC_MAX_PAYLOAD_BYTES, SYNC_SNAPSHOT_TTL_MS, SyncProfileTakenError, SyncValidationError,
   type SyncStore
 } from "./sync";
 import { constantTimeEqual } from "./secret";
@@ -123,8 +123,9 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
     }
     const { userId } = await syncCaller(request, undefined);
     const id = profileSyncId.toLowerCase();
-    const owned = (await sync.listProfiles(userId)).some((profile) => profile.profileSyncId.toLowerCase() === id && !profile.deleted);
-    if (!owned) {
+    // A new profile's first request can beat its profile upload; see claimProfile.
+    const status = await sync.claimProfile(userId, id, Date.now());
+    if (status === "taken" || status === "deleted") {
       throw new LauncherError(403, "PROFILE_NOT_FOUND", "That profile is not on your account");
     }
     const reply = await options.syncProtocol.handle(id, await readBinary(request, SYNC_COMMAND_MAX_BYTES));
@@ -145,7 +146,14 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
       const body = await readJson(request, SYNC_MAX_PAYLOAD_BYTES);
       const { userId } = await syncCaller(request, undefined);
       const profiles = validated(() => parseProfileUpserts(body.profiles));
-      await store.upsertProfiles(userId, profiles, now);
+      try {
+        await store.upsertProfiles(userId, profiles, now);
+      } catch (error) {
+        if (error instanceof SyncProfileTakenError) {
+          throw new LauncherError(409, "PROFILE_ID_TAKEN", "That profile ID belongs to another account");
+        }
+        throw error;
+      }
       return json({ profiles: await store.listProfiles(userId) });
     }
     if (request.method === "GET") {
