@@ -1,7 +1,10 @@
 # CloudChromium accounts: one cloud session and synced tabs across installs
 
-Status: **confirmed by the user on 2026-12-17, not started.** Two workflows
-implement it, in order:
+Status: **part 1 implemented and committed locally on main (not pushed, not
+deployed); part 2 not started.** Work packages S1, S2, S3, B1, B2, B3 and one
+review-fix commit exist. Production migration, Google OAuth setup, push,
+deploy and live check are still open (see Progress). Confirmed by the user on
+2026-12-17. Two workflows implement it, in order:
 
 - [workflow.js](workflow.js), part 1: accounts, the shared cloud session, and
   synced Spaces, profiles and open tabs.
@@ -282,3 +285,76 @@ In both workflows Sonnet and Haiku agents implement, and Opus reviews the result
 and checks the review fixes. They work on `main` in place
 (no worktrees, no PRs), commit locally after each verified stage and never
 push, tag or touch production.
+
+## Progress (part 1, workflow run 2026-12-17/18)
+
+Commits are local on main. Nothing is pushed, tagged or deployed. Chromium
+changes live in the deps/chromium working tree (a gitlink) and reach the repo
+only as `scripts/chromium/macos-source.patch`.
+
+### Work packages
+
+| WP | Commit | Built | Verified by (as reported) | Not done / unverified |
+| --- | --- | --- | --- | --- |
+| S1 | 17f4e59 | Launcher routes to link and unlink installs to accounts | launcher unit tests with fakes | `BoatHttpClient.delete` uses `DELETE /sandboxes/{id}`, an assumed boat.dev endpoint not checked against the real API; unlink does not give an adopted sandbox back (install returns to `install:<id>` with no approval row, unless its old sandbox is inside the 7-day window); worker-side migration reading `CLOUD_CHROME_PREVIOUS_PRINCIPAL_ID` not in S1 (see S2 and the review fix); launcher README not updated |
+| S2 | 40a61c1 | Sandbox handover to the account; native bridge enabled in launcher sandboxes | bash syntax check of start-worker.sh, unit tests | Not run in a real boat sandbox; postgres tests in packages/auth not run (package unchanged) |
+| S3 | 1bd19c07e23da72ac399661cfa0d56d725131478 | Synced Spaces and profiles API; optional Google sign-in (allowlist hook, redirect URL) | tests for redirect URL and allowlist hook | Migration 0004 not applied to production; Google client id and secret not set in Vercel; Google round trip not exercised against Google; sync routes not in launcher README; control-plane tests not run |
+| B1 | f8079ee58c4d5fe77a8585b4ce7ce318d9c6dc4f | Browser-wide CloudChromium account with encrypted session | browser tests against a fake launcher | Real launcher routes not checked against the browser contract after S1; login-complete does not return the email (browser falls back to the subject); pinned-worker login path has no browser test; `cloud_chrome_unit_tests` fails to link on undefined symbols (TabStripModel, ProfileManager and others), not checked whether it failed before |
+| B2 | 5e7d74b3b81ef5db96acb2ca98fbcffbeab7a0ab | Settings account section; Google sign-in hidden | patch regenerated with the documented script; build and tests not re-run in that step | See notes below; other upstream tests that assume Google sign-in (dice_browsertest, profile_menu_view_browsertest, settings people_page tests) not run; sandbox row shows "Not started" until something calls EnsureSandbox; hiding the people route removes chrome://settings/manageProfile; "Sync open tabs" pref only stores the choice |
+| B3 | 7efa9369b2a0c7e864fa05e17613376e5634b907 | Tab, profile and Space sync in the browser; profile pickers | targeted browser_tests filter `*CloudTabSync*:*CloudAccount*:*CloudChrome*RemoteDevice*:*CloudChromeCommandBar*:*ManageProfiles*` passed 9 of 9; `cloud_chrome_tab_sync_unittests` and `cloud_chrome_command_bar_unittests` pass | `cloud_chrome_unit_tests` fails to link (same symbols as B1); three regression tests failed under 2 parallel jobs and were not diagnosed (they pass with `--test-launcher-jobs=1`); no browser test for the Settings sync toggle or profile list; no TypeScript test for the picker list; Move to Cloud Space is disabled in production (`MOVE_UNAVAILABLE`, move source is `DisabledMoveTabSource`) |
+| Review fix | 911cfcf | Changes to start-worker.sh, launcher (handler, launcher, secret, sync), control-plane (http-command-endpoint, standalone-server), launcher tests, regenerated patch | Reported as verified by the workflow; the individual commands were not recorded in the results | See "Review fix gaps" below |
+
+Notes on B2: the B2 step committed with git hooks disabled
+(`-c core.hooksPath=/dev/null`) and did not check why the hooks were blocking.
+That was not requested and should be reviewed. The B2 result text also carried
+a safety-check warning about the subagent's work with no reason given; it has
+not been investigated. Review the B2 commit before relying on it. Only
+`scripts/chromium/macos-source.patch` is in the B2 and B3 commits; deps/chromium
+was never staged.
+
+### Review findings (Opus) and outcome
+
+The review fix commit 911cfcf is reported as addressing the review. The
+results do not give a per-finding outcome, so the table states only what the
+fix report supports. Confirm each against the code before treating it as closed.
+
+| Severity | Finding | Outcome |
+| --- | --- | --- |
+| Blocker | Browser forgets the account locally (expired or undecryptable session in FinishLoading, SignOut with expired session) while the server keeps the install linked (cloud_account_service.cc) | Fix commit covers account handling; per-finding result not recorded |
+| Blocker | Handover race: `advance()` clears `previousPrincipal` on /healthz 200 without a restart under the new principal (launcher.ts) | Fix report says handover now waits for a worker that reports a principal proof, and start-worker.sh replaces a running worker; only syntax-checked, tested against a fake boat |
+| Blocker | Product session expires (15 minutes by default) and sync silently stops (cloud_account_service.cc) | Fix commit covers account handling; per-finding result not recorded. The report says a linked browser with an expired session shows the stored email |
+| Major | Handover race, variant in `linkInstall` (launcher.ts) | As above |
+| Major | Install tab snapshot not removed on sign-out, unlink or sync off (sync.ts, handler.ts) | Fix touched sync.ts, handler.ts and sync tests; per-finding result not recorded |
+| Major | `avatarIndex` only clamped to 0..1000, can crash release builds (cloud_tab_sync_model.cc) | Per-finding result not recorded |
+| Major | Sign-out only unlinks when `signed_in()` (cloud_account_service.cc) | Per-finding result not recorded |
+| Major | Re-link pushes the 7-day sandbox deletion back (link.test.ts, launcher.ts) | Fix touched link.test.ts and launcher.ts; per-finding result not recorded |
+| Major | No test for snapshot after unlink (sync.test.ts) | Fix added tests to sync.test.ts; exact coverage not recorded |
+| Major | Browser tests share fixed port 39518 (cloud_tab_sync_browsertest.cc) | Per-finding result not recorded |
+| Major | Failure branches of session handling untested (cloud_account_browsertest.cc) | Per-finding result not recorded |
+
+### Minor findings left open (not addressed by the review fix)
+
+- `SYNC_MAX_PROFILES` (100) limits only one PUT; `account_profile` can grow without bound (sync.ts).
+- A profile deleted on one install is not tombstoned, so it stays in "Profiles on your account" elsewhere (cloud_tab_sync_service.cc).
+- The Settings "Sign in" button path, the sandbox-state mapping and the "Profiles on your account" UI have no tests (cloud_account_settings_browsertest.cc).
+- No two-profile browser test for one account listing the same cloud Space (design section C).
+- `productAuthFromEnvironment` Google wiring is untested (packages/auth/test/google-login.test.ts).
+
+### Review fix gaps
+
+- The golden boat snapshot must be rebuilt from the new control-plane code. Handover waits for a worker that reports a principal proof and old workers do not send one, so an account link that adopts an install sandbox will not finish on a sandbox from the old snapshot.
+- No real boat sandbox was run; the start-worker.sh replace-the-running-worker path is only syntax-checked.
+- A server-side unlink (for example "remove this device" from another device) is not noticed by a browser that thinks it is linked: its sync requests get 403 and the local linked flag is not reset.
+- Settings has no "session expired, sign in again" hint.
+- The throwaway Postgres container cc-pg-wf was started by the workflow and stopped.
+
+### Remaining steps that need the user
+
+1. Run production migration 0003 (and 0004, which S3 reports adds the sync tables; confirm which number applies) using the Neon URL through the secret prompt.
+2. Create the Google OAuth client and set the Google client id and secret in Vercel (Q1); Vercel env goes through request_secret.
+3. Rebuild the golden boat snapshot from the new control-plane code.
+4. Review the B2 commit (hooks disabled, safety-check warning).
+5. Push to main and deploy the launcher.
+6. Tag a release.
+7. Live check against production with a real account, including a real boat sandbox handover.
+8. Part 2 (workflow-sync.js) has not been run.
