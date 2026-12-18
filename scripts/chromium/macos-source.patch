@@ -3768,7 +3768,7 @@ index 237b2a8517c3c1e20595dacbb543a33d758b6c01..c4ed375752877c8998044ec1c43b2922
    <message name="IDS_SETTINGS_DICTATION_SHORTCUT_SUBLABEL" translateable="false" desc="Sublabel for the keyboard shortcut setting in Dictation settings page.">
      Open Dictation with a keyboard shortcut
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..d91b618d45b6ec8835fca3d3487e0661c628c6e1 100644
+index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..9cd25fcfae5cb0e40b24dfd959bec5e8e444613a 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -256,6 +256,12 @@
@@ -3784,7 +3784,7 @@ index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..d91b618d45b6ec8835fca3d3487e0661
      <message name="IDS_SETTINGS_CTRL_TAB_MRU" desc="Label for the checkbox which enables or disables switching between the two most recently used tabs with Ctrl+Tab.">
        Switch between two most recently used tabs with Ctrl+Tab
      </message>
-@@ -1041,6 +1047,29 @@
+@@ -1041,6 +1047,85 @@
        Please enter a shorter URL
      </message>
  
@@ -3809,6 +3809,62 @@ index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..d91b618d45b6ec8835fca3d3487e0661
 +    </message>
 +    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_STATUS_LINK" desc="Link text that opens the in-browser cloud browsing status page (chrome://cloud-chrome-status) to check what works.">
 +      Check cloud browsing status
++    </message>
++
++    <!-- CloudChromium account page -->
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PAGE_TITLE" desc="Cloud Chromium: Name of the CloudChromium account settings page and its menu entry.">
++      CloudChromium account
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SIGNED_OUT" desc="Cloud Chromium: Shown on the CloudChromium account page when no account is signed in.">
++      Not signed in
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SIGNED_OUT_DESCRIPTION" desc="Cloud Chromium: Explains why to sign in to a CloudChromium account.">
++      Sign in to keep your cloud session and your open tabs across your devices.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SIGN_IN" desc="Cloud Chromium: Button that signs in to the CloudChromium account in the user's web browser.">
++      Sign in
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SIGNING_IN" desc="Cloud Chromium: Shown while the CloudChromium account sign-in is in progress.">
++      Waiting for you to finish signing in in the browser tab that opened...
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_CANCEL" desc="Cloud Chromium: Button that cancels a CloudChromium account sign-in that is in progress.">
++      Cancel
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SIGN_OUT" desc="Cloud Chromium: Button that signs out of the CloudChromium account.">
++      Sign out
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SIGNED_IN_AS" desc="Cloud Chromium: Label before the email of the signed-in CloudChromium account.">
++      Signed in as
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_LINK_FAILED" desc="Cloud Chromium: Shown when linking this install to the CloudChromium account failed.">
++      This device could not be linked to your account yet. It will try again.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SYSTEM_ID" desc="Cloud Chromium: Label for the ID that identifies this installation to CloudChromium.">
++      System ID
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SYSTEM_ID_NONE" desc="Cloud Chromium: Shown when this installation has no system ID yet.">
++      Not registered yet
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX" desc="Cloud Chromium: Label for the status of the cloud sandbox that belongs to this installation or account.">
++      Cloud sandbox
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_NONE" desc="Cloud Chromium: Cloud sandbox status: it has not been requested yet.">
++      Not started
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_RUNNING" desc="Cloud Chromium: Cloud sandbox status: it is running.">
++      Running
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_WAITLIST" desc="Cloud Chromium: Cloud sandbox status: this installation is waiting to be approved.">
++      Waiting for approval
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_ERROR" desc="Cloud Chromium: Cloud sandbox status: it could not be reached or started.">
++      Unavailable
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC" desc="Cloud Chromium: Label for the toggle that syncs the open tabs of this profile to the CloudChromium account.">
++      Sync open tabs
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC_DESCRIPTION" desc="Cloud Chromium: Sub-label for the Sync open tabs toggle.">
++      Your open tabs appear under Spaces on your other devices. Applies while you are signed in.
 +    </message>
 +
      <!-- Performance Page -->
@@ -15968,10 +16024,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..4bbd2bfe3c08a50a95cee633ee3da51375cc1b26
+index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c86fa8dc0
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,540 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -16461,6 +16517,7 @@ index 0000000000000000000000000000000000000000..4bbd2bfe3c08a50a95cee633ee3da513
 +        "spaces/space_restore_browsertest.cc",
 +        "spaces/space_sidebar_browsertest.cc",
 +        "account/cloud_account_browsertest.cc",
++        "account/cloud_account_settings_browsertest.cc",
 +        "launcher/cloud_launcher_browsertest.cc",
 +        "status/cloud_status_browsertest.cc",
 +        "update/cloud_update_browsertest.cc",
@@ -17875,6 +17932,366 @@ index 0000000000000000000000000000000000000000..e7af394e67642e80d6be59889ea222d3
 +}  // namespace cloud_chrome::account
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_ACCOUNT_CLOUD_ACCOUNT_SERVICE_H_
+diff --git a/chrome/browser/cloud_chrome/account/cloud_account_settings_browsertest.cc b/chrome/browser/cloud_chrome/account/cloud_account_settings_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..5f485456129ac628ac008cb24a9aaa2f73ca1c55
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/account/cloud_account_settings_browsertest.cc
+@@ -0,0 +1,354 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser tests for the "CloudChromium account" section of chrome://settings
++// (design 04-account-sync, section B steps 3 and 4) against a fake launcher on
++// an EmbeddedTestServer: the signed-out and signed-in states, signing out,
++// the "Sync open tabs" toggle, and that Chromium's Google sign-in is not
++// offered anywhere.
++
++#include <atomic>
++#include <memory>
++#include <string>
++
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/strings/strcat.h"
++#include "base/test/run_until.h"
++#include "base/test/test_future.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/signin/account_consistency_mode_manager.h"
++#include "chrome/browser/ui/accelerator_utils.h"
++#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/toolbar/app_menu_model.h"
++#include "chrome/common/chrome_switches.h"
++#include "chrome/common/pref_names.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "chrome/test/base/ui_test_utils.h"
++#include "components/prefs/pref_service.h"
++#include "components/signin/public/base/account_consistency_method.h"
++#include "components/signin/public/base/signin_pref_names.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/test/browser_test.h"
++#include "content/public/test/browser_test_utils.h"
++#include "net/base/url_util.h"
++#include "net/test/embedded_test_server/embedded_test_server.h"
++#include "net/test/embedded_test_server/http_request.h"
++#include "net/test/embedded_test_server/http_response.h"
++#include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "ui/menus/simple_menu_model.h"
++#include "url/origin.h"
++
++namespace cloud_chrome::account {
++namespace {
++
++constexpr int kLauncherPort = 39518;
++
++constexpr char kInstallId[] = "5d0a4a52-1c58-4d6c-bd0b-6f1c0a9d7e11";
++constexpr char kInstallToken[] =
++    "cci_settingsabcdefghijklmnopqrstuvwxyzABCDEF";
++constexpr char kSessionToken[] = "session-token-settings-0123456789abcdefgh";
++constexpr char kEmail[] = "grace@example.test";
++constexpr char kSubject[] = "https://example.test/auth#user-2";
++constexpr char kState[] = "state-settings-0123456789abcdefghij";
++constexpr char kCode[] = "code-settings-0123456789abcdefghij";
++constexpr char kFlowId[] = "flow-settings-0123456789abcdefghij";
++
++// Finds the first element matching `selector` anywhere in the page, through
++// shadow roots. Returns null when there is none.
++constexpr char kDeepQuery[] = R"JS(
++  function deepQuery(selector, root = document) {
++    const found = root.querySelector(selector);
++    if (found) {
++      return found;
++    }
++    for (const element of root.querySelectorAll('*')) {
++      if (element.shadowRoot) {
++        const inner = deepQuery(selector, element.shadowRoot);
++        if (inner) {
++          return inner;
++        }
++      }
++    }
++    return null;
++  }
++)JS";
++
++class CloudAccountSettingsBrowserTest : public InProcessBrowserTest {
++ protected:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    launcher_.RegisterRequestHandler(base::BindRepeating(
++        &CloudAccountSettingsBrowserTest::Serve, base::Unretained(this)));
++    ASSERT_TRUE(launcher_.InitializeAndListen(kLauncherPort));
++    command_line->AppendSwitchASCII(
++        "cloudchromium-launcher-origin-for-testing",
++        launcher_.base_url().GetWithEmptyPath().spec());
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++  }
++
++  void SetUpOnMainThread() override {
++    launcher_.StartAcceptingConnections();
++    InProcessBrowserTest::SetUpOnMainThread();
++  }
++
++  void TearDownOnMainThread() override {
++    approval_loader_.reset();
++    EXPECT_TRUE(launcher_.ShutdownAndWaitUntilComplete());
++    InProcessBrowserTest::TearDownOnMainThread();
++  }
++
++  std::unique_ptr<net::test_server::HttpResponse> Serve(
++      const net::test_server::HttpRequest& request) {
++    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
++    response->set_content_type("application/json");
++    const auto origin = request.headers.find("Origin");
++    if (request.method != net::test_server::METHOD_POST ||
++        origin == request.headers.end() ||
++        origin->second !=
++            url::Origin::Create(launcher_.base_url()).Serialize()) {
++      response->set_code(net::HTTP_FORBIDDEN);
++      return response;
++    }
++    const auto auth = request.headers.find("Authorization");
++    const std::string bearer =
++        auth == request.headers.end() ? std::string() : auth->second;
++    const std::optional<base::DictValue> body =
++        base::JSONReader::ReadDict(request.content, base::JSON_PARSE_RFC);
++
++    if (request.relative_url == "/api/installs/") {
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(std::string("{\"installId\":\"") + kInstallId +
++                            "\",\"installToken\":\"" + kInstallToken + "\"}");
++    } else if (request.relative_url == "/api/product/login/start/") {
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(
++          std::string("{\"flowId\":\"") + kFlowId + "\",\"state\":\"" +
++          kState + "\",\"authorizationUrl\":\"" +
++          launcher_
++              .GetURL(std::string("/auth/authorize?flow=") + kFlowId +
++                      "&state=" + kState)
++              .spec() +
++          "\"}");
++    } else if (request.relative_url == "/api/product/login/complete/") {
++      const std::string* code = body ? body->FindString("code") : nullptr;
++      if (!code || *code != kCode) {
++        response->set_code(net::HTTP_BAD_REQUEST);
++        response->set_content("{\"error\":\"LOGIN_CODE_INVALID\"}");
++        return response;
++      }
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(
++          std::string("{\"sessionId\":\"") + kSessionToken +
++          "\",\"subjectId\":\"" + kSubject + "\",\"email\":\"" + kEmail +
++          "\",\"credentialType\":\"product-session\",\"expiresAtMs\":" +
++          base::NumberToString((base::Time::Now() + base::Days(1))
++                                   .InMillisecondsFSinceUnixEpoch()) +
++          "}");
++    } else if (request.relative_url == "/api/installs/link/") {
++      response->set_code(bearer == std::string("Bearer ") + kSessionToken
++                             ? net::HTTP_OK
++                             : net::HTTP_UNAUTHORIZED);
++      response->set_content("{\"status\":\"linked\"}");
++    } else if (request.relative_url == "/api/installs/unlink/") {
++      ++unlink_calls_;
++      response->set_content("{\"status\":\"unlinked\"}");
++    } else if (request.relative_url == "/api/product/logout/") {
++      ++revoke_calls_;
++      response->set_content("{\"status\":\"revoked\"}");
++    } else {
++      response->set_code(net::HTTP_NOT_FOUND);
++    }
++    return response;
++  }
++
++  CloudAccountService* service() { return CloudAccountService::Get(); }
++
++  // Stands in for the user's browser finishing the sign-in page.
++  void ApproveInBrowser(const GURL& authorization) {
++    std::string state;
++    ASSERT_TRUE(net::GetValueForKeyInQuery(authorization, "state", &state));
++    auto request = std::make_unique<network::ResourceRequest>();
++    request->url = GURL(std::string("http://127.0.0.1:49152/callback?code=") +
++                        kCode + "&state=" + state);
++    approval_loader_ = network::SimpleURLLoader::Create(
++        std::move(request), TRAFFIC_ANNOTATION_FOR_TESTS);
++    approval_loader_->DownloadToString(
++        g_browser_process->shared_url_loader_factory().get(),
++        base::BindOnce([](std::optional<std::string>) {}), 4096);
++  }
++
++  bool SignInAndWaitForLink() {
++    base::test::TestFuture<bool, const std::string&> result;
++    service()->SignIn(
++        base::BindOnce(&CloudAccountSettingsBrowserTest::ApproveInBrowser,
++                       base::Unretained(this)),
++        result.GetCallback());
++    if (!result.Get<0>()) {
++      return false;
++    }
++    return base::test::RunUntil([&] { return service()->linked(); });
++  }
++
++  content::WebContents* OpenSection() {
++    EXPECT_TRUE(ui_test_utils::NavigateToURL(
++        browser(), GURL("chrome://settings/cloudAccount")));
++    return browser()->tab_strip_model()->GetActiveWebContents();
++  }
++
++  // The text of the first element matching `selector`, or "<none>".
++  std::string TextOf(content::WebContents* web_contents,
++                     const std::string& selector) {
++    return content::EvalJs(
++               web_contents,
++               base::StrCat({kDeepQuery, "(() => { const e = deepQuery('",
++                             selector,
++                             "'); return e ? e.textContent.trim() : '<none>';"
++                             " })()"}))
++        .ExtractString();
++  }
++
++  bool WaitForText(content::WebContents* web_contents,
++                   const std::string& selector,
++                   const std::string& expected) {
++    return base::test::RunUntil(
++        [&] { return TextOf(web_contents, selector) == expected; });
++  }
++
++  bool Exists(content::WebContents* web_contents,
++              const std::string& selector) {
++    return TextOf(web_contents, selector) != "<none>";
++  }
++
++  bool WaitForExistence(content::WebContents* web_contents,
++                        const std::string& selector,
++                        bool exists) {
++    return base::test::RunUntil(
++        [&] { return Exists(web_contents, selector) == exists; });
++  }
++
++  net::EmbeddedTestServer launcher_;
++  std::unique_ptr<network::SimpleURLLoader> approval_loader_;
++  std::atomic<int> unlink_calls_{0};
++  std::atomic<int> revoke_calls_{0};
++};
++
++// Before signing in the section offers "Sign in", has no email, and shows no
++// system ID or sandbox yet.
++IN_PROC_BROWSER_TEST_F(CloudAccountSettingsBrowserTest, SignedOutState) {
++  content::WebContents* web_contents = OpenSection();
++  ASSERT_TRUE(WaitForExistence(web_contents, "settings-cloud-account-page",
++                               true));
++  ASSERT_TRUE(WaitForExistence(web_contents, "#signIn", true));
++  EXPECT_FALSE(Exists(web_contents, "#email"));
++  EXPECT_FALSE(Exists(web_contents, "#signOut"));
++  EXPECT_EQ("Not signed in", TextOf(web_contents, "#signedOutTitle"));
++  EXPECT_EQ("Not registered yet", TextOf(web_contents, "#systemId"));
++  EXPECT_EQ("Not started", TextOf(web_contents, "#sandbox"));
++  EXPECT_TRUE(Exists(web_contents, "#tabSync"));
++}
++
++// After signing in the section shows the email and this install's system ID
++// and offers "Sign out", which signs out through the account service.
++IN_PROC_BROWSER_TEST_F(CloudAccountSettingsBrowserTest, SignedInState) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++  content::WebContents* web_contents = OpenSection();
++  ASSERT_TRUE(WaitForText(web_contents, "#email", kEmail));
++  EXPECT_FALSE(Exists(web_contents, "#signIn"));
++  EXPECT_TRUE(Exists(web_contents, "#signOut"));
++  EXPECT_EQ(kInstallId, TextOf(web_contents, "#systemId"));
++  EXPECT_EQ("Not started", TextOf(web_contents, "#sandbox"));
++
++  // "Sign out" signs out; the page follows without being reloaded.
++  ASSERT_TRUE(content::ExecJs(
++      web_contents, base::StrCat({kDeepQuery,
++                                  "deepQuery('#signOut').click();"})));
++  ASSERT_TRUE(WaitForExistence(web_contents, "#signIn", true));
++  EXPECT_FALSE(Exists(web_contents, "#email"));
++  EXPECT_FALSE(service()->signed_in());
++  EXPECT_EQ(1, unlink_calls_.load());
++  EXPECT_EQ(1, revoke_calls_.load());
++}
++
++// The page follows a sign-in that finishes while it is open.
++IN_PROC_BROWSER_TEST_F(CloudAccountSettingsBrowserTest, FollowsSignIn) {
++  content::WebContents* web_contents = OpenSection();
++  ASSERT_TRUE(WaitForExistence(web_contents, "#signIn", true));
++  ASSERT_TRUE(SignInAndWaitForLink());
++  ASSERT_TRUE(WaitForText(web_contents, "#email", kEmail));
++}
++
++// "Sync open tabs" is on by default and the toggle saves the profile pref.
++IN_PROC_BROWSER_TEST_F(CloudAccountSettingsBrowserTest, TabSyncToggleSaves) {
++  PrefService* prefs = browser()->GetProfile()->GetPrefs();
++  EXPECT_TRUE(prefs->GetBoolean(prefs::kCloudChromeTabSyncEnabled));
++  EXPECT_EQ("cloud_chrome.tab_sync_enabled",
++            std::string(prefs::kCloudChromeTabSyncEnabled));
++
++  content::WebContents* web_contents = OpenSection();
++  ASSERT_TRUE(WaitForExistence(web_contents, "#tabSync", true));
++  EXPECT_EQ("Sync open tabs",
++            content::EvalJs(web_contents,
++                            base::StrCat({kDeepQuery,
++                                          "deepQuery('#tabSync').label"}))
++                .ExtractString());
++
++  const std::string click = base::StrCat(
++      {kDeepQuery,
++       "deepQuery('#tabSync').shadowRoot.querySelector('cr-toggle').click();"});
++  ASSERT_TRUE(content::ExecJs(web_contents, click));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !prefs->GetBoolean(prefs::kCloudChromeTabSyncEnabled);
++  }));
++  ASSERT_TRUE(content::ExecJs(web_contents, click));
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return prefs->GetBoolean(prefs::kCloudChromeTabSyncEnabled); }));
++}
++
++// Chromium's Google sign-in is not offered: the pref defaults to off, the
++// "You and Google" section is gone from settings, and neither menu has a
++// sign-in or sync promo.
++IN_PROC_BROWSER_TEST_F(CloudAccountSettingsBrowserTest,
++                       GoogleSigninIsNotOffered) {
++  PrefService* prefs = browser()->GetProfile()->GetPrefs();
++  EXPECT_FALSE(prefs->GetBoolean(prefs::kSigninAllowedOnNextStartup));
++  EXPECT_FALSE(prefs->GetBoolean(prefs::kSigninAllowed));
++  EXPECT_NE(signin::AccountConsistencyMethod::kDice,
++            AccountConsistencyModeManager::GetMethodForProfile(
++                browser()->GetProfile()));
++
++  // Settings: the account section is there; "You and Google" is not.
++  content::WebContents* web_contents = OpenSection();
++  ASSERT_TRUE(WaitForExistence(web_contents, "settings-cloud-account-page",
++                               true));
++  EXPECT_FALSE(Exists(web_contents, "settings-people-page-index"));
++  EXPECT_FALSE(Exists(web_contents, "settings-sync-account-control"));
++  EXPECT_TRUE(content::EvalJs(web_contents,
++                              base::StrCat({kDeepQuery,
++                                            "deepQuery('#people').hidden"}))
++                  .ExtractBool());
++
++  // App menu: no sign-in or sync rows in the profile submenu.
++  AppMenuModel model(AcceleratorProviderForBrowser(browser()),
++                     browser());
++  model.Init();
++  const size_t profile_menu_index =
++      model.GetIndexOfCommandId(AppMenuModel::kProfileMenuPlaceholder).value();
++  auto* profile_menu = static_cast<ui::SimpleMenuModel*>(
++      model.GetSubmenuModelAt(profile_menu_index));
++  EXPECT_FALSE(profile_menu->GetIndexOfCommandId(IDC_SHOW_SIGNIN).has_value());
++  EXPECT_FALSE(profile_menu->GetIndexOfCommandId(IDC_TURN_ON_SYNC).has_value());
++}
++
++}  // namespace
++}  // namespace cloud_chrome::account
 diff --git a/chrome/browser/cloud_chrome/account/loopback_callback_server.cc b/chrome/browser/cloud_chrome/account/loopback_callback_server.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..70ca883f55fd0e6fa980aec83545dd22bdb31939
@@ -52279,10 +52696,10 @@ index 0000000000000000000000000000000000000000..494517a4e605a3c0a52e614e2dc018f0
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_UPDATE_UPDATE_PUBLIC_KEY_H_
 diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-index e41b8472d0f90206424dccf7a76281196ff93be3..7ecb262ed67308c0b70fff9270f08cb99b2bdbb2 100644
+index e41b8472d0f90206424dccf7a76281196ff93be3..86ed632a9067af24f82f54dbee902c7b53613b79 100644
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-@@ -304,6 +304,12 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
+@@ -304,6 +304,15 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
        settings_api::PrefType::kBoolean;
  #endif
    (*s_allowlist)[::prefs::kShowHomeButton] = settings_api::PrefType::kBoolean;
@@ -52291,6 +52708,9 @@ index e41b8472d0f90206424dccf7a76281196ff93be3..7ecb262ed67308c0b70fff9270f08cb9
 +  (*s_allowlist)[::prefs::kCloudChromeSpacesEnabled] =
 +      settings_api::PrefType::kBoolean;
 +  (*s_allowlist)[::prefs::kCloudChromeBrowsingEnabled] =
++      settings_api::PrefType::kBoolean;
++  // Cloud Chromium: "Sync open tabs" on chrome://settings/cloudAccount.
++  (*s_allowlist)[::prefs::kCloudChromeTabSyncEnabled] =
 +      settings_api::PrefType::kBoolean;
    (*s_allowlist)[contextual_search::kDriveConsentState] =
        settings_api::PrefType::kNumber;
@@ -52432,7 +52852,7 @@ index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..4002fc7e3a5ca3a0040b7fa8bd9b11c5
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..b16c337a5f41f643fa289ebe6c0559a233c15e98 100644
+index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..dbdd4e06f88a1157a5e85bdc502dac74f82443bc 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -24,6 +24,12 @@
@@ -52464,7 +52884,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..b16c337a5f41f643fa289ebe6c0559a2
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -1740,6 +1755,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1740,6 +1755,12 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -52472,6 +52892,8 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..b16c337a5f41f643fa289ebe6c0559a2
 +  // features stay off until enabled in Labs.
 +  registry->RegisterBooleanPref(prefs::kCloudChromeSpacesEnabled, true);
 +  registry->RegisterBooleanPref(prefs::kCloudChromeBrowsingEnabled, false);
++  // Open tabs sync to the CloudChromium account once signed in (default on).
++  registry->RegisterBooleanPref(prefs::kCloudChromeTabSyncEnabled, true);
    // User prefs. Please keep this list alphabetized.
    AccessibilityLabelsService::RegisterProfilePrefs(registry);
    registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
@@ -56973,13 +57395,16 @@ index 0000000000000000000000000000000000000000..69c00951cf4c1d9dab69186a77ff1d8b
 +refresh.addEventListener('click', () => void load());
 +void load();
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
-index e685cb690a150862e65c95edeb28fc9b4bdd4741..c3d0af22604d8c029668a0f378d70c0c1172dad7 100644
+index e685cb690a150862e65c95edeb28fc9b4bdd4741..f3448382f948c531a21a25a9dffcf85da82d7d9f 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -434,6 +434,8 @@ build_webui("build") {
+@@ -434,6 +434,11 @@ build_webui("build") {
        "default_browser_page/default_browser_browser_proxy.ts",
        "default_browser_page/default_browser_page.html.ts",
        "default_browser_page/default_browser_page.ts",
++      "cloud_account_page/cloud_account_browser_proxy.ts",
++      "cloud_account_page/cloud_account_page.html.ts",
++      "cloud_account_page/cloud_account_page.ts",
 +      "labs_page/labs_page.html.ts",
 +      "labs_page/labs_page.ts",
        "languages_page/add_languages_dialog.html.ts",
@@ -57112,14 +57537,34 @@ index 0000000000000000000000000000000000000000..b5cdcb23f6e7d4572df8184dbc92cdc0
 +}
 +
 +customElements.define(SettingsLabsPageElement.is, SettingsLabsPageElement);
+diff --git a/chrome/browser/resources/settings/page_visibility.ts b/chrome/browser/resources/settings/page_visibility.ts
+index feff9bdf645523030d2b06eb354d09c234ae733e..5c42c5509f6a9c98e7c59da956bd851631e9e8ca 100644
+--- a/chrome/browser/resources/settings/page_visibility.ts
++++ b/chrome/browser/resources/settings/page_visibility.ts
+@@ -44,7 +44,9 @@ export interface PrivacyPageVisibility {
+ 
+ function createPageVisibility(): PageVisibility|undefined {
+   if (!loadTimeData.getBoolean('isGuest')) {
+-    return undefined;
++    // Cloud Chromium: Google sign-in is not offered, so the "You and Google"
++    // section is hidden. The CloudChromium account page replaces it.
++    return {people: false};
+   }
+ 
+   // <if expr="not is_chromeos">
 diff --git a/chrome/browser/resources/settings/route.ts b/chrome/browser/resources/settings/route.ts
-index 2aaa938c7e14a03b6528aa087ff6109f8ac335eb..de79fc6026a5bc08fa844cbf5cbf3da8e624fb41 100644
+index 2aaa938c7e14a03b6528aa087ff6109f8ac335eb..08e5f7ce08bebc935259599a0a46f393d57cd068 100644
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
-@@ -306,6 +306,10 @@ function createRoutes(): SettingsRoutes {
+@@ -306,6 +306,15 @@ function createRoutes(): SettingsRoutes {
          loadTimeData.getString('performancePageTitle'));
    }
  
++  // Cloud Chromium: the CloudChromium account replaces "You and Google".
++  r.CLOUD_ACCOUNT = r.BASIC.createSection(
++      '/cloudAccount', 'cloudAccount',
++      loadTimeData.getString('cloudAccountPageTitle'));
++
 +  // Cloud Chromium: experimental features.
 +  r.LABS = r.BASIC.createSection(
 +      '/labs', 'labs', loadTimeData.getString('labsPageTitle'));
@@ -57127,26 +57572,46 @@ index 2aaa938c7e14a03b6528aa087ff6109f8ac335eb..de79fc6026a5bc08fa844cbf5cbf3da8
    return r as unknown as SettingsRoutes;
  }
  
+@@ -339,7 +348,8 @@ export let routes: SettingsRoutes = Router.getInstance().getRoutes();
+ // Returns the "effective" route when at chrome://settings/.
+ export function getTopLevelRoute(): Route {
+   if (!loadTimeData.getBoolean('isGuest')) {
+-    return routes.PEOPLE;
++    // Google sign-in is hidden, so there is no "You and Google" section.
++    return routes.PEOPLE || routes.CLOUD_ACCOUNT;
+   }
+ 
+   let guestTopLevelRoute = routes.SEARCH;
 diff --git a/chrome/browser/resources/settings/router.ts b/chrome/browser/resources/settings/router.ts
-index a6b043271a7318309f7490d90f6ffd8ee4bc0a2a..76a42b7b96eb67ea5a9b363b0177f454ba63857a 100644
+index a6b043271a7318309f7490d90f6ffd8ee4bc0a2a..71f05b2408c65b7c9cf0527fd0207e9026725467 100644
 --- a/chrome/browser/resources/settings/router.ts
 +++ b/chrome/browser/resources/settings/router.ts
-@@ -40,6 +40,7 @@ export interface SettingsRoutes {
+@@ -40,6 +40,8 @@ export interface SettingsRoutes {
    HISTORY_SEARCH: Route;
    IDENTITY_DOCS: Route;
    INLINE_CUE_MENU: Route;
++  CLOUD_ACCOUNT: Route;
 +  LABS: Route;
    LANGUAGES: Route;
    MANAGE_PROFILE: Route;
    OFFER_WRITING_HELP: Route;
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html b/chrome/browser/resources/settings/settings_main/settings_main.html
-index b5c3842ff0449c621350a20e5bacdd1ce8577228..e0a383d65ad822b3fda183cf56a353fb66c304a1 100644
+index b5c3842ff0449c621350a20e5bacdd1ce8577228..412a42f48331ae7c22a3474c0b3c39954983d846 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.html
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.html
-@@ -104,6 +104,15 @@
+@@ -104,6 +104,24 @@
      </div>
    </template>
  
++  <!-- Cloud Chromium: the CloudChromium account. -->
++  <div slot="view" id="cloudAccount">
++    <template is="dom-if" if="[[renderPlugin_(
++        routes_.CLOUD_ACCOUNT, lastRoute_, inSearchMode_)]]">
++      <settings-cloud-account-page in-search-mode="[[inSearchMode_]]">
++      </settings-cloud-account-page>
++    </template>
++  </div>
++
 +  <!-- Cloud Chromium: experimental features. -->
 +  <div slot="view" id="labs">
 +    <template is="dom-if" if="[[renderPlugin_(
@@ -57160,22 +57625,36 @@ index b5c3842ff0449c621350a20e5bacdd1ce8577228..e0a383d65ad822b3fda183cf56a353fb
      <div slot="view" id="appearance">
        <template is="dom-if" if="[[renderPlugin_(
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/chrome/browser/resources/settings/settings_main/settings_main.ts
-index d9fd6ab2a9aa0dda6774762475b764eec7123c40..8254f22d34606f1842db999598c7287d30fb7549 100644
+index d9fd6ab2a9aa0dda6774762475b764eec7123c40..12d3cb7e50c8d0fed9ededa9e19a4c8d4dc81cb6 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.ts
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
-@@ -13,6 +13,7 @@ import 'chrome://resources/cr_elements/icons.html.js';
+@@ -13,6 +13,8 @@ import 'chrome://resources/cr_elements/icons.html.js';
  import '../about_page/about_page.js';
  import '../ai_page/ai_page_index.js';
  import '../appearance_page/appearance_page_index.js';
++import '../cloud_account_page/cloud_account_page.js';
 +import '../labs_page/labs_page.js';
  import '../autofill_page/autofill_page_index.js';
  import '../on_startup_page/on_startup_page.js';
  import '../people_page/people_page_index.js';
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-index 4a7bd7d746c199f242359280d4ada68862435d5a..9781cc3510be2498d62bbaee23f07708bc6a148e 100644
+index 4a7bd7d746c199f242359280d4ada68862435d5a..6de2f32d692c8597721d601c5a45e56b139856cc 100644
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-@@ -116,6 +116,12 @@
+@@ -87,6 +87,12 @@
+           $i18n{peoplePageTitle}
+           <cr-ripple></cr-ripple>
+         </a>
++        <a role="menuitem" id="cloudAccount" href="/cloudAccount"
++            class="cr-nav-menu-item">
++          <cr-icon icon="settings:person"></cr-icon>
++          $i18n{cloudAccountPageTitle}
++          <cr-ripple></cr-ripple>
++        </a>
+         <a role="menuitem" id="autofill" href="/autofill"
+             on-click="onAutofillClick_"
+             class="cr-nav-menu-item"
+@@ -116,6 +122,12 @@
            $i18n{aiPageTitle}
            <cr-ripple></cr-ripple>
          </a>
@@ -57189,14 +57668,15 @@ index 4a7bd7d746c199f242359280d4ada68862435d5a..9781cc3510be2498d62bbaee23f07708
              hidden="[[!pageVisibility_.appearance]]"
              class="cr-nav-menu-item">
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
-index 564554a675e1b9c16ecbd9414f14083ed1d024a3..53a15e9aeb704c862af4fbebe866a1d6069bc06f 100644
+index 564554a675e1b9c16ecbd9414f14083ed1d024a3..632c39021aeb6d52919c2f8e4427a3909f24e42a 100644
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.ts
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
-@@ -50,6 +50,7 @@ const pathToActionMap: Map<string, string> = new Map([
+@@ -50,6 +50,8 @@ const pathToActionMap: Map<string, string> = new Map([
    ['/privacy', 'SettingsMenu_PrivacyClicked'],
    ['/performance', 'SettingsMenu_PerformanceClicked'],
    ['/ai', 'SettingsMenu_AiPageEntryPointClicked'],
 +  ['/labs', 'SettingsMenu_LabsClicked'],
++  ['/cloudAccount', 'SettingsMenu_CloudAccountClicked'],
    ['/appearance', 'SettingsMenu_AppearanceClicked'],
    ['/search', 'SettingsMenu_SearchClicked'],
    ['/defaultBrowser', 'SettingsMenu_DefaultBrowserClicked'],
@@ -57219,6 +57699,21 @@ index 684340e2ae22a97ffcbb010bc31c9f7c9433492e..7677636182912cf35c214942e5980af0
      if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {
        auto it = extra_data.find(
            tabs::TabStripModelSelectionState::kFocusedTabGroupIdKey);
+diff --git a/chrome/browser/signin/account_consistency_mode_manager.cc b/chrome/browser/signin/account_consistency_mode_manager.cc
+index 7d4c893cbcd995c48a00631f9cbfd736fb188e63..27b3bedc635a7b288966b63cdfe838de94f157a0 100644
+--- a/chrome/browser/signin/account_consistency_mode_manager.cc
++++ b/chrome/browser/signin/account_consistency_mode_manager.cc
+@@ -146,7 +146,9 @@ AccountConsistencyModeManager::~AccountConsistencyModeManager() = default;
+ // static
+ void AccountConsistencyModeManager::RegisterProfilePrefs(
+     user_prefs::PrefRegistrySyncable* registry) {
+-  registry->RegisterBooleanPref(prefs::kSigninAllowedOnNextStartup, true);
++  // Cloud Chromium: Google sign-in is not offered; the CloudChromium account
++  // takes its place (design 04-account-sync, section B step 4).
++  registry->RegisterBooleanPref(prefs::kSigninAllowedOnNextStartup, false);
+ }
+ 
+ // static
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..cf2040a2e4e05d4a87e30c213540a4131794ebb1 100644
 --- a/chrome/browser/ui/BUILD.gn
@@ -58220,7 +58715,7 @@ index 6c4d27a5f2ba3b25edaea8a19fa5c020622bcb46..9bd25c96e5224c8c90629c7f0ff7fdc0
  
  #endif  // CHROME_BROWSER_UI_TOOLBAR_APP_MENU_ICON_CONTROLLER_H_
 diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
-index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..35f6f3b1563cb76c9dabc2e0f0ccb02754dfb510 100644
+index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..044c6e15f553e8cef97ec565f418da9eceeced41 100644
 --- a/chrome/browser/ui/toolbar/app_menu_model.cc
 +++ b/chrome/browser/ui/toolbar/app_menu_model.cc
 @@ -25,6 +25,11 @@
@@ -58235,7 +58730,19 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..35f6f3b1563cb76c9dabc2e0f0ccb027
  #include "chrome/browser/defaults.h"
  #include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
  #include "chrome/browser/enterprise/util/managed_browser_utils.h"
-@@ -1258,6 +1263,17 @@ void AppMenuModel::ExecuteCommand(int command_id, int event_flags) {
+@@ -302,6 +307,11 @@ struct SigninSectionInfo {
+ 
+ SigninSectionInfo ComputeSigninSectionInfo(Profile* profile) {
+   SigninSectionInfo info;
++  // Cloud Chromium: Google sign-in is not offered (the CloudChromium account
++  // replaces it), so the menu has no sign-in or sync promo section.
++  if (!profile->GetPrefs()->GetBoolean(prefs::kSigninAllowed)) {
++    return info;
++  }
+   // TODO(crbug.com/440342282): Support personalized signin button.
+   if (!CanOfferSignin(profile, GaiaId(), /*email=*/std::string(),
+                       /*allow_account_from_other_profile=*/true)
+@@ -1258,6 +1268,17 @@ void AppMenuModel::ExecuteCommand(int command_id, int event_flags) {
    LogMenuMetrics(command_id);
  
    switch (command_id) {
@@ -58253,7 +58760,7 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..35f6f3b1563cb76c9dabc2e0f0ccb027
      case IDC_SHOW_BOOKMARK_SIDE_PANEL:
      case IDC_SHOW_HISTORY_CLUSTERS_SIDE_PANEL:
      case IDC_SHOW_READING_MODE_SIDE_PANEL:
-@@ -1992,6 +2008,14 @@ bool AppMenuModel::IsCommandIdEnabled(int command_id) const {
+@@ -1992,6 +2013,14 @@ bool AppMenuModel::IsCommandIdEnabled(int command_id) const {
    }
  
    switch (command_id) {
@@ -58268,7 +58775,7 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..35f6f3b1563cb76c9dabc2e0f0ccb027
      case IDC_NEW_INCOGNITO_WINDOW:
        return IncognitoModePrefs::IsIncognitoAllowed(browser_->GetProfile());
      default:
-@@ -2063,7 +2087,18 @@ void AppMenuModel::Build() {
+@@ -2063,7 +2092,18 @@ void AppMenuModel::Build() {
              ? kRocketLaunchIcon
              : kBrowserToolsUpdateChromeRefreshOldIcon,
          ui::kColorMenuIconOnEmphasizedBackground, kDefaultIconSize);
@@ -58288,7 +58795,7 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..35f6f3b1563cb76c9dabc2e0f0ccb027
        AddItemWithIcon(IDC_UPGRADE_DIALOG, GetUpgradeDialogTitleText(),
                        update_icon);
        AddSeparator(ui::SPACING_SEPARATOR);
-@@ -2090,6 +2125,12 @@ void AppMenuModel::Build() {
+@@ -2090,6 +2130,12 @@ void AppMenuModel::Build() {
        this, IDC_NEW_WINDOW, IDS_NEW_WINDOW,
        features::IsRoundedIconsEnabled() ? kNewWindowIcon : kNewWindowOldIcon);
  
@@ -58301,6 +58808,29 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..35f6f3b1563cb76c9dabc2e0f0ccb027
    // This menu item is not visible in Guest Mode. If incognito mode is not
    // available, it will be shown in disabled state. (crbug.com/40703208)
    if (!browser_->GetProfile()->IsGuestSession()) {
+diff --git a/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc b/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
+index 01a5fb2c0f51a0ba6a660a7ee98cd77d02909750..cd3e977292afed0f6800d82da0c578e15fc546ba 100644
+--- a/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
+@@ -48,6 +48,7 @@
+ #include "components/prefs/pref_service.h"
+ #include "components/prefs/scoped_user_pref_update.h"
+ #include "components/search/ntp_features.h"
++#include "components/signin/public/base/signin_pref_names.h"
+ #include "components/send_tab_to_self/features.h"
+ #include "components/send_tab_to_self/stub_send_tab_to_self_sync_service.h"
+ #include "components/signin/public/base/consent_level.h"
+@@ -663,6 +664,10 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelSigninPromoTest, SignedIn) {
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(AppMenuModelSigninPromoTest, SignedOut) {
++  // Cloud Chromium: Google sign-in is off by default (see
++  // GoogleSigninIsNotOffered in cloud_account_settings_browsertest.cc). This
++  // test covers the promo when it is allowed, so turn sign-in on.
++  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kSigninAllowed, true);
+   base::HistogramTester histogram_tester;
+   AppMenuModel model(this, browser());
+   model.Init();
 diff --git a/chrome/browser/ui/unload_controller.cc b/chrome/browser/ui/unload_controller.cc
 index 201af07cf7cbe30e3032783cee1f6f7f9bfbc432..41909b8dce4f69bf0c0357b7a47fde8dcabb2c1e 100644
 --- a/chrome/browser/ui/unload_controller.cc
@@ -62739,6 +63269,23 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..7dfc5e4fee74b1e136735fcbfc309306
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
    raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
    int resize_area_width_;
+diff --git a/chrome/browser/ui/views/profiles/profile_menu_view.cc b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+index 09df1bd71d6dcc65e1b316e7312793ecf45fbe4a..668561b3d1d8f9efdcf5c0b0e46d67da28ce69cc 100644
+--- a/chrome/browser/ui/views/profiles/profile_menu_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+@@ -758,6 +758,12 @@ ProfileMenuView::GetIdentitySectionParams(const ProfileAttributesEntry& entry) {
+   switch (signin_util::GetSignedInState(identity_manager)) {
+     case signin_util::SignedInState::kSignedOut:
+     case signin_util::SignedInState::kWebOnlySignedIn: {
++      // Cloud Chromium: Google sign-in is not offered, so the profile menu
++      // has no sign-in or sync promo. The avatar button and the profile
++      // switcher stay.
++      if (!profile().GetPrefs()->GetBoolean(prefs::kSigninAllowed)) {
++        break;
++      }
+       signin::AccountPreviewDataService* account_preview_data_service =
+           AccountPreviewDataServiceFactory::GetForProfile(&profile());
+       AccountInfo account_info_for_promos =
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 index 4c53686233f550e3ced7fdf4a75c85301fea17a9..e12798585e607603ec2a1a0dd011279df9f0733b 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
@@ -67165,19 +67712,37 @@ index 0000000000000000000000000000000000000000..28a447f0386917b2f34f4c1c9f2ea0fe
 +
 +#endif  // CHROME_BROWSER_UI_WEBUI_CLOUD_CHROME_STATUS_CLOUD_CHROME_STATUS_UI_H_
 diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
-index 9c9878f6450b4c14b71cdce0c401410fea83c308..64a73af76f1ec96f10d57700a324765a97413e97 100644
+index 9c9878f6450b4c14b71cdce0c401410fea83c308..5ed17aed60afb78a74708f3b6a694f537bb30333 100644
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
-@@ -183,6 +183,7 @@ source_set("impl") {
+@@ -17,6 +17,7 @@ source_set("settings") {
+     "captions_handler.h",
+     "custom_home_pages_table_model.h",
+     "dictation_handler.h",
++    "cloud_account_handler.h",
+     "downloads_handler.h",
+     "font_handler.h",
+     "glic_handler.h",
+@@ -138,6 +139,7 @@ source_set("impl") {
+   public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+ 
+   sources = [
++    "cloud_account_handler.cc",
+     "about_handler.cc",
+     "accessibility_main_handler.cc",
+     "appearance_handler.cc",
+@@ -183,6 +185,9 @@ source_set("impl") {
  
    deps = [
      ":settings",
++    "//chrome/browser/cloud_chrome:account",
++    "//chrome/browser/cloud_chrome:launcher",
 +    "//chrome/browser/cloud_chrome:update",
      "//chrome/app:command_ids",
      "//chrome/app:generated_resources",
      "//chrome/app/vector_icons",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 35b8312c5630ec5d275b24d61d542fd1efa7033c..bad13d003f54031849eb32fb7d76d036ad01d8dc 100644
+index 35b8312c5630ec5d275b24d61d542fd1efa7033c..c457102bce89fa1fd971dc0f4fb7eb968536c656 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -20,6 +20,7 @@
@@ -67236,11 +67801,29 @@ index 35b8312c5630ec5d275b24d61d542fd1efa7033c..bad13d003f54031849eb32fb7d76d036
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1267,6 +1302,16 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1267,6 +1302,34 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
    // UI no longer exists.
    static constexpr webui::LocalizedString kLocalizedStrings[] = {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
 +      {"labsPageTitle", IDS_SETTINGS_LABS_PAGE_TITLE},
++      {"cloudAccountSignedInAs", IDS_SETTINGS_CLOUD_ACCOUNT_SIGNED_IN_AS},
++      {"cloudAccountPageTitle", IDS_SETTINGS_CLOUD_ACCOUNT_PAGE_TITLE},
++      {"cloudAccountSignedOut", IDS_SETTINGS_CLOUD_ACCOUNT_SIGNED_OUT},
++      {"cloudAccountSignedOutDescription", IDS_SETTINGS_CLOUD_ACCOUNT_SIGNED_OUT_DESCRIPTION},
++      {"cloudAccountSignIn", IDS_SETTINGS_CLOUD_ACCOUNT_SIGN_IN},
++      {"cloudAccountSigningIn", IDS_SETTINGS_CLOUD_ACCOUNT_SIGNING_IN},
++      {"cloudAccountCancel", IDS_SETTINGS_CLOUD_ACCOUNT_CANCEL},
++      {"cloudAccountSignOut", IDS_SETTINGS_CLOUD_ACCOUNT_SIGN_OUT},
++      {"cloudAccountLinkFailed", IDS_SETTINGS_CLOUD_ACCOUNT_LINK_FAILED},
++      {"cloudAccountSystemId", IDS_SETTINGS_CLOUD_ACCOUNT_SYSTEM_ID},
++      {"cloudAccountSystemIdNone", IDS_SETTINGS_CLOUD_ACCOUNT_SYSTEM_ID_NONE},
++      {"cloudAccountSandbox", IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX},
++      {"cloudAccountSandboxNone", IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_NONE},
++      {"cloudAccountSandboxRunning", IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_RUNNING},
++      {"cloudAccountSandboxWaitlist", IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_WAITLIST},
++      {"cloudAccountSandboxError", IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_ERROR},
++      {"cloudAccountTabSync", IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC},
++      {"cloudAccountTabSyncDescription", IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC_DESCRIPTION},
 +      {"labsCloudBrowsingTitle", IDS_SETTINGS_LABS_CLOUD_BROWSING_TITLE},
 +      {"labsCloudBrowsingDescription",
 +       IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION},
@@ -67253,6 +67836,26 @@ index 35b8312c5630ec5d275b24d61d542fd1efa7033c..bad13d003f54031849eb32fb7d76d036
        {"generalPageTitle", IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
+diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
+index e1e844fb92cca699970e6958adf72979889092e2..a3e78770f6887b084127dd40003c4f62544a7714 100644
+--- a/chrome/browser/ui/webui/settings/settings_ui.cc
++++ b/chrome/browser/ui/webui/settings/settings_ui.cc
+@@ -196,6 +196,7 @@
+ #include "chrome/browser/ui/webui/cr_components/signin/signin_utils_handler.h"
+ #include "chrome/browser/ui/webui/cr_components/theme_color_picker/theme_color_picker_handler.h"
+ #include "chrome/browser/ui/webui/settings/captions_handler.h"
++#include "chrome/browser/ui/webui/settings/cloud_account_handler.h"
+ #include "chrome/browser/ui/webui/settings/settings_default_browser_handler.h"
+ #include "chrome/browser/ui/webui/settings/settings_manage_profile_handler.h"
+ #include "chrome/browser/ui/webui/settings/system_handler.h"
+@@ -304,6 +305,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+   AddSettingsPageUIHandler(
+       std::make_unique<CaptionsHandler>(profile->GetPrefs()));
+   AddSettingsPageUIHandler(std::make_unique<DefaultBrowserHandler>());
++  AddSettingsPageUIHandler(std::make_unique<CloudAccountHandler>());
+   AddSettingsPageUIHandler(std::make_unique<ManageProfileHandler>(profile));
+   AddSettingsPageUIHandler(std::make_unique<SystemHandler>());
+ 
 diff --git a/chrome/chrome_paks.gni b/chrome/chrome_paks.gni
 index bf4f4183dc28488c6b04370f45f96ae44aefc51f..5a0fbe42c07c67f792a7e153d0a2c54ce063225f 100644
 --- a/chrome/chrome_paks.gni
@@ -67345,10 +67948,10 @@ index 58a7df2b46a1479924464c847d7879d02baa9694..11e4b9337fb6ac134b5a524122c1d3d7
  inline constexpr char kEnableBookmarkUndo[] = "enable-bookmark-undo";
  
 diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
-index a4b175a64f5a58eec344df0b38c49df459f16ba7..c09ca6c0124af4ea02b7321e168f029336a346ca 100644
+index a4b175a64f5a58eec344df0b38c49df459f16ba7..92a1f2ba25d9cc0d5b0d50e4880e57780d52c607 100644
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
-@@ -3296,6 +3296,27 @@ inline constexpr char kCpuPerformanceTierOverride[] =
+@@ -3296,6 +3296,34 @@ inline constexpr char kCpuPerformanceTierOverride[] =
  // Value indicating that the CPU performance tier has not been overridden.
  inline constexpr int kCpuPerformanceTierOverrideNone = -1;
  
@@ -67366,6 +67969,13 @@ index a4b175a64f5a58eec344df0b38c49df459f16ba7..c09ca6c0124af4ea02b7321e168f0293
 +// chrome://settings/labs.
 +inline constexpr char kCloudChromeBrowsingEnabled[] =
 +    "cloud_chrome.browsing_enabled";
++
++// Cloud Chromium: whether this profile's open tabs are synced to the
++// CloudChromium account (design 04-account-sync, section D). On by default; it
++// has an effect only while the browser is signed in to the account. The user
++// turns it off with "Sync open tabs" in chrome://settings/cloudAccount.
++inline constexpr char kCloudChromeTabSyncEnabled[] =
++    "cloud_chrome.tab_sync_enabled";
 +
 +// Cloud Chromium: whether the user dismissed the first-run Cloud browsing hint
 +// card in the Space sidebar. Persisted so the hint is shown only until it is
@@ -67916,6 +68526,20 @@ index b071895a60c7f05fdafa8ed76b41a9ad970ee60a..150796d6cb99b6454803598b6988848a
        </message>
      </if>
    </if>
+diff --git a/components/tabs/public/tab_context_menu_command.h b/components/tabs/public/tab_context_menu_command.h
+index 125d83fd5d378d40a3249a6b10596ac94874715e..6814d4608835fda8c0e6163738098a91b231b425 100644
+--- a/components/tabs/public/tab_context_menu_command.h
++++ b/components/tabs/public/tab_context_menu_command.h
+@@ -38,6 +38,9 @@ enum TabContextMenuCommand {
+   CommandGlicCreateNewChat,
+   CommandGlicSwitchToRecentConversation,
+   CommandGlicUnshare,
++  // CloudChromium: open chrome://cloud-chrome-remote to move this tab into a
++  // Cloud Space.
++  CommandMoveToCloudSpace,
+ };
+ // LINT.ThenChange(//tools/metrics/histograms/metadata/tab/histograms.xml:TabContextMenuCommand)
+ 
 diff --git a/content/browser/devtools/devtools_video_consumer.cc b/content/browser/devtools/devtools_video_consumer.cc
 index 2b5f2f0c5e85e858a4dffb19eefa639147339115..c43c923d70fb0acae2adfe0dfe7209dd3eb5a31a 100644
 --- a/content/browser/devtools/devtools_video_consumer.cc
