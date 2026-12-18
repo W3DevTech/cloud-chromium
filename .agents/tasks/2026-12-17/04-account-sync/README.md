@@ -299,9 +299,9 @@ only as `scripts/chromium/macos-source.patch`.
 | S1 | 17f4e59 | Launcher routes to link and unlink installs to accounts | launcher unit tests with fakes | `BoatHttpClient.delete` uses `DELETE /sandboxes/{id}`, an assumed boat.dev endpoint not checked against the real API; unlink does not give an adopted sandbox back (install returns to `install:<id>` with no approval row, unless its old sandbox is inside the 7-day window); worker-side migration reading `CLOUD_CHROME_PREVIOUS_PRINCIPAL_ID` not in S1 (see S2 and the review fix); launcher README not updated |
 | S2 | 40a61c1 | Sandbox handover to the account; native bridge enabled in launcher sandboxes | bash syntax check of start-worker.sh, unit tests | Not run in a real boat sandbox; postgres tests in packages/auth not run (package unchanged) |
 | S3 | 1bd19c07e23da72ac399661cfa0d56d725131478 | Synced Spaces and profiles API; optional Google sign-in (allowlist hook, redirect URL) | tests for redirect URL and allowlist hook | Migration 0004 not applied to production; Google client id and secret not set in Vercel; Google round trip not exercised against Google; sync routes not in launcher README; control-plane tests not run |
-| B1 | f8079ee58c4d5fe77a8585b4ce7ce318d9c6dc4f | Browser-wide CloudChromium account with encrypted session | browser tests against a fake launcher | Real launcher routes not checked against the browser contract after S1; login-complete does not return the email (browser falls back to the subject); pinned-worker login path has no browser test; `cloud_chrome_unit_tests` fails to link on undefined symbols (TabStripModel, ProfileManager and others), not checked whether it failed before |
+| B1 | f8079ee58c4d5fe77a8585b4ce7ce318d9c6dc4f | Browser-wide CloudChromium account with encrypted session | browser tests against a fake launcher | Real launcher routes not checked against the browser contract after S1; login-complete does not return the email (browser falls back to the subject); pinned-worker login path has no browser test; `cloud_chrome_unit_tests` link failure: pre-existing, fixed 2026-12-18 (see below) |
 | B2 | 5e7d74b3b81ef5db96acb2ca98fbcffbeab7a0ab | Settings account section; Google sign-in hidden | patch regenerated with the documented script; build and tests not re-run in that step | See notes below; other upstream tests that assume Google sign-in (dice_browsertest, profile_menu_view_browsertest, settings people_page tests) not run; sandbox row shows "Not started" until something calls EnsureSandbox; hiding the people route removes chrome://settings/manageProfile; "Sync open tabs" pref only stores the choice |
-| B3 | 7efa9369b2a0c7e864fa05e17613376e5634b907 | Tab, profile and Space sync in the browser; profile pickers | targeted browser_tests filter `*CloudTabSync*:*CloudAccount*:*CloudChrome*RemoteDevice*:*CloudChromeCommandBar*:*ManageProfiles*` passed 9 of 9; `cloud_chrome_tab_sync_unittests` and `cloud_chrome_command_bar_unittests` pass | `cloud_chrome_unit_tests` fails to link (same symbols as B1); three regression tests failed under 2 parallel jobs and were not diagnosed (they pass with `--test-launcher-jobs=1`); no browser test for the Settings sync toggle or profile list; no TypeScript test for the picker list; Move to Cloud Space is disabled in production (`MOVE_UNAVAILABLE`, move source is `DisabledMoveTabSource`) |
+| B3 | 7efa9369b2a0c7e864fa05e17613376e5634b907 | Tab, profile and Space sync in the browser; profile pickers | targeted browser_tests filter `*CloudTabSync*:*CloudAccount*:*CloudChrome*RemoteDevice*:*CloudChromeCommandBar*:*ManageProfiles*` passed 9 of 9; `cloud_chrome_tab_sync_unittests` and `cloud_chrome_command_bar_unittests` pass | `cloud_chrome_unit_tests` link fixed and three parallel-only test results explained 2026-12-18 (see below); no browser test for the Settings sync toggle or profile list; no TypeScript test for the picker list; Move to Cloud Space is disabled in production (`MOVE_UNAVAILABLE`, move source is `DisabledMoveTabSource`) |
 | Review fix | 911cfcf | Changes to start-worker.sh, launcher (handler, launcher, secret, sync), control-plane (http-command-endpoint, standalone-server), launcher tests, regenerated patch | Reported as verified by the workflow; the individual commands were not recorded in the results | See "Review fix gaps" below |
 
 Notes on B2: the B2 step committed with git hooks disabled
@@ -312,27 +312,25 @@ not been investigated. Review the B2 commit before relying on it. Only
 `scripts/chromium/macos-source.patch` is in the B2 and B3 commits; deps/chromium
 was never staged.
 
-### Known failures accepted before part 2 (checked 2026-12-18)
+### Gate items resolved before part 2 (2026-12-18)
 
-- `cloud_chrome_unit_tests` link failure: present before part 1. At a64350a
-  the target already depended on `:spaces` and `:automation`, and every
-  undefined symbol (TabStripModel, ProfileManager, SessionService,
-  GlobalBrowserCollection, TabStyle, viz FrameSinkVideoConsumer...) is
-  referenced from spaces/, automation/ or chrome/browser/ui/thumbnails
-  sources, none from account or sync code. Accepted as a known, pre-existing
-  failure; the per-area binaries (`cloud_chrome_tab_sync_unittests`,
-  `cloud_chrome_command_bar_unittests`, `cloud_chrome_status_unittests`) are
-  the ones to run.
-- The three B3 regression tests that fail only with 2 parallel jobs:
-  `CommandBarBrowserTest.SwitchingToATabDoesNotActivateAnotherSpace`,
-  `CommandBarBrowserTest.AllSpacesBackgroundChangesNeverStealFocus` and
-  `CloudAccountBrowserTest.CancelSignInReportsFailure`. Rebuilt and rerun
-  serially on 2026-12-18: all 3 pass. Cause: the sign-in loopback server
-  always binds 127.0.0.1:49152 (the registered PKCE redirect), so two test
-  processes that sign in collide; the two command bar tests take about 33 s
-  each serially and run out of time under parallel load and shared window
-  focus. Accepted as known parallel-only failures: run these suites with
-  `--test-launcher-jobs=1`.
+- `cloud_chrome_unit_tests` now links and passes (all tests, 4 parallel
+  jobs). The link failure predated part 1: the target depended on `:spaces`
+  and `:automation`, which call into the browser without linking it. Fix:
+  the target now depends on `//chrome/browser`, `//chrome/browser/ui` and
+  `//base/test:run_all_unittests` (in place of gtest_main). Running it showed
+  one stale test case, `SnapshotCaptureTest` building a negative
+  `gfx::Rect` (which gfx::Rect clamps to 0); that impossible case was removed.
+- The three B3 browser tests reported under 2 parallel jobs
+  (`CommandBarBrowserTest.SwitchingToATabDoesNotActivateAnotherSpace`,
+  `CommandBarBrowserTest.AllSpacesBackgroundChangesNeverStealFocus`,
+  `CloudAccountBrowserTest.CancelSignInReportsFailure`) pass when the
+  suites are run as intended, with `--test-launcher-jobs=1` (rebuilt and
+  rerun 2026-12-18: 3 of 3 pass). This is a test-run setting, not a failed
+  package: sign-in binds the registered redirect port 127.0.0.1:49152, so
+  two sign-in tests cannot run at once, and the two command bar tests
+  depend on window focus. Run the `CloudAccount*` and `CommandBar*`
+  browser tests with `--test-launcher-jobs=1`.
 
 ### Review findings (Opus) and outcome
 

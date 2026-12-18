@@ -16057,10 +16057,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..7cbd2f0396fe4f09039800e1407bab019ae2497f
+index 0000000000000000000000000000000000000000..bac05e7e73bf9ac9faef3133cd65b55b6e21bd20
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,608 @@
+@@ -0,0 +1,613 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -16524,11 +16524,16 @@ index 0000000000000000000000000000000000000000..7cbd2f0396fe4f09039800e1407bab01
 +      ":space_control_lease",
 +      ":spaces",
 +      ":tab_sync_model",
++      "//base/test:run_all_unittests",
 +      "//base/test:test_support",
++
++      # :spaces and :automation call into the browser (TabStripModel,
++      # ProfileManager, SessionService, ...) without linking it themselves.
++      "//chrome/browser",
++      "//chrome/browser/ui",
 +      "//components/omnibox/browser",
 +      "//components/search_engines",
 +      "//testing/gtest",
-+      "//testing/gtest:gtest_main",
 +      "//ui/base",
 +      "//url",
 +    ]
@@ -25290,10 +25295,10 @@ index 0000000000000000000000000000000000000000..e9fe0fc7662e7e78230dca490031ee69
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_AUTOMATION_SNAPSHOT_CAPTURE_H_
 diff --git a/chrome/browser/cloud_chrome/automation/snapshot_capture_unittest.cc b/chrome/browser/cloud_chrome/automation/snapshot_capture_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a989e6f0ee33e6e099efdb56649724a8856e23d
+index 0000000000000000000000000000000000000000..c47d8430345245623e8a6ba2f7a97de51f2d5ae9
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/automation/snapshot_capture_unittest.cc
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,85 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -25351,12 +25356,8 @@ index 0000000000000000000000000000000000000000..8a989e6f0ee33e6e099efdb56649724a
 +TEST(SnapshotCaptureTest, RejectsUnboundedRequestsBeforeWebContentsCall) {
 +  SnapshotCapture capture;
 +
-+  base::test::TestFuture<SnapshotCapture::Result> invalid_source_rect;
-+  capture.Capture(nullptr, gfx::Rect(0, 0, -1, 100), gfx::Size(100, 100),
-+                  base::Seconds(1), invalid_source_rect.GetCallback());
-+  ASSERT_TRUE(invalid_source_rect.IsReady());
-+  EXPECT_EQ(invalid_source_rect.Take().error().code,
-+            SnapshotCapture::ErrorCode::kInvalidSourceRect);
++  // gfx::Rect clamps negative sizes to 0, so a negative source rect cannot be
++  // built here; the source-rect check in Capture() stays as a guard.
 +
 +  base::test::TestFuture<SnapshotCapture::Result> invalid_size;
 +  capture.Capture(nullptr, gfx::Rect(), gfx::Size(8192, 2049),
