@@ -15,6 +15,7 @@ git -C "$fork" add -u -- chrome content third_party/blink/public/devtools_protoc
   ':(glob)components/*strings*.grd' ':(glob)components/*strings*.grdp' \
   ':(glob)extensions/strings/*.grdp' \
   components/tabs/public/tab_context_menu_command.h \
+  components/sync/service \
   tools/metrics/histograms/metadata/page/histograms.xml \
   tools/metrics/histograms/metadata/profile/enums.xml \
   tools/metrics/histograms/metadata/ui/histograms.xml
@@ -32,7 +33,8 @@ done < <(git -C "$fork" ls-files --others --exclude-standard -z -- \
   chrome/browser/ui/views/cloud_chrome \
   chrome/browser/ui/webui/cloud_chrome_command_bar \
   chrome/browser/ui/webui/cloud_chrome_remote \
-  chrome/browser/ui/webui/cloud_chrome_status)
+  chrome/browser/ui/webui/cloud_chrome_status \
+  components/sync/service/sync_custom_account_source.h)
 if (( ${#product_sources[@]} )); then
   git -C "$fork" add -- "${product_sources[@]}"
 fi

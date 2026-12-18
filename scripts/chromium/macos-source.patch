@@ -16057,10 +16057,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..bac05e7e73bf9ac9faef3133cd65b55b6e21bd20
+index 0000000000000000000000000000000000000000..642f48d095908530409198affc69408566dc5e36
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,613 @@
+@@ -0,0 +1,621 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -16157,6 +16157,8 @@ index 0000000000000000000000000000000000000000..bac05e7e73bf9ac9faef3133cd65b55b
 +# account and reads the other devices' tabs (design 04-account-sync, D and E).
 +source_set("tab_sync") {
 +  sources = [
++    "sync/cloud_sync_account_source.cc",
++    "sync/cloud_sync_account_source.h",
 +    "sync/cloud_tab_sync_service.cc",
 +    "sync/cloud_tab_sync_service.h",
 +  ]
@@ -16164,6 +16166,9 @@ index 0000000000000000000000000000000000000000..bac05e7e73bf9ac9faef3133cd65b55b
 +    ":account",
 +    ":tab_sync_model",
 +    "//base",
++    "//components/signin/public/identity_manager",
++    "//components/sync/service",
++    "//google_apis",
 +    "//url",
 +  ]
 +  deps = [
@@ -16624,6 +16629,7 @@ index 0000000000000000000000000000000000000000..bac05e7e73bf9ac9faef3133cd65b55b
 +        "account/cloud_account_settings_browsertest.cc",
 +        "launcher/cloud_launcher_browsertest.cc",
 +        "status/cloud_status_browsertest.cc",
++        "sync/cloud_account_sync_browsertest.cc",
 +        "sync/cloud_tab_sync_browsertest.cc",
 +        "update/cloud_update_browsertest.cc",
 +      ]
@@ -16665,6 +16671,8 @@ index 0000000000000000000000000000000000000000..bac05e7e73bf9ac9faef3133cd65b55b
 +      "//chrome/browser/ui/views/tabs/dragging:dragging",
 +      "//chrome/test:test_support",
 +      "//components/javascript_dialogs",
++      "//components/sync:test_support",
++      "//components/sync/protocol",
 +      "//content/test:test_support",
 +      "//testing/gtest",
 +      "//url",
@@ -17366,10 +17374,10 @@ index 0000000000000000000000000000000000000000..7948041095ea3304fccc4a672cd2a76c
 +}  // namespace cloud_chrome::account
 diff --git a/chrome/browser/cloud_chrome/account/cloud_account_service.cc b/chrome/browser/cloud_chrome/account/cloud_account_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..10cbdcf2d477d9be75c7d6d23fba4bcff2e0d1c5
+index 0000000000000000000000000000000000000000..200f28de2dfaac1bd1e6452b5b5a09df091bb902
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/account/cloud_account_service.cc
-@@ -0,0 +1,849 @@
+@@ -0,0 +1,853 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17694,18 +17702,22 @@ index 0000000000000000000000000000000000000000..10cbdcf2d477d9be75c7d6d23fba4bcf
 +    forgetting_ = true;
 +  }
 +  loaded_ = true;
++  // Not from inside the OSCrypt callback that got us here: waiters and
++  // observers (tab sync, the launcher client, sync) ask OSCrypt for its
++  // instance, which CHECKs if done re-entrantly.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&CloudAccountService::OnLoadedDeferred,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountService::OnLoadedDeferred() {
 +  std::vector<base::OnceClosure> waiters;
 +  waiters.swap(load_waiters_);
 +  for (base::OnceClosure& waiter : waiters) {
 +    std::move(waiter).Run();
 +  }
 +  Notify();
-+  // Not from inside the OSCrypt callback that got us here: the launcher client
-+  // asks OSCrypt for its own instance, which must not happen re-entrantly.
-+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-+      FROM_HERE,
-+      base::BindOnce(&CloudAccountService::ResumePendingWork,
-+                     weak_factory_.GetWeakPtr()));
++  ResumePendingWork();
 +}
 +
 +void CloudAccountService::ResumePendingWork() {
@@ -18221,10 +18233,10 @@ index 0000000000000000000000000000000000000000..10cbdcf2d477d9be75c7d6d23fba4bcf
 +}  // namespace cloud_chrome::account
 diff --git a/chrome/browser/cloud_chrome/account/cloud_account_service.h b/chrome/browser/cloud_chrome/account/cloud_account_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..bace7a8f042bf33cddaf040bf523f861c227e4e4
+index 0000000000000000000000000000000000000000..6e819e6abc1ba07adb66fe18fe3e8acd481a5be4
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/account/cloud_account_service.h
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,224 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -18362,6 +18374,7 @@ index 0000000000000000000000000000000000000000..bace7a8f042bf33cddaf040bf523f861
 +      base::OnceCallback<void(std::optional<std::string> body, int status)>;
 +
 +  void OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor);
++  void OnLoadedDeferred();
 +  void FinishLoading();
 +  // Retries what a restart interrupted: undoing a leftover link, or linking.
 +  void ResumePendingWork();
@@ -52723,6 +52736,520 @@ index 0000000000000000000000000000000000000000..4e0b73b22eeb8b42252da777abb9dd0e
 +}  // namespace cloud_chrome::status
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc b/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..c946b3c74c7d48e41509d5d44d048716d76d327f
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc
+@@ -0,0 +1,320 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Spike for design 04-account-sync, section F ("Browser auth"): Chromium's own
++// sync engine runs for a CloudChromium account and not for a Google one.
++//
++// The browser signs in to the CloudChromium account through CloudAccountService
++// against a fake launcher. Sync then starts against an in-test sync server (the
++// FakeServer behind EmbeddedFakeServerAdapter) reached over HTTP with
++// --sync-url. The tests check that the Authorization header of the sync
++// requests carries this install's bearer, that the account is a consumer
++// account (so HISTORY is not stopped), and that a bookmark added locally
++// reaches the server.
++
++#include <atomic>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/path_service.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/synchronization/lock.h"
++#include "base/test/run_until.h"
++#include "base/test/test_future.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/sync/sync_service_factory.h"
++#include "chrome/browser/ui/browser.h"
++#include "chrome/common/chrome_paths.h"
++#include "chrome/common/chrome_switches.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/signin/public/identity_manager/account_info.h"
++#include "components/sync/base/command_line_switches.h"
++#include "components/sync/base/data_type.h"
++#include "components/sync/base/user_selectable_type.h"
++#include "components/sync/protocol/entity_specifics.pb.h"
++#include "components/sync/protocol/sync_entity.pb.h"
++#include "components/sync/service/sync_service.h"
++#include "components/sync/service/sync_token_status.h"
++#include "components/sync/service/sync_user_settings.h"
++#include "components/sync/test/embedded_fake_server_adapter.h"
++#include "components/sync/test/fake_server.h"
++#include "content/public/test/browser_test.h"
++#include "net/base/url_util.h"
++#include "net/test/embedded_test_server/embedded_test_server.h"
++#include "net/test/embedded_test_server/http_request.h"
++#include "net/test/embedded_test_server/http_response.h"
++#include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "url/origin.h"
++
++namespace cloud_chrome::tab_sync {
++namespace {
++
++constexpr char kInstallId[] = "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
++constexpr char kInstallToken[] =
++    "cci_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
++constexpr char kSessionToken[] = "session-token-0123456789abcdefghijklmnop";
++constexpr char kEmail[] = "ada@example.test";
++constexpr char kSubject[] = "https://example.test/auth#user-1";
++constexpr char kState[] = "state-0123456789abcdefghijklmnop";
++constexpr char kCode[] = "code-0123456789abcdefghijklmnop";
++constexpr char kFlowId[] = "flow-0123456789abcdefghijklmnop";
++
++class CloudAccountSyncBrowserTest : public InProcessBrowserTest {
++ protected:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    launcher_.RegisterRequestHandler(base::BindRepeating(
++        &CloudAccountSyncBrowserTest::ServeLauncher, base::Unretained(this)));
++    ASSERT_TRUE(launcher_.InitializeAndListen());
++    command_line->AppendSwitchASCII(
++        "cloudchromium-launcher-origin-for-testing",
++        launcher_.base_url().GetWithEmptyPath().spec());
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++
++    // The sync server: records the Authorization header of every command, then
++    // lets the FakeServer adapter (registered next) answer it.
++    sync_server_.RegisterRequestHandler(base::BindRepeating(
++        &CloudAccountSyncBrowserTest::RecordSyncRequest,
++        base::Unretained(this)));
++    ASSERT_TRUE(sync_server_.InitializeAndListen());
++    command_line->AppendSwitchASCII(
++        syncer::kSyncServiceURL,
++        sync_server_
++            .GetURL(std::string(fake_server::EmbeddedFakeServerAdapter::kPath))
++            .spec());
++    command_line->AppendSwitch(syncer::kSyncShortInitialRetryOverride);
++    command_line->AppendSwitch(syncer::kSyncShortNudgeDelayForTest);
++  }
++
++  void SetUpOnMainThread() override {
++    // The sync service only reads --sync-url, and starts no engine before the
++    // browser signs in, so the server can be created here.
++    base::FilePath user_data_dir;
++    base::PathService::Get(chrome::DIR_USER_DATA, &user_data_dir);
++    fake_server_ = std::make_unique<fake_server::FakeServer>(
++        user_data_dir.AppendASCII("FakeServer"));
++    adapter_ = std::make_unique<fake_server::EmbeddedFakeServerAdapter>(
++        fake_server_->AsWeakPtr());
++    adapter_->RegisterRequestHandler(sync_server_);
++    launcher_.StartAcceptingConnections();
++    sync_server_handle_ =
++        sync_server_.StartAcceptingConnectionsAndReturnHandle();
++    InProcessBrowserTest::SetUpOnMainThread();
++  }
++
++  void TearDownOnMainThread() override {
++    approval_loader_.reset();
++    adapter_.reset();
++    fake_server_.reset();
++    EXPECT_TRUE(launcher_.ShutdownAndWaitUntilComplete());
++    sync_server_handle_ = {};
++    InProcessBrowserTest::TearDownOnMainThread();
++  }
++
++  std::unique_ptr<net::test_server::HttpResponse> ServeLauncher(
++      const net::test_server::HttpRequest& request) {
++    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
++    response->set_content_type("application/json");
++    const auto origin = request.headers.find("Origin");
++    if (request.method != net::test_server::METHOD_POST ||
++        origin == request.headers.end() ||
++        origin->second !=
++            url::Origin::Create(launcher_.base_url()).Serialize()) {
++      response->set_code(net::HTTP_FORBIDDEN);
++      return response;
++    }
++    const std::optional<base::DictValue> body =
++        base::JSONReader::ReadDict(request.content, base::JSON_PARSE_RFC);
++    if (request.relative_url == "/api/installs/") {
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(std::string("{\"installId\":\"") + kInstallId +
++                            "\",\"installToken\":\"" + kInstallToken + "\"}");
++    } else if (request.relative_url == "/api/product/login/start/") {
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(
++          std::string("{\"flowId\":\"") + kFlowId + "\",\"state\":\"" + kState +
++          "\",\"authorizationUrl\":\"" +
++          launcher_
++              .GetURL(std::string("/auth/authorize?flow=") + kFlowId +
++                      "&state=" + kState)
++              .spec() +
++          "\"}");
++    } else if (request.relative_url == "/api/product/login/complete/") {
++      const std::string* code = body ? body->FindString("code") : nullptr;
++      if (!code || *code != kCode) {
++        response->set_code(net::HTTP_BAD_REQUEST);
++        return response;
++      }
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(
++          std::string("{\"sessionId\":\"") + kSessionToken +
++          "\",\"subjectId\":\"" + kSubject + "\",\"email\":\"" + kEmail +
++          "\",\"credentialType\":\"product-session\",\"expiresAtMs\":" +
++          base::NumberToString(
++              (base::Time::Now() + base::Days(1))
++                  .InMillisecondsFSinceUnixEpoch()) +
++          "}");
++    } else if (request.relative_url == "/api/installs/link/") {
++      response->set_code(net::HTTP_OK);
++      response->set_content("{\"status\":\"linked\"}");
++    } else if (request.relative_url == "/api/installs/unlink/") {
++      response->set_code(net::HTTP_OK);
++      response->set_content("{\"status\":\"unlinked\"}");
++    } else if (request.relative_url == "/api/product/logout/") {
++      response->set_code(net::HTTP_OK);
++      response->set_content("{\"status\":\"revoked\"}");
++    } else {
++      response->set_code(net::HTTP_NOT_FOUND);
++    }
++    return response;
++  }
++
++  // Runs on the server's IO thread. Returns null so the next handler (the
++  // FakeServer adapter) answers.
++  std::unique_ptr<net::test_server::HttpResponse> RecordSyncRequest(
++      const net::test_server::HttpRequest& request) {
++    if (request.GetURL().path() ==
++        std::string(fake_server::EmbeddedFakeServerAdapter::kPath) +
++            "/command/") {
++      const auto it = request.headers.find("Authorization");
++      base::AutoLock lock(lock_);
++      authorizations_.push_back(it == request.headers.end() ? std::string()
++                                                            : it->second);
++    }
++    return nullptr;
++  }
++
++  std::vector<std::string> SyncAuthorizations() {
++    base::AutoLock lock(lock_);
++    return authorizations_;
++  }
++
++  // Stands in for the user's browser after they approve on the sign-in page.
++  void ApproveInBrowser(const GURL& authorization) {
++    std::string state;
++    ASSERT_TRUE(net::GetValueForKeyInQuery(authorization, "state", &state));
++    auto request = std::make_unique<network::ResourceRequest>();
++    request->url = GURL(std::string("http://127.0.0.1:49152/callback?code=") +
++                        kCode + "&state=" + state);
++    approval_loader_ = network::SimpleURLLoader::Create(
++        std::move(request), TRAFFIC_ANNOTATION_FOR_TESTS);
++    approval_loader_->DownloadToString(
++        g_browser_process->shared_url_loader_factory().get(),
++        base::BindOnce([](std::optional<std::string>) {}), 4096);
++  }
++
++  bool SignInAndWaitForLink() {
++    account::CloudAccountService* service = account::CloudAccountService::Get();
++    base::test::TestFuture<bool, const std::string&> result;
++    service->SignIn(
++        base::BindOnce(&CloudAccountSyncBrowserTest::ApproveInBrowser,
++                       base::Unretained(this)),
++        result.GetCallback());
++    return result.Get<0>() &&
++           base::test::RunUntil([&] { return service->linked(); });
++  }
++
++  syncer::SyncService* sync_service() {
++    return SyncServiceFactory::GetForProfile(GetProfile());
++  }
++
++  net::EmbeddedTestServer launcher_;
++  net::EmbeddedTestServer sync_server_;
++  net::test_server::EmbeddedTestServerHandle sync_server_handle_;
++  std::unique_ptr<fake_server::FakeServer> fake_server_;
++  std::unique_ptr<fake_server::EmbeddedFakeServerAdapter> adapter_;
++  std::unique_ptr<network::SimpleURLLoader> approval_loader_;
++  base::Lock lock_;
++  std::vector<std::string> authorizations_;
++};
++
++// Before signing in there is no sync account and no sync request.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest, NoAccountNoSync) {
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return account::CloudAccountService::Get()->loaded();
++  }));
++  ASSERT_NE(nullptr, sync_service());
++  EXPECT_TRUE(sync_service()->GetAccountInfo().IsEmpty());
++  EXPECT_TRUE(sync_service()->GetDisableReasons().Has(
++      syncer::SyncService::DISABLE_REASON_NOT_SIGNED_IN));
++  EXPECT_TRUE(SyncAuthorizations().empty());
++}
++
++// Signing in to the CloudChromium account starts sync with that account as a
++// consumer account. The sync requests carry this install's bearer, history is
++// not stopped by the managed-status check, and a local bookmark reaches the
++// server.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
++                       SignInStartsSyncWithOurBearerAndUploadsBookmarks) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++
++  // The sync account is the CloudChromium one, not a Google account.
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !sync_service()->GetAccountInfo().IsEmpty();
++  }));
++  const CoreAccountInfo account = sync_service()->GetAccountInfo();
++  EXPECT_EQ(kEmail, account.email);
++  EXPECT_EQ(kSubject, account.gaia.ToString());
++  EXPECT_FALSE(sync_service()->HasSyncConsent());
++
++  // Turn on the types we check.
++  syncer::SyncUserSettings* settings = sync_service()->GetUserSettings();
++  settings->SetSelectedType(syncer::UserSelectableType::kBookmarks, true);
++  settings->SetSelectedType(syncer::UserSelectableType::kHistory, true);
++
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetTransportState() ==
++           syncer::SyncService::TransportState::ACTIVE;
++  })) << "transport state "
++      << static_cast<int>(sync_service()->GetTransportState());
++
++  // Our bearer, and only ours, went to the sync server.
++  const std::vector<std::string> authorizations = SyncAuthorizations();
++  ASSERT_FALSE(authorizations.empty());
++  for (const std::string& header : authorizations) {
++    EXPECT_EQ(std::string("Bearer ") + kInstallToken, header);
++  }
++
++  // The consumer status resolved, so the enterprise rule for HISTORY did not
++  // stop it.
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetActiveDataTypes().Has(syncer::HISTORY);
++  }));
++  EXPECT_TRUE(sync_service()->GetActiveDataTypes().Has(syncer::BOOKMARKS));
++
++  // A bookmark added locally reaches the server.
++  bookmarks::BookmarkModel* model =
++      BookmarkModelFactory::GetForBrowserContext(GetProfile());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return model->loaded() && model->account_bookmark_bar_node() != nullptr;
++  }));
++  model->AddURL(model->account_bookmark_bar_node(), 0, u"CloudChromium spike",
++                GURL("https://example.test/spike"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    for (const sync_pb::SyncEntity& entity :
++         fake_server_->GetSyncEntitiesByDataType(syncer::BOOKMARKS)) {
++      if (entity.specifics().bookmark().url() ==
++          "https://example.test/spike") {
++        return true;
++      }
++    }
++    return false;
++  }));
++}
++
++}  // namespace
++}  // namespace cloud_chrome::tab_sync
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.cc b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..f371f4acf491238d145c1e39dccf764c5dd6574e
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.cc
+@@ -0,0 +1,111 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h"
++
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/time/time.h"
++#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "google_apis/gaia/gaia_id.h"
++#include "net/base/net_errors.h"
++
++namespace cloud_chrome::tab_sync {
++namespace {
++
++// The install token does not expire. SyncAuthManager asks again whenever the
++// server rejects the token, so this only bounds how long one is cached.
++constexpr base::TimeDelta kTokenLifetime = base::Hours(1);
++
++}  // namespace
++
++CloudSyncAccountSource::CloudSyncAccountSource(
++    account::CloudAccountService* service)
++    : service_(service) {
++  observation_.Observe(service_);
++}
++
++CloudSyncAccountSource::~CloudSyncAccountSource() = default;
++
++// static
++std::unique_ptr<syncer::SyncCustomAccountSource>
++CloudSyncAccountSource::CreateForProfile() {
++  account::CloudAccountService* service = account::CloudAccountService::Get();
++  if (!service) {
++    return nullptr;
++  }
++  return std::make_unique<CloudSyncAccountSource>(service);
++}
++
++// static
++CoreAccountInfo CloudSyncAccountSource::MakeAccountInfo(
++    const std::string& subject_id,
++    const std::string& email) {
++  CoreAccountInfo info;
++  // The subject is the stable id of the account on the product origin. It
++  // stands where a Gaia id would.
++  info.gaia = GaiaId(subject_id);
++  info.account_id = CoreAccountId::FromGaiaId(info.gaia);
++  info.email = email.empty() ? subject_id : email;
++  return info;
++}
++
++std::optional<CoreAccountInfo> CloudSyncAccountSource::GetAccount() const {
++  // Only a linked install may talk to the sync server: the server maps the
++  // install token to the account through the link. Signing out pauses sync
++  // before the unlink goes out.
++  if (!service_->loaded() || !service_->signed_in() || !service_->linked() ||
++      service_->sign_out_in_progress() || service_->subject_id().empty()) {
++    return std::nullopt;
++  }
++  return MakeAccountInfo(service_->subject_id(), service_->email());
++}
++
++bool CloudSyncAccountSource::IsLoaded() const {
++  return service_->loaded();
++}
++
++void CloudSyncAccountSource::FetchAccessToken(TokenCallback callback) {
++  launcher::CloudLauncherClient* client = launcher::CloudLauncherClient::Get();
++  if (!client || !GetAccount()) {
++    std::move(callback).Run(
++        GoogleServiceAuthError::FromConnectionError(net::ERR_FAILED),
++        signin::AccessTokenInfo());
++    return;
++  }
++  client->EnsureRegistered(base::BindOnce(&CloudSyncAccountSource::OnCredentials,
++                                          weak_factory_.GetWeakPtr(),
++                                          std::move(callback)));
++}
++
++void CloudSyncAccountSource::OnCredentials(
++    TokenCallback callback,
++    std::optional<launcher::InstallCredentials> credentials) {
++  if (!credentials || credentials->install_token.empty() || !GetAccount()) {
++    // Transient: the launcher may be unreachable, or sign-out is under way.
++    std::move(callback).Run(
++        GoogleServiceAuthError::FromConnectionError(net::ERR_FAILED),
++        signin::AccessTokenInfo());
++    return;
++  }
++  signin::AccessTokenInfo info;
++  info.token = credentials->install_token;
++  info.expiration_time = base::Time::Now() + kTokenLifetime;
++  std::move(callback).Run(GoogleServiceAuthError::AuthErrorNone(), info);
++}
++
++void CloudSyncAccountSource::SetAccountChangedCallback(
++    base::RepeatingClosure callback) {
++  changed_callback_ = std::move(callback);
++}
++
++void CloudSyncAccountSource::OnCloudAccountChanged() {
++  if (changed_callback_) {
++    changed_callback_.Run();
++  }
++}
++
++}  // namespace cloud_chrome::tab_sync
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..7dc0353b9d69d6cbf0785a161e1e22d5d75fc704
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h
+@@ -0,0 +1,65 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_SYNC_ACCOUNT_SOURCE_H_
++#define CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_SYNC_ACCOUNT_SOURCE_H_
++
++#include <memory>
++#include <optional>
++
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "components/signin/public/identity_manager/account_info.h"
++#include "components/sync/service/sync_custom_account_source.h"
++
++namespace cloud_chrome::tab_sync {
++
++// Gives Chromium's sync engine the CloudChromium account (design
++// 04-account-sync, section F, "Browser auth"): the account is the one the
++// browser signed in to through CloudAccountService, and the bearer for the sync
++// server is this install's token, which the server ties to that account. It
++// never touches Google's identity stack or OAuth.
++class CloudSyncAccountSource : public syncer::SyncCustomAccountSource,
++                               public account::CloudAccountService::Observer {
++ public:
++  // `service` must outlive this object.
++  explicit CloudSyncAccountSource(account::CloudAccountService* service);
++  CloudSyncAccountSource(const CloudSyncAccountSource&) = delete;
++  CloudSyncAccountSource& operator=(const CloudSyncAccountSource&) = delete;
++  ~CloudSyncAccountSource() override;
++
++  // The source for a new profile's sync service, or null when this browser has
++  // no CloudChromium account service (sync then keeps using Google).
++  static std::unique_ptr<syncer::SyncCustomAccountSource> CreateForProfile();
++
++  // The sync account for a CloudChromium account. Pure; also for tests.
++  static CoreAccountInfo MakeAccountInfo(const std::string& subject_id,
++                                         const std::string& email);
++
++  // syncer::SyncCustomAccountSource:
++  std::optional<CoreAccountInfo> GetAccount() const override;
++  bool IsLoaded() const override;
++  void FetchAccessToken(TokenCallback callback) override;
++  void SetAccountChangedCallback(base::RepeatingClosure callback) override;
++
++  // account::CloudAccountService::Observer:
++  void OnCloudAccountChanged() override;
++
++ private:
++  void OnCredentials(TokenCallback callback,
++                     std::optional<launcher::InstallCredentials> credentials);
++
++  const raw_ptr<account::CloudAccountService> service_;
++  base::RepeatingClosure changed_callback_;
++  base::ScopedObservation<account::CloudAccountService,
++                          account::CloudAccountService::Observer>
++      observation_{this};
++  base::WeakPtrFactory<CloudSyncAccountSource> weak_factory_{this};
++};
++
++}  // namespace cloud_chrome::tab_sync
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_SYNC_ACCOUNT_SOURCE_H_
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543b8ec8008
@@ -61911,6 +62438,33 @@ index 7d4c893cbcd995c48a00631f9cbfd736fb188e63..27b3bedc635a7b288966b63cdfe838de
  }
  
  // static
+diff --git a/chrome/browser/sync/sync_service_factory.cc b/chrome/browser/sync/sync_service_factory.cc
+index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..4b164564170e2cf8e299b0e1d9bf1c7c0f78472f 100644
+--- a/chrome/browser/sync/sync_service_factory.cc
++++ b/chrome/browser/sync/sync_service_factory.cc
+@@ -15,6 +15,9 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/account_settings/account_setting_service_factory.h"
+ #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
++#if !BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h"  // nogncheck
++#endif
+ #include "chrome/browser/autofill/personal_data_manager_factory.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/browser_process.h"
+@@ -406,6 +409,12 @@ std::unique_ptr<KeyedService> BuildSyncService(
+   CHECK(profiles::IsRegularUserProfile(profile));
+ 
+   init_params.sync_client = BuildSyncClient(profile);
++#if !BUILDFLAG(IS_ANDROID)
++  // CloudChromium: sync runs against the CloudChromium account and its token
++  // rather than a Google account (design 04-account-sync, section F).
++  init_params.custom_account_source =
++      cloud_chrome::tab_sync::CloudSyncAccountSource::CreateForProfile();
++#endif
+   init_params.url_loader_factory = profile->GetDefaultStoragePartition()
+                                        ->GetURLLoaderFactoryForBrowserProcess();
+   init_params.create_http_post_provider_factory =
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..cf2040a2e4e05d4a87e30c213540a4131794ebb1 100644
 --- a/chrome/browser/ui/BUILD.gn
@@ -72830,6 +73384,532 @@ index b071895a60c7f05fdafa8ed76b41a9ad970ee60a..150796d6cb99b6454803598b6988848a
        </message>
      </if>
    </if>
+diff --git a/components/sync/service/BUILD.gn b/components/sync/service/BUILD.gn
+index 60d8dc0f7d68a33f78fe9b4045a083021c485eec..7595df66d23335d7958bc4e25ec63a8722d3f601 100644
+--- a/components/sync/service/BUILD.gn
++++ b/components/sync/service/BUILD.gn
+@@ -55,6 +55,7 @@ static_library("service") {
+     "sync_auth_manager.cc",
+     "sync_auth_manager.h",
+     "sync_client.h",
++    "sync_custom_account_source.h",
+     "sync_engine_factory.h",
+     "sync_error.cc",
+     "sync_error.h",
+diff --git a/components/sync/service/sync_auth_manager.cc b/components/sync/service/sync_auth_manager.cc
+index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64d15cd576 100644
+--- a/components/sync/service/sync_auth_manager.cc
++++ b/components/sync/service/sync_auth_manager.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "components/sync/service/sync_auth_manager.h"
+ 
++#include <memory>
++#include <optional>
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
+@@ -101,6 +103,13 @@ void SyncAuthManager::ActiveAccount::StartDeterminingAccountType() {
+     managed_status_finder_.reset();
+     return;
+   }
++  // CloudChromium: an account that arrives with its managed status already
++  // decided (the custom account source's) needs no finder.
++  if (account_info_.managed_status !=
++      signin::AccountManagedStatusFinderOutcome::kPending) {
++    managed_status_finder_.reset();
++    return;
++  }
+   // If there wasn't an account previously, or the account has changed,
+   // recreate the managed-status finder.
+   if (!managed_status_finder_ ||
+@@ -140,9 +149,11 @@ void SyncAuthManager::ActiveAccount::AccountTypeDeterminedAsynchronously() {
+ SyncAuthManager::SyncAuthManager(
+     signin::IdentityManager* identity_manager,
+     Delegate* delegate,
+-    base::TimeDelta account_managed_status_finder_timeout)
++    base::TimeDelta account_managed_status_finder_timeout,
++    std::unique_ptr<SyncCustomAccountSource> custom_account_source)
+     : identity_manager_(identity_manager),
+       delegate_(delegate),
++      custom_account_source_(std::move(custom_account_source)),
+       sync_account_(
+           identity_manager,
+           account_managed_status_finder_timeout,
+@@ -170,12 +181,19 @@ void SyncAuthManager::RegisterForAuthNotifications() {
+   // Initialize the sync account, without (immediately) notifying the delegate
+   // aka the SyncService. (If the account's managed-ness isn't known yet and
+   // gets determined later, that should and will notify the delegate.)
+-  sync_account_.Set(DetermineAccountToUse(identity_manager_));
++  if (custom_account_source_) {
++    custom_account_source_->SetAccountChangedCallback(base::BindRepeating(
++        &SyncAuthManager::OnCustomAccountChanged, base::Unretained(this)));
++  }
++  sync_account_.Set(DetermineAccount());
+ 
+   // If there's already a persistent auth error, also propagate that into our
+   // local state. Note that (as of 2021-01) this shouldn't happen in practice:
+   // Auth errors are not persisted, so it's unlikely that at this point in time
+   // (early during browser startup) an auth error has already been detected.
++  if (custom_account_source_) {
++    return;
++  }
+   const GoogleServiceAuthError token_error =
+       identity_manager_->GetErrorStateOfRefreshTokenForAccount(
+           sync_account_.Get().account_info.account_id);
+@@ -184,7 +202,41 @@ void SyncAuthManager::RegisterForAuthNotifications() {
+   }
+ }
+ 
++SyncAccountInfo SyncAuthManager::DetermineAccount() const {
++  if (!custom_account_source_) {
++    return DetermineAccountToUse(identity_manager_);
++  }
++  std::optional<CoreAccountInfo> account = custom_account_source_->GetAccount();
++  if (!account || account->IsEmpty()) {
++    return SyncAccountInfo();
++  }
++  // A CloudChromium account is a consumer account that signed in
++  // (ConsentLevel::kSignin), never an enterprise one.
++  return {.account_info = *account,
++          .is_sync_consented = false,
++          .managed_status =
++              signin::AccountManagedStatusFinderOutcome::kConsumerNotWellKnown};
++}
++
++void SyncAuthManager::OnCustomAccountChanged() {
++  if (UpdateSyncAccountIfNecessary()) {
++    return;
++  }
++  if (sync_account_.Get().account_info.account_id.empty() &&
++      custom_account_source_->IsLoaded()) {
++    // Like OnRefreshTokensLoaded(): the first time signed out is known.
++    delegate_->SyncAuthAccountStateChanged();
++  }
++}
++
++bool SyncAuthManager::IsFetchingAccessToken() const {
++  return ongoing_access_token_fetch_ || ongoing_custom_access_token_fetch_;
++}
++
+ bool SyncAuthManager::IsActiveAccountInfoFullyLoaded() const {
++  if (custom_account_source_) {
++    return custom_account_source_->IsLoaded();
++  }
+   // The result of DetermineAccountToUse() is influenced by refresh tokens being
+   // loaded due to how IdentityManager::ComputeUnconsentedPrimaryAccountInfo()
+   // is implemented, which requires a refresh token.
+@@ -270,7 +322,7 @@ void SyncAuthManager::ConnectionOpened() {
+   // At this point, we must not already have an access token or an attempt to
+   // get one.
+   DCHECK(access_token_info_.token.empty());
+-  DCHECK(!ongoing_access_token_fetch_);
++  DCHECK(!IsFetchingAccessToken());
+   DCHECK(!request_access_token_retry_timer_.IsRunning());
+ 
+   RequestAccessToken();
+@@ -303,7 +355,7 @@ void SyncAuthManager::ConnectionStatusChanged(ConnectionStatus status) {
+       // error until GAIA succeeds at sending a new token, and we won't request
+       // a new token unless sync reports a token failure. But to be safe, don't
+       // schedule request if this happens.
+-      if (ongoing_access_token_fetch_) {
++      if (IsFetchingAccessToken()) {
+         // A request is already in flight; nothing further needs to be done at
+         // this point.
+         DCHECK(access_token_info_.token.empty());
+@@ -347,9 +399,11 @@ void SyncAuthManager::InvalidateAccessToken() {
+     return;
+   }
+ 
+-  identity_manager_->RemoveAccessTokenFromCache(
+-      sync_account_.Get().account_info.account_id,
+-      signin::OAuthConsumerId::kSync, access_token_info_.token);
++  if (!custom_account_source_) {
++    identity_manager_->RemoveAccessTokenFromCache(
++        sync_account_.Get().account_info.account_id,
++        signin::OAuthConsumerId::kSync, access_token_info_.token);
++  }
+ 
+   access_token_info_ = signin::AccessTokenInfo();
+   delegate_->SyncAuthCredentialsChanged();
+@@ -359,13 +413,14 @@ void SyncAuthManager::ClearAccessTokenAndRequest() {
+   access_token_info_ = signin::AccessTokenInfo();
+   request_access_token_retry_timer_.Stop();
+   ongoing_access_token_fetch_.reset();
++  ongoing_custom_access_token_fetch_ = false;
+   weak_ptr_factory_.InvalidateWeakPtrs();
+   NotifyAccessTokenCallbacks(signin::AccessTokenInfo());
+ }
+ 
+ void SyncAuthManager::ScheduleAccessTokenRequest() {
+   DCHECK(access_token_info_.token.empty());
+-  DCHECK(!ongoing_access_token_fetch_);
++  DCHECK(!IsFetchingAccessToken());
+   DCHECK(!request_access_token_retry_timer_.IsRunning());
+ 
+   request_access_token_retry_timer_.Start(
+@@ -443,7 +498,7 @@ void SyncAuthManager::OnRefreshTokenUpdatedForAccount(
+     // If we already have an access token or previously failed to retrieve one
+     // (and hence the retry timer is running), then request a fresh access token
+     // now. This will also drop the current access token.
+-    DCHECK(!ongoing_access_token_fetch_);
++    DCHECK(!IsFetchingAccessToken());
+     RequestAccessToken();
+   }
+ }
+@@ -505,7 +560,7 @@ void SyncAuthManager::ResetRequestAccessTokenBackoffForTest() {
+ bool SyncAuthManager::UpdateSyncAccountIfNecessary() {
+   DCHECK(registered_for_auth_notifications_);
+ 
+-  const SyncAccountInfo new_account = DetermineAccountToUse(identity_manager_);
++  const SyncAccountInfo new_account = DetermineAccount();
+ 
+   if (sync_account_.Get().account_info.account_id !=
+       new_account.account_info.account_id) {
+@@ -556,7 +611,7 @@ void SyncAuthManager::RequestAccessToken() {
+   DCHECK(connection_open_);
+ 
+   // Only one active request at a time.
+-  if (ongoing_access_token_fetch_) {
++  if (IsFetchingAccessToken()) {
+     DCHECK(access_token_info_.token.empty());
+     DCHECK(!request_access_token_retry_timer_.IsRunning());
+     return;
+@@ -575,6 +630,13 @@ void SyncAuthManager::RequestAccessToken() {
+   // Finally, kick off a new access token fetch.
+   partial_token_status_.token_request_time = base::Time::Now();
+   partial_token_status_.token_response_time = base::Time();
++  if (custom_account_source_) {
++    ongoing_custom_access_token_fetch_ = true;
++    custom_account_source_->FetchAccessToken(
++        base::BindOnce(&SyncAuthManager::AccessTokenFetched,
++                       weak_ptr_factory_.GetWeakPtr()));
++    return;
++  }
+   ongoing_access_token_fetch_ =
+       identity_manager_->CreateAccessTokenFetcherForAccount(
+           sync_account_.Get().account_info.account_id,
+@@ -589,8 +651,9 @@ void SyncAuthManager::AccessTokenFetched(
+     signin::AccessTokenInfo access_token_info) {
+   DCHECK(registered_for_auth_notifications_);
+ 
+-  DCHECK(ongoing_access_token_fetch_);
++  DCHECK(IsFetchingAccessToken());
+   ongoing_access_token_fetch_.reset();
++  ongoing_custom_access_token_fetch_ = false;
+   DCHECK(!request_access_token_retry_timer_.IsRunning());
+ 
+   // Retry without backoff when the request is canceled for the first time. For
+diff --git a/components/sync/service/sync_auth_manager.h b/components/sync/service/sync_auth_manager.h
+index 7233e047cff63645c1e02b5574a041f51cbf66dd..123001a35f752f69be690adb0ddaf40536035b48 100644
+--- a/components/sync/service/sync_auth_manager.h
++++ b/components/sync/service/sync_auth_manager.h
+@@ -20,6 +20,7 @@
+ #include "components/signin/public/identity_manager/account_managed_status_finder_outcome.h"
+ #include "components/signin/public/identity_manager/identity_manager.h"
+ #include "components/sync/engine/connection_status.h"
++#include "components/sync/service/sync_custom_account_source.h"
+ #include "components/sync/service/sync_token_status.h"
+ #include "google_apis/gaia/google_service_auth_error.h"
+ #include "net/base/backoff_entry.h"
+@@ -67,9 +68,13 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
+   // `identity_manager` may be null (this is the case if local Sync is enabled),
+   // but if non-null, must outlive this object. `delegate` must not be null and
+   // must outlive this object.
++  // CloudChromium: if `custom_account_source` is given, it replaces the Google
++  // primary account and OAuth as the source of the account and its token.
+   SyncAuthManager(signin::IdentityManager* identity_manager,
+                   Delegate* delegate,
+-                  base::TimeDelta account_managed_status_finder_timeout);
++                  base::TimeDelta account_managed_status_finder_timeout,
++                  std::unique_ptr<SyncCustomAccountSource>
++                      custom_account_source = nullptr);
+ 
+   SyncAuthManager(const SyncAuthManager&) = delete;
+   SyncAuthManager& operator=(const SyncAuthManager&) = delete;
+@@ -202,6 +207,13 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
+   // anything about any scheduled or ongoing request.
+   void InvalidateAccessToken();
+ 
++  // CloudChromium: the custom account source reported a change.
++  void OnCustomAccountChanged();
++  // CloudChromium: whether an access token request is in flight.
++  bool IsFetchingAccessToken() const;
++  // The account to sync with: DetermineAccountToUse() or the custom source's.
++  SyncAccountInfo DetermineAccount() const;
++
+   // Clears any access token we have, and cancels any pending or scheduled
+   // request for one.
+   void ClearAccessTokenAndRequest();
+@@ -228,6 +240,8 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
+                           signin::IdentityManager::Observer>
+       identity_manager_observation_{this};
+   const raw_ptr<Delegate> delegate_;
++  // CloudChromium: see the constructor. Null for Google accounts.
++  std::unique_ptr<SyncCustomAccountSource> custom_account_source_;
+ 
+   bool registered_for_auth_notifications_ = false;
+ 
+@@ -257,6 +271,8 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
+   // Pending request for an access token. Non-null iff there is a request
+   // ongoing.
+   std::unique_ptr<signin::AccessTokenFetcher> ongoing_access_token_fetch_;
++  // CloudChromium: the same, for a request to `custom_account_source_`.
++  bool ongoing_custom_access_token_fetch_ = false;
+ 
+   // If RequestAccessToken fails with transient error then retry requesting
+   // access token with exponential backoff.
+diff --git a/components/sync/service/sync_auth_manager_unittest.cc b/components/sync/service/sync_auth_manager_unittest.cc
+index a63b3de92c2568feb0d89f2355962409d578e7c9..f722ba74ff14dfb311e309789ea57ce2ae7c5959 100644
+--- a/components/sync/service/sync_auth_manager_unittest.cc
++++ b/components/sync/service/sync_auth_manager_unittest.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "components/sync/service/sync_auth_manager.h"
+ 
++#include <optional>
++
++#include "base/memory/raw_ptr.h"
+ #include "base/run_loop.h"
+ #include "base/test/metrics/histogram_tester.h"
+ #include "base/test/mock_callback.h"
+@@ -17,6 +20,8 @@
+ #include "components/sync/base/features.h"
+ #include "components/sync/engine/connection_status.h"
+ #include "components/sync/engine/sync_credentials.h"
++#include "components/sync/service/sync_custom_account_source.h"
++#include "google_apis/gaia/gaia_id.h"
+ #include "net/base/net_errors.h"
+ #include "services/network/test/test_url_loader_factory.h"
+ #include "testing/gmock/include/gmock/gmock.h"
+@@ -1283,6 +1288,135 @@ TEST_P(SyncAuthManagerTest, FetchAccessTokenReturnsEmptyTokenOnPermanentError) {
+               CREDENTIALS_REJECTED_BY_SERVER));
+ }
+ 
++// CloudChromium: a custom account source replaces the Google primary account
++// and OAuth.
++class FakeCustomAccountSource : public SyncCustomAccountSource {
++ public:
++  std::optional<CoreAccountInfo> GetAccount() const override { return account_; }
++  bool IsLoaded() const override { return loaded_; }
++  void FetchAccessToken(TokenCallback callback) override {
++    ++token_requests_;
++    if (token_.empty()) {
++      std::move(callback).Run(
++          GoogleServiceAuthError::FromConnectionError(net::ERR_FAILED),
++          signin::AccessTokenInfo());
++      return;
++    }
++    std::move(callback).Run(GoogleServiceAuthError::AuthErrorNone(),
++                            signin::AccessTokenInfo(
++                                token_, base::Time::Now() + base::Hours(1), ""));
++  }
++  void SetAccountChangedCallback(base::RepeatingClosure callback) override {
++    changed_ = std::move(callback);
++  }
++
++  void SignIn(const std::string& token) {
++    account_ = CoreAccountInfo();
++    account_->gaia = GaiaId("subject-1");
++    account_->account_id = CoreAccountId::FromGaiaId(account_->gaia);
++    account_->email = "ada@example.test";
++    token_ = token;
++    loaded_ = true;
++    changed_.Run();
++  }
++  void SignOut() {
++    account_.reset();
++    changed_.Run();
++  }
++  void Load() {
++    loaded_ = true;
++    changed_.Run();
++  }
++
++  int token_requests_ = 0;
++
++ private:
++  std::optional<CoreAccountInfo> account_;
++  std::string token_;
++  bool loaded_ = false;
++  base::RepeatingClosure changed_;
++};
++
++class SyncAuthManagerCustomAccountTest : public SyncAuthManagerTest {
++ protected:
++  std::unique_ptr<SyncAuthManager> CreateWithSource() {
++    auto source = std::make_unique<FakeCustomAccountSource>();
++    source_ = source.get();
++    return std::make_unique<SyncAuthManager>(
++        identity_env()->identity_manager(), &delegate(), base::Seconds(5),
++        std::move(source));
++  }
++  raw_ptr<FakeCustomAccountSource, DanglingUntriaged> source_ = nullptr;
++};
++
++INSTANTIATE_TEST_SUITE_P(Dice_Mirror,
++                         SyncAuthManagerCustomAccountTest,
++                         ::testing::Values(signin::ConsentLevel::kSignin));
++
++TEST_P(SyncAuthManagerCustomAccountTest, UsesTheCustomAccountAsConsumer) {
++  std::unique_ptr<SyncAuthManager> auth_manager = CreateWithSource();
++  auth_manager->RegisterForAuthNotifications();
++  EXPECT_FALSE(auth_manager->IsActiveAccountInfoFullyLoaded());
++  EXPECT_TRUE(auth_manager->GetActiveAccountInfo().account_info.IsEmpty());
++
++  // A Google primary account is ignored.
++  identity_env()->MakePrimaryAccountAvailable("google@email.com",
++                                              signin::ConsentLevel::kSignin);
++  EXPECT_TRUE(auth_manager->GetActiveAccountInfo().account_info.IsEmpty());
++
++  EXPECT_CALL(delegate(), SyncAuthAccountStateChanged);
++  source_->SignIn("bearer-1");
++  EXPECT_TRUE(auth_manager->IsActiveAccountInfoFullyLoaded());
++  const SyncAccountInfo account = auth_manager->GetActiveAccountInfo();
++  EXPECT_EQ("ada@example.test", account.account_info.email);
++  EXPECT_FALSE(account.is_sync_consented);
++  // Decided at once, without the Google finder; never enterprise.
++  EXPECT_EQ(signin::AccountManagedStatusFinderOutcome::kConsumerNotWellKnown,
++            account.managed_status);
++}
++
++TEST_P(SyncAuthManagerCustomAccountTest, FetchesTheCustomToken) {
++  std::unique_ptr<SyncAuthManager> auth_manager = CreateWithSource();
++  auth_manager->RegisterForAuthNotifications();
++  source_->SignIn("bearer-1");
++
++  auth_manager->ConnectionOpened();
++  EXPECT_EQ(1, source_->token_requests_);
++  EXPECT_EQ("bearer-1", auth_manager->GetCredentials().access_token_info.token);
++  EXPECT_EQ(GoogleServiceAuthError::AuthErrorNone(),
++            auth_manager->GetLastAuthError());
++
++  // A rejected token is dropped and asked for again, without IdentityManager.
++  auth_manager->ConnectionStatusChanged(CONNECTION_AUTH_ERROR);
++  EXPECT_TRUE(auth_manager->GetCredentials().access_token_info.token.empty());
++  EXPECT_TRUE(auth_manager->IsRetryingAccessTokenFetchForTest());
++
++  EXPECT_CALL(delegate(), SyncAuthAccountStateChanged);
++  source_->SignOut();
++  EXPECT_TRUE(auth_manager->GetActiveAccountInfo().account_info.IsEmpty());
++  EXPECT_FALSE(auth_manager->IsRetryingAccessTokenFetchForTest());
++}
++
++TEST_P(SyncAuthManagerCustomAccountTest, TransientTokenFailureRetries) {
++  std::unique_ptr<SyncAuthManager> auth_manager = CreateWithSource();
++  auth_manager->RegisterForAuthNotifications();
++  source_->SignIn("");  // The source cannot give a token yet.
++
++  auth_manager->ConnectionOpened();
++  EXPECT_TRUE(auth_manager->GetCredentials().access_token_info.token.empty());
++  EXPECT_TRUE(auth_manager->IsRetryingAccessTokenFetchForTest());
++  EXPECT_FALSE(auth_manager->IsSyncPaused());
++}
++
++TEST_P(SyncAuthManagerCustomAccountTest, SignedOutOnceLoaded) {
++  std::unique_ptr<SyncAuthManager> auth_manager = CreateWithSource();
++  auth_manager->RegisterForAuthNotifications();
++  // The first time "signed out" is known counts as an account state change.
++  EXPECT_CALL(delegate(), SyncAuthAccountStateChanged);
++  source_->Load();
++  EXPECT_TRUE(auth_manager->IsActiveAccountInfoFullyLoaded());
++}
++
+ }  // namespace
+ 
+ }  // namespace syncer
+diff --git a/components/sync/service/sync_custom_account_source.h b/components/sync/service/sync_custom_account_source.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..dc93aba49c146364f3b71a0f3da50b698e4795be
+--- /dev/null
++++ b/components/sync/service/sync_custom_account_source.h
+@@ -0,0 +1,50 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef COMPONENTS_SYNC_SERVICE_SYNC_CUSTOM_ACCOUNT_SOURCE_H_
++#define COMPONENTS_SYNC_SERVICE_SYNC_CUSTOM_ACCOUNT_SOURCE_H_
++
++#include <optional>
++
++#include "base/functional/callback.h"
++#include "components/signin/public/identity_manager/access_token_info.h"
++#include "components/signin/public/identity_manager/account_info.h"
++#include "google_apis/gaia/google_service_auth_error.h"
++
++namespace syncer {
++
++// CloudChromium (design 04-account-sync, section F, "Browser auth"): a source
++// of the sync account and of its bearer token that does not go through
++// IdentityManager and Google's OAuth. SyncAuthManager uses it, when one is
++// given to SyncServiceImpl, instead of the profile's Google primary account.
++//
++// The account is always treated as a consumer account that has not consented
++// to Sync-the-feature (ConsentLevel::kSignin), so history, tabs and the other
++// types are not stopped by the managed-status check.
++class SyncCustomAccountSource {
++ public:
++  using TokenCallback = base::OnceCallback<void(GoogleServiceAuthError,
++                                                signin::AccessTokenInfo)>;
++
++  virtual ~SyncCustomAccountSource() = default;
++
++  // The account to sync with, or nullopt while signed out.
++  virtual std::optional<CoreAccountInfo> GetAccount() const = 0;
++
++  // Whether GetAccount() is final (the saved account has been read).
++  virtual bool IsLoaded() const = 0;
++
++  // Fetches the bearer for the sync server. Runs `callback` once, possibly
++  // synchronously. A transient error (CONNECTION_FAILED) is retried with
++  // backoff; a persistent one pauses sync.
++  virtual void FetchAccessToken(TokenCallback callback) = 0;
++
++  // `callback` runs whenever GetAccount() or IsLoaded() may have changed. Set
++  // once, by SyncAuthManager.
++  virtual void SetAccountChangedCallback(base::RepeatingClosure callback) = 0;
++};
++
++}  // namespace syncer
++
++#endif  // COMPONENTS_SYNC_SERVICE_SYNC_CUSTOM_ACCOUNT_SOURCE_H_
+diff --git a/components/sync/service/sync_service_impl.cc b/components/sync/service/sync_service_impl.cc
+index 1726d1bce505b6afb500c2176182e9f2d7ced568..6e2a57bb38ffb0b30189c85a0790e96076ff2536 100644
+--- a/components/sync/service/sync_service_impl.cc
++++ b/components/sync/service/sync_service_impl.cc
+@@ -233,7 +233,8 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
+       auth_manager_(std::make_unique<SyncAuthManager>(
+           identity_manager_,
+           /*delegate=*/this,
+-          init_params.account_managed_status_finder_timeout)),
++          init_params.account_managed_status_finder_timeout,
++          std::move(init_params.custom_account_source))),
+       channel_(init_params.channel),
+       debug_identifier_(std::move(init_params.debug_identifier)),
+       sync_service_url_(
+diff --git a/components/sync/service/sync_service_impl.h b/components/sync/service/sync_service_impl.h
+index b963a2639297fdb169017709b1ef6193ad20af76..458b50f81481d22c797694fb9fd2f2ab3a438afa 100644
+--- a/components/sync/service/sync_service_impl.h
++++ b/components/sync/service/sync_service_impl.h
+@@ -41,6 +41,7 @@
+ #include "components/sync/service/sync_auth_manager.h"
+ #include "components/sync/service/sync_client.h"
+ #include "components/sync/service/sync_prefs.h"
++#include "components/sync/service/sync_custom_account_source.h"
+ #include "components/sync/service/sync_service.h"
+ #include "components/sync/service/sync_service_crypto.h"
+ #include "components/sync/service/sync_stopped_reporter.h"
+@@ -104,6 +105,9 @@ class SyncServiceImpl : public SyncService,
+     std::string debug_identifier;
+     raw_ptr<os_crypt_async::OSCryptAsync> os_crypt_async = nullptr;
+     base::TimeDelta account_managed_status_finder_timeout = base::Seconds(5);
++    // CloudChromium: when set, the account and its bearer token come from here
++    // instead of the profile's Google account (see SyncAuthManager).
++    std::unique_ptr<SyncCustomAccountSource> custom_account_source;
+   };
+ 
+   explicit SyncServiceImpl(InitParams init_params);
 diff --git a/components/tabs/public/tab_context_menu_command.h b/components/tabs/public/tab_context_menu_command.h
 index 125d83fd5d378d40a3249a6b10596ac94874715e..6814d4608835fda8c0e6163738098a91b231b425 100644
 --- a/components/tabs/public/tab_context_menu_command.h

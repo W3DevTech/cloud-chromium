@@ -250,6 +250,81 @@ without Google.
     "Manage what you sync", off until the person turns them on (or chooses
     "Sync everything").
 
+## Part 2 spike (X0, 2026-12-18)
+
+**Decision: the fallback.** The browser patches `SyncAuthManager`, behind a
+small seam; it does not seed `IdentityManager`. The design named the seeded
+account as the preferred approach, and the spike stopped using it for these
+reasons.
+
+- **Seeding `IdentityManager` reaches too far.** Sync gets its account from
+  `IdentityManager::GetPrimaryAccountInfo(kSignin)` and its token from
+  `CreateAccessTokenFetcherForAccount`, and that goes through
+  `ProfileOAuth2TokenService`. Its refresh token is exchanged at Google's
+  OAuth endpoint. To get our bearer out instead, we would have to replace the
+  token service delegate. We would also have to put a Google-shaped primary
+  account into `AccountTrackerService` and `PrimaryAccountManager`, which
+  requires "sign-in allowed" (decision Q5 turns it off). That signed-in
+  profile would also drive the account reconcilor, the Dice and avatar
+  surfaces and the "You and Google" UI that Q5 hides.
+- **The fallback stays inside `components/sync/service`.** The sync engine only
+  reads the account and the token through `SyncAuthManager`, so nothing else
+  in Chromium learns about the CloudChromium account.
+- **The managed status is decided at once.** `AccountManagedStatusFinder` looks
+  at the email domain, and for an unknown domain it waits on a network lookup.
+  The fallback sets a consumer status directly.
+
+**What was patched** (all in `deps/chromium`, regenerated into
+`scripts/chromium/macos-source.patch`)
+
+| File | Change |
+| --- | --- |
+| `components/sync/service/sync_custom_account_source.h` (new) | `SyncCustomAccountSource`: `GetAccount()`, `IsLoaded()`, `FetchAccessToken()`, `SetAccountChangedCallback()`. |
+| `components/sync/service/sync_auth_manager.{h,cc}` | An optional source. With one, `DetermineAccount()` returns its account with `is_sync_consented = false` (ConsentLevel::kSignin) and `managed_status = kConsumerNotWellKnown`. `RegisterForAuthNotifications` hooks the change callback; `IsActiveAccountInfoFullyLoaded` follows the source; `RequestAccessToken` calls the source and feeds `AccessTokenFetched` (a transient `FromConnectionError` is retried with the existing backoff); `InvalidateAccessToken` skips the `IdentityManager` cache. A source that arrives with its managed status already known skips the finder. Without a source nothing changes. |
+| `components/sync/service/sync_service_impl.{h,cc}`, `BUILD.gn` | `InitParams::custom_account_source` is handed to the `SyncAuthManager`. |
+| `chrome/browser/sync/sync_service_factory.cc` | Sets the source from `CloudSyncAccountSource::CreateForProfile()` (null when the browser has no account service). |
+| `chrome/browser/cloud_chrome/sync/cloud_sync_account_source.{h,cc}` (new, in `:tab_sync`) | The source for `CloudAccountService`. The account is present only when signed in, linked and not signing out; its `gaia` is the account subject and its email the account email. The bearer is this install's token (`CloudLauncherClient::EnsureRegistered`), the same token tab sync uses. The server resolves it to the account through the link; it does not expire, so an expired product session does not stop sync. |
+
+`scripts/chromium/macos-source-patch.sh` now also stages `components/sync/service`
+(tracked changes and the new `sync_custom_account_source.h`), which its path
+list did not cover before; without that the patch would miss the seam.
+
+Consequences for later packages:
+
+- Sync runs in transport mode (`HasSyncConsent()` is false). Types use the
+  account stores (for example `account_bookmark_bar_node()` for bookmarks), and
+  history and tabs are opt-in through `SyncUserSettings::SetSelectedType`.
+- `people_handler.cc` and the other `HasPrimaryAccount` UI gates are not
+  touched yet; X1 handles them.
+- The sync URL is still Chromium's default unless `--sync-url` is set; X1
+  makes it default to the launcher with the `profileSyncId`.
+
+**Evidence** (`CloudAccountSyncBrowserTest`, `cloud_account_sync_browsertest.cc`,
+2 of 2 pass with `--test-launcher-jobs=1`)
+
+- `NoAccountNoSync`: before sign-in the sync account is empty, the disable
+  reason is `NOT_SIGNED_IN`, and no sync request went out.
+- `SignInStartsSyncWithOurBearerAndUploadsBookmarks`: the browser signs in
+  through `CloudAccountService` against a fake launcher and links. Then, with
+  `--sync-url` at an in-test `FakeServer` over HTTP:
+  - `GetAccountInfo()` is the CloudChromium email and subject, and
+    `HasSyncConsent()` is false.
+  - The transport state reaches `ACTIVE`, and every sync command carried
+    `Authorization: Bearer <install token>`.
+  - `HISTORY` and `BOOKMARKS` are active. `HISTORY` fails its precondition for
+    enterprise accounts, so this shows the managed status resolved to consumer.
+  - A bookmark added to the account bookmark bar appears on the fake server.
+- `SyncAuthManagerCustomAccountTest` (4 tests; all 77 `*SyncAuthManager*` tests and
+  the `*SyncService*` unit tests pass) in `sync_auth_manager_unittest.cc` covers
+  the seam: consumer status without the finder, a Google primary account being
+  ignored, token fetch and retry, sign-out, and the first "signed out" being
+  reported once loaded.
+
+**Not covered by the spike:** the real launcher sync route (Y1), the Settings
+and `people_handler.cc` gates, defaults for selected types, a restart with a
+saved session (account present only after the service loads, which the seam
+handles with `IsLoaded()`), and a server-side unlink.
+
 ## Decisions (confirmed by the user, 2026-12-17)
 
 | ID | Question | Answer |
