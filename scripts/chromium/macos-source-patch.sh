@@ -15,7 +15,7 @@ git -C "$fork" add -u -- chrome content third_party/blink/public/devtools_protoc
   ':(glob)components/*strings*.grd' ':(glob)components/*strings*.grdp' \
   ':(glob)extensions/strings/*.grdp' \
   components/tabs/public/tab_context_menu_command.h \
-  components/sync/service \
+  components/sync/service components/sync/base \
   tools/metrics/histograms/metadata/page/histograms.xml \
   tools/metrics/histograms/metadata/profile/enums.xml \
   tools/metrics/histograms/metadata/ui/histograms.xml
@@ -30,6 +30,11 @@ done < <(git -C "$fork" ls-files --others --exclude-standard -z -- \
   chrome/browser/cloud_chrome chrome/browser/resources/cloud_chrome_command_bar \
   chrome/browser/resources/cloud_chrome_remote chrome/browser/resources/cloud_chrome_status \
   chrome/browser/resources/settings/labs_page \
+  chrome/browser/resources/settings/cloud_account_page \
+  chrome/browser/ui/webui/settings/cloud_account_handler.cc \
+  chrome/browser/ui/webui/settings/cloud_account_handler.h \
+  chrome/browser/ui/webui/signin/cloud_account_profiles_handler.cc \
+  chrome/browser/ui/webui/signin/cloud_account_profiles_handler.h \
   chrome/browser/ui/views/cloud_chrome \
   chrome/browser/ui/webui/cloud_chrome_command_bar \
   chrome/browser/ui/webui/cloud_chrome_remote \

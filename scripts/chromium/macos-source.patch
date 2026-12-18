@@ -52738,10 +52738,10 @@ index 0000000000000000000000000000000000000000..4e0b73b22eeb8b42252da777abb9dd0e
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc b/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c946b3c74c7d48e41509d5d44d048716d76d327f
+index 0000000000000000000000000000000000000000..673d4b784a0d6c44b2c2da28ace843050a48bb78
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,865 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -52756,6 +52756,12 @@ index 0000000000000000000000000000000000000000..c946b3c74c7d48e41509d5d44d048716
 +// requests carries this install's bearer, that the account is a consumer
 +// account (so HISTORY is not stopped), and that a bookmark added locally
 +// reaches the server.
++//
++// X1 ("Sync settings under the CloudChromium account") adds: the defaults (open
++// tabs and device info only), no FCM, the sync URL following the profile sync
++// ID, "Manage what you sync" and the passphrase options in Settings, a second
++// profile decrypting data encrypted with a passphrase, and sign-out stopping
++// sync and clearing the account password store.
 +
 +#include <atomic>
 +#include <memory>
@@ -52764,6 +52770,8 @@ index 0000000000000000000000000000000000000000..c946b3c74c7d48e41509d5d44d048716
 +
 +#include "base/command_line.h"
 +#include "base/files/file_path.h"
++#include "base/run_loop.h"
++#include "base/strings/strcat.h"
 +#include "base/functional/bind.h"
 +#include "base/json/json_reader.h"
 +#include "base/path_service.h"
@@ -52775,7 +52783,25 @@ index 0000000000000000000000000000000000000000..c946b3c74c7d48e41509d5d44d048716
 +#include "base/values.h"
 +#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 +#include "chrome/browser/browser_process.h"
++#include "chrome/browser/password_manager/factories/account_password_store_factory.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_test_util.h"
++#include "chrome/browser/sync/sync_invalidations_service_factory.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/test/base/ui_test_utils.h"
++#include "components/password_manager/core/browser/password_store/password_store_interface.h"
++#include "components/password_manager/core/browser/password_store/password_store_results_observer.h"
++#include "components/password_manager/core/browser/password_store/stored_credential.h"
++#include "components/password_manager/core/browser/password_string.h"
++#include "components/sync/invalidations/sync_invalidations_service.h"
++#include "components/sync/protocol/password_specifics.pb.h"
++#include "components/sync/service/sync_service_impl.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/test/browser_test_utils.h"
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_service.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/sync/sync_service_factory.h"
 +#include "chrome/browser/ui/browser.h"
@@ -52817,6 +52843,26 @@ index 0000000000000000000000000000000000000000..c946b3c74c7d48e41509d5d44d048716
 +constexpr char kCode[] = "code-0123456789abcdefghijklmnop";
 +constexpr char kFlowId[] = "flow-0123456789abcdefghijklmnop";
 +
++// Finds the first element matching `selector` anywhere in the page, through
++// shadow roots. Returns null when there is none.
++constexpr char kDeepQuery[] = R"JS(
++  function deepQuery(selector, root = document) {
++    const found = root.querySelector(selector);
++    if (found) {
++      return found;
++    }
++    for (const element of root.querySelectorAll('*')) {
++      if (element.shadowRoot) {
++        const inner = deepQuery(selector, element.shadowRoot);
++        if (inner) {
++          return inner;
++        }
++      }
++    }
++    return null;
++  }
++)JS";
++
 +class CloudAccountSyncBrowserTest : public InProcessBrowserTest {
 + protected:
 +  void SetUpCommandLine(base::CommandLine* command_line) override {
@@ -52835,14 +52881,21 @@ index 0000000000000000000000000000000000000000..c946b3c74c7d48e41509d5d44d048716
 +        &CloudAccountSyncBrowserTest::RecordSyncRequest,
 +        base::Unretained(this)));
 +    ASSERT_TRUE(sync_server_.InitializeAndListen());
-+    command_line->AppendSwitchASCII(
-+        syncer::kSyncServiceURL,
-+        sync_server_
-+            .GetURL(std::string(fake_server::EmbeddedFakeServerAdapter::kPath))
-+            .spec());
++    if (UseSyncUrlOverride()) {
++      command_line->AppendSwitchASCII(
++          syncer::kSyncServiceURL,
++          sync_server_
++              .GetURL(
++                  std::string(fake_server::EmbeddedFakeServerAdapter::kPath))
++              .spec());
++    }
 +    command_line->AppendSwitch(syncer::kSyncShortInitialRetryOverride);
 +    command_line->AppendSwitch(syncer::kSyncShortNudgeDelayForTest);
 +  }
++
++  // Whether --sync-url points at the in-test sync server. Without it the sync
++  // URL is the default one for the profile's sync ID.
++  virtual bool UseSyncUrlOverride() const { return true; }
 +
 +  void SetUpOnMainThread() override {
 +    // The sync service only reads --sync-url, and starts no engine before the
@@ -52976,6 +53029,70 @@ index 0000000000000000000000000000000000000000..c946b3c74c7d48e41509d5d44d048716
 +    return SyncServiceFactory::GetForProfile(GetProfile());
 +  }
 +
++  // Signs in and waits until the sync transport is up.
++  void SignInAndWaitForActive() {
++    ASSERT_TRUE(SignInAndWaitForLink());
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      return sync_service()->GetTransportState() ==
++             syncer::SyncService::TransportState::ACTIVE;
++    })) << "transport state "
++        << static_cast<int>(sync_service()->GetTransportState());
++  }
++
++  // Settings -> CloudChromium account.
++  content::WebContents* OpenSection() {
++    EXPECT_TRUE(ui_test_utils::NavigateToURL(
++        browser(), GURL("chrome://settings/cloudAccount")));
++    return browser()->tab_strip_model()->GetActiveWebContents();
++  }
++
++  // Evaluates `expression` (a JS expression) with deepQuery() available.
++  content::EvalJsResult Js(content::WebContents* web_contents,
++                           const std::string& expression) {
++    return content::EvalJs(web_contents,
++                           base::StrCat({kDeepQuery, expression}));
++  }
++
++  bool WaitForElement(content::WebContents* web_contents,
++                      const std::string& selector) {
++    return base::test::RunUntil([&] {
++      return Js(web_contents, "!!deepQuery('" + selector + "')").ExtractBool();
++    });
++  }
++
++  void Click(content::WebContents* web_contents, const std::string& selector) {
++    ASSERT_TRUE(content::ExecJs(
++        web_contents,
++        base::StrCat({kDeepQuery, "deepQuery('", selector, "').click();"})));
++  }
++
++  // The logins in the account password store of `profile`.
++  std::vector<password_manager::StoredCredential> AccountLogins(
++      Profile* profile) {
++    password_manager::PasswordStoreResultsObserver observer;
++    AccountPasswordStoreFactory::GetForProfile(
++        profile, ServiceAccessType::EXPLICIT_ACCESS)
++        ->GetAllLogins(observer.GetWeakPtr());
++    return observer.WaitForResults();
++  }
++
++  // True when every entity of `type` on the server is encrypted, and there is
++  // at least one that is not a permanent folder.
++  bool ServerEntitiesEncrypted(syncer::DataType type,
++                               const std::string& plaintext) {
++    const std::vector<sync_pb::SyncEntity> entities =
++        fake_server_->GetSyncEntitiesByDataType(type);
++    bool any_encrypted = false;
++    for (const sync_pb::SyncEntity& entity : entities) {
++      if (entity.specifics().SerializeAsString().find(plaintext) !=
++          std::string::npos) {
++        return false;
++      }
++      any_encrypted |= entity.specifics().has_encrypted();
++    }
++    return any_encrypted;
++  }
++
 +  net::EmbeddedTestServer launcher_;
 +  net::EmbeddedTestServer sync_server_;
 +  net::test_server::EmbeddedTestServerHandle sync_server_handle_;
@@ -53060,14 +53177,442 @@ index 0000000000000000000000000000000000000000..c946b3c74c7d48e41509d5d44d048716
 +  }));
 +}
 +
++// Defaults after sign-in: only open tabs (SESSIONS) and device info sync;
++// bookmarks, history, passwords and every other type are off until chosen.
++// Google-only types are never offered. There is no FCM: the sync URL is the
++// in-test server, no invalidation token exists, and sync is not in error.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
++                       DefaultsAreOpenTabsAndDeviceInfoOnly) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetActiveDataTypes().Has(syncer::SESSIONS);
++  }));
++  syncer::SyncUserSettings* settings = sync_service()->GetUserSettings();
++
++  EXPECT_FALSE(settings->IsSyncEverythingEnabled());
++  EXPECT_EQ(syncer::UserSelectableTypeSet({syncer::UserSelectableType::kTabs}),
++            settings->GetSelectedTypes());
++  const syncer::DataTypeSet active = sync_service()->GetActiveDataTypes();
++  EXPECT_TRUE(active.Has(syncer::SESSIONS));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetActiveDataTypes().Has(syncer::DEVICE_INFO);
++  }));
++  for (syncer::DataType off :
++       {syncer::BOOKMARKS, syncer::HISTORY, syncer::PASSWORDS,
++        syncer::AUTOFILL, syncer::PREFERENCES, syncer::THEMES,
++        syncer::EXTENSIONS, syncer::READING_LIST}) {
++    EXPECT_FALSE(sync_service()->GetActiveDataTypes().Has(off))
++        << syncer::DataTypeToDebugString(off);
++  }
++
++  // Wallet, contact info, shared tab groups and send-tab-to-self are not
++  // registered at all, so no toggle can offer them.
++  const syncer::DataTypeSet registered =
++      SyncServiceFactory::GetAsSyncServiceImplForProfileForTesting(
++          GetProfile())
++          ->GetRegisteredDataTypesForTest();
++  for (syncer::DataType google_only :
++       {syncer::AUTOFILL_WALLET_DATA, syncer::AUTOFILL_WALLET_METADATA,
++        syncer::AUTOFILL_WALLET_OFFER, syncer::AUTOFILL_WALLET_USAGE,
++        syncer::AUTOFILL_WALLET_CREDENTIAL, syncer::CONTACT_INFO,
++        syncer::SHARED_TAB_GROUP_DATA, syncer::SEND_TAB_TO_SELF}) {
++    EXPECT_FALSE(registered.Has(google_only))
++        << syncer::DataTypeToDebugString(google_only);
++  }
++  EXPECT_FALSE(settings->GetRegisteredSelectableTypes().Has(
++      syncer::UserSelectableType::kPayments));
++  EXPECT_TRUE(settings->GetRegisteredSelectableTypes().Has(
++      syncer::UserSelectableType::kBookmarks));
++  EXPECT_TRUE(settings->GetRegisteredSelectableTypes().Has(
++      syncer::UserSelectableType::kPasswords));
++
++  // --sync-url overrides the default server.
++  EXPECT_EQ(
++      sync_server_
++          .GetURL(std::string(fake_server::EmbeddedFakeServerAdapter::kPath))
++          .spec(),
++      SyncServiceFactory::GetAsSyncServiceImplForProfileForTesting(
++          GetProfile())
++          ->GetSyncServiceUrlForDebugging()
++          .spec());
++
++  // No FCM: sync never registered for invalidations, and nothing is wrong.
++  syncer::SyncInvalidationsService* invalidations =
++      SyncInvalidationsServiceFactory::GetForProfile(GetProfile());
++  ASSERT_NE(nullptr, invalidations);
++  EXPECT_FALSE(invalidations->GetFCMRegistrationToken().has_value());
++  EXPECT_EQ(syncer::SyncService::UserActionableError::kNone,
++            sync_service()->GetUserActionableError());
++  EXPECT_FALSE(sync_service()->HasUnrecoverableError());
++}
++
++// "Sync everything" is off until chosen, belongs to the account, and syncs the
++// registered types.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest, SyncEverythingIsAnOptIn) {
++  SignInAndWaitForActive();
++  syncer::SyncUserSettings* settings = sync_service()->GetUserSettings();
++  EXPECT_FALSE(settings->IsSyncEverythingEnabled());
++
++  settings->SetSelectedTypes(/*sync_everything=*/true, {});
++  EXPECT_TRUE(settings->IsSyncEverythingEnabled());
++  EXPECT_EQ(settings->GetRegisteredSelectableTypes(),
++            settings->GetSelectedTypes());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetActiveDataTypes().Has(syncer::BOOKMARKS) &&
++           sync_service()->GetActiveDataTypes().Has(syncer::PASSWORDS);
++  }));
++
++  // Turning one type off ends "Sync everything"; the rest stay on.
++  settings->SetSelectedType(syncer::UserSelectableType::kBookmarks, false);
++  EXPECT_FALSE(settings->IsSyncEverythingEnabled());
++  EXPECT_FALSE(settings->GetSelectedTypes().Has(
++      syncer::UserSelectableType::kBookmarks));
++  EXPECT_TRUE(settings->GetSelectedTypes().Has(
++      syncer::UserSelectableType::kPasswords));
++}
++
++// Settings -> CloudChromium account -> "Manage what you sync": the toggles
++// save and change the selected types, and "Sync everything" selects all.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest, ManageWhatYouSyncToggles) {
++  SignInAndWaitForActive();
++  syncer::SyncUserSettings* settings = sync_service()->GetUserSettings();
++  content::WebContents* web_contents = OpenSection();
++
++  // The sync controls and the encryption options are on the account page.
++  ASSERT_TRUE(WaitForElement(web_contents, "settings-sync-controls"));
++  ASSERT_TRUE(WaitForElement(web_contents, "settings-sync-encryption-options"));
++  EXPECT_EQ("Manage what you sync",
++            Js(web_contents, "deepQuery('#syncHeader h2').textContent.trim()")
++                .ExtractString());
++  EXPECT_EQ("Encrypt synced data with your own passphrase",
++            Js(web_contents,
++               "deepQuery('#encryptionHeader h2').textContent.trim()")
++                .ExtractString());
++
++  // Open tabs is on and the other types are off, as after sign-in.
++  ASSERT_TRUE(WaitForElement(web_contents, "#historyToggle"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return Js(web_contents,
++              "deepQuery('settings-sync-controls').syncPrefs !== undefined")
++        .ExtractBool();
++  }));
++  EXPECT_EQ(false, Js(web_contents, "deepQuery('settings-sync-controls')"
++                                    ".syncPrefs.syncAllDataTypes"));
++  EXPECT_EQ(true, Js(web_contents, "deepQuery('settings-sync-controls')"
++                                   ".syncPrefs.tabsSynced"));
++  EXPECT_EQ(false, Js(web_contents, "deepQuery('settings-sync-controls')"
++                                    ".syncPrefs.bookmarksSynced"));
++  // Wallet is not offered.
++  EXPECT_EQ(false, Js(web_contents, "deepQuery('settings-sync-controls')"
++                                    ".syncPrefs.paymentsRegistered"));
++
++  const std::string kBookmarksToggle = "cr-toggle[data-pref=bookmarksSynced]";
++  const std::string kPasswordsToggle = "cr-toggle[data-pref=passwordsSynced]";
++
++  // Each toggle saves and changes the selected types.
++  Click(web_contents, kBookmarksToggle);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return settings->GetSelectedTypes().Has(
++        syncer::UserSelectableType::kBookmarks);
++  }));
++  EXPECT_FALSE(settings->GetSelectedTypes().Has(
++      syncer::UserSelectableType::kPasswords));
++  Click(web_contents, kPasswordsToggle);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return settings->GetSelectedTypes().Has(
++        syncer::UserSelectableType::kPasswords);
++  }));
++  Click(web_contents, "#historyToggle");
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return settings->GetSelectedTypes().Has(
++        syncer::UserSelectableType::kHistory);
++  }));
++  EXPECT_TRUE(settings->GetSelectedTypes().Has(
++      syncer::UserSelectableType::kTabs));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetActiveDataTypes().Has(syncer::BOOKMARKS) &&
++           sync_service()->GetActiveDataTypes().Has(syncer::PASSWORDS) &&
++           sync_service()->GetActiveDataTypes().Has(syncer::HISTORY);
++  }));
++
++  // And back off.
++  Click(web_contents, kBookmarksToggle);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !settings->GetSelectedTypes().Has(
++        syncer::UserSelectableType::kBookmarks);
++  }));
++  EXPECT_TRUE(settings->GetSelectedTypes().Has(
++      syncer::UserSelectableType::kPasswords));
++
++  // "Sync everything" selects every registered type, but not Wallet.
++  Click(web_contents, "cr-radio-button[name=sync-everything]");
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return settings->IsSyncEverythingEnabled();
++  }));
++  EXPECT_EQ(settings->GetRegisteredSelectableTypes(),
++            settings->GetSelectedTypes());
++  EXPECT_FALSE(settings->GetSelectedTypes().Has(
++      syncer::UserSelectableType::kPayments));
++
++  // "Customize" ends it again.
++  Click(web_contents, "cr-radio-button[name=customize-sync]");
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !settings->IsSyncEverythingEnabled();
++  }));
++}
++
++// The signed-out page has no sync controls, and no Google wording is left in
++// the encryption options.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
++                       SyncControlsAppearOnlyWhenSignedIn) {
++  content::WebContents* web_contents = OpenSection();
++  ASSERT_TRUE(WaitForElement(web_contents, "#signIn"));
++  EXPECT_FALSE(Js(web_contents, "!!deepQuery('settings-sync-controls')")
++                   .ExtractBool());
++  SignInAndWaitForActive();
++  ASSERT_TRUE(WaitForElement(web_contents, "settings-sync-encryption-options"));
++  const std::string text =
++      Js(web_contents,
++         "(() => { const e = deepQuery('settings-sync-encryption-options');"
++         " return e.shadowRoot.textContent; })()")
++          .ExtractString();
++  EXPECT_EQ(std::string::npos, text.find("Google")) << text;
++  EXPECT_NE(std::string::npos, text.find("CloudChromium account")) << text;
++}
++
++// Encrypting with an own passphrase: the server cannot read the data, history
++// stops syncing (as in Chrome), and a second profile on the same sync data
++// needs the passphrase and then decrypts.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
++                       PassphraseEncryptsAndSecondProfileDecrypts) {
++  SignInAndWaitForActive();
++  syncer::SyncUserSettings* settings = sync_service()->GetUserSettings();
++  settings->SetSelectedType(syncer::UserSelectableType::kBookmarks, true);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetActiveDataTypes().Has(syncer::BOOKMARKS);
++  }));
++
++  bookmarks::BookmarkModel* model =
++      BookmarkModelFactory::GetForBrowserContext(GetProfile());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return model->loaded() && model->account_bookmark_bar_node() != nullptr;
++  }));
++  model->AddURL(model->account_bookmark_bar_node(), 0, u"Secret page",
++                GURL("https://example.test/secret-page"));
++  const auto on_server = [&](const std::string& needle) {
++    for (const sync_pb::SyncEntity& entity :
++         fake_server_->GetSyncEntitiesByDataType(syncer::BOOKMARKS)) {
++      if (entity.specifics().SerializeAsString().find(needle) !=
++          std::string::npos) {
++        return true;
++      }
++    }
++    return false;
++  };
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return on_server("example.test/secret-page"); }));
++
++  // Own passphrase, as the encryption options do it.
++  EXPECT_TRUE(settings->IsCustomPassphraseAllowed());
++  settings->SetEncryptionPassphrase("hunter2 hunter2");
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return settings->IsUsingExplicitPassphrase(); }));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return ServerEntitiesEncrypted(syncer::BOOKMARKS,
++                                   "example.test/secret-page");
++  }));
++  EXPECT_FALSE(on_server("Secret page"));
++
++  // A second profile on the same sync data.
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  base::FilePath user_data_dir;
++  ASSERT_TRUE(base::PathService::Get(chrome::DIR_USER_DATA, &user_data_dir));
++  Profile& other = profiles::testing::CreateProfileSync(
++      profile_manager, user_data_dir.AppendASCII("Profile 2"));
++  other.GetPrefs()->SetString(
++      prefs::kCloudChromeProfileSyncId,
++      GetProfile()->GetPrefs()->GetString(prefs::kCloudChromeProfileSyncId));
++  syncer::SyncService* other_sync = SyncServiceFactory::GetForProfile(&other);
++  ASSERT_NE(nullptr, other_sync);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !other_sync->GetAccountInfo().IsEmpty() &&
++           other_sync->GetTransportState() ==
++               syncer::SyncService::TransportState::ACTIVE;
++  }));
++  syncer::SyncUserSettings* other_settings = other_sync->GetUserSettings();
++  other_settings->SetSelectedType(syncer::UserSelectableType::kBookmarks, true);
++
++  // It cannot read anything until it has the passphrase.
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return other_settings->IsPassphraseRequired(); }));
++  bookmarks::BookmarkModel* other_model =
++      BookmarkModelFactory::GetForBrowserContext(&other);
++  ASSERT_TRUE(base::test::RunUntil([&] { return other_model->loaded(); }));
++  EXPECT_TRUE(other_model->account_bookmark_bar_node() == nullptr ||
++              other_model->account_bookmark_bar_node()->children().empty());
++  EXPECT_FALSE(other_settings->SetDecryptionPassphrase("wrong passphrase"));
++  EXPECT_TRUE(other_settings->IsPassphraseRequired());
++
++  EXPECT_TRUE(other_settings->SetDecryptionPassphrase("hunter2 hunter2"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !other_settings->IsPassphraseRequired() &&
++           other_model->account_bookmark_bar_node() != nullptr &&
++           !other_model->account_bookmark_bar_node()->children().empty();
++  }));
++  EXPECT_EQ(u"Secret page",
++            other_model->account_bookmark_bar_node()->children()[0]->GetTitle());
++  EXPECT_EQ(GURL("https://example.test/secret-page"),
++            other_model->account_bookmark_bar_node()->children()[0]->url());
++}
++
++// The own-passphrase option of the page works from the UI: the radio button
++// opens the passphrase fields, and saving encrypts.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
++                       PassphraseFromSettingsEncrypts) {
++  SignInAndWaitForActive();
++  content::WebContents* web_contents = OpenSection();
++  ASSERT_TRUE(WaitForElement(web_contents, "settings-sync-encryption-options"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return Js(web_contents,
++              "deepQuery('settings-sync-encryption-options').syncPrefs "
++              "!== null")
++        .ExtractBool();
++  }));
++  Click(web_contents, "cr-radio-button[name=encrypt-with-passphrase]");
++  ASSERT_TRUE(WaitForElement(web_contents, "#passphraseInput"));
++  ASSERT_TRUE(content::ExecJs(
++      web_contents, base::StrCat({kDeepQuery, R"JS(
++        const options = deepQuery('settings-sync-encryption-options');
++        const pass = options.shadowRoot.querySelector('#passphraseInput');
++        const confirm =
++            options.shadowRoot.querySelector('#passphraseConfirmationInput');
++        pass.value = 'correct horse';
++        confirm.value = 'correct horse';
++        pass.dispatchEvent(new CustomEvent('value-changed',
++            {detail: {value: 'correct horse'}}));
++        confirm.dispatchEvent(new CustomEvent('value-changed',
++            {detail: {value: 'correct horse'}}));
++      )JS"})));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !Js(web_contents,
++               "deepQuery('settings-sync-encryption-options')"
++               ".shadowRoot.querySelector('#saveNewPassphrase').disabled")
++                .ExtractBool();
++  }));
++  ASSERT_TRUE(content::ExecJs(
++      web_contents,
++      base::StrCat({kDeepQuery,
++                    "deepQuery('settings-sync-encryption-options')"
++                    ".shadowRoot.querySelector('#saveNewPassphrase')"
++                    ".click();"})));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetUserSettings()->IsUsingExplicitPassphrase();
++  }));
++}
++
++// Signing out stops sync and, as in Chrome, clears the account-scoped password
++// storage; what the server holds stays.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
++                       SignOutStopsSyncAndClearsAccountPasswords) {
++  SignInAndWaitForActive();
++  syncer::SyncUserSettings* settings = sync_service()->GetUserSettings();
++  settings->SetSelectedType(syncer::UserSelectableType::kPasswords, true);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetActiveDataTypes().Has(syncer::PASSWORDS);
++  }));
++
++  password_manager::StoredCredential credential;
++  credential.signon_realm = "https://example.test/";
++  credential.url = GURL("https://example.test/login");
++  credential.username_element = u"user";
++  credential.password_element = u"pass";
++  credential.username_value = u"ada";
++  credential.password_value = password_manager::PasswordString(u"s3cret");
++  credential.date_created = base::Time::Now();
++  credential.in_store = password_manager::PasswordForm::Store::kAccountStore;
++  AccountPasswordStoreFactory::GetForProfile(
++      GetProfile(), ServiceAccessType::EXPLICIT_ACCESS)
++      ->AddLogin(std::move(credential));
++
++  // It reaches the server, which holds it encrypted.
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !fake_server_->GetSyncEntitiesByDataType(syncer::PASSWORDS).empty();
++  }));
++  for (const sync_pb::SyncEntity& entity :
++       fake_server_->GetSyncEntitiesByDataType(syncer::PASSWORDS)) {
++    EXPECT_TRUE(entity.specifics().password().has_encrypted());
++    EXPECT_EQ(std::string::npos,
++              entity.specifics().SerializeAsString().find("s3cret"));
++  }
++  ASSERT_EQ(1u, AccountLogins(GetProfile()).size());
++
++  // Sign out.
++  base::test::TestFuture<bool> signed_out;
++  account::CloudAccountService::Get()->SignOut(signed_out.GetCallback());
++  ASSERT_TRUE(signed_out.Get());
++
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetAccountInfo().IsEmpty() &&
++           sync_service()->GetDisableReasons().Has(
++               syncer::SyncService::DISABLE_REASON_NOT_SIGNED_IN);
++  }));
++  EXPECT_EQ(syncer::SyncService::TransportState::DISABLED,
++            sync_service()->GetTransportState());
++  EXPECT_TRUE(sync_service()->GetActiveDataTypes().empty());
++
++  // The account password store was cleared.
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return AccountLogins(GetProfile()).empty();
++  }));
++
++  // No sync request goes out after sign-out.
++  const size_t requests = SyncAuthorizations().size();
++  base::RunLoop wait;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE, wait.QuitClosure(), base::Seconds(1));
++  wait.Run();
++  EXPECT_EQ(requests, SyncAuthorizations().size());
++  // What the server holds stays.
++  EXPECT_FALSE(
++      fake_server_->GetSyncEntitiesByDataType(syncer::PASSWORDS).empty());
++}
++
++// Without --sync-url the sync server is the CloudChromium one, under the
++// profile's sync ID.
++class CloudAccountSyncDefaultUrlBrowserTest
++    : public CloudAccountSyncBrowserTest {
++ protected:
++  bool UseSyncUrlOverride() const override { return false; }
++};
++
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncDefaultUrlBrowserTest,
++                       DefaultServerFollowsProfileSyncId) {
++  PrefService* prefs = GetProfile()->GetPrefs();
++  // Nothing is made before sign-in.
++  EXPECT_TRUE(prefs->GetString(prefs::kCloudChromeProfileSyncId).empty());
++  ASSERT_TRUE(SignInAndWaitForLink());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !prefs->GetString(prefs::kCloudChromeProfileSyncId).empty();
++  }));
++  const std::string id = prefs->GetString(prefs::kCloudChromeProfileSyncId);
++  EXPECT_TRUE(IsValidProfileSyncId(id));
++  syncer::SyncServiceImpl* impl =
++      SyncServiceFactory::GetAsSyncServiceImplForProfileForTesting(
++          GetProfile());
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return impl->GetSyncServiceUrlForDebugging().spec() ==
++           "https://cloudchromium.w3dev.app/api/sync/" + id;
++  })) << impl->GetSyncServiceUrlForDebugging().spec();
++}
++
 +}  // namespace
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.cc b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..f371f4acf491238d145c1e39dccf764c5dd6574e
+index 0000000000000000000000000000000000000000..cb22383c07d855038659c2f375a3535f04219197
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.cc
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,128 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53080,6 +53625,8 @@ index 0000000000000000000000000000000000000000..f371f4acf491238d145c1e39dccf764c
 +#include "base/functional/bind.h"
 +#include "base/time/time.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
++#include "chrome/common/pref_names.h"
 +#include "google_apis/gaia/gaia_id.h"
 +#include "net/base/net_errors.h"
 +
@@ -53093,8 +53640,9 @@ index 0000000000000000000000000000000000000000..f371f4acf491238d145c1e39dccf764c
 +}  // namespace
 +
 +CloudSyncAccountSource::CloudSyncAccountSource(
-+    account::CloudAccountService* service)
-+    : service_(service) {
++    account::CloudAccountService* service,
++    PrefService* prefs)
++    : service_(service), prefs_(prefs) {
 +  observation_.Observe(service_);
 +}
 +
@@ -53102,12 +53650,12 @@ index 0000000000000000000000000000000000000000..f371f4acf491238d145c1e39dccf764c
 +
 +// static
 +std::unique_ptr<syncer::SyncCustomAccountSource>
-+CloudSyncAccountSource::CreateForProfile() {
++CloudSyncAccountSource::CreateForProfile(PrefService* prefs) {
 +  account::CloudAccountService* service = account::CloudAccountService::Get();
-+  if (!service) {
++  if (!service || !prefs) {
 +    return nullptr;
 +  }
-+  return std::make_unique<CloudSyncAccountSource>(service);
++  return std::make_unique<CloudSyncAccountSource>(service, prefs);
 +}
 +
 +// static
@@ -53172,6 +53720,20 @@ index 0000000000000000000000000000000000000000..f371f4acf491238d145c1e39dccf764c
 +  changed_callback_ = std::move(callback);
 +}
 +
++std::string CloudSyncAccountSource::GetProfileSyncId(bool create) {
++  // The same ID tab and profile sync publish the profile under: made once,
++  // never changed.
++  std::string id = prefs_->GetString(prefs::kCloudChromeProfileSyncId);
++  if (!IsValidProfileSyncId(id)) {
++    if (!create) {
++      return std::string();
++    }
++    id = NewProfileSyncId();
++    prefs_->SetString(prefs::kCloudChromeProfileSyncId, id);
++  }
++  return id;
++}
++
 +void CloudSyncAccountSource::OnCloudAccountChanged() {
 +  if (changed_callback_) {
 +    changed_callback_.Run();
@@ -53181,10 +53743,10 @@ index 0000000000000000000000000000000000000000..f371f4acf491238d145c1e39dccf764c
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7dc0353b9d69d6cbf0785a161e1e22d5d75fc704
+index 0000000000000000000000000000000000000000..0261bf8f9223f1dddef5c3d8dbb4c92eebd4b7f4
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,70 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53199,6 +53761,7 @@ index 0000000000000000000000000000000000000000..7dc0353b9d69d6cbf0785a161e1e22d5
 +#include "base/memory/weak_ptr.h"
 +#include "base/scoped_observation.h"
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "components/prefs/pref_service.h"
 +#include "components/signin/public/identity_manager/account_info.h"
 +#include "components/sync/service/sync_custom_account_source.h"
 +
@@ -53212,15 +53775,17 @@ index 0000000000000000000000000000000000000000..7dc0353b9d69d6cbf0785a161e1e22d5
 +class CloudSyncAccountSource : public syncer::SyncCustomAccountSource,
 +                               public account::CloudAccountService::Observer {
 + public:
-+  // `service` must outlive this object.
-+  explicit CloudSyncAccountSource(account::CloudAccountService* service);
++  // `service` and `prefs` must outlive this object. `prefs` are the profile's.
++  CloudSyncAccountSource(account::CloudAccountService* service,
++                         PrefService* prefs);
 +  CloudSyncAccountSource(const CloudSyncAccountSource&) = delete;
 +  CloudSyncAccountSource& operator=(const CloudSyncAccountSource&) = delete;
 +  ~CloudSyncAccountSource() override;
 +
 +  // The source for a new profile's sync service, or null when this browser has
 +  // no CloudChromium account service (sync then keeps using Google).
-+  static std::unique_ptr<syncer::SyncCustomAccountSource> CreateForProfile();
++  static std::unique_ptr<syncer::SyncCustomAccountSource> CreateForProfile(
++      PrefService* prefs);
 +
 +  // The sync account for a CloudChromium account. Pure; also for tests.
 +  static CoreAccountInfo MakeAccountInfo(const std::string& subject_id,
@@ -53231,6 +53796,7 @@ index 0000000000000000000000000000000000000000..7dc0353b9d69d6cbf0785a161e1e22d5
 +  bool IsLoaded() const override;
 +  void FetchAccessToken(TokenCallback callback) override;
 +  void SetAccountChangedCallback(base::RepeatingClosure callback) override;
++  std::string GetProfileSyncId(bool create) override;
 +
 +  // account::CloudAccountService::Observer:
 +  void OnCloudAccountChanged() override;
@@ -53240,6 +53806,7 @@ index 0000000000000000000000000000000000000000..7dc0353b9d69d6cbf0785a161e1e22d5
 +                     std::optional<launcher::InstallCredentials> credentials);
 +
 +  const raw_ptr<account::CloudAccountService> service_;
++  const raw_ptr<PrefService> prefs_;
 +  base::RepeatingClosure changed_callback_;
 +  base::ScopedObservation<account::CloudAccountService,
 +                          account::CloudAccountService::Observer>
@@ -61997,6 +62564,504 @@ index b6cf0bffe2c5e05270dff10c6586a765c0a73134..6d04016e6e1850759564e23ace7ac69e
          ?hidden="${!this.pageVisibility_.homeButton}"
          pref-key="browser.show_home_button"
          label="$i18n{showHomeButton}"
+diff --git a/chrome/browser/resources/settings/cloud_account_page/cloud_account_browser_proxy.ts b/chrome/browser/resources/settings/cloud_account_page/cloud_account_browser_proxy.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8083e8e5e528ab5eca969a87c2cc26c0d0790655
+--- /dev/null
++++ b/chrome/browser/resources/settings/cloud_account_page/cloud_account_browser_proxy.ts
+@@ -0,0 +1,88 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++/**
++ * @fileoverview A helper object used by the "CloudChromium account" section
++ * to talk to the browser (see cloud_account_handler.cc).
++ */
++
++// clang-format off
++import {sendWithPromise} from 'chrome://resources/js/cr.js';
++// clang-format on
++
++export interface CloudAccountSandbox {
++  // 'none' before a sandbox was requested, then 'running', 'waitlist' or
++  // 'error'.
++  kind: 'none'|'running'|'waitlist'|'error';
++  message: string;
++}
++
++// A profile of the account that this install does not have yet.
++export interface CloudAccountProfile {
++  profileSyncId: string;
++  name: string;
++  avatarIndex: number;
++}
++
++export interface CloudAccountState {
++  // False when the browser has no account service (for example in a guest
++  // session).
++  available: boolean;
++  signedIn: boolean;
++  email: string;
++  displayName: string;
++  linked: boolean;
++  linkError: string;
++  signInInProgress: boolean;
++  // Why the last sign-in or sign-out failed; empty otherwise.
++  message: string;
++  systemId: string;
++  sandbox: CloudAccountSandbox;
++  // "Profiles on your account": the account's profiles not yet on this device.
++  accountProfiles: CloudAccountProfile[];
++}
++
++export interface CloudAccountBrowserProxy {
++  // Gets the current state. Later changes arrive on the
++  // 'cloud-account-changed' WebUI listener.
++  getState(): Promise<CloudAccountState>;
++
++  // Opens the sign-in page in a new tab. The outcome arrives as a state
++  // change.
++  signIn(): void;
++
++  signOut(): void;
++
++  // Creates a local profile for the account profile `profileSyncId` and opens
++  // it. The result arrives as a state change.
++  createProfile(profileSyncId: string): void;
++}
++
++export class CloudAccountBrowserProxyImpl implements CloudAccountBrowserProxy {
++  getState() {
++    return sendWithPromise<CloudAccountState>('cloudAccountGetState');
++  }
++
++  signIn() {
++    chrome.send('cloudAccountSignIn');
++  }
++
++  signOut() {
++    chrome.send('cloudAccountSignOut');
++  }
++
++  createProfile(profileSyncId: string) {
++    chrome.send('cloudAccountCreateProfile', [profileSyncId]);
++  }
++
++  static getInstance(): CloudAccountBrowserProxy {
++    return instance || (instance = new CloudAccountBrowserProxyImpl());
++  }
++
++  static setInstance(obj: CloudAccountBrowserProxy) {
++    instance = obj;
++  }
++}
++
++let instance: CloudAccountBrowserProxy|null = null;
+diff --git a/chrome/browser/resources/settings/cloud_account_page/cloud_account_page.html.ts b/chrome/browser/resources/settings/cloud_account_page/cloud_account_page.html.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..15fb09cf8b562392f1b072e8ee57c3be351caac7
+--- /dev/null
++++ b/chrome/browser/resources/settings/cloud_account_page/cloud_account_page.html.ts
+@@ -0,0 +1,149 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++
++import type {SettingsCloudAccountPageElement} from './cloud_account_page.js';
++
++export function getHtml(this: SettingsCloudAccountPageElement) {
++  // clang-format off
++  return html`<!--_html_template_start_-->
++<settings-section page-title="$i18n{cloudAccountPageTitle}"
++    class="cr-centered-card-container">
++  ${this.isSignedIn_() ? html`
++    <div class="cr-row first" id="signedInRow">
++      <div class="flex cr-padded-text">
++        <div>$i18n{cloudAccountSignedInAs}</div>
++        <div class="secondary" id="email">${this.state_!.email}</div>
++      </div>
++      <div class="separator"></div>
++      <cr-button id="signOut" @click="${this.onSignOutClick_}">
++        $i18n{cloudAccountSignOut}
++      </cr-button>
++    </div>
++  ` : html`
++    <div class="cr-row first" id="signedOutRow">
++      <div class="flex cr-padded-text">
++        <div id="signedOutTitle">$i18n{cloudAccountSignedOut}</div>
++        <div class="secondary">
++          ${this.isSigningIn_() ?
++            html`$i18n{cloudAccountSigningIn}` :
++            html`$i18n{cloudAccountSignedOutDescription}`}
++        </div>
++      </div>
++      <div class="separator"></div>
++      <cr-button class="action-button" id="signIn"
++          ?disabled="${this.isSigningIn_()}"
++          @click="${this.onSignInClick_}">
++        $i18n{cloudAccountSignIn}
++      </cr-button>
++    </div>
++  `}
++  ${this.getMessage_() ? html`
++    <div class="cr-row">
++      <div class="flex cr-padded-text">
++        <div class="secondary" id="message">${this.getMessage_()}</div>
++      </div>
++    </div>
++  ` : ''}
++  <div class="cr-row hr">
++    <div class="flex cr-padded-text">
++      <div>$i18n{cloudAccountSystemId}</div>
++      <div class="secondary" id="systemId">${this.getSystemId_()}</div>
++    </div>
++  </div>
++  <div class="cr-row">
++    <div class="flex cr-padded-text">
++      <div>$i18n{cloudAccountSandbox}</div>
++      <div class="secondary" id="sandbox">${this.getSandboxLabel_()}</div>
++    </div>
++  </div>
++  <settings-toggle-button
++      id="tabSync"
++      class="hr"
++      pref-key="cloud_chrome.tab_sync_enabled"
++      label="$i18n{cloudAccountTabSync}"
++      sub-label="$i18n{cloudAccountTabSyncDescription}">
++  </settings-toggle-button>
++  <settings-toggle-button
++      id="profileSync"
++      class="hr"
++      pref-key="cloud_chrome.profile_sync_enabled"
++      label="$i18n{cloudAccountProfileSync}"
++      sub-label="$i18n{cloudAccountProfileSyncDescription}">
++  </settings-toggle-button>
++  ${this.getAccountProfiles_().length > 0 ? html`
++    <div class="cr-row hr" id="profilesOnAccount">
++      <div class="flex cr-padded-text">
++        <div>$i18n{cloudAccountProfilesOnAccount}</div>
++        <div class="secondary">
++          $i18n{cloudAccountProfilesOnAccountDescription}
++        </div>
++      </div>
++    </div>
++    ${this.getAccountProfiles_().map(profile => html`
++      <div class="cr-row account-profile">
++        <div class="flex cr-padded-text">
++          <div class="account-profile-name">${profile.name}</div>
++        </div>
++        <cr-button class="add-profile"
++            data-profile-sync-id="${profile.profileSyncId}"
++            @click="${this.onAddProfileClick_}">
++          $i18n{cloudAccountAddProfile}
++        </cr-button>
++      </div>
++    `)}
++  ` : ''}
++  ${this.showSyncControls_() ? html`
++    <div class="cr-row hr" id="syncHeader">
++      <div class="flex cr-padded-text">
++        <h2 class="cr-title-text">$i18n{cloudAccountSyncTitle}</h2>
++        <div class="secondary">$i18n{cloudAccountSyncDescription}</div>
++      </div>
++    </div>
++    ${this.showExistingPassphrase_() ? html`
++      <div id="existingPassphrase" class="list-frame">
++        <div class="list-item">
++          <div class="start cr-padded-text">
++            <div>$i18n{existingPassphraseTitle}</div>
++            <div class="secondary">$i18n{cloudAccountPassphraseNeeded}</div>
++          </div>
++        </div>
++        <div class="list-item">
++          <cr-input id="existingPassphraseInput" type="password"
++              .value="${this.existingPassphrase_}"
++              ?invalid="${this.passphraseFailed_}"
++              @value-changed="${this.onExistingPassphraseValueChanged_}"
++              placeholder="$i18n{passphrasePlaceholder}"
++              error-message="$i18n{incorrectPassphraseError}"
++              @keypress="${this.onExistingPassphraseKeypress_}">
++            <cr-button id="submitExistingPassphrase" slot="suffix"
++                @click="${this.onSubmitExistingPassphraseClick_}"
++                class="action-button" ?disabled="${!this.existingPassphrase_}">
++              $i18n{submitPassphraseButton}
++            </cr-button>
++          </cr-input>
++        </div>
++      </div>
++    ` : ''}
++    <settings-sync-controls id="syncControls"
++        .syncStatus="${this.syncStatus_}"
++        .syncPrefs="${this.syncPrefs_ ?? undefined}">
++    </settings-sync-controls>
++    <div class="cr-row hr" id="encryptionHeader">
++      <div class="flex cr-padded-text">
++        <h2 class="cr-title-text">$i18n{cloudAccountEncryptionTitle}</h2>
++        <div class="secondary">$i18n{cloudAccountEncryptionDescription}</div>
++      </div>
++    </div>
++    <settings-sync-encryption-options id="encryptionOptions"
++        .syncStatus="${this.syncStatus_}" .syncPrefs="${this.syncPrefs_}"
++        .existingPassphraseLabel="${this.getExistingPassphraseLabel_()}"
++        @passphrase-changed="${this.onPassphraseChanged_}">
++    </settings-sync-encryption-options>
++  ` : ''}
++</settings-section>
++<!--_html_template_end_-->`;
++  // clang-format on
++}
+diff --git a/chrome/browser/resources/settings/cloud_account_page/cloud_account_page.ts b/chrome/browser/resources/settings/cloud_account_page/cloud_account_page.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e558b959f4343561c4b0b2583ac38d47301c3f1
+--- /dev/null
++++ b/chrome/browser/resources/settings/cloud_account_page/cloud_account_page.ts
+@@ -0,0 +1,243 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++/**
++ * @fileoverview
++ * 'settings-cloud-account-page' is the "CloudChromium account" section: the
++ * signed-in email or a "Sign in" button, the system ID, the cloud sandbox
++ * status, the "Sync open tabs" and "Sync this profile" toggles, "Profiles on
++ * your account" and "Sign out". It replaces Chromium's
++ * Google sign-in section.
++ */
++import 'chrome://resources/cr_elements/cr_button/cr_button.js';
++import 'chrome://resources/cr_elements/cr_input/cr_input.js';
++import '../controls/settings_toggle_button.js';
++import '../people_page/sync_controls.js';
++import '../people_page/sync_encryption_options.js';
++import '../settings_page/settings_section.js';
++
++import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++import {getCss as getCrSharedStyle} from 'chrome://resources/cr_elements/cr_shared_style_lit.css.js';
++import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
++
++import type {SyncPrefs, SyncStatus} from '/shared/settings/people_page/sync_browser_proxy.js';
++import {SyncBrowserProxyImpl} from '/shared/settings/people_page/sync_browser_proxy.js';
++
++import {loadTimeData} from '../i18n_setup.js';
++import {routes} from '../route.js';
++import {RouteObserverMixinLit} from '../router.js';
++import type {Route} from '../router.js';
++import type {SearchResult} from '../search_settings.js';
++import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
++import {getCss as getSettingsSharedLit} from '../settings_shared_lit.css.js';
++
++import type {CloudAccountBrowserProxy, CloudAccountProfile, CloudAccountState} from './cloud_account_browser_proxy.js';
++import {CloudAccountBrowserProxyImpl} from './cloud_account_browser_proxy.js';
++import {getHtml} from './cloud_account_page.html.js';
++
++const SettingsCloudAccountPageElementBase =
++    RouteObserverMixinLit(WebUiListenerMixinLit(CrLitElement));
++
++export class SettingsCloudAccountPageElement extends
++    SettingsCloudAccountPageElementBase implements SettingsPlugin {
++  static get is() {
++    return 'settings-cloud-account-page';
++  }
++
++  static override get styles() {
++    return [getCrSharedStyle(), getSettingsSharedLit()];
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      state_: {type: Object},
++      syncStatus_: {type: Object},
++      syncPrefs_: {type: Object},
++      existingPassphrase_: {type: String},
++      passphraseFailed_: {type: Boolean},
++    };
++  }
++
++  protected accessor state_: CloudAccountState|null = null;
++  protected accessor syncStatus_: SyncStatus|null = null;
++  protected accessor syncPrefs_: SyncPrefs|null = null;
++  protected accessor existingPassphrase_: string = '';
++  protected accessor passphraseFailed_: boolean = false;
++
++  private syncBrowserProxy_ = SyncBrowserProxyImpl.getInstance();
++
++  private browserProxy_: CloudAccountBrowserProxy =
++      CloudAccountBrowserProxyImpl.getInstance();
++
++  override connectedCallback() {
++    super.connectedCallback();
++    this.addWebUiListener(
++        'cloud-account-changed', (state: CloudAccountState) => {
++          this.state_ = state;
++          this.refreshSync_();
++        });
++    // "Manage what you sync" reuses Chromium's sync controls, fed by the
++    // people handler with the CloudChromium account.
++    this.addWebUiListener(
++        'sync-prefs-changed', (prefs: SyncPrefs) => {
++          this.syncPrefs_ = prefs;
++        });
++    this.addWebUiListener(
++        'sync-status-changed', (status: SyncStatus) => {
++          this.syncStatus_ = status;
++        });
++    this.refresh_();
++  }
++
++  override currentRouteChanged(newRoute: Route) {
++    // The sandbox status changes without a notification; look again whenever
++    // the section is opened.
++    if (newRoute === routes.CLOUD_ACCOUNT) {
++      this.refresh_();
++    }
++  }
++
++  private refresh_() {
++    this.browserProxy_.getState().then((state) => {
++      this.state_ = state;
++      this.refreshSync_();
++    });
++  }
++
++  private refreshSync_() {
++    this.syncBrowserProxy_.getSyncStatus().then((status) => {
++      this.syncStatus_ = status;
++    });
++    // Asks the browser to send the current sync preferences.
++    this.syncBrowserProxy_.didNavigateToAccountSettingsPage();
++  }
++
++  protected showSyncControls_(): boolean {
++    return this.isSignedIn_() && !!this.state_ && this.state_.linked;
++  }
++
++  protected showExistingPassphrase_(): boolean {
++    return this.showSyncControls_() && !!this.syncPrefs_ &&
++        this.syncPrefs_.passphraseRequired;
++  }
++
++  protected onExistingPassphraseValueChanged_(e: CustomEvent<{value: string}>) {
++    this.existingPassphrase_ = e.detail.value;
++    this.passphraseFailed_ = false;
++  }
++
++  protected onExistingPassphraseKeypress_(e: KeyboardEvent) {
++    if (e.key === 'Enter') {
++      this.submitExistingPassphrase_();
++    }
++  }
++
++  protected onSubmitExistingPassphraseClick_() {
++    this.submitExistingPassphrase_();
++  }
++
++  private submitExistingPassphrase_() {
++    if (!this.existingPassphrase_) {
++      return;
++    }
++    this.syncBrowserProxy_.setDecryptionPassphrase(this.existingPassphrase_)
++        .then((success) => {
++          this.passphraseFailed_ = !success;
++          if (success) {
++            this.existingPassphrase_ = '';
++          }
++        });
++  }
++
++  protected onPassphraseChanged_() {
++    // The new passphrase shows up through 'sync-prefs-changed'.
++    this.syncBrowserProxy_.sendSyncPrefsChanged();
++  }
++
++  protected getExistingPassphraseLabel_(): string {
++    return this.syncPrefs_ && this.syncPrefs_.encryptAllData ?
++        loadTimeData.getString('existingPassphraseLabel') :
++        '';
++  }
++
++  protected isSignedIn_(): boolean {
++    return !!this.state_ && this.state_.signedIn;
++  }
++
++  protected isSigningIn_(): boolean {
++    return !!this.state_ && this.state_.signInInProgress;
++  }
++
++  protected getSystemId_(): string {
++    return this.state_ && this.state_.systemId ?
++        this.state_.systemId :
++        loadTimeData.getString('cloudAccountSystemIdNone');
++  }
++
++  protected getSandboxLabel_(): string {
++    switch (this.state_ ? this.state_.sandbox.kind : 'none') {
++      case 'running':
++        return loadTimeData.getString('cloudAccountSandboxRunning');
++      case 'waitlist':
++        return loadTimeData.getString('cloudAccountSandboxWaitlist');
++      case 'error':
++        return loadTimeData.getString('cloudAccountSandboxError');
++      default:
++        return loadTimeData.getString('cloudAccountSandboxNone');
++    }
++  }
++
++  protected getMessage_(): string {
++    if (!this.state_) {
++      return '';
++    }
++    if (this.state_.message) {
++      return this.state_.message;
++    }
++    if (this.state_.signedIn && !this.state_.linked && this.state_.linkError) {
++      return loadTimeData.getString('cloudAccountLinkFailed');
++    }
++    return '';
++  }
++
++  protected onSignInClick_() {
++    this.browserProxy_.signIn();
++  }
++
++  protected onSignOutClick_() {
++    this.browserProxy_.signOut();
++  }
++
++  protected getAccountProfiles_(): CloudAccountProfile[] {
++    return this.state_ && this.state_.signedIn && this.state_.linked ?
++        this.state_.accountProfiles :
++        [];
++  }
++
++  protected onAddProfileClick_(e: Event) {
++    const id = (e.currentTarget as HTMLElement).dataset['profileSyncId'];
++    if (id) {
++      this.browserProxy_.createProfile(id);
++    }
++  }
++
++  // SettingsPlugin implementation. The section is not searchable yet.
++  searchContents(): Promise<SearchResult> {
++    return Promise.resolve(
++        {canceled: false, matchCount: 0, wasClearSearch: false});
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'settings-cloud-account-page': SettingsCloudAccountPageElement;
++  }
++}
++
++customElements.define(
++    SettingsCloudAccountPageElement.is, SettingsCloudAccountPageElement);
 diff --git a/chrome/browser/resources/settings/labs_page/labs_page.html.ts b/chrome/browser/resources/settings/labs_page/labs_page.html.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..60c0e1b53f6b6dcbf25f14331cd418fe68e739b8
@@ -62439,7 +63504,7 @@ index 7d4c893cbcd995c48a00631f9cbfd736fb188e63..27b3bedc635a7b288966b63cdfe838de
  
  // static
 diff --git a/chrome/browser/sync/sync_service_factory.cc b/chrome/browser/sync/sync_service_factory.cc
-index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..4b164564170e2cf8e299b0e1d9bf1c7c0f78472f 100644
+index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..75bf3e79dc7907f1b13230daa885390421dcb68a 100644
 --- a/chrome/browser/sync/sync_service_factory.cc
 +++ b/chrome/browser/sync/sync_service_factory.cc
 @@ -15,6 +15,9 @@
@@ -62460,7 +63525,7 @@ index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..4b164564170e2cf8e299b0e1d9bf1c7c
 +  // CloudChromium: sync runs against the CloudChromium account and its token
 +  // rather than a Google account (design 04-account-sync, section F).
 +  init_params.custom_account_source =
-+      cloud_chrome::tab_sync::CloudSyncAccountSource::CreateForProfile();
++      cloud_chrome::tab_sync::CloudSyncAccountSource::CreateForProfile(profile->GetPrefs());
 +#endif
    init_params.url_loader_factory = profile->GetDefaultStoragePartition()
                                         ->GetURLLoaderFactoryForBrowserProcess();
@@ -72502,8 +73567,368 @@ index 9c9878f6450b4c14b71cdce0c401410fea83c308..5ed17aed60afb78a74708f3b6a694f53
      "//chrome/app:command_ids",
      "//chrome/app:generated_resources",
      "//chrome/app/vector_icons",
+diff --git a/chrome/browser/ui/webui/settings/cloud_account_handler.cc b/chrome/browser/ui/webui/settings/cloud_account_handler.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..29213edec182247eb03313af59725971bf69cf91
+--- /dev/null
++++ b/chrome/browser/ui/webui/settings/cloud_account_handler.cc
+@@ -0,0 +1,233 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/settings/cloud_account_handler.h"
++
++#include <optional>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/common/referrer.h"
++#include "ui/base/page_transition_types.h"
++#include "ui/base/window_open_disposition.h"
++#include "content/public/browser/page_navigator.h"
++
++namespace settings {
++
++namespace {
++
++using cloud_chrome::account::CloudAccountService;
++using cloud_chrome::launcher::CloudLauncherClient;
++using cloud_chrome::launcher::SandboxStatus;
++
++// The sandbox state for the page: "none" before the launcher was asked for
++// one, then "running", "waitlist" or "error".
++base::DictValue SandboxState() {
++  base::DictValue sandbox;
++  CloudLauncherClient* client = CloudLauncherClient::Get();
++  const std::optional<SandboxStatus>* status =
++      client ? &client->last_status() : nullptr;
++  if (!status || !status->has_value()) {
++    sandbox.Set("kind", "none");
++    sandbox.Set("message", std::string());
++    return sandbox;
++  }
++  switch ((*status)->kind) {
++    case SandboxStatus::Kind::kRunning:
++      sandbox.Set("kind", "running");
++      break;
++    case SandboxStatus::Kind::kWaitlist:
++      sandbox.Set("kind", "waitlist");
++      break;
++    case SandboxStatus::Kind::kError:
++      sandbox.Set("kind", "error");
++      break;
++  }
++  sandbox.Set("message", (*status)->message);
++  return sandbox;
++}
++
++}  // namespace
++
++CloudAccountHandler::CloudAccountHandler() = default;
++
++CloudAccountHandler::~CloudAccountHandler() = default;
++
++void CloudAccountHandler::RegisterMessages() {
++  web_ui()->RegisterMessageCallback(
++      "cloudAccountGetState",
++      base::BindRepeating(&CloudAccountHandler::HandleGetState,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "cloudAccountSignIn",
++      base::BindRepeating(&CloudAccountHandler::HandleSignIn,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "cloudAccountCreateProfile",
++      base::BindRepeating(&CloudAccountHandler::HandleCreateProfile,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "cloudAccountSignOut",
++      base::BindRepeating(&CloudAccountHandler::HandleSignOut,
++                          base::Unretained(this)));
++}
++
++void CloudAccountHandler::OnJavascriptAllowed() {
++  if (CloudAccountService* service = CloudAccountService::Get()) {
++    observation_.Observe(service);
++  }
++  if (cloud_chrome::tab_sync::CloudTabSyncService* sync =
++          cloud_chrome::tab_sync::CloudTabSyncService::Get()) {
++    sync_observation_.Observe(sync);
++  }
++}
++
++void CloudAccountHandler::OnJavascriptDisallowed() {
++  observation_.Reset();
++  sync_observation_.Reset();
++  weak_factory_.InvalidateWeakPtrs();
++}
++
++void CloudAccountHandler::OnCloudAccountChanged() {
++  FireState();
++}
++
++void CloudAccountHandler::OnCloudSyncChanged() {
++  FireState();
++}
++
++base::DictValue CloudAccountHandler::BuildState() const {
++  base::DictValue state;
++  CloudAccountService* service = CloudAccountService::Get();
++  CloudLauncherClient* client = CloudLauncherClient::Get();
++  const bool signed_in = service && service->signed_in();
++  state.Set("available", !!service);
++  state.Set("signedIn", signed_in);
++  state.Set("email", signed_in ? service->email() : std::string());
++  state.Set("displayName", signed_in ? service->display_name() : std::string());
++  state.Set("linked", signed_in && service->linked());
++  state.Set("linkError", signed_in ? service->link_error() : std::string());
++  state.Set("signInInProgress", service && service->sign_in_in_progress());
++  state.Set("message", last_message_);
++  state.Set("systemId", client ? client->install_id() : std::string());
++  state.Set("sandbox", SandboxState());
++  // "Profiles on your account": the account's profiles this install does not
++  // have yet.
++  base::ListValue account_profiles;
++  if (cloud_chrome::tab_sync::CloudTabSyncService* sync =
++          cloud_chrome::tab_sync::CloudTabSyncService::Get()) {
++    for (const cloud_chrome::tab_sync::SyncedProfile& profile :
++         sync->AvailableAccountProfiles()) {
++      base::DictValue entry;
++      entry.Set("profileSyncId", profile.profile_sync_id);
++      entry.Set("name", profile.name);
++      entry.Set("avatarIndex", profile.avatar_index);
++      account_profiles.Append(std::move(entry));
++    }
++  }
++  state.Set("accountProfiles", std::move(account_profiles));
++  return state;
++}
++
++void CloudAccountHandler::FireState() {
++  if (IsJavascriptAllowed()) {
++    FireWebUIListener("cloud-account-changed", BuildState());
++  }
++}
++
++void CloudAccountHandler::HandleGetState(const base::ListValue& args) {
++  AllowJavascript();
++  CHECK_EQ(args.size(), 1U);
++  const std::string callback_id = args[0].GetString();
++  CloudAccountService* service = CloudAccountService::Get();
++  if (!service) {
++    ResolveState(callback_id);
++    return;
++  }
++  // The saved session is decrypted asynchronously at startup.
++  service->WhenLoaded(base::BindOnce(&CloudAccountHandler::ResolveState,
++                                     weak_factory_.GetWeakPtr(), callback_id));
++}
++
++void CloudAccountHandler::ResolveState(const std::string& callback_id) {
++  ResolveJavascriptCallback(base::Value(callback_id), BuildState());
++}
++
++void CloudAccountHandler::HandleSignIn(const base::ListValue& args) {
++  AllowJavascript();
++  CloudAccountService* service = CloudAccountService::Get();
++  if (!service) {
++    return;
++  }
++  last_message_.clear();
++  content::WebContents* web_contents = web_ui()->GetWebContents();
++  service->SignIn(
++      base::BindOnce(
++          [](base::WeakPtr<content::WebContents> web_contents,
++             const GURL& authorization) {
++            if (web_contents) {
++              web_contents->OpenURL(
++                  content::OpenURLParams(
++                      authorization, content::Referrer(),
++                      WindowOpenDisposition::NEW_FOREGROUND_TAB,
++                      ui::PAGE_TRANSITION_LINK, false),
++                  /*navigation_handle_callback=*/{});
++            }
++          },
++          web_contents->GetWeakPtr()),
++      base::BindOnce(&CloudAccountHandler::OnSignInFinished,
++                     weak_factory_.GetWeakPtr()));
++  // The sign-in is now in progress (or already failed).
++  FireState();
++}
++
++void CloudAccountHandler::OnSignInFinished(bool success,
++                                           const std::string& message) {
++  last_message_ = success ? std::string() : message;
++  FireState();
++}
++
++void CloudAccountHandler::HandleCreateProfile(const base::ListValue& args) {
++  AllowJavascript();
++  cloud_chrome::tab_sync::CloudTabSyncService* sync =
++      cloud_chrome::tab_sync::CloudTabSyncService::Get();
++  if (!sync || args.size() != 1 || !args[0].is_string()) {
++    return;
++  }
++  last_message_.clear();
++  sync->CreateProfileForSyncId(
++      args[0].GetString(),
++      base::BindOnce(&CloudAccountHandler::OnProfileCreated,
++                     weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountHandler::OnProfileCreated(bool success) {
++  if (!success) {
++    last_message_ = "Could not create that profile. Try again.";
++  }
++  FireState();
++}
++
++void CloudAccountHandler::HandleSignOut(const base::ListValue& args) {
++  AllowJavascript();
++  CloudAccountService* service = CloudAccountService::Get();
++  if (!service) {
++    return;
++  }
++  last_message_.clear();
++  service->SignOut(base::BindOnce(&CloudAccountHandler::OnSignOutFinished,
++                                  weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountHandler::OnSignOutFinished(bool success) {
++  if (!success) {
++    last_message_ = "Could not sign out. Check your connection and try again.";
++  }
++  FireState();
++}
++
++}  // namespace settings
+diff --git a/chrome/browser/ui/webui/settings/cloud_account_handler.h b/chrome/browser/ui/webui/settings/cloud_account_handler.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..44bf9080aaa4295a97bf3912c0204a8b2cb277d3
+--- /dev/null
++++ b/chrome/browser/ui/webui/settings/cloud_account_handler.h
+@@ -0,0 +1,74 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_SETTINGS_CLOUD_ACCOUNT_HANDLER_H_
++#define CHROME_BROWSER_UI_WEBUI_SETTINGS_CLOUD_ACCOUNT_HANDLER_H_
++
++#include <string>
++
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/values.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
++#include "chrome/browser/ui/webui/settings/settings_page_ui_handler.h"
++
++namespace settings {
++
++// Backs the "CloudChromium account" section of chrome://settings: it reports
++// the browser-wide account (email, system ID, cloud sandbox status) and starts
++// sign-in and sign-out. The "Sync open tabs" and "Sync this profile" toggles
++// are ordinary prefs (cloud_chrome.tab_sync_enabled and
++// cloud_chrome.profile_sync_enabled) and need no handler. It also lists
++// "Profiles on your account" and creates a local profile for one of them.
++class CloudAccountHandler
++    : public SettingsPageUIHandler,
++      public cloud_chrome::account::CloudAccountService::Observer,
++      public cloud_chrome::tab_sync::CloudTabSyncService::Observer {
++ public:
++  CloudAccountHandler();
++  CloudAccountHandler(const CloudAccountHandler&) = delete;
++  CloudAccountHandler& operator=(const CloudAccountHandler&) = delete;
++  ~CloudAccountHandler() override;
++
++  // SettingsPageUIHandler:
++  void RegisterMessages() override;
++  void OnJavascriptAllowed() override;
++  void OnJavascriptDisallowed() override;
++
++  // CloudAccountService::Observer:
++  void OnCloudAccountChanged() override;
++
++  // CloudTabSyncService::Observer:
++  void OnCloudSyncChanged() override;
++
++ private:
++  void HandleGetState(const base::ListValue& args);
++  void HandleSignIn(const base::ListValue& args);
++  void HandleSignOut(const base::ListValue& args);
++  void HandleCreateProfile(const base::ListValue& args);
++  void OnProfileCreated(bool success);
++
++  void ResolveState(const std::string& callback_id);
++  void OnSignInFinished(bool success, const std::string& message);
++  void OnSignOutFinished(bool success);
++  void FireState();
++  base::DictValue BuildState() const;
++
++  // Shown under the account while a sign-in or sign-out failed.
++  std::string last_message_;
++  base::ScopedObservation<
++      cloud_chrome::account::CloudAccountService,
++      cloud_chrome::account::CloudAccountService::Observer>
++      observation_{this};
++  base::ScopedObservation<
++      cloud_chrome::tab_sync::CloudTabSyncService,
++      cloud_chrome::tab_sync::CloudTabSyncService::Observer>
++      sync_observation_{this};
++  base::WeakPtrFactory<CloudAccountHandler> weak_factory_{this};
++};
++
++}  // namespace settings
++
++#endif  // CHROME_BROWSER_UI_WEBUI_SETTINGS_CLOUD_ACCOUNT_HANDLER_H_
+diff --git a/chrome/browser/ui/webui/settings/people_handler.cc b/chrome/browser/ui/webui/settings/people_handler.cc
+index 1169a401e01a6140d010995d3da68db9ba772580..e8d6bb251e0c710941ea0851df98033ab64851d5 100644
+--- a/chrome/browser/ui/webui/settings/people_handler.cc
++++ b/chrome/browser/ui/webui/settings/people_handler.cc
+@@ -34,6 +34,7 @@
+ #include "chrome/browser/signin/account_preview_data_service_factory.h"
+ #include "chrome/browser/signin/chrome_signin_client_factory.h"
+ #include "chrome/browser/signin/chrome_signin_pref_names.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
+ #include "chrome/browser/signin/identity_manager_factory.h"
+ #include "chrome/browser/signin/signin_error_controller_factory.h"
+ #include "chrome/browser/signin/signin_promo.h"
+@@ -1267,13 +1268,27 @@ base::DictValue PeopleHandler::GetSyncStatusDictionary() const {
+   // merging it with the `hasError` message.
+   signin_util::SignedInState signed_in_state =
+       signin_util::GetSignedInState(identity_manager);
++  // CloudChromium: a profile that syncs with the CloudChromium account is
++  // "syncing" as far as the sync controls are concerned, and the account is
++  // not a Google one. Google's identity stack is not involved.
++  cloud_chrome::account::CloudAccountService* cloud_account =
++      cloud_chrome::account::CloudAccountService::Get();
++  const bool cloud_account_syncing = cloud_account &&
++                                     cloud_account->signed_in() &&
++                                     cloud_account->linked() && service &&
++                                     !service->GetAccountInfo().IsEmpty();
++  if (cloud_account_syncing) {
++    signed_in_state = signin_util::SignedInState::kSyncing;
++  }
+   sync_status.Set("signedInState",
+                   static_cast<int>(
+                       signed_in_state == signin_util::SignedInState::kSyncPaused
+                           ? signin_util::SignedInState::kSyncing
+                           : signed_in_state));
+   sync_status.Set("signedInUsername",
+-                  signin_ui_util::GetAuthenticatedUsername(profile_));
++                  cloud_account_syncing
++                      ? base::UTF8ToUTF16(cloud_account->email())
++                      : signin_ui_util::GetAuthenticatedUsername(profile_));
+   sync_status.Set("hasUnrecoverableError",
+                   service && service->HasUnrecoverableError());
+ #if BUILDFLAG(IS_CHROMEOS)
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 35b8312c5630ec5d275b24d61d542fd1efa7033c..8a74ff626dbdb9567334f8702476b046600a3508 100644
+index 35b8312c5630ec5d275b24d61d542fd1efa7033c..be0cbd928cabaebebf5efc169e12ba9583729ce6 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -20,6 +20,7 @@
@@ -72602,6 +74027,29 @@ index 35b8312c5630ec5d275b24d61d542fd1efa7033c..8a74ff626dbdb9567334f8702476b046
        {"generalPageTitle", IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
+@@ -1344,6 +1412,22 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+       {"cpuPerformanceTierUltra", IDS_SETTINGS_CPU_PERFORMANCE_TIER_ULTRA},
+   };
+   html_source->AddLocalizedStrings(kLocalizedStrings);
++  // CloudChromium: "Manage what you sync" and its encryption options.
++  html_source->AddString("cloudAccountSyncTitle", "Manage what you sync");
++  html_source->AddString(
++      "cloudAccountSyncDescription",
++      "Open tabs and this device sync after you sign in. Everything else is "
++      "off until you turn it on here, or choose Sync everything.");
++  html_source->AddString(
++      "cloudAccountEncryptionTitle",
++      "Encrypt synced data with your own passphrase");
++  html_source->AddString(
++      "cloudAccountEncryptionDescription",
++      "Passwords are always encrypted. With your own passphrase the server "
++      "cannot read anything, and history does not sync.");
++  html_source->AddString(
++      "cloudAccountPassphraseNeeded",
++      "Enter your passphrase to read your synced data.");
+ 
+   static constexpr struct {
+     const char* id;
 diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
 index e1e844fb92cca699970e6958adf72979889092e2..a3e78770f6887b084127dd40003c4f62544a7714 100644
 --- a/chrome/browser/ui/webui/settings/settings_ui.cc
@@ -72622,6 +74070,92 @@ index e1e844fb92cca699970e6958adf72979889092e2..a3e78770f6887b084127dd40003c4f62
    AddSettingsPageUIHandler(std::make_unique<ManageProfileHandler>(profile));
    AddSettingsPageUIHandler(std::make_unique<SystemHandler>());
  
+diff --git a/chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc
+index 4ca6ce4fbe76b26d316797aeba8d7cce78c58bdb..34a168bf038e768dc8f9641f9f4509bfc4a4a68c 100644
+--- a/chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc
+@@ -210,62 +210,38 @@ void AddSharedSyncPageStrings(content::WebUIDataSource* html_source) {
+           g_browser_process->GetApplicationLocale())
+           .spec();
+ 
++  // CloudChromium: the encryption wording is about the CloudChromium account;
++  // nothing here sends people to Google. The server never sees the passphrase,
++  // so there is nothing it could reset: forgetting it loses the encrypted data.
+   html_source->AddString(
+       "passphraseRecover",
+-      l10n_util::GetStringFUTF8(IDS_SETTINGS_PASSPHRASE_RECOVER,
+-                                base::ASCIIToUTF16(sync_dashboard_url)));
++      "If you forget your passphrase, your encrypted data cannot be "
++      "recovered.");
+   html_source->AddString("syncDashboardUrl", sync_dashboard_url);
+   html_source->AddString("syncErrorsHelpUrl", chrome::kSyncErrorsHelpURL);
+ 
+-  const bool updateAccountSettingsStrings =
+-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled();
+-
+-  html_source->AddLocalizedString(
++  html_source->AddString(
+       "encryptWithGoogleCredentialsLabel",
+-      updateAccountSettingsStrings
+-          ? IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_GOOGLE_CREDENTIALS_LABEL
+-          : IDS_SETTINGS_ENCRYPT_WITH_GOOGLE_CREDENTIALS_LABEL);
+-  html_source->AddLocalizedString(
++      "Encrypt synced data with your CloudChromium account");
++  html_source->AddString(
+       "existingPassphraseLabelWithDate",
+-      updateAccountSettingsStrings
+-          ? IDS_SYNC_FULL_ACCOUNT_DATA_ENCRYPTION_BODY_CUSTOM_WITH_DATE
+-          : IDS_SYNC_FULL_ENCRYPTION_BODY_CUSTOM_WITH_DATE);
+-  html_source->AddLocalizedString(
+-      "existingPassphraseLabel",
+-      updateAccountSettingsStrings
+-          ? IDS_SYNC_FULL_ACCOUNT_DATA_ENCRYPTION_BODY_CUSTOM
+-          : IDS_SYNC_FULL_ENCRYPTION_BODY_CUSTOM);
+-  html_source->AddLocalizedString(
+-      "manageSyncedDataTitle",
+-      updateAccountSettingsStrings
+-          ? IDS_SETTINGS_ACCOUNT_DATA_DASHBOARD
+-          : IDS_SETTINGS_NEW_MANAGE_SYNCED_DATA_TITLE_UNIFIED_CONSENT);
+-
++      "Synced data is encrypted with your own passphrase as of $1");
++  html_source->AddString("existingPassphraseLabel",
++                         "Synced data is encrypted with your own passphrase");
++  html_source->AddString("manageSyncedDataTitle", "Manage synced data");
+   html_source->AddString(
+       "passphraseResetHintEncryption",
+-      l10n_util::GetStringFUTF8(
+-          updateAccountSettingsStrings
+-              ? IDS_SETTINGS_PASSPHRASE_RESET_HINT_ACCOUNT_DATA_ENCRYPTION
+-              : IDS_SETTINGS_PASSPHRASE_RESET_HINT_ENCRYPTION,
+-          base::ASCIIToUTF16(sync_dashboard_url)));
++      "This cannot be changed. Your passphrase is not stored by "
++      "CloudChromium, so it cannot be reset.");
+   html_source->AddString(
+       "passphraseExplanationText",
+-      l10n_util::GetStringFUTF8(
+-          updateAccountSettingsStrings
+-              ? IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_EXPLANATION_TEXT
+-              : IDS_SETTINGS_PASSPHRASE_EXPLANATION_TEXT,
+-          base::ASCIIToUTF16(sync_dashboard_url)));
++      "Only someone with your passphrase can read your encrypted data. The "
++      "passphrase is not sent to or stored by CloudChromium. If you forget "
++      "it, your encrypted data cannot be recovered, and it cannot be "
++      "changed later. History does not sync while it is on.");
+   html_source->AddString(
+       "encryptWithSyncPassphraseLabel",
+-      l10n_util::GetStringFUTF8(
+-          updateAccountSettingsStrings
+-              ? IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_LABEL
+-              : IDS_SETTINGS_ENCRYPT_WITH_SYNC_PASSPHRASE_LABEL,
+-#if BUILDFLAG(IS_CHROMEOS)
+-          GetHelpUrlWithBoard(chrome::kSyncEncryptionHelpURL)));
+-#else
+-          chrome::kSyncEncryptionHelpURL));
+-#endif
++      "Encrypt synced data with your own passphrase");
+ }
+ 
+ void AddSecureDnsStrings(content::WebUIDataSource* html_source) {
 diff --git a/chrome/browser/ui/webui/signin/BUILD.gn b/chrome/browser/ui/webui/signin/BUILD.gn
 index 99dd4ff8ed09391a3fbe203257e0029faddb960d..466849e55294afbb676dc648fffd1e39a2af0e44 100644
 --- a/chrome/browser/ui/webui/signin/BUILD.gn
@@ -72642,6 +74176,148 @@ index 99dd4ff8ed09391a3fbe203257e0029faddb960d..466849e55294afbb676dc648fffd1e39
        "managed_user_profile_notice_handler.cc",
        "managed_user_profile_notice_ui.cc",
        "profile_customization_handler.cc",
+diff --git a/chrome/browser/ui/webui/signin/cloud_account_profiles_handler.cc b/chrome/browser/ui/webui/signin/cloud_account_profiles_handler.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..be9bca5e5666a54742be05241d8361788d70e247
+--- /dev/null
++++ b/chrome/browser/ui/webui/signin/cloud_account_profiles_handler.cc
+@@ -0,0 +1,82 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/webui/signin/cloud_account_profiles_handler.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++
++using cloud_chrome::tab_sync::CloudTabSyncService;
++
++CloudAccountProfilesHandler::CloudAccountProfilesHandler() = default;
++CloudAccountProfilesHandler::~CloudAccountProfilesHandler() = default;
++
++void CloudAccountProfilesHandler::RegisterMessages() {
++  web_ui()->RegisterMessageCallback(
++      "getCloudAccountProfiles",
++      base::BindRepeating(&CloudAccountProfilesHandler::HandleGetProfiles,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "createCloudAccountProfile",
++      base::BindRepeating(&CloudAccountProfilesHandler::HandleCreateProfile,
++                          base::Unretained(this)));
++}
++
++void CloudAccountProfilesHandler::OnJavascriptAllowed() {
++  if (CloudTabSyncService* sync = CloudTabSyncService::Get()) {
++    observation_.Observe(sync);
++  }
++}
++
++void CloudAccountProfilesHandler::OnJavascriptDisallowed() {
++  observation_.Reset();
++  weak_factory_.InvalidateWeakPtrs();
++}
++
++void CloudAccountProfilesHandler::OnCloudSyncChanged() {
++  if (IsJavascriptAllowed()) {
++    FireWebUIListener("cloud-account-profiles-changed", BuildProfiles());
++  }
++}
++
++base::ListValue CloudAccountProfilesHandler::BuildProfiles() const {
++  base::ListValue profiles;
++  if (CloudTabSyncService* sync = CloudTabSyncService::Get()) {
++    for (const cloud_chrome::tab_sync::SyncedProfile& profile :
++         sync->AvailableAccountProfiles()) {
++      base::DictValue entry;
++      entry.Set("profileSyncId", profile.profile_sync_id);
++      entry.Set("name", profile.name);
++      entry.Set("avatarIndex", profile.avatar_index);
++      profiles.Append(std::move(entry));
++    }
++  }
++  return profiles;
++}
++
++void CloudAccountProfilesHandler::HandleGetProfiles(
++    const base::ListValue& args) {
++  AllowJavascript();
++  CHECK_EQ(1U, args.size());
++  ResolveJavascriptCallback(args[0], BuildProfiles());
++}
++
++void CloudAccountProfilesHandler::HandleCreateProfile(
++    const base::ListValue& args) {
++  AllowJavascript();
++  CloudTabSyncService* sync = CloudTabSyncService::Get();
++  if (!sync || args.size() != 1 || !args[0].is_string()) {
++    return;
++  }
++  sync->CreateProfileForSyncId(
++      args[0].GetString(),
++      base::BindOnce(&CloudAccountProfilesHandler::OnProfileCreated,
++                     weak_factory_.GetWeakPtr()));
++}
++
++void CloudAccountProfilesHandler::OnProfileCreated(bool success) {
++  // The list shrinks as the profile now exists here.
++  OnCloudSyncChanged();
++}
+diff --git a/chrome/browser/ui/webui/signin/cloud_account_profiles_handler.h b/chrome/browser/ui/webui/signin/cloud_account_profiles_handler.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e52abaa18f2a40feea6ed6b1b773e63af65e7cd2
+--- /dev/null
++++ b/chrome/browser/ui/webui/signin/cloud_account_profiles_handler.h
+@@ -0,0 +1,48 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_WEBUI_SIGNIN_CLOUD_ACCOUNT_PROFILES_HANDLER_H_
++#define CHROME_BROWSER_UI_WEBUI_SIGNIN_CLOUD_ACCOUNT_PROFILES_HANDLER_H_
++
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/values.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
++#include "content/public/browser/web_ui_message_handler.h"
++
++// Backs "Profiles on your account" in the profile picker (design
++// 04-account-sync, section E): it lists the account's profiles this install
++// does not have yet and creates a local profile for one of them.
++class CloudAccountProfilesHandler
++    : public content::WebUIMessageHandler,
++      public cloud_chrome::tab_sync::CloudTabSyncService::Observer {
++ public:
++  CloudAccountProfilesHandler();
++  CloudAccountProfilesHandler(const CloudAccountProfilesHandler&) = delete;
++  CloudAccountProfilesHandler& operator=(const CloudAccountProfilesHandler&) =
++      delete;
++  ~CloudAccountProfilesHandler() override;
++
++  // content::WebUIMessageHandler:
++  void RegisterMessages() override;
++  void OnJavascriptAllowed() override;
++  void OnJavascriptDisallowed() override;
++
++  // CloudTabSyncService::Observer:
++  void OnCloudSyncChanged() override;
++
++ private:
++  void HandleGetProfiles(const base::ListValue& args);
++  void HandleCreateProfile(const base::ListValue& args);
++  void OnProfileCreated(bool success);
++  base::ListValue BuildProfiles() const;
++
++  base::ScopedObservation<
++      cloud_chrome::tab_sync::CloudTabSyncService,
++      cloud_chrome::tab_sync::CloudTabSyncService::Observer>
++      observation_{this};
++  base::WeakPtrFactory<CloudAccountProfilesHandler> weak_factory_{this};
++};
++
++#endif  // CHROME_BROWSER_UI_WEBUI_SIGNIN_CLOUD_ACCOUNT_PROFILES_HANDLER_H_
 diff --git a/chrome/browser/ui/webui/signin/profile_picker_ui.cc b/chrome/browser/ui/webui/signin/profile_picker_ui.cc
 index caeb3974f34dcf1306ce9cb717b97532cef9153e..0004ba0933828b2529f6bccae431d1acda9fae5c 100644
 --- a/chrome/browser/ui/webui/signin/profile_picker_ui.cc
@@ -73384,6 +75060,98 @@ index b071895a60c7f05fdafa8ed76b41a9ad970ee60a..150796d6cb99b6454803598b6988848a
        </message>
      </if>
    </if>
+diff --git a/components/sync/base/sync_util.cc b/components/sync/base/sync_util.cc
+index 89ffbb65f908dc0bdf93dcb91c67a735942bd03c..8784cb7056d7df23a83bd4acd776ff32405e07e6 100644
+--- a/components/sync/base/sync_util.cc
++++ b/components/sync/base/sync_util.cc
+@@ -87,11 +87,13 @@ std::string FormatUserAgentForSync(const std::string& system,
+ }  // namespace internal
+ 
+ GURL GetSyncServiceURL(const base::CommandLine& command_line,
+-                       version_info::Channel channel) {
++                       version_info::Channel channel,
++                       const std::string& profile_sync_id) {
+   // Priorities for determining the sync URL:
+   // 1. Explicitly specified --sync-url
+   // 2. Specified as part of the --gaia-config
+-  // 3. Default URL (different for Stable/Beta vs. Dev/Canary/unbranded)
++  // 3. The CloudChromium server for a profile with a sync ID
++  // 4. Default URL (different for Stable/Beta vs. Dev/Canary/unbranded)
+ 
+   // 1. Get the sync server URL from the --sync-url command-line param, if
+   // specified.
+@@ -118,7 +120,13 @@ GURL GetSyncServiceURL(const base::CommandLine& command_line,
+     }
+   }
+ 
+-  // 3. By default, dev, canary, and unbranded Chromium users will go to the
++  // 3. CloudChromium: a profile with a sync ID syncs with our server.
++  if (!profile_sync_id.empty()) {
++    return GURL(
++        base::StrCat({internal::kCloudSyncServerUrlPrefix, profile_sync_id}));
++  }
++
++  // 4. By default, dev, canary, and unbranded Chromium users will go to the
+   // development servers. Development servers have more features than standard
+   // sync servers. Users with officially-branded Chrome stable and beta builds
+   // will go to the standard sync servers.
+diff --git a/components/sync/base/sync_util.h b/components/sync/base/sync_util.h
+index 7fadea3345059b62b2d9f67b2fc62ac841c29468..1ca36f9e63196cc2d82306a007a7cfd380afaa60 100644
+--- a/components/sync/base/sync_util.h
++++ b/components/sync/base/sync_util.h
+@@ -26,6 +26,10 @@ inline constexpr char kSyncServerUrl[] =
+ inline constexpr char kSyncDevServerUrl[] =
+     "https://clients4.google.com/chrome-sync/dev";
+ 
++// Product origin of the CloudChromium sync server. Visible for testing.
++inline constexpr char kCloudSyncServerUrlPrefix[] =
++    "https://cloudchromium.w3dev.app/api/sync/";
++
+ // Formats user agent string from system string and channel. Visible for
+ // testing.
+ std::string FormatUserAgentForSync(const std::string& system,
+@@ -33,8 +37,13 @@ std::string FormatUserAgentForSync(const std::string& system,
+ 
+ }  // namespace internal
+ 
++// CloudChromium: the sync server of a profile that syncs with a CloudChromium
++// account is https://cloudchromium.w3dev.app/api/sync/<profile_sync_id>. It is
++// used when `profile_sync_id` is non-empty and neither --sync-url nor
++// --gaia-config says otherwise. Without an ID the Google URLs apply.
+ GURL GetSyncServiceURL(const base::CommandLine& command_line,
+-                       version_info::Channel channel);
++                       version_info::Channel channel,
++                       const std::string& profile_sync_id = std::string());
+ 
+ // Helper to construct a user agent string (ASCII) suitable for use by
+ // the syncapi for any HTTP communication. This string is used by the sync
+diff --git a/components/sync/base/sync_util_unittest.cc b/components/sync/base/sync_util_unittest.cc
+index 3897f23e4a3dceddfbfc236bd5a7d68b18c945e2..aec4b94f3fddea54de75e2528f5ef88d9a16afe9 100644
+--- a/components/sync/base/sync_util_unittest.cc
++++ b/components/sync/base/sync_util_unittest.cc
+@@ -46,6 +46,22 @@ TEST(SyncUtilTest, GetSyncServiceURLWithBadCommandLineSwitch) {
+               internal::kSyncDevServerUrl == url);
+ }
+ 
++TEST(SyncUtilTest, GetSyncServiceURLForProfileSyncId) {
++  // CloudChromium: a profile sync ID selects our server.
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++  EXPECT_EQ("https://cloudchromium.w3dev.app/api/sync/"
++            "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60",
++            GetSyncServiceURL(command_line, version_info::Channel::STABLE,
++                              "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60")
++                .spec());
++  // --sync-url still overrides it.
++  command_line.AppendSwitchASCII(kSyncServiceURL, "https://foo/bar");
++  EXPECT_EQ("https://foo/bar",
++            GetSyncServiceURL(command_line, version_info::Channel::STABLE,
++                              "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60")
++                .spec());
++}
++
+ TEST(SyncUtilTest, FormatUserAgentForSync) {
+   std::string user_agent =
+       internal::FormatUserAgentForSync("TEST", version_info::Channel::UNKNOWN);
 diff --git a/components/sync/service/BUILD.gn b/components/sync/service/BUILD.gn
 index 60d8dc0f7d68a33f78fe9b4045a083021c485eec..7595df66d23335d7958bc4e25ec63a8722d3f601 100644
 --- a/components/sync/service/BUILD.gn
@@ -73601,7 +75369,7 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
  
    // Retry without backoff when the request is canceled for the first time. For
 diff --git a/components/sync/service/sync_auth_manager.h b/components/sync/service/sync_auth_manager.h
-index 7233e047cff63645c1e02b5574a041f51cbf66dd..123001a35f752f69be690adb0ddaf40536035b48 100644
+index 7233e047cff63645c1e02b5574a041f51cbf66dd..2b7406f7e7c027ba6f878358a4e66eda79629043 100644
 --- a/components/sync/service/sync_auth_manager.h
 +++ b/components/sync/service/sync_auth_manager.h
 @@ -20,6 +20,7 @@
@@ -73627,7 +75395,19 @@ index 7233e047cff63645c1e02b5574a041f51cbf66dd..123001a35f752f69be690adb0ddaf405
  
    SyncAuthManager(const SyncAuthManager&) = delete;
    SyncAuthManager& operator=(const SyncAuthManager&) = delete;
-@@ -202,6 +207,13 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
+@@ -87,6 +92,11 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
+   // GetActiveAccountInfo() has been fully loaded.
+   bool IsActiveAccountInfoFullyLoaded() const;
+ 
++  // CloudChromium: the custom account source, or null for Google accounts.
++  SyncCustomAccountSource* custom_account_source() const {
++    return custom_account_source_.get();
++  }
++
+   // Returns the account which should be used when communicating with the Sync
+   // server. Note that this account may not be blessed for Sync-the-feature.
+   SyncAccountInfo GetActiveAccountInfo() const;
+@@ -202,6 +212,13 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
    // anything about any scheduled or ongoing request.
    void InvalidateAccessToken();
  
@@ -73641,7 +75421,7 @@ index 7233e047cff63645c1e02b5574a041f51cbf66dd..123001a35f752f69be690adb0ddaf405
    // Clears any access token we have, and cancels any pending or scheduled
    // request for one.
    void ClearAccessTokenAndRequest();
-@@ -228,6 +240,8 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
+@@ -228,6 +245,8 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
                            signin::IdentityManager::Observer>
        identity_manager_observation_{this};
    const raw_ptr<Delegate> delegate_;
@@ -73650,7 +75430,7 @@ index 7233e047cff63645c1e02b5574a041f51cbf66dd..123001a35f752f69be690adb0ddaf405
  
    bool registered_for_auth_notifications_ = false;
  
-@@ -257,6 +271,8 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
+@@ -257,6 +276,8 @@ class SyncAuthManager : public signin::IdentityManager::Observer {
    // Pending request for an access token. Non-null iff there is a request
    // ongoing.
    std::unique_ptr<signin::AccessTokenFetcher> ongoing_access_token_fetch_;
@@ -73660,7 +75440,7 @@ index 7233e047cff63645c1e02b5574a041f51cbf66dd..123001a35f752f69be690adb0ddaf405
    // If RequestAccessToken fails with transient error then retry requesting
    // access token with exponential backoff.
 diff --git a/components/sync/service/sync_auth_manager_unittest.cc b/components/sync/service/sync_auth_manager_unittest.cc
-index a63b3de92c2568feb0d89f2355962409d578e7c9..f722ba74ff14dfb311e309789ea57ce2ae7c5959 100644
+index a63b3de92c2568feb0d89f2355962409d578e7c9..6d56a143334860091f793535bdf2462ad2635f61 100644
 --- a/components/sync/service/sync_auth_manager_unittest.cc
 +++ b/components/sync/service/sync_auth_manager_unittest.cc
 @@ -4,6 +4,9 @@
@@ -73682,7 +75462,7 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..f722ba74ff14dfb311e309789ea57ce2
  #include "net/base/net_errors.h"
  #include "services/network/test/test_url_loader_factory.h"
  #include "testing/gmock/include/gmock/gmock.h"
-@@ -1283,6 +1288,135 @@ TEST_P(SyncAuthManagerTest, FetchAccessTokenReturnsEmptyTokenOnPermanentError) {
+@@ -1283,6 +1288,138 @@ TEST_P(SyncAuthManagerTest, FetchAccessTokenReturnsEmptyTokenOnPermanentError) {
                CREDENTIALS_REJECTED_BY_SERVER));
  }
  
@@ -73706,6 +75486,9 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..f722ba74ff14dfb311e309789ea57ce2
 +  }
 +  void SetAccountChangedCallback(base::RepeatingClosure callback) override {
 +    changed_ = std::move(callback);
++  }
++  std::string GetProfileSyncId(bool create) override {
++    return "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
 +  }
 +
 +  void SignIn(const std::string& token) {
@@ -73820,10 +75603,10 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..f722ba74ff14dfb311e309789ea57ce2
  }  // namespace syncer
 diff --git a/components/sync/service/sync_custom_account_source.h b/components/sync/service/sync_custom_account_source.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc93aba49c146364f3b71a0f3da50b698e4795be
+index 0000000000000000000000000000000000000000..a141d31bde54194fb79dc2284d2868c6c1a9ac6d
 --- /dev/null
 +++ b/components/sync/service/sync_custom_account_source.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,56 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -73832,6 +75615,7 @@ index 0000000000000000000000000000000000000000..dc93aba49c146364f3b71a0f3da50b69
 +#define COMPONENTS_SYNC_SERVICE_SYNC_CUSTOM_ACCOUNT_SOURCE_H_
 +
 +#include <optional>
++#include <string>
 +
 +#include "base/functional/callback.h"
 +#include "components/signin/public/identity_manager/access_token_info.h"
@@ -73866,6 +75650,11 @@ index 0000000000000000000000000000000000000000..dc93aba49c146364f3b71a0f3da50b69
 +  // backoff; a persistent one pauses sync.
 +  virtual void FetchAccessToken(TokenCallback callback) = 0;
 +
++  // The ID of the profile's sync data on the server (the path of the sync
++  // URL). With `create`, makes and remembers one when the profile has none
++  // yet; without it, returns the empty string in that case.
++  virtual std::string GetProfileSyncId(bool create) = 0;
++
 +  // `callback` runs whenever GetAccount() or IsLoaded() may have changed. Set
 +  // once, by SyncAuthManager.
 +  virtual void SetAccountChangedCallback(base::RepeatingClosure callback) = 0;
@@ -73874,11 +75663,185 @@ index 0000000000000000000000000000000000000000..dc93aba49c146364f3b71a0f3da50b69
 +}  // namespace syncer
 +
 +#endif  // COMPONENTS_SYNC_SERVICE_SYNC_CUSTOM_ACCOUNT_SOURCE_H_
+diff --git a/components/sync/service/sync_prefs.cc b/components/sync/service/sync_prefs.cc
+index 65364ad3498625cc346af879228d2b88d6d6fb24..6a86d74394c79c9bdf2935eb674d720fb8e8c4ed 100644
+--- a/components/sync/service/sync_prefs.cc
++++ b/components/sync/service/sync_prefs.cc
+@@ -273,11 +273,36 @@ bool SyncPrefs::HasKeepEverythingSynced() const {
+   return pref_service_->GetBoolean(prefs::internal::kSyncKeepEverythingSynced);
+ }
+ 
++namespace {
++// Key of the "Sync everything" flag in the per-account dictionary of selected
++// types. It is not the name of a type.
++constexpr char kKeepEverythingSyncedKey[] = "sync_everything";
++}  // namespace
++
++bool SyncPrefs::HasKeepEverythingSyncedForAccount(
++    const GaiaId& gaia_id) const {
++  const base::Value* value = GetAccountKeyedPrefDictEntry(
++      pref_service_, prefs::internal::kSelectedTypesPerAccount,
++      signin::GaiaIdHash::FromGaiaId(gaia_id), kKeepEverythingSyncedKey);
++  return value && value->is_bool() && value->GetBool();
++}
++
++void SyncPrefs::SetKeepEverythingSyncedForAccount(bool keep_everything_synced,
++                                                  const GaiaId& gaia_id) {
++  CHECK(!gaia_id.empty());
++  SetAccountKeyedPrefDictEntry(
++      pref_service_, prefs::internal::kSelectedTypesPerAccount,
++      signin::GaiaIdHash::FromGaiaId(gaia_id), kKeepEverythingSyncedKey,
++      base::Value(keep_everything_synced));
++}
++
+ UserSelectableTypeSet SyncPrefs::GetSelectedTypesForAccount(
+     const GaiaId& gaia_id) const {
+   const signin::GaiaIdHash gaia_id_hash =
+       signin::GaiaIdHash::FromGaiaId(gaia_id);
+   UserSelectableTypeSet selected_types;
++  const bool keep_everything_synced =
++      cloud_account_defaults_ && HasKeepEverythingSyncedForAccount(gaia_id);
+ 
+   for (UserSelectableType type : UserSelectableTypeSet::All()) {
+     if (!IsTypeSupportedInTransportMode(type)) {
+@@ -288,6 +313,8 @@ UserSelectableTypeSet SyncPrefs::GetSelectedTypesForAccount(
+     bool type_enabled = false;
+     if (IsTypeManagedByPolicy(type) || IsTypeManagedByCustodian(type)) {
+       type_enabled = pref_service_->GetBoolean(pref_name);
++    } else if (keep_everything_synced) {
++      type_enabled = true;
+     } else {
+       const base::Value* pref_value = GetAccountKeyedPrefDictEntry(
+           pref_service_, prefs::internal::kSelectedTypesPerAccount,
+@@ -1095,6 +1122,10 @@ void SyncPrefs::MarkPartialSyncToSigninMigrationFullyDone() {
+ bool SyncPrefs::IsTypeSelectedByDefaultInTransportMode(
+     UserSelectableType type,
+     const GaiaId& gaia_id) const {
++  if (cloud_account_defaults_) {
++    // Only open tabs are on until the person chooses more.
++    return type == UserSelectableType::kTabs;
++  }
+   switch (type) {
+     case UserSelectableType::kPayments:
+     case UserSelectableType::kPasswords:
+diff --git a/components/sync/service/sync_prefs.h b/components/sync/service/sync_prefs.h
+index 24528e21300651e525a7053cd636e2632901055e..9cd491796868f87691c9d41d30e0d8557fdeef5c 100644
+--- a/components/sync/service/sync_prefs.h
++++ b/components/sync/service/sync_prefs.h
+@@ -92,6 +92,22 @@ class SyncPrefs {
+   // types may be disabled e.g. due to enterprise policy.
+   bool HasKeepEverythingSynced() const;
+ 
++  // CloudChromium (design 04-account-sync, "Defaults"): a CloudChromium
++  // account is not a Google account, and its types are chosen differently. By
++  // default only open tabs are on (device info always syncs); every other type
++  // is off until the person turns it on or chooses "Sync everything", which is
++  // remembered per account. Set once by SyncServiceImpl when sync uses a
++  // custom account source.
++  void SetCloudAccountDefaults(bool enabled) {
++    cloud_account_defaults_ = enabled;
++  }
++  bool HasCloudAccountDefaults() const { return cloud_account_defaults_; }
++
++  // "Sync everything" of a CloudChromium account (false by default).
++  bool HasKeepEverythingSyncedForAccount(const GaiaId& gaia_id) const;
++  void SetKeepEverythingSyncedForAccount(bool keep_everything_synced,
++                                         const GaiaId& gaia_id);
++
+   // Returns the set of types that the user has selected to be synced.
+   // This is only used for syncing users and takes HasKeepEverythingSynced()
+   // into account (i.e. returns "all types").
+@@ -310,6 +326,9 @@ class SyncPrefs {
+ 
+   bool batch_updating_selected_types_ = false;
+ 
++  // See SetCloudAccountDefaults().
++  bool cloud_account_defaults_ = false;
++
+   // Caches the value of the kEnableLocalSyncBackend pref to avoid it flipping
+   // during the lifetime of the service.
+   const bool local_sync_enabled_;
+diff --git a/components/sync/service/sync_prefs_unittest.cc b/components/sync/service/sync_prefs_unittest.cc
+index 404f1d2ea454a1361f895e16669b12b7b75216aa..c2f1e96ac08c1725b3265985308f273865df7dba 100644
+--- a/components/sync/service/sync_prefs_unittest.cc
++++ b/components/sync/service/sync_prefs_unittest.cc
+@@ -70,6 +70,41 @@ class SyncPrefsTest : public testing::Test {
+   GaiaId gaia_id_;
+ };
+ 
++// CloudChromium: with a CloudChromium account only open tabs are on by default;
++// "Sync everything" belongs to the account and turns every supported type on;
++// an explicit choice of a type wins over the defaults.
++TEST_F(SyncPrefsTest, CloudAccountDefaultsAreOpenTabsOnly) {
++  base::test::ScopedFeatureList features;
++  features.InitWithFeatures(
++      /*enabled_features=*/{switches::kSyncEnableBookmarksInTransportMode,
++                            kReplaceSyncPromosWithSigninPromosNewSignin},
++      /*disabled_features=*/{});
++  sync_prefs_->SetCloudAccountDefaults(true);
++  EXPECT_FALSE(sync_prefs_->HasKeepEverythingSyncedForAccount(gaia_id_));
++  EXPECT_THAT(sync_prefs_->GetSelectedTypesForAccount(gaia_id_),
++              ContainerEq(UserSelectableTypeSet({UserSelectableType::kTabs})));
++
++  sync_prefs_->SetSelectedTypeForAccount(UserSelectableType::kBookmarks, true,
++                                         gaia_id_);
++  EXPECT_THAT(sync_prefs_->GetSelectedTypesForAccount(gaia_id_),
++              ContainerEq(UserSelectableTypeSet(
++                  {UserSelectableType::kTabs, UserSelectableType::kBookmarks})));
++
++  sync_prefs_->SetKeepEverythingSyncedForAccount(true, gaia_id_);
++  EXPECT_TRUE(sync_prefs_->HasKeepEverythingSyncedForAccount(gaia_id_));
++  EXPECT_TRUE(sync_prefs_->GetSelectedTypesForAccount(gaia_id_).Has(
++      UserSelectableType::kPasswords));
++  EXPECT_TRUE(sync_prefs_->GetSelectedTypesForAccount(gaia_id_).Has(
++      UserSelectableType::kHistory));
++  // Another account is not affected.
++  EXPECT_FALSE(
++      sync_prefs_->HasKeepEverythingSyncedForAccount(GaiaId("someone_else")));
++
++  sync_prefs_->SetKeepEverythingSyncedForAccount(false, gaia_id_);
++  EXPECT_FALSE(sync_prefs_->GetSelectedTypesForAccount(gaia_id_).Has(
++      UserSelectableType::kPasswords));
++}
++
+ TEST_F(SyncPrefsTest, EncryptionBootstrapTokenPerAccountSignedOut) {
+   scoped_refptr<os_crypt_async::Encryptor> encryptor =
+       os_crypt_async::GetTestEncryptorForTesting();
 diff --git a/components/sync/service/sync_service_impl.cc b/components/sync/service/sync_service_impl.cc
-index 1726d1bce505b6afb500c2176182e9f2d7ced568..6e2a57bb38ffb0b30189c85a0790e96076ff2536 100644
+index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce47450a0b4ec9 100644
 --- a/components/sync/service/sync_service_impl.cc
 +++ b/components/sync/service/sync_service_impl.cc
-@@ -233,7 +233,8 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
+@@ -89,6 +89,29 @@ namespace syncer {
+ 
+ namespace {
+ 
++// CloudChromium: data types that only exist in Google's services, and so are
++// never offered with a CloudChromium account.
++bool IsGoogleOnlyDataType(DataType type) {
++  switch (type) {
++    case AUTOFILL_WALLET_DATA:
++    case AUTOFILL_WALLET_METADATA:
++    case AUTOFILL_WALLET_OFFER:
++    case AUTOFILL_WALLET_USAGE:
++    case AUTOFILL_WALLET_CREDENTIAL:
++    case AUTOFILL_VALUABLE:
++    case AUTOFILL_VALUABLE_METADATA:
++    case CONTACT_INFO:
++    case SHARED_TAB_GROUP_DATA:
++    case SHARED_TAB_GROUP_ACCOUNT_DATA:
++    case SHARED_COMMENT:
++    case COLLABORATION_GROUP:
++    case SEND_TAB_TO_SELF:
++      return true;
++    default:
++      return false;
++  }
++}
++
+ BASE_FEATURE(kSyncUnsubscribeFromTypesWithPermanentErrors,
+              base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+@@ -233,7 +256,8 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
        auth_manager_(std::make_unique<SyncAuthManager>(
            identity_manager_,
            /*delegate=*/this,
@@ -73888,8 +75851,126 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..6e2a57bb38ffb0b30189c85a0790e960
        channel_(init_params.channel),
        debug_identifier_(std::move(init_params.debug_identifier)),
        sync_service_url_(
+@@ -251,6 +275,12 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
+   // shouldn't be instantiated.
+   DCHECK(IsSyncAllowedByFlag());
+ 
++  if (auth_manager_->custom_account_source()) {
++    // CloudChromium: types are chosen per account and are off by default.
++    sync_prefs_.SetCloudAccountDefaults(true);
++  }
++  RefreshSyncServiceUrl(/*create_id=*/false);
++
+   sync_stopped_reporter_ = std::make_unique<SyncStoppedReporter>(
+       sync_service_url_, MakeUserAgentForSync(channel_), url_loader_factory_);
+ 
+@@ -308,6 +338,14 @@ SyncServiceImpl::~SyncServiceImpl() {
+ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
++  if (auth_manager_->custom_account_source()) {
++    // CloudChromium: types that only exist in Google's services (Wallet,
++    // contact info, shared tab groups, send tab to self) are never offered.
++    std::erase_if(controllers, [](const std::unique_ptr<DataTypeController>& c) {
++      return IsGoogleOnlyDataType(c->type());
++    });
++  }
++
+   data_type_manager_ = std::make_unique<DataTypeManagerImpl>(
+       std::move(controllers), &crypto_, this);
+ 
+@@ -323,14 +361,17 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
+     // Trigger a refresh when additional data types get enabled for
+     // invalidations. This is needed to get the latest data after subscribing
+     // for the updates.
+-    sync_client_->GetSyncInvalidationsService()
+-        ->SetCommittedAdditionalInterestedDataTypesCallback(base::BindRepeating(
+-            &SyncServiceImpl::TriggerRefresh, weak_factory_.GetWeakPtr(),
+-            TriggerRefreshSource::kSyncInvalidationsService));
++    if (UsesInvalidations()) {
++      sync_client_->GetSyncInvalidationsService()
++          ->SetCommittedAdditionalInterestedDataTypesCallback(
++              base::BindRepeating(&SyncServiceImpl::TriggerRefresh,
++                                  weak_factory_.GetWeakPtr(),
++                                  TriggerRefreshSource::kSyncInvalidationsService));
++    }
+ 
+     // TODO(crbug.com/40257467): revisit this logic. IsSignedIn() doesn't feel
+     // the right condition to check.
+-    if (IsSignedIn()) {
++    if (IsSignedIn() && UsesInvalidations()) {
+       // Start receiving invalidations as soon as possible since GCMDriver drops
+       // incoming FCM messages otherwise. The messages will be collected by
+       // SyncInvalidationsService until sync engine is initialized and ready to
+@@ -436,6 +477,28 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
+       sync_client_->GetIdentityManager(), sync_service_url_);
+ }
+ 
++void SyncServiceImpl::RefreshSyncServiceUrl(bool create_id) {
++  SyncCustomAccountSource* source = auth_manager_->custom_account_source();
++  if (!source) {
++    return;
++  }
++  const GURL url =
++      GetSyncServiceURL(*base::CommandLine::ForCurrentProcess(), channel_,
++                        source->GetProfileSyncId(create_id));
++  if (url.is_valid() && url != sync_service_url_) {
++    sync_service_url_ = url;
++    if (sync_stopped_reporter_) {
++      sync_stopped_reporter_ = std::make_unique<SyncStoppedReporter>(
++          sync_service_url_, MakeUserAgentForSync(channel_),
++          url_loader_factory_);
++    }
++  }
++}
++
++bool SyncServiceImpl::UsesInvalidations() const {
++  return !auth_manager_->custom_account_source();
++}
++
+ void SyncServiceImpl::StartSyncingWithServer() {
+   if (engine_) {
+     engine_->StartSyncingWithServer();
+@@ -636,6 +699,7 @@ void SyncServiceImpl::TryStartImpl(
+   params.encryption_observer_proxy = crypto_.GetEncryptionObserverProxy();
+ 
+   params.extensions_activity = sync_client_->GetExtensionsActivity();
++  RefreshSyncServiceUrl(/*create_id=*/true);
+   params.service_url = sync_service_url_;
+   params.http_factory_getter = base::BindOnce(
+       create_http_post_provider_factory_override_for_test_.value_or(
+@@ -662,7 +726,9 @@ void SyncServiceImpl::TryStartImpl(
+     // Ensures that invalidations are enabled, e.g. when the sync was just
+     // enabled or after the engine was stopped with clearing data. Note that
+     // invalidations are not supported for local sync.
+-    sync_client_->GetSyncInvalidationsService()->StartListening();
++    if (UsesInvalidations()) {
++      sync_client_->GetSyncInvalidationsService()->StartListening();
++    }
+   }
+ 
+   engine_->Initialize(std::move(params));
+@@ -741,12 +807,16 @@ std::unique_ptr<SyncEngine> SyncServiceImpl::ResetEngine(
+       RemoveClientFromServer();
+       break;
+     case ShutdownReason::DISABLE_SYNC_AND_CLEAR_DATA: {
+-      sync_client_->GetSyncInvalidationsService()->StopListeningPermanently();
++      if (UsesInvalidations()) {
++        sync_client_->GetSyncInvalidationsService()->StopListeningPermanently();
++      }
+       RemoveClientFromServer();
+       break;
+     }
+     case ShutdownReason::BROWSER_SHUTDOWN_AND_KEEP_DATA:
+-      sync_client_->GetSyncInvalidationsService()->StopListening();
++      if (UsesInvalidations()) {
++        sync_client_->GetSyncInvalidationsService()->StopListening();
++      }
+       break;
+   }
+ 
 diff --git a/components/sync/service/sync_service_impl.h b/components/sync/service/sync_service_impl.h
-index b963a2639297fdb169017709b1ef6193ad20af76..458b50f81481d22c797694fb9fd2f2ab3a438afa 100644
+index b963a2639297fdb169017709b1ef6193ad20af76..17775381b6eda36a01c39ba4bf371041f96e2956 100644
 --- a/components/sync/service/sync_service_impl.h
 +++ b/components/sync/service/sync_service_impl.h
 @@ -41,6 +41,7 @@
@@ -73910,6 +75991,80 @@ index b963a2639297fdb169017709b1ef6193ad20af76..458b50f81481d22c797694fb9fd2f2ab
    };
  
    explicit SyncServiceImpl(InitParams init_params);
+@@ -369,6 +373,15 @@ class SyncServiceImpl : public SyncService,
+   // Called when configuration is complete.
+   void StartSyncingWithServer();
+ 
++  // CloudChromium: recomputes `sync_service_url_` from the profile's sync ID
++  // (made now when `create_id`). The URL of a CloudChromium account follows
++  // the ID; --sync-url still wins. Does nothing for Google accounts.
++  void RefreshSyncServiceUrl(bool create_id);
++
++  // CloudChromium: whether sync uses FCM invalidations. A CloudChromium
++  // account does not; the engine polls at the interval the server sets.
++  bool UsesInvalidations() const;
++
+   // Notify all observers that a change has occurred.
+   void NotifyObservers();
+ 
+@@ -471,7 +484,8 @@ class SyncServiceImpl : public SyncService,
+   const std::string debug_identifier_;
+ 
+   // This specifies where to find the sync server.
+-  const GURL sync_service_url_;
++  // CloudChromium: follows the profile's sync ID, see RefreshSyncServiceUrl().
++  GURL sync_service_url_;
+ 
+   // A utility object containing logic and state relating to encryption.
+   SyncServiceCrypto crypto_;
+diff --git a/components/sync/service/sync_user_settings_impl.cc b/components/sync/service/sync_user_settings_impl.cc
+index 2cc72205ef6538f2c183cb215a5fbb4113ba6eed..a5311ce85e8dc526243f45855f21e44f31591556 100644
+--- a/components/sync/service/sync_user_settings_impl.cc
++++ b/components/sync/service/sync_user_settings_impl.cc
+@@ -88,6 +88,14 @@ void SyncUserSettingsImpl::SetInitialSyncFeatureSetupComplete() {
+ #endif  // !BUILDFLAG(IS_CHROMEOS)
+ 
+ bool SyncUserSettingsImpl::IsSyncEverythingEnabled() const {
++  if (prefs_->HasCloudAccountDefaults()) {
++    // CloudChromium: "Sync everything" belongs to the account and is off until
++    // chosen.
++    return delegate_->GetSyncAccountStateForPrefs() ==
++               SyncPrefs::SyncAccountState::kSignedInWithoutSyncConsent &&
++           prefs_->HasKeepEverythingSyncedForAccount(
++               delegate_->GetSyncAccountInfoForPrefs().gaia);
++  }
+   return prefs_->HasKeepEverythingSynced();
+ }
+ 
+@@ -148,6 +156,10 @@ void SyncUserSettingsImpl::SetSelectedTypes(bool sync_everything,
+     case SyncPrefs::SyncAccountState::kNotSignedIn:
+       NOTREACHED();
+     case SyncPrefs::SyncAccountState::kSignedInWithoutSyncConsent:
++      if (prefs_->HasCloudAccountDefaults()) {
++        prefs_->SetKeepEverythingSyncedForAccount(
++            sync_everything, delegate_->GetSyncAccountInfoForPrefs().gaia);
++      }
+       for (UserSelectableType type : registered_types) {
+         SetSelectedType(type, types.Has(type) || sync_everything);
+       }
+@@ -168,6 +180,17 @@ void SyncUserSettingsImpl::SetSelectedType(UserSelectableType type,
+     case SyncPrefs::SyncAccountState::kNotSignedIn:
+       NOTREACHED();
+     case SyncPrefs::SyncAccountState::kSignedInWithoutSyncConsent: {
++      if (prefs_->HasCloudAccountDefaults() && !is_type_on &&
++          IsSyncEverythingEnabled()) {
++        // CloudChromium: turning one type off ends "Sync everything"; the
++        // other types stay as they are, now chosen one by one.
++        const UserSelectableTypeSet selected = GetSelectedTypes();
++        const GaiaId& gaia = delegate_->GetSyncAccountInfoForPrefs().gaia;
++        prefs_->SetKeepEverythingSyncedForAccount(false, gaia);
++        for (UserSelectableType other : registered_types) {
++          prefs_->SetSelectedTypeForAccount(other, selected.Has(other), gaia);
++        }
++      }
+       prefs_->SetSelectedTypeForAccount(
+           type, is_type_on, delegate_->GetSyncAccountInfoForPrefs().gaia);
+ #if BUILDFLAG(IS_CHROMEOS)
 diff --git a/components/tabs/public/tab_context_menu_command.h b/components/tabs/public/tab_context_menu_command.h
 index 125d83fd5d378d40a3249a6b10596ac94874715e..6814d4608835fda8c0e6163738098a91b231b425 100644
 --- a/components/tabs/public/tab_context_menu_command.h

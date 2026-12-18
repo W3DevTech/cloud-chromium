@@ -453,3 +453,32 @@ fix report supports. Confirm each against the code before treating it as closed.
 6. Tag a release.
 7. Live check against production with a real account, including a real boat sandbox handover.
 8. Part 2 (workflow-sync.js) has not been run.
+
+## X1: sync settings under the CloudChromium account (2026-12-18)
+
+- **Sync URL.** `GetSyncServiceURL` takes the profile sync ID and falls back to
+  `https://cloudchromium.w3dev.app/api/sync/<profileSyncId>` (after `--sync-url`
+  and `--gaia-config`). `SyncServiceImpl` refreshes its URL when the engine
+  starts; that is when the ID is made, if the profile has none. Nothing is
+  made before sign-in. Without an ID the Google URLs still apply.
+- **Defaults.** `SyncPrefs::SetCloudAccountDefaults` (set when a custom account
+  source is used): only open tabs are selected by default; device info always
+  syncs; "Sync everything" is per account (key `sync_everything` in the
+  per-account types pref) and off until chosen. Turning one type off ends it.
+- **Google-only types** (Wallet, contact info, shared tab groups, send tab to
+  self) have no controllers with a custom account, so they are never offered.
+- **No FCM.** With a custom account `SyncServiceImpl` never starts or stops
+  listening for invalidations; the engine reports invalidations off and polls
+  at the server's interval.
+- **Settings.** The CloudChromium account page embeds `settings-sync-controls`
+  ("Manage what you sync") and `settings-sync-encryption-options`, plus an
+  existing-passphrase prompt. `PeopleHandler::GetSyncStatusDictionary` reports
+  a CloudChromium account as signed in and syncing. Encryption strings in
+  `shared_settings_localized_strings_provider.cc` no longer mention Google.
+- **Patch script.** `macos-source-patch.sh` also stages `components/sync/base`
+  and the untracked `cloud_account_page`, `cloud_account_handler.*` and
+  `cloud_account_profiles_handler.*` files, which it missed before.
+- **Tests** (`cloud_account_sync_browsertest.cc` and unit tests): defaults,
+  Google-only types and FCM; toggles through the Settings page; "Sync
+  everything"; passphrase from the UI and a second profile that decrypts;
+  sign-out stops sync and clears the account password store; default URL.
