@@ -3205,6 +3205,23 @@ index c3ed41189b5906ca25d6c4b342fb459f11f4b34b..ca34afb289c4237f5ae3a82aa72748d7
        </message>
      </else>
    </if>
+diff --git a/chrome/app/profiles_strings.grdp b/chrome/app/profiles_strings.grdp
+index e71be7dc4e892b36714557a8657d77e94ccda18f..a422d0e71b69c1a2f7ddfb310680edb6f67b3c14 100644
+--- a/chrome/app/profiles_strings.grdp
++++ b/chrome/app/profiles_strings.grdp
+@@ -1044,6 +1044,12 @@
+     </message>
+ 
+     <!-- Profile Picker -->
++    <message name="IDS_PROFILE_PICKER_ACCOUNT_PROFILES_TITLE" desc="Cloud Chromium: Heading above the profiles of the CloudChromium account that are not on this device yet, on the profile picker.">
++      Profiles on your account
++    </message>
++    <message name="IDS_PROFILE_PICKER_ACCOUNT_PROFILE_ADD" desc="Cloud Chromium: Button on the profile picker that creates a local profile for a profile of the CloudChromium account.">
++      Add to this device
++    </message>
+     <message name="IDS_PROFILE_PICKER_ADD_SPACE_BUTTON" desc="Text for the add space button on the profile picker main view">
+       Add
+     </message>
 diff --git a/chrome/app/settings_chromium_strings.grdp b/chrome/app/settings_chromium_strings.grdp
 index 237b2a8517c3c1e20595dacbb543a33d758b6c01..c4ed375752877c8998044ec1c43b2922f07f1c21 100644
 --- a/chrome/app/settings_chromium_strings.grdp
@@ -3768,7 +3785,7 @@ index 237b2a8517c3c1e20595dacbb543a33d758b6c01..c4ed375752877c8998044ec1c43b2922
    <message name="IDS_SETTINGS_DICTATION_SHORTCUT_SUBLABEL" translateable="false" desc="Sublabel for the keyboard shortcut setting in Dictation settings page.">
      Open Dictation with a keyboard shortcut
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..9cd25fcfae5cb0e40b24dfd959bec5e8e444613a 100644
+index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..4fc32ce03135476944429f6053b02bc550c1398e 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -256,6 +256,12 @@
@@ -3784,7 +3801,7 @@ index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..9cd25fcfae5cb0e40b24dfd959bec5e8
      <message name="IDS_SETTINGS_CTRL_TAB_MRU" desc="Label for the checkbox which enables or disables switching between the two most recently used tabs with Ctrl+Tab.">
        Switch between two most recently used tabs with Ctrl+Tab
      </message>
-@@ -1041,6 +1047,85 @@
+@@ -1041,6 +1047,100 @@
        Please enter a shorter URL
      </message>
  
@@ -3865,6 +3882,21 @@ index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..9cd25fcfae5cb0e40b24dfd959bec5e8
 +    </message>
 +    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC_DESCRIPTION" desc="Cloud Chromium: Sub-label for the Sync open tabs toggle.">
 +      Your open tabs appear under Spaces on your other devices. Applies while you are signed in.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC" desc="Cloud Chromium: Label for the toggle that lists this profile under Profiles on your account.">
++      Sync this profile
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC_DESCRIPTION" desc="Cloud Chromium: Sub-label for the Sync this profile toggle.">
++      This profile's name and picture are listed on your other devices, which can create a matching profile. Applies while you are signed in.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILES_ON_ACCOUNT" desc="Cloud Chromium: Heading of the list of profiles that belong to the CloudChromium account and are not on this device yet.">
++      Profiles on your account
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILES_ON_ACCOUNT_DESCRIPTION" desc="Cloud Chromium: Explains Profiles on your account.">
++      Add a profile from your account to this device.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_ADD_PROFILE" desc="Cloud Chromium: Button that creates a local profile for a profile of the CloudChromium account.">
++      Add to this device
 +    </message>
 +
      <!-- Performance Page -->
@@ -15918,21 +15950,22 @@ zqMP_>gG=zmm`6O-86P>EXY5K_ck2>Zm%zFN)+MkmfprP2OJH3B>k?R(z`6w1C9p1m
 cODTc>57e-BV7}QS^#A|>07*qoM6N<$g4N9%TL1t6
 
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..47f5714ec187d532c0ba01c7bda774d1e85428d5 100644
+index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..346cffb4673d9845871d37a19319802cb759214d 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -947,6 +947,10 @@ source_set("core") {
+@@ -947,6 +947,11 @@ source_set("core") {
      "//chrome/browser/browsing_data:constants",
      "//chrome/browser/btm",
      "//chrome/browser/component_updater",
 +    "//chrome/browser/cloud_chrome:account",
 +    "//chrome/browser/cloud_chrome:spaces",
 +    "//chrome/browser/cloud_chrome:launcher",
++    "//chrome/browser/cloud_chrome:tab_sync",
 +    "//chrome/browser/cloud_chrome:update",
      "//chrome/browser/content_settings",
      "//chrome/browser/content_settings:content_settings_factory",
      "//chrome/browser/context_hub",
-@@ -1272,6 +1276,13 @@ source_set("core") {
+@@ -1272,6 +1277,13 @@ source_set("core") {
      "//ui/webui/tracked_element",
    ]
  
@@ -15946,7 +15979,7 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..47f5714ec187d532c0ba01c7bda774d1
    if (!is_android) {
      public_deps = [
        "//chrome/browser/ui/omnibox/omnibox_everywhere:impl",
-@@ -2090,6 +2101,7 @@ source_set("browser") {
+@@ -2090,6 +2102,7 @@ source_set("browser") {
      "//chrome/browser/btm",
      "//chrome/browser/btm:impl",
      "//chrome/browser/client_hints",
@@ -15954,7 +15987,7 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..47f5714ec187d532c0ba01c7bda774d1
      "//chrome/browser/collaboration:impl",
      "//chrome/browser/collaboration/comments:impl",
      "//chrome/browser/collaboration/messaging:impl",
-@@ -2617,6 +2629,7 @@ source_set("browser") {
+@@ -2617,6 +2630,7 @@ source_set("browser") {
        "//chrome/browser/ui/tabs/saved_tab_groups:impl",
        "//chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl",
        "//chrome/browser/ui/views/app_menu:impl",
@@ -16024,10 +16057,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c86fa8dc0
+index 0000000000000000000000000000000000000000..7cbd2f0396fe4f09039800e1407bab019ae2497f
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,540 @@
+@@ -0,0 +1,608 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -16107,6 +16140,52 @@ index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c
 +  ]
 +}
 +
++# What syncs between installs and how: the filters, limits and change
++# detection for local Spaces' tabs and for the profile list (pure; no browser).
++source_set("tab_sync_model") {
++  sources = [
++    "sync/cloud_tab_sync_model.cc",
++    "sync/cloud_tab_sync_model.h",
++  ]
++  public_deps = [
++    "//base",
++    "//url",
++  ]
++}
++
++# Uploads the local Spaces' tabs and the profile list to the CloudChromium
++# account and reads the other devices' tabs (design 04-account-sync, D and E).
++source_set("tab_sync") {
++  sources = [
++    "sync/cloud_tab_sync_service.cc",
++    "sync/cloud_tab_sync_service.h",
++  ]
++  public_deps = [
++    ":account",
++    ":tab_sync_model",
++    "//base",
++    "//url",
++  ]
++  deps = [
++    ":launcher",
++    ":spaces",
++    "//chrome/browser:browser_process",
++    "//chrome/browser:global_features",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/tab_list",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/common:constants",
++    "//components/prefs",
++    "//components/tabs:public",
++    "//content/public/browser",
++    "//net",
++    "//services/network/public/cpp",
++    "//services/network/public/mojom",
++    "//ui/base",
++  ]
++}
++
 +source_set("automation") {
 +  sources = [
 +    "automation/action_router.cc",
@@ -16180,6 +16259,8 @@ index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c
 +    "command_bar/local_tab_provider.h",
 +    "command_bar/move_tab_provider.cc",
 +    "command_bar/move_tab_provider.h",
++    "command_bar/remote_device_tab_provider.cc",
++    "command_bar/remote_device_tab_provider.h",
 +    "command_bar/space_action_provider.cc",
 +    "command_bar/space_action_provider.h",
 +  ]
@@ -16225,6 +16306,7 @@ index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c
 +    ":cloud_browsing",
 +    ":space_control_lease",
 +    ":spaces",
++    ":tab_sync",
 +    "//chrome/browser/autocomplete",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/tab_list",
@@ -16420,8 +16502,10 @@ index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c
 +      "command_bar/fake_command_bar_environment.h",
 +      "command_bar/local_tab_provider_unittest.cc",
 +      "command_bar/move_tab_unittest.cc",
++      "command_bar/remote_device_tab_unittest.cc",
 +      "command_bar/space_action_provider_unittest.cc",
 +      "identity/login_callback_unittest.cc",
++      "sync/cloud_tab_sync_model_unittest.cc",
 +      "automation/command_dispatcher_unittest.cc",
 +      "automation/devtools_action_executor_unittest.cc",
 +      "automation/devtools_client_adapter_unittest.cc",
@@ -16439,12 +16523,26 @@ index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c
 +      ":identity",
 +      ":space_control_lease",
 +      ":spaces",
++      ":tab_sync_model",
 +      "//base/test:test_support",
 +      "//components/omnibox/browser",
 +      "//components/search_engines",
 +      "//testing/gtest",
 +      "//testing/gtest:gtest_main",
 +      "//ui/base",
++      "//url",
++    ]
++  }
++
++  # The pure sync rules (filters, limits, change detection, wire shapes) in a
++  # small binary that links only the model.
++  test("cloud_chrome_tab_sync_unittests") {
++    sources = [ "sync/cloud_tab_sync_model_unittest.cc" ]
++    deps = [
++      ":tab_sync_model",
++      "//base/test:run_all_unittests",
++      "//base/test:test_support",
++      "//testing/gtest",
 +      "//url",
 +    ]
 +  }
@@ -16491,6 +16589,7 @@ index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c
 +      "command_bar/fake_command_bar_environment.h",
 +      "command_bar/local_tab_provider_unittest.cc",
 +      "command_bar/move_tab_unittest.cc",
++      "command_bar/remote_device_tab_unittest.cc",
 +      "command_bar/space_action_provider_unittest.cc",
 +    ]
 +    deps = [
@@ -16520,6 +16619,7 @@ index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c
 +        "account/cloud_account_settings_browsertest.cc",
 +        "launcher/cloud_launcher_browsertest.cc",
 +        "status/cloud_status_browsertest.cc",
++        "sync/cloud_tab_sync_browsertest.cc",
 +        "update/cloud_update_browsertest.cc",
 +      ]
 +    }
@@ -16539,6 +16639,7 @@ index 0000000000000000000000000000000000000000..26e6cd1cc63428dec53bb348d62a775c
 +      ":command_bar",
 +      ":launcher",
 +      ":spaces",
++      ":tab_sync",
 +      ":update",
 +      "//base/test:test_support",
 +      "//chrome/app:branded_strings",
@@ -28440,10 +28541,10 @@ index 0000000000000000000000000000000000000000..c78466699eff76d3fee5f240492a08f2
 +}  // namespace cloud_chrome::command_bar
 diff --git a/chrome/browser/cloud_chrome/command_bar/command_bar_environment.h b/chrome/browser/cloud_chrome/command_bar/command_bar_environment.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a088c185a5245a6b90ef915363b5c567161569e9
+index 0000000000000000000000000000000000000000..dfd648e5a771420c88504f756a4785d68b53b8c7
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/command_bar_environment.h
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,185 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -28501,6 +28602,17 @@ index 0000000000000000000000000000000000000000..a088c185a5245a6b90ef915363b5c567
 +    std::string title;
 +    std::string url;
 +    base::Time last_active;
++  };
++
++  // One open tab of another device on the same CloudChromium account, from the
++  // last synced snapshot. Data only: the address is public-web (http/https,
++  // no credentials, no fragment) and is opened by the service, never by the
++  // page.
++  struct RemoteDeviceTab {
++    std::string device_name;
++    std::string space_name;
++    std::string title;
++    std::string url;
 +  };
 +
 +  virtual ~CommandBarEnvironment() = default;
@@ -28564,6 +28676,12 @@ index 0000000000000000000000000000000000000000..a088c185a5245a6b90ef915363b5c567
 +  // Switch to Space.
 +  virtual bool ActivateOtherSpaceTab(std::string_view space_id,
 +                                     int32_t tab_id) = 0;
++
++  // The open tabs of the account's OTHER devices, from the last synced
++  // snapshot, or empty when the browser is not signed in, this window's
++  // profile has "Sync open tabs" off, or nothing was synced. Reads no network:
++  // the snapshot is kept fresh by the sync service.
++  virtual std::vector<RemoteDeviceTab> ListRemoteDeviceTabs() const = 0;
 +
 +  // A fresh suggestion source for one show of the bar, bound to the window's
 +  // own profile (never another Space's), or null when suggestions are not
@@ -28797,10 +28915,10 @@ index 0000000000000000000000000000000000000000..ad58d24eb22dfc42edfa1a352301044c
 +}  // namespace cloud_chrome::command_bar
 diff --git a/chrome/browser/cloud_chrome/command_bar/command_bar_item.h b/chrome/browser/cloud_chrome/command_bar/command_bar_item.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e9c3d0b99a92990d31ac0429d9bbf45c31cf8642
+index 0000000000000000000000000000000000000000..023059ac448eeb954c4e0bd154ea6803375ce829
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/command_bar_item.h
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,201 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -28850,6 +28968,13 @@ index 0000000000000000000000000000000000000000..e9c3d0b99a92990d31ac0429d9bbf45c
 +  kMoveCancel,
 +  // Leave the Move picker and return to the normal rows.
 +  kMoveBack,
++  // A tab of ANOTHER device signed in to the same CloudChromium account, from
++  // the synced snapshot ("Other devices"). Selecting it opens the address in a
++  // new tab of the current Space. The page never supplies the address.
++  kRemoteTab,
++  // "Move to Cloud Space" for such a tab: opens it here, then switches the open
++  // bar to the Move picker for that new tab (the existing URL-only move).
++  kRemoteTabMove,
 +};
 +
 +// What the open bar is listing. Owned by the service; the page only renders it.
@@ -30227,10 +30352,10 @@ index 0000000000000000000000000000000000000000..e445948a8410cbf08443e77d6606503f
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_COMMAND_BAR_COMMAND_BAR_PROVIDER_H_
 diff --git a/chrome/browser/cloud_chrome/command_bar/command_bar_service.cc b/chrome/browser/cloud_chrome/command_bar/command_bar_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..f25fcf565380a6028b0cc8d46b0533ca867a86dd
+index 0000000000000000000000000000000000000000..6cff4e0bea4c92c6dc7736f31749f71fdd126880
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/command_bar_service.cc
-@@ -0,0 +1,1016 @@
+@@ -0,0 +1,1121 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -30252,6 +30377,7 @@ index 0000000000000000000000000000000000000000..f25fcf565380a6028b0cc8d46b0533ca
 +#include "chrome/browser/cloud_chrome/command_bar/command_bar_suggestions.h"
 +#include "chrome/browser/cloud_chrome/command_bar/local_tab_provider.h"
 +#include "chrome/browser/cloud_chrome/command_bar/move_tab_provider.h"
++#include "chrome/browser/cloud_chrome/command_bar/remote_device_tab_provider.h"
 +#include "chrome/browser/cloud_chrome/command_bar/space_action_provider.h"
 +
 +namespace cloud_chrome::command_bar {
@@ -30277,7 +30403,10 @@ index 0000000000000000000000000000000000000000..f25fcf565380a6028b0cc8d46b0533ca
 +      // The bar's OWN window must still be a Space window; the target Space's
 +      // lease is evaluated separately in ExecuteOtherSpaceTab.
 +      return CommandBarAction::kSwitchTab;
++    case CommandBarItemKind::kRemoteTab:
++      return CommandBarAction::kHumanEffect;
 +    case CommandBarItemKind::kSpaceMoveTab:
++    case CommandBarItemKind::kRemoteTabMove:
 +    case CommandBarItemKind::kMoveDestination:
 +    case CommandBarItemKind::kMoveRetry:
 +      return CommandBarAction::kMoveTabToCloud;
@@ -30336,7 +30465,8 @@ index 0000000000000000000000000000000000000000..f25fcf565380a6028b0cc8d46b0533ca
 +      action_provider_(std::make_unique<SpaceActionProvider>()),
 +      cloud_provider_(std::make_unique<CloudTabProvider>()),
 +      all_spaces_provider_(std::make_unique<AllSpacesTabProvider>()),
-+      move_provider_(std::make_unique<MoveTabProvider>()) {}
++      move_provider_(std::make_unique<MoveTabProvider>()),
++      remote_provider_(std::make_unique<RemoteDeviceTabProvider>()) {}
 +
 +CommandBarService::~CommandBarService() = default;
 +
@@ -30644,6 +30774,12 @@ index 0000000000000000000000000000000000000000..f25fcf565380a6028b0cc8d46b0533ca
 +    rows.push_back(std::move(row));
 +  }
 +
++  // Other devices' tabs ("Other devices") follow the actions: they are only a
++  // shortcut to something another device has open.
++  for (CommandBarRow& row : remote_provider_->Provide(context)) {
++    rows.push_back(std::move(row));
++  }
++
 +  // Autocomplete suggestions rank after tabs and actions; the order within
 +  // them is the autocomplete ranking.
 +  for (CommandBarRow& row : BuildSuggestionRows(suggestions_, context)) {
@@ -30827,6 +30963,10 @@ index 0000000000000000000000000000000000000000..f25fcf565380a6028b0cc8d46b0533ca
 +    }
 +    case CommandBarItemKind::kCloudTab:
 +      return ExecuteCloudTab(target);
++    case CommandBarItemKind::kRemoteTab:
++      return ExecuteRemoteTab(target);
++    case CommandBarItemKind::kRemoteTabMove:
++      return ExecuteRemoteTabMove(target);
 +    case CommandBarItemKind::kOtherSpaceTab:
 +      return ExecuteOtherSpaceTab(target);
 +    case CommandBarItemKind::kSpaceMoveTab:
@@ -30987,7 +31127,91 @@ index 0000000000000000000000000000000000000000..f25fcf565380a6028b0cc8d46b0533ca
 +
 +}  // namespace
 +
-+CommandBarService::ExecuteResult CommandBarService::ExecuteEnterMove() {
++bool CommandBarService::HasRemoteTab(std::string_view url) const {
++  for (const CommandBarEnvironment::RemoteDeviceTab& tab :
++       environment_->ListRemoteDeviceTabs()) {
++    if (tab.url == url) {
++      return true;
++    }
++  }
++  return false;
++}
++
++CommandBarService::ExecuteResult CommandBarService::ExecuteRemoteTab(
++    const RowTarget& target) {
++  // The allowlist applies at render and at execute, as for suggestions.
++  if (!IsAllowedSuggestionUrl(target.url)) {
++    return Reject(CommandBarErrorCode::kBlockedUrl);
++  }
++  // The snapshot was rendered for one Space; if the window now resolves to a
++  // different Space (or none), open nothing.
++  const std::optional<std::string> current = environment_->GetCurrentSpaceId();
++  if (!current || *current != target.space_id) {
++    Hide();
++    return Reject(CommandBarErrorCode::kWindowGone);
++  }
++  // The other device's tab may be gone since the row was rendered (signed out,
++  // "Sync open tabs" turned off, or a newer snapshot without it).
++  if (!HasRemoteTab(target.url)) {
++    Refresh();
++    return Reject(CommandBarErrorCode::kTargetGone);
++  }
++  // Close first, then open, so the new tab takes focus from a closed bar.
++  Hide();
++  if (!environment_->OpenUrlInNewTab(target.url, target.transition)) {
++    return Reject(CommandBarErrorCode::kWindowGone);
++  }
++  return ExecuteResult{};
++}
++
++CommandBarService::ExecuteResult CommandBarService::ExecuteRemoteTabMove(
++    const RowTarget& target) {
++  if (!move_source_ || move_.stage != MoveSessionView::Stage::kNone) {
++    return Reject(CommandBarErrorCode::kInvalidItem);
++  }
++  if (!IsAllowedSuggestionUrl(target.url) || !IsMovableUrl(target.url)) {
++    return Reject(CommandBarErrorCode::kBlockedUrl);
++  }
++  // Everything the Move picker needs is checked before a tab is opened, so a
++  // move that cannot start does not leave a tab behind.
++  if (!move_source_->IsAvailable()) {
++    Refresh();
++    return Reject(CommandBarErrorCode::kRowDisabled,
++                  CommandBarDisabledReason::kMoveUnavailable);
++  }
++  const std::optional<std::string> current = environment_->GetCurrentSpaceId();
++  if (!current || *current != target.space_id) {
++    Hide();
++    return Reject(CommandBarErrorCode::kWindowGone);
++  }
++  if (!environment_->GetLeaseFacts().binding) {
++    Refresh();
++    return Reject(CommandBarErrorCode::kRowDisabled,
++                  CommandBarDisabledReason::kNotPaired);
++  }
++  if (!HasRemoteTab(target.url)) {
++    Refresh();
++    return Reject(CommandBarErrorCode::kTargetGone);
++  }
++  // Open it here first: the move reopens an address of a tab of this window.
++  // The bar stays open for the picker, so it is given focus back after the
++  // new tab took it.
++  std::set<int32_t> existing;
++  for (const CommandBarEnvironment::OpenTab& tab :
++       environment_->ListOpenTabs()) {
++    existing.insert(tab.tab_id);
++  }
++  if (!environment_->OpenUrlInNewTab(target.url, target.transition)) {
++    return Reject(CommandBarErrorCode::kWindowGone);
++  }
++  if (host_ && host_->IsShowing()) {
++    host_->Focus();
++  }
++  return ExecuteEnterMove(&existing);
++}
++
++CommandBarService::ExecuteResult CommandBarService::ExecuteEnterMove(
++    const std::set<int32_t>* exclude_tab_ids) {
 +  if (!move_source_ || move_.stage != MoveSessionView::Stage::kNone) {
 +    return Reject(CommandBarErrorCode::kInvalidItem);
 +  }
@@ -31007,6 +31231,12 @@ index 0000000000000000000000000000000000000000..f25fcf565380a6028b0cc8d46b0533ca
 +    Refresh();
 +    return Reject(CommandBarErrorCode::kRowDisabled,
 +                  CommandBarDisabledReason::kMoveNoEligibleTab);
++  }
++  // The tab just opened for an Other devices row must be the active one; if
++  // the window shows an older tab instead, nothing of the user's is moved.
++  if (exclude_tab_ids && exclude_tab_ids->contains(tab->tab_id)) {
++    Refresh();
++    return Reject(CommandBarErrorCode::kTargetGone);
 +  }
 +  if (!facts.binding) {
 +    Refresh();
@@ -31249,10 +31479,10 @@ index 0000000000000000000000000000000000000000..f25fcf565380a6028b0cc8d46b0533ca
 +}  // namespace cloud_chrome::command_bar
 diff --git a/chrome/browser/cloud_chrome/command_bar/command_bar_service.h b/chrome/browser/cloud_chrome/command_bar/command_bar_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae1845285c7093d11785def126bf9eec194fbeab
+index 0000000000000000000000000000000000000000..6cac7b3c6ca5b28ef7b5202b8fafa7bb7707c2d0
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/command_bar_service.h
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,295 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -31264,6 +31494,7 @@ index 0000000000000000000000000000000000000000..ae1845285c7093d11785def126bf9eec
 +#include <map>
 +#include <memory>
 +#include <optional>
++#include <set>
 +#include <string>
 +#include <string_view>
 +#include <vector>
@@ -31438,7 +31669,16 @@ index 0000000000000000000000000000000000000000..ae1845285c7093d11785def126bf9eec
 +  // destination, retrying, cancelling and leaving all keep the bar open; none
 +  // of them closes a tab (the transfer closes the source tab after the
 +  // destination is ready, and the service has no operation to do it).
-+  ExecuteResult ExecuteEnterMove();
++  // `exclude_tab_ids`, when given, are the tabs that existed before a tab was
++  // opened for the move: the active tab must be a new one.
++  ExecuteResult ExecuteEnterMove(
++      const std::set<int32_t>* exclude_tab_ids = nullptr);
++  // "Other devices": open the synced tab here, or open it here and enter the
++  // Move picker for it.
++  ExecuteResult ExecuteRemoteTab(const RowTarget& target);
++  ExecuteResult ExecuteRemoteTabMove(const RowTarget& target);
++  // True while the address is still in the synced snapshot of another device.
++  bool HasRemoteTab(std::string_view url) const;
 +  ExecuteResult ExecuteStartMove(const RowTarget& target);
 +  ExecuteResult ExecuteMoveRetry();
 +  ExecuteResult ExecuteMoveCancel();
@@ -31474,6 +31714,7 @@ index 0000000000000000000000000000000000000000..ae1845285c7093d11785def126bf9eec
 +  std::unique_ptr<CommandBarProvider> cloud_provider_;
 +  std::unique_ptr<CommandBarProvider> all_spaces_provider_;
 +  std::unique_ptr<CommandBarProvider> move_provider_;
++  std::unique_ptr<CommandBarProvider> remote_provider_;
 +  // Created on Show() and destroyed when the show ends: no autocomplete
 +  // controller, history lookup or request outlives the bar.
 +  std::unique_ptr<CommandBarSuggestionSource> suggestion_source_;
@@ -33054,10 +33295,10 @@ index 0000000000000000000000000000000000000000..390bba5f0d22d0070ab4345869c38736
 +}  // namespace cloud_chrome::command_bar
 diff --git a/chrome/browser/cloud_chrome/command_bar/fake_command_bar_environment.cc b/chrome/browser/cloud_chrome/command_bar/fake_command_bar_environment.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..74cf82529e06a9d44c5f07dcc0b7edf3e57c2344
+index 0000000000000000000000000000000000000000..a6e4f2ad07109152cec1c572bdf0e014013b7343
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/fake_command_bar_environment.cc
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,445 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -33199,7 +33440,21 @@ index 0000000000000000000000000000000000000000..74cf82529e06a9d44c5f07dcc0b7edf3
 +    return false;
 +  }
 +  opened_urls.push_back(OpenedUrl{std::string(url), transition});
++  if (open_url_activates_new_tab) {
++    OpenTab opened;
++    opened.tab_id = 1000 + static_cast<int32_t>(opened_urls.size());
++    opened.title = std::string(url);
++    opened.url = std::string(url);
++    opened.active = true;
++    tabs.push_back(opened);
++    current_tab = opened;
++  }
 +  return true;
++}
++
++std::vector<CommandBarEnvironment::RemoteDeviceTab>
++FakeCommandBarEnvironment::ListRemoteDeviceTabs() const {
++  return remote_tabs;
 +}
 +
 +bool FakeCommandBarEnvironment::CanListAllSpaces() const {
@@ -33491,10 +33746,10 @@ index 0000000000000000000000000000000000000000..74cf82529e06a9d44c5f07dcc0b7edf3
 +}  // namespace cloud_chrome::command_bar
 diff --git a/chrome/browser/cloud_chrome/command_bar/fake_command_bar_environment.h b/chrome/browser/cloud_chrome/command_bar/fake_command_bar_environment.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e544c28b8619546aae506ae7b8a56d74489da914
+index 0000000000000000000000000000000000000000..eee875c17b3004677141374b6496970b33a8d7d8
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/fake_command_bar_environment.h
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,301 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -33667,6 +33922,7 @@ index 0000000000000000000000000000000000000000..e544c28b8619546aae506ae7b8a56d74
 +  bool CanCreateLocalSpace() const override;
 +  void CreateLocalSpace() override;
 +  std::unique_ptr<CommandBarSuggestionSource> CreateSuggestionSource() override;
++  std::vector<RemoteDeviceTab> ListRemoteDeviceTabs() const override;
 +  bool OpenUrlInNewTab(std::string_view url, uint32_t transition) override;
 +  bool CanListAllSpaces() const override;
 +  std::vector<OtherSpaceTab> ListOtherSpaceTabs() const override;
@@ -33703,6 +33959,11 @@ index 0000000000000000000000000000000000000000..e544c28b8619546aae506ae7b8a56d74
 +  bool can_create_local_space = true;
 +  bool suggestions_available = true;
 +  bool open_url_succeeds = true;
++  // Other devices' tabs (the synced snapshot).
++  std::vector<RemoteDeviceTab> remote_tabs;
++  // When set, a successful OpenUrlInNewTab adds a tab with that address, makes
++  // it the active one (`tabs` and `current_tab`), like a new foreground tab.
++  bool open_url_activates_new_tab = false;
 +
 +  // All Spaces. `other_space_tabs` are the tabs of Spaces other than
 +  // `current_space`; the fake has no operation that moves or inserts a tab
@@ -35739,6 +36000,555 @@ index 0000000000000000000000000000000000000000..05d9113b7417f641ad9d41e0f07e8382
 +}
 +
 +}  // namespace cloud_chrome::command_bar
+diff --git a/chrome/browser/cloud_chrome/command_bar/remote_device_tab_provider.cc b/chrome/browser/cloud_chrome/command_bar/remote_device_tab_provider.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..5aa4c4fadf0dd5c4012e82f1af66528fa0eccc98
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/command_bar/remote_device_tab_provider.cc
+@@ -0,0 +1,146 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/command_bar/remote_device_tab_provider.h"
++
++#include <algorithm>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/strings/strcat.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_lease_policy.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_move.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_suggestions.h"
++
++namespace cloud_chrome::command_bar {
++
++namespace {
++
++constexpr char kUntitledSpace[] = "Untitled Space";
++
++// PAGE_TRANSITION_LINK: an address the user picked from a list.
++constexpr uint32_t kLinkTransition = 0;
++
++void Disable(CommandBarRow& row,
++             CommandBarDisabledReason reason,
++             std::string explanation) {
++  row.item.enabled = false;
++  row.item.disabled_reason = reason;
++  row.item.disabled_explanation = std::move(explanation);
++}
++
++CommandBarRow MakeRow(CommandBarItemKind kind,
++                      const CommandBarEnvironment::RemoteDeviceTab& tab,
++                      const std::string& current_space_id) {
++  const std::string& title = tab.title.empty() ? tab.url : tab.title;
++  const std::string space_name =
++      tab.space_name.empty() ? kUntitledSpace : tab.space_name;
++  CommandBarRow row;
++  row.item.kind = kind;
++  row.item.title = title;
++  // The device and Space the tab is open on. The address itself stays in the
++  // token table.
++  row.item.subtitle = base::StrCat({tab.device_name, " · ", space_name});
++  // Left empty on purpose: the page looks favicons up in THIS window's profile,
++  // and another device's address must not be looked up there.
++  row.item.url.clear();
++  row.item.space_id = current_space_id;
++  row.item.space_label = RemoteDeviceTabProvider::kSectionLabel;
++  row.item.location = CommandBarLocation::kLocal;
++  row.url = tab.url;
++  row.transition = kLinkTransition;
++  return row;
++}
++
++}  // namespace
++
++std::vector<CommandBarRow> RemoteDeviceTabProvider::Provide(
++    const CommandBarProviderContext& context) const {
++  std::vector<CommandBarRow> rows;
++  const size_t max_tabs =
++      context.query->empty() ? kMaxTabsEmptyQuery : kMaxTabsQuery;
++
++  const CommandBarLeaseDecision open_decision = CommandBarLeasePolicy::Evaluate(
++      *context.facts, CommandBarAction::kHumanEffect);
++
++  // The Move rows exist only where the Move entry row would: a Move source for
++  // this show and a Space paired with a product Space.
++  const MoveSessionView* move = context.move;
++  const bool offer_move =
++      move && move->source_present && context.facts->binding.has_value();
++  const CommandBarLeaseDecision move_decision =
++      CommandBarLeasePolicy::Evaluate(*context.facts,
++                                      CommandBarAction::kMoveTabToCloud);
++
++  // Best match first; the snapshot order (device, Space, tab strip) within a
++  // match class.
++  struct Candidate {
++    size_t index;
++    int score;
++  };
++  const std::vector<CommandBarEnvironment::RemoteDeviceTab> remote_tabs =
++      context.environment->ListRemoteDeviceTabs();
++  std::vector<Candidate> candidates;
++  for (size_t index = 0; index < remote_tabs.size(); ++index) {
++    const CommandBarEnvironment::RemoteDeviceTab& tab = remote_tabs[index];
++    // Only addresses the bar may open (http or https, no credentials); a bad
++    // row of another device is dropped, never shown.
++    if (!IsAllowedSuggestionUrl(tab.url)) {
++      continue;
++    }
++    const std::string& title = tab.title.empty() ? tab.url : tab.title;
++    const std::string space_name =
++        tab.space_name.empty() ? kUntitledSpace : tab.space_name;
++    // The device and Space names are searchable.
++    const std::optional<int> score = context.query->Score(
++        title, base::StrCat({tab.url, " ", tab.device_name, " ", space_name}));
++    if (score) {
++      candidates.push_back(Candidate{index, *score});
++    }
++  }
++  std::stable_sort(candidates.begin(), candidates.end(),
++                   [](const Candidate& a, const Candidate& b) {
++                     return a.score < b.score;
++                   });
++  if (candidates.size() > max_tabs) {
++    candidates.resize(max_tabs);
++  }
++
++  for (const Candidate& candidate : candidates) {
++    const CommandBarEnvironment::RemoteDeviceTab& tab =
++        remote_tabs[candidate.index];
++    CommandBarRow open = MakeRow(CommandBarItemKind::kRemoteTab, tab,
++                                 *context.current_space_id);
++    // Rendered state only; Execute re-evaluates policy on fresh facts.
++    if (!open_decision.allowed) {
++      Disable(open, open_decision.reason,
++              "Opening new pages from the bar is paused for this Space.");
++    }
++    open.score = candidate.score;
++    rows.push_back(std::move(open));
++
++    if (offer_move) {
++      CommandBarRow move_row = MakeRow(CommandBarItemKind::kRemoteTabMove, tab,
++                                       *context.current_space_id);
++      // Precedence as for the Move entry row: what the build cannot do, then
++      // the lease.
++      if (!move->source_available) {
++        Disable(move_row, CommandBarDisabledReason::kMoveUnavailable,
++                "Moving a tab needs a Cloud sign-in that the command bar "
++                "cannot use yet. Use the Move panel on "
++                "chrome://cloud-chrome-remote.");
++      } else if (!move_decision.allowed) {
++        Disable(move_row, move_decision.reason,
++                "You need a current control lease on this Space to move a "
++                "tab.");
++      }
++      move_row.score = candidate.score;
++      rows.push_back(std::move(move_row));
++    }
++  }
++  return rows;
++}
++
++}  // namespace cloud_chrome::command_bar
+diff --git a/chrome/browser/cloud_chrome/command_bar/remote_device_tab_provider.h b/chrome/browser/cloud_chrome/command_bar/remote_device_tab_provider.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..89b2cb589ff2baba64aace16bea6ba4660139435
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/command_bar/remote_device_tab_provider.h
+@@ -0,0 +1,38 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_COMMAND_BAR_REMOTE_DEVICE_TAB_PROVIDER_H_
++#define CHROME_BROWSER_CLOUD_CHROME_COMMAND_BAR_REMOTE_DEVICE_TAB_PROVIDER_H_
++
++#include <vector>
++
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_provider.h"
++
++namespace cloud_chrome::command_bar {
++
++// The "Other devices" section: the open tabs of the account's other devices
++// (design 04-account-sync, section D). Each tab gets "Open here" (kRemoteTab)
++// and, when the window's Space can move a tab to a Cloud Space,
++// "Move to Cloud Space" (kRemoteTabMove) right after it.
++//
++// Rows carry the address only inside the service's token table; the page
++// receives the title, the device and Space names and nothing it could use to
++// choose a target.
++class RemoteDeviceTabProvider : public CommandBarProvider {
++ public:
++  // Tabs listed for an empty query and for a typed one. The section stays short
++  // by default and grows only when the user asks for something.
++  static constexpr size_t kMaxTabsEmptyQuery = 4;
++  static constexpr size_t kMaxTabsQuery = 8;
++
++  // Shown in the row's badge so the section is recognizable.
++  static constexpr char kSectionLabel[] = "Other devices";
++
++  std::vector<CommandBarRow> Provide(
++      const CommandBarProviderContext& context) const override;
++};
++
++}  // namespace cloud_chrome::command_bar
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_COMMAND_BAR_REMOTE_DEVICE_TAB_PROVIDER_H_
+diff --git a/chrome/browser/cloud_chrome/command_bar/remote_device_tab_unittest.cc b/chrome/browser/cloud_chrome/command_bar/remote_device_tab_unittest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..e3ca2610ecb114d7f075dedc5af1129897f95133
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/command_bar/remote_device_tab_unittest.cc
+@@ -0,0 +1,347 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for the "Other devices" section of the command bar: the rows made from
++// the synced snapshot of the account's other devices, "Open here", and
++// "Move to Cloud Space" through the existing Move flow. The snapshot, the
++// Move source and the window are all fakes.
++
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_item.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_move.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_service.h"
++#include "chrome/browser/cloud_chrome/command_bar/fake_command_bar_environment.h"
++#include "chrome/browser/cloud_chrome/command_bar/remote_device_tab_provider.h"
++#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace cloud_chrome::command_bar {
++
++namespace {
++
++using Holder = spaces::SpaceControlLeaseRegistry::Holder;
++
++constexpr char kLocalUrl[] = "https://local.example/page";
++
++CommandBarEnvironment::RemoteDeviceTab Remote(std::string device,
++                                              std::string space,
++                                              std::string title,
++                                              std::string url) {
++  return CommandBarEnvironment::RemoteDeviceTab{.device_name = std::move(device),
++                                                .space_name = std::move(space),
++                                                .title = std::move(title),
++                                                .url = std::move(url)};
++}
++
++std::vector<const CommandBarItem*> OfKind(const CommandBarSnapshot& snapshot,
++                                          CommandBarItemKind kind) {
++  std::vector<const CommandBarItem*> found;
++  for (const CommandBarItem& item : snapshot.items) {
++    if (item.kind == kind) {
++      found.push_back(&item);
++    }
++  }
++  return found;
++}
++
++const CommandBarItem* FindKindTitle(const CommandBarSnapshot& snapshot,
++                                    CommandBarItemKind kind,
++                                    std::string_view title) {
++  for (const CommandBarItem& item : snapshot.items) {
++    if (item.kind == kind && item.title == title) {
++      return &item;
++    }
++  }
++  return nullptr;
++}
++
++MoveDestination Destination(std::string id, std::string name) {
++  MoveDestination destination;
++  destination.space_id = std::move(id);
++  destination.name = std::move(name);
++  destination.runtime_generation = 5;
++  destination.lease_holder = MoveLeaseHolder::kHuman;
++  destination.lease_held_by_you = true;
++  destination.lease_epoch = 3;
++  destination.lease_runtime_generation = 5;
++  destination.lease_expires_at = TestTime(2000);
++  return destination;
++}
++
++class RemoteDeviceTabTest : public testing::Test {
++ protected:
++  RemoteDeviceTabTest() {
++    auto environment = std::make_unique<FakeCommandBarEnvironment>(&host_);
++    env_ = environment.get();
++    env_->tabs = {CommandBarEnvironment::OpenTab{.tab_id = 7,
++                                                 .title = "Local",
++                                                 .url = kLocalUrl,
++                                                 .last_active = TestTime(10),
++                                                 .active = true}};
++    env_->current_tab = env_->tabs[0];
++    env_->spaces = {{"space-a", "Work"}};
++    env_->remote_tabs = {
++        Remote("Desktop", "Research", "Rust book", "https://doc.rust-lang.org/book/"),
++        Remote("Desktop", "Research", "Bug tracker", "https://bugs.example/42"),
++        Remote("Phone", "Home", "Recipe", "https://food.example/soup"),
++    };
++    service_ = std::make_unique<CommandBarService>(std::move(environment));
++    service_->SetHost(&host_);
++    service_->AddObserver(&observer_);
++  }
++
++  ~RemoteDeviceTabTest() override { service_->RemoveObserver(&observer_); }
++
++  void EnableMove() {
++    env_->move_rows_enabled = true;
++    env_->Pair(2);
++    env_->SetLease(Holder::kHuman, 2, TestTime(2000));
++    env_->facts.now = TestTime(1000);
++  }
++
++  void Show() { ASSERT_TRUE(service_->Show()); }
++
++  const CommandBarSnapshot& Query(std::string_view text = "") {
++    EXPECT_TRUE(service_->Query(service_->show_id(), ++query_id_, text));
++    EXPECT_FALSE(observer_.snapshots.empty());
++    return observer_.snapshots.back();
++  }
++
++  const CommandBarSnapshot& Latest() const { return observer_.snapshots.back(); }
++
++  CommandBarService::ExecuteResult Execute(const CommandBarItem* item) {
++    EXPECT_NE(item, nullptr);
++    return service_->Execute(service_->show_id(), item ? item->id : "");
++  }
++
++  FakeCommandBarHost host_;
++  RecordingObserver observer_;
++  std::unique_ptr<CommandBarService> service_;
++  raw_ptr<FakeCommandBarEnvironment> env_ = nullptr;
++  uint64_t query_id_ = 0;
++};
++
++TEST_F(RemoteDeviceTabTest, NoSectionWithoutSyncedTabs) {
++  env_->remote_tabs.clear();
++  Show();
++  const CommandBarSnapshot& snapshot = Query();
++  EXPECT_TRUE(OfKind(snapshot, CommandBarItemKind::kRemoteTab).empty());
++  EXPECT_TRUE(OfKind(snapshot, CommandBarItemKind::kRemoteTabMove).empty());
++}
++
++TEST_F(RemoteDeviceTabTest, ListsOtherDevicesTabsWithDeviceAndSpace) {
++  Show();
++  const CommandBarSnapshot& snapshot = Query();
++  const auto rows = OfKind(snapshot, CommandBarItemKind::kRemoteTab);
++  ASSERT_EQ(3u, rows.size());
++  EXPECT_EQ("Rust book", rows[0]->title);
++  EXPECT_EQ("Desktop · Research", rows[0]->subtitle);
++  EXPECT_EQ(RemoteDeviceTabProvider::kSectionLabel, rows[0]->space_label);
++  EXPECT_EQ(CommandBarLocation::kLocal, rows[0]->location);
++  EXPECT_TRUE(rows[0]->enabled);
++  // The page gets no address to look a favicon up with, and no Space id of
++  // another device.
++  EXPECT_TRUE(rows[0]->url.empty());
++  EXPECT_EQ("Phone · Home", rows[2]->subtitle);
++}
++
++TEST_F(RemoteDeviceTabTest, NoMoveRowsWhenMoveIsOffOrTheSpaceIsUnpaired) {
++  Show();
++  EXPECT_TRUE(
++      OfKind(Query(), CommandBarItemKind::kRemoteTabMove).empty());
++
++  EnableMove();
++  env_->facts.binding.reset();
++  env_->facts.lease.reset();
++  service_->Hide();
++  Show();
++  const CommandBarSnapshot& unpaired = Query();
++  EXPECT_EQ(3u, OfKind(unpaired, CommandBarItemKind::kRemoteTab).size());
++  EXPECT_TRUE(OfKind(unpaired, CommandBarItemKind::kRemoteTabMove).empty());
++}
++
++TEST_F(RemoteDeviceTabTest, MoveRowFollowsEachTabWhenMoveIsOn) {
++  EnableMove();
++  Show();
++  const CommandBarSnapshot& snapshot = Query();
++  const auto moves = OfKind(snapshot, CommandBarItemKind::kRemoteTabMove);
++  ASSERT_EQ(3u, moves.size());
++  EXPECT_TRUE(moves[0]->enabled);
++  EXPECT_EQ("Rust book", moves[0]->title);
++  // "Open here" comes right before its "Move to Cloud Space".
++  for (size_t i = 0; i + 1 < snapshot.items.size(); ++i) {
++    if (snapshot.items[i].kind == CommandBarItemKind::kRemoteTab) {
++      ASSERT_EQ(CommandBarItemKind::kRemoteTabMove, snapshot.items[i + 1].kind);
++      EXPECT_EQ(snapshot.items[i].title, snapshot.items[i + 1].title);
++    }
++  }
++}
++
++TEST_F(RemoteDeviceTabTest, QueryMatchesTitleAddressDeviceAndSpace) {
++  Show();
++  EXPECT_EQ(1u, OfKind(Query("rust"), CommandBarItemKind::kRemoteTab).size());
++  EXPECT_EQ(1u, OfKind(Query("soup"), CommandBarItemKind::kRemoteTab).size());
++  EXPECT_EQ(2u, OfKind(Query("desktop"), CommandBarItemKind::kRemoteTab).size());
++  EXPECT_EQ(1u, OfKind(Query("home"), CommandBarItemKind::kRemoteTab).size());
++  EXPECT_TRUE(OfKind(Query("nothing-like-it"), CommandBarItemKind::kRemoteTab)
++                  .empty());
++}
++
++TEST_F(RemoteDeviceTabTest, TheSectionStaysShortUntilTheUserTypes) {
++  env_->remote_tabs.clear();
++  for (int i = 0; i < 20; ++i) {
++    env_->remote_tabs.push_back(Remote(
++        "Desktop", "Work", "Page " + std::to_string(i),
++        "https://e.example/" + std::to_string(i)));
++  }
++  Show();
++  EXPECT_EQ(RemoteDeviceTabProvider::kMaxTabsEmptyQuery,
++            OfKind(Query(), CommandBarItemKind::kRemoteTab).size());
++  EXPECT_EQ(RemoteDeviceTabProvider::kMaxTabsQuery,
++            OfKind(Query("page"), CommandBarItemKind::kRemoteTab).size());
++}
++
++TEST_F(RemoteDeviceTabTest, AddressesTheBarMayNotOpenAreNeverListed) {
++  env_->remote_tabs = {
++      Remote("Desktop", "Work", "Settings", "chrome://settings/"),
++      Remote("Desktop", "Work", "Local file", "file:///etc/hosts"),
++      Remote("Desktop", "Work", "Creds", "https://user:pw@example.com/"),
++      Remote("Desktop", "Work", "Fine", "https://fine.example/"),
++  };
++  Show();
++  const auto rows = OfKind(Query(), CommandBarItemKind::kRemoteTab);
++  ASSERT_EQ(1u, rows.size());
++  EXPECT_EQ("Fine", rows[0]->title);
++}
++
++TEST_F(RemoteDeviceTabTest, OpenHereOpensTheAddressInANewTabAfterClosingTheBar) {
++  Show();
++  const CommandBarItem* row = FindKindTitle(
++      Query(), CommandBarItemKind::kRemoteTab, "Bug tracker");
++  ASSERT_NE(nullptr, row);
++  const auto result = Execute(row);
++  EXPECT_EQ(CommandBarErrorCode::kOk, result.error);
++  ASSERT_EQ(1u, env_->opened_urls.size());
++  EXPECT_EQ("https://bugs.example/42", env_->opened_urls[0].url);
++  // Closed first, so the new tab takes focus from a closed bar.
++  EXPECT_FALSE(env_->host_showing_at_last_effect);
++  EXPECT_FALSE(service_->IsShowing());
++}
++
++TEST_F(RemoteDeviceTabTest, OpenHereRefusesATabThatLeftTheSnapshot) {
++  Show();
++  const CommandBarItem* row = FindKindTitle(
++      Query(), CommandBarItemKind::kRemoteTab, "Bug tracker");
++  ASSERT_NE(nullptr, row);
++  env_->remote_tabs.erase(env_->remote_tabs.begin() + 1);
++  EXPECT_EQ(CommandBarErrorCode::kTargetGone, Execute(row).error);
++  EXPECT_TRUE(env_->opened_urls.empty());
++  EXPECT_TRUE(service_->IsShowing());
++}
++
++TEST_F(RemoteDeviceTabTest, OpenHereIsPausedWhileAnAgentOwnsTheSpace) {
++  EnableMove();
++  env_->SetLease(Holder::kAgent, 2, TestTime(2000));
++  Show();
++  const CommandBarSnapshot& snapshot = Query();
++  const CommandBarItem* row =
++      FindKindTitle(snapshot, CommandBarItemKind::kRemoteTab, "Bug tracker");
++  ASSERT_NE(nullptr, row);
++  EXPECT_FALSE(row->enabled);
++  EXPECT_EQ("AGENT_OWNS_SPACE", std::string(DisabledReasonCode(row->disabled_reason)));
++  EXPECT_EQ(CommandBarErrorCode::kRowDisabled, Execute(row).error);
++  EXPECT_TRUE(env_->opened_urls.empty());
++}
++
++TEST_F(RemoteDeviceTabTest, APageCannotForgeATarget) {
++  Show();
++  Query();
++  EXPECT_EQ(CommandBarErrorCode::kInvalidItem,
++            service_->Execute(service_->show_id(), "https://evil.example/").error);
++  EXPECT_TRUE(env_->opened_urls.empty());
++}
++
++TEST_F(RemoteDeviceTabTest, MoveOpensTheTabHereThenShowsThePickerForIt) {
++  EnableMove();
++  env_->open_url_activates_new_tab = true;
++  Show();
++  const CommandBarItem* row = FindKindTitle(
++      Query(), CommandBarItemKind::kRemoteTabMove, "Bug tracker");
++  ASSERT_NE(nullptr, row);
++  ASSERT_TRUE(row->enabled);
++  EXPECT_EQ(CommandBarErrorCode::kOk, Execute(row).error);
++
++  ASSERT_EQ(1u, env_->opened_urls.size());
++  EXPECT_EQ("https://bugs.example/42", env_->opened_urls[0].url);
++  // The bar stays open for the picker, and holds focus.
++  EXPECT_TRUE(service_->IsShowing());
++  EXPECT_TRUE(host_.showing);
++  EXPECT_GE(host_.focus_count, 1);
++  EXPECT_EQ(CommandBarMode::kMoveToCloud, Latest().mode);
++  ASSERT_NE(nullptr, env_->move_source);
++  ASSERT_EQ(1u, env_->move_source->list_requests.size());
++
++  // Choosing a destination moves the tab that was just opened.
++  MoveDestinationsResult listing;
++  listing.status = MoveDestinationsStatus::kOk;
++  listing.destinations = {Destination("cloud-1", "Cloud One")};
++  env_->move_source->DeliverDestinations(std::move(listing));
++  const CommandBarItem* destination =
++      FindKindTitle(Latest(), CommandBarItemKind::kMoveDestination, "Cloud One");
++  ASSERT_NE(nullptr, destination);
++  ASSERT_TRUE(destination->enabled);
++  EXPECT_EQ(CommandBarErrorCode::kOk, Execute(destination).error);
++  ASSERT_EQ(1u, env_->move_source->started.size());
++  EXPECT_EQ("https://bugs.example/42", env_->move_source->started[0].source.url);
++  EXPECT_EQ("cloud-1", env_->move_source->started[0].destination_space_id);
++}
++
++TEST_F(RemoteDeviceTabTest, MoveNeverMovesAnOlderTabWhenTheNewOneIsNotActive) {
++  EnableMove();
++  // The window keeps showing the old tab: nothing the user had open moves.
++  env_->open_url_activates_new_tab = false;
++  Show();
++  const CommandBarItem* row = FindKindTitle(
++      Query(), CommandBarItemKind::kRemoteTabMove, "Bug tracker");
++  ASSERT_NE(nullptr, row);
++  EXPECT_EQ(CommandBarErrorCode::kTargetGone, Execute(row).error);
++  EXPECT_EQ(CommandBarMode::kList, Latest().mode);
++  EXPECT_TRUE(env_->move_source->list_requests.empty());
++}
++
++TEST_F(RemoteDeviceTabTest, MoveIsDisabledAndOpensNothingWithoutAMoveTransport) {
++  EnableMove();
++  env_->move_source_available = false;
++  env_->open_url_activates_new_tab = true;
++  Show();
++  const CommandBarItem* row = FindKindTitle(
++      Query(), CommandBarItemKind::kRemoteTabMove, "Bug tracker");
++  ASSERT_NE(nullptr, row);
++  EXPECT_FALSE(row->enabled);
++  EXPECT_EQ("MOVE_UNAVAILABLE", std::string(DisabledReasonCode(row->disabled_reason)));
++  EXPECT_EQ(CommandBarErrorCode::kRowDisabled, Execute(row).error);
++  EXPECT_TRUE(env_->opened_urls.empty());
++}
++
++TEST_F(RemoteDeviceTabTest, MoveFollowsTheStrongLeaseCheck) {
++  EnableMove();
++  env_->open_url_activates_new_tab = true;
++  env_->SetLease(Holder::kHuman, 2, TestTime(500));  // Expired at now = 1000.
++  Show();
++  const CommandBarItem* row = FindKindTitle(
++      Query(), CommandBarItemKind::kRemoteTabMove, "Bug tracker");
++  ASSERT_NE(nullptr, row);
++  EXPECT_FALSE(row->enabled);
++  EXPECT_EQ(CommandBarErrorCode::kRowDisabled, Execute(row).error);
++  EXPECT_TRUE(env_->opened_urls.empty());
++}
++
++}  // namespace
++
++}  // namespace cloud_chrome::command_bar
 diff --git a/chrome/browser/cloud_chrome/command_bar/space_action_provider.cc b/chrome/browser/cloud_chrome/command_bar/space_action_provider.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..f7346245f886a1bc0442055a78c082dc9d984522
@@ -36088,10 +36898,10 @@ index 0000000000000000000000000000000000000000..629f588a311eba860b1e4aa9fe9ff716
 +}  // namespace cloud_chrome::command_bar
 diff --git a/chrome/browser/cloud_chrome/command_bar/space_command_bar_environment.cc b/chrome/browser/cloud_chrome/command_bar/space_command_bar_environment.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2444aba2d222b500eae2a7863be08c41eead420b
+index 0000000000000000000000000000000000000000..1263f5ab42b4f766c5d6490f5a5c4a850ace46bb
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/command_bar/space_command_bar_environment.cc
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,512 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -36118,6 +36928,7 @@ index 0000000000000000000000000000000000000000..2444aba2d222b500eae2a7863be08c41
 +#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/tab_list/tab_list_interface.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -36328,6 +37139,33 @@ index 0000000000000000000000000000000000000000..2444aba2d222b500eae2a7863be08c41
 +      return nullptr;
 +    }
 +    return std::make_unique<AutocompleteSuggestionSource>(profile);
++  }
++
++  std::vector<RemoteDeviceTab> ListRemoteDeviceTabs() const override {
++    std::vector<RemoteDeviceTab> result;
++    // Only while this Space's profile has "Sync open tabs" on and the browser
++    // is signed in and linked; the snapshot is then already in memory (the sync
++    // service keeps it), so the bar reads no network.
++    Profile* profile = GetCurrentSpaceProfile();
++    if (!profile || profile->IsOffTheRecord() ||
++        !tab_sync::CloudTabSyncService::IsTabSyncEnabled(profile)) {
++      return result;
++    }
++    tab_sync::CloudTabSyncService* sync = tab_sync::CloudTabSyncService::Get();
++    if (!sync || !sync->active()) {
++      return result;
++    }
++    for (const tab_sync::DeviceSnapshot& device : sync->devices()) {
++      for (const tab_sync::SyncedSpace& space : device.spaces) {
++        for (const tab_sync::SyncedTab& tab : space.tabs) {
++          result.push_back(RemoteDeviceTab{.device_name = device.device_name,
++                                           .space_name = space.name,
++                                           .title = tab.title,
++                                           .url = tab.url});
++        }
++      }
++    }
++    return result;
 +  }
 +
 +  std::unique_ptr<CloudTabSource> CreateCloudTabSource() override {
@@ -51476,6 +52314,2595 @@ index 0000000000000000000000000000000000000000..4e0b73b22eeb8b42252da777abb9dd0e
 +}  // namespace cloud_chrome::status
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7b48a9f6ffee4fc137df176202a6591dd51f769
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc
+@@ -0,0 +1,799 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser tests for CloudTabSyncService (design 04-account-sync, sections D
++// and E) against a fake launcher on an EmbeddedTestServer: the upload of the
++// open tabs of local Spaces, "Sync open tabs" off sending nothing, the
++// "Other devices" rows of the command bar, and the profile list.
++
++#include <algorithm>
++#include <atomic>
++#include <map>
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/run_loop.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/synchronization/lock.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/test/run_until.h"
++#include "base/test/scoped_feature_list.h"
++#include "base/test/test_future.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_features.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_item.h"
++#include "chrome/browser/cloud_chrome/command_bar/command_bar_service.h"
++#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/embedder_browser_window_features.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/common/chrome_switches.h"
++#include "chrome/common/pref_names.h"
++#include "chrome/test/base/in_process_browser_test.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/test/browser_test.h"
++#include "content/public/test/browser_test_utils.h"
++#include "net/base/url_util.h"
++#include "net/dns/mock_host_resolver.h"
++#include "net/test/embedded_test_server/embedded_test_server.h"
++#include "net/test/embedded_test_server/http_request.h"
++#include "net/test/embedded_test_server/http_response.h"
++#include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "ui/base/base_window.h"
++#include "url/gurl.h"
++
++namespace cloud_chrome::tab_sync {
++namespace {
++
++using account::CloudAccountService;
++using command_bar::CommandBarItem;
++using command_bar::CommandBarItemKind;
++using command_bar::CommandBarService;
++using command_bar::CommandBarSnapshot;
++
++// A different port from the account test: a session is only valid for the
++// origin that issued it.
++constexpr int kLauncherPort = 39518;
++
++constexpr char kInstallId[] = "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
++constexpr char kInstallToken[] =
++    "cci_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
++constexpr char kSessionToken[] = "session-token-0123456789abcdefghijklmnop";
++constexpr char kEmail[] = "ada@example.test";
++constexpr char kSubject[] = "https://example.test/auth#user-1";
++constexpr char kState[] = "state-0123456789abcdefghijklmnopq";
++constexpr char kCode[] = "code-0123456789abcdefghijklmnop";
++constexpr char kFlowId[] = "flow-0123456789abcdefghijklmnop";
++
++// The page the "other device" has open.
++constexpr char kRemoteDeviceName[] = "Desktop";
++constexpr char kRemoteSpaceName[] = "Research";
++constexpr char kRemoteTitle[] = "Rust book";
++constexpr char kRemoteUrl[] = "https://doc.rust-lang.org/book/";
++
++struct Recorded {
++  std::string method;
++  std::string path;
++  std::string bearer;
++  std::string body;
++};
++
++void SpinFor(base::TimeDelta delay) {
++  base::RunLoop run_loop;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE, run_loop.QuitClosure(), delay);
++  run_loop.Run();
++}
++
++CommandBarService* GetBar(BrowserWindowInterface* window) {
++  EmbedderBrowserWindowFeatures* features =
++      EmbedderBrowserWindowFeatures::From(window);
++  return features ? features->command_bar_service() : nullptr;
++}
++
++class SnapshotRecorder : public CommandBarService::Observer {
++ public:
++  explicit SnapshotRecorder(CommandBarService* service)
++      : service_(service->GetWeakPtr()) {
++    service->AddObserver(this);
++  }
++  ~SnapshotRecorder() override {
++    if (service_) {
++      service_->RemoveObserver(this);
++    }
++  }
++  const std::vector<CommandBarSnapshot>& snapshots() const {
++    return snapshots_;
++  }
++  void OnItemsChanged(const CommandBarSnapshot& snapshot) override {
++    snapshots_.push_back(snapshot);
++  }
++  void OnReset() override {}
++
++ private:
++  base::WeakPtr<CommandBarService> service_;
++  std::vector<CommandBarSnapshot> snapshots_;
++};
++
++std::vector<const CommandBarItem*> RowsOfKind(const CommandBarSnapshot& snapshot,
++                                              CommandBarItemKind kind) {
++  std::vector<const CommandBarItem*> rows;
++  for (const CommandBarItem& item : snapshot.items) {
++    if (item.kind == kind) {
++      rows.push_back(&item);
++    }
++  }
++  return rows;
++}
++
++// Stands in for https://cloudchromium.w3dev.app. Like the real site it serves
++// only the trailing-slash routes.
++class CloudTabSyncBrowserTest : public InProcessBrowserTest {
++ public:
++  CloudTabSyncBrowserTest() {
++    feature_list_.InitAndEnableFeature(command_bar::kCloudChromeCommandBar);
++  }
++
++ protected:
++  void SetUpCommandLine(base::CommandLine* command_line) override {
++    InProcessBrowserTest::SetUpCommandLine(command_line);
++    launcher_.RegisterRequestHandler(base::BindRepeating(
++        &CloudTabSyncBrowserTest::Serve, base::Unretained(this)));
++    ASSERT_TRUE(launcher_.InitializeAndListen(kLauncherPort));
++    command_line->AppendSwitchASCII(
++        "cloudchromium-launcher-origin-for-testing",
++        launcher_.base_url().GetWithEmptyPath().spec());
++    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
++    // Upload at most every 200 ms and poll every 200 ms, without a focused
++    // window.
++    command_line->AppendSwitchASCII("cloud-chrome-tab-sync-for-testing",
++                                    "200,200");
++  }
++
++  void SetUpOnMainThread() override {
++    launcher_.StartAcceptingConnections();
++    host_resolver()->AddRule("*", "127.0.0.1");
++    ASSERT_TRUE(embedded_test_server()->Start());
++    InProcessBrowserTest::SetUpOnMainThread();
++  }
++
++  void TearDownOnMainThread() override {
++    approval_loader_.reset();
++    EXPECT_TRUE(launcher_.ShutdownAndWaitUntilComplete());
++    InProcessBrowserTest::TearDownOnMainThread();
++  }
++
++  // --- The fake launcher ---
++
++  std::unique_ptr<net::test_server::HttpResponse> Serve(
++      const net::test_server::HttpRequest& request) {
++    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
++    response->set_content_type("application/json");
++    const std::string bearer = Header(request, "Authorization");
++    const std::string path(request.GetURL().path());
++
++    if (path.starts_with("/api/sync/")) {
++      {
++        base::AutoLock lock(lock_);
++        recorded_.push_back(Recorded{
++            request.method == net::test_server::METHOD_PUT ? "PUT" : "GET",
++            request.relative_url, bearer, request.content});
++      }
++      if (bearer != std::string("Bearer ") + kSessionToken) {
++        response->set_code(net::HTTP_UNAUTHORIZED);
++        response->set_content("{\"errorCode\":\"NOT_AUTHORIZED\"}");
++        return response;
++      }
++      if (path == "/api/sync/spaces/") {
++        if (request.method == net::test_server::METHOD_PUT) {
++          response->set_content("{\"status\":\"stored\"}");
++        } else {
++          base::AutoLock lock(lock_);
++          response->set_content(devices_json_);
++        }
++      } else if (path == "/api/sync/profiles/") {
++        base::AutoLock lock(lock_);
++        if (request.method == net::test_server::METHOD_PUT) {
++          const std::optional<base::DictValue> body =
++              base::JSONReader::ReadDict(request.content, base::JSON_PARSE_RFC);
++          if (const base::ListValue* list =
++                  body ? body->FindList("profiles") : nullptr) {
++            for (const base::Value& entry : *list) {
++              const base::DictValue& dict = entry.GetDict();
++              profiles_[*dict.FindString("profileSyncId")] = dict.Clone();
++            }
++          }
++        }
++        base::ListValue all;
++        for (const auto& [id, dict] : profiles_) {
++          all.Append(dict.Clone());
++        }
++        base::DictValue reply;
++        reply.Set("profiles", std::move(all));
++        std::string json;
++        base::JSONWriter::Write(reply, &json);
++        response->set_content(json);
++      } else {
++        response->set_code(net::HTTP_NOT_FOUND);
++      }
++      return response;
++    }
++
++    if (request.method != net::test_server::METHOD_POST) {
++      response->set_code(net::HTTP_FORBIDDEN);
++      return response;
++    }
++    const std::optional<base::DictValue> body =
++        base::JSONReader::ReadDict(request.content, base::JSON_PARSE_RFC);
++    if (path == "/api/installs/") {
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(std::string("{\"installId\":\"") + kInstallId +
++                            "\",\"installToken\":\"" + kInstallToken + "\"}");
++    } else if (path == "/api/product/login/start/") {
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(
++          std::string("{\"flowId\":\"") + kFlowId + "\",\"state\":\"" + kState +
++          "\",\"authorizationUrl\":\"" +
++          launcher_
++              .GetURL(std::string("/auth/authorize?flow=") + kFlowId +
++                      "&state=" + kState)
++              .spec() +
++          "\"}");
++    } else if (path == "/api/product/login/complete/") {
++      response->set_code(net::HTTP_CREATED);
++      response->set_content(
++          std::string("{\"sessionId\":\"") + kSessionToken +
++          "\",\"subjectId\":\"" + kSubject + "\",\"email\":\"" + kEmail +
++          "\",\"credentialType\":\"product-session\",\"expiresAtMs\":" +
++          base::NumberToString((base::Time::Now() + base::Days(1))
++                                   .InMillisecondsFSinceUnixEpoch()) +
++          "}");
++    } else if (path == "/api/installs/link/") {
++      response->set_content("{\"status\":\"linked\"}");
++    } else if (path == "/api/installs/unlink/" ||
++               path == "/api/product/logout/") {
++      response->set_content("{\"status\":\"ok\"}");
++    } else {
++      response->set_code(net::HTTP_NOT_FOUND);
++    }
++    return response;
++  }
++
++  static std::string Header(const net::test_server::HttpRequest& request,
++                            const std::string& name) {
++    const auto it = request.headers.find(name);
++    return it == request.headers.end() ? std::string() : it->second;
++  }
++
++  std::vector<Recorded> Requests(std::string_view method,
++                                 std::string_view path_prefix) {
++    base::AutoLock lock(lock_);
++    std::vector<Recorded> result;
++    for (const Recorded& request : recorded_) {
++      if (request.method == method && request.path.starts_with(path_prefix)) {
++        result.push_back(request);
++      }
++    }
++    return result;
++  }
++
++  size_t Count(std::string_view method, std::string_view path_prefix) {
++    return Requests(method, path_prefix).size();
++  }
++
++  size_t SyncRequestCount() {
++    base::AutoLock lock(lock_);
++    return recorded_.size();
++  }
++
++  void SetDevicesJson(std::string json) {
++    base::AutoLock lock(lock_);
++    devices_json_ = std::move(json);
++  }
++
++  void AddAccountProfile(const std::string& id,
++                         const std::string& name,
++                         int avatar) {
++    base::DictValue dict;
++    dict.Set("profileSyncId", id);
++    dict.Set("name", name);
++    dict.Set("avatarIndex", avatar);
++    dict.Set("deleted", false);
++    base::AutoLock lock(lock_);
++    profiles_[id] = std::move(dict);
++  }
++
++  // The remote device the fake reports.
++  std::string RemoteDevicesJson() {
++    return std::string("{\"devices\":[{\"installId\":\"other-install\","
++                       "\"deviceName\":\"") +
++           kRemoteDeviceName + "\",\"updatedAt\":\"2026-12-18T10:00:00.000Z\","
++           "\"spaces\":[{\"spaceId\":\"s1\",\"name\":\"" +
++           kRemoteSpaceName + "\",\"tabs\":[{\"title\":\"" + kRemoteTitle +
++           "\",\"url\":\"" + kRemoteUrl + "\",\"active\":true}]}]}]}";
++  }
++
++  // --- Sign-in ---
++
++  CloudAccountService* account() { return CloudAccountService::Get(); }
++  CloudTabSyncService* sync() { return CloudTabSyncService::Get(); }
++
++  void ApproveInBrowser(const GURL& authorization) {
++    std::string state;
++    ASSERT_TRUE(net::GetValueForKeyInQuery(authorization, "state", &state));
++    auto request = std::make_unique<network::ResourceRequest>();
++    request->url = GURL(std::string("http://127.0.0.1:49152/callback?code=") +
++                        kCode + "&state=" + state);
++    approval_loader_ = network::SimpleURLLoader::Create(
++        std::move(request), TRAFFIC_ANNOTATION_FOR_TESTS);
++    approval_loader_->DownloadToString(
++        g_browser_process->shared_url_loader_factory().get(),
++        base::BindOnce([](std::optional<std::string>) {}), 4096);
++  }
++
++  bool SignInAndWaitForLink() {
++    base::test::TestFuture<bool, const std::string&> result;
++    account()->SignIn(
++        base::BindOnce(&CloudTabSyncBrowserTest::ApproveInBrowser,
++                       base::Unretained(this)),
++        result.GetCallback());
++    if (!result.Get<0>()) {
++      return false;
++    }
++    return base::test::RunUntil([&] { return account()->linked(); });
++  }
++
++  // --- Spaces and tabs ---
++
++  spaces::SpaceBrowserService* space_service() {
++    return g_browser_process->GetFeatures()->space_browser_service();
++  }
++
++  std::string CreateLocalSpace() {
++    const std::vector<std::string> before =
++        space_service()->registry()->GetSpaceIds();
++    space_service()->CreateLocalSpace();
++    std::string created_id;
++    const bool ready = base::test::RunUntil([&] {
++      for (const std::string& id : space_service()->registry()->GetSpaceIds()) {
++        if (id.starts_with("local-") &&
++            std::ranges::find(before, id) == before.end() &&
++            space_service()->registry()->GetBrowserWindow(id) &&
++            space_service()->registry()->GetProfile(id)) {
++          created_id = id;
++          return true;
++        }
++      }
++      return false;
++    });
++    return ready ? created_id : std::string();
++  }
++
++  BrowserWindowInterface* WindowOf(const std::string& space_id) {
++    return space_service()->registry()->GetBrowserWindow(space_id);
++  }
++
++  // Every registered Space's profile, so a test can switch tab sync for all.
++  void SetTabSyncForAllSpaces(bool enabled) {
++    for (const std::string& id : space_service()->registry()->GetSpaceIds()) {
++      if (Profile* profile = space_service()->registry()->GetProfile(id)) {
++        profile->GetPrefs()->SetBoolean(prefs::kCloudChromeTabSyncEnabled,
++                                        enabled);
++      }
++    }
++  }
++
++  content::WebContents* OpenTab(BrowserWindowInterface* window,
++                                const GURL& url) {
++    auto contents = content::WebContents::Create(
++        content::WebContents::CreateParams(window->GetProfile()));
++    content::WebContents* raw = contents.get();
++    window->GetTabStripModel()->AppendWebContents(std::move(contents),
++                                                  /*foreground=*/false);
++    EXPECT_TRUE(content::NavigateToURL(raw, url));
++    return raw;
++  }
++
++  // The spaces array of an upload body, or null.
++  static std::optional<base::DictValue> ParseBody(const Recorded& request) {
++    return base::JSONReader::ReadDict(request.body, base::JSON_PARSE_RFC);
++  }
++
++  // The tab URLs the newest upload reports for `space_id`; nullopt when it
++  // does not list the Space.
++  std::optional<std::vector<std::string>> LastUploadedUrls(
++      const std::string& space_id) {
++    const std::vector<Recorded> puts = Requests("PUT", "/api/sync/spaces/");
++    if (puts.empty()) {
++      return std::nullopt;
++    }
++    const std::optional<base::DictValue> body = ParseBody(puts.back());
++    const base::ListValue* spaces = body ? body->FindList("spaces") : nullptr;
++    if (!spaces) {
++      return std::nullopt;
++    }
++    for (const base::Value& entry : *spaces) {
++      const base::DictValue& space = entry.GetDict();
++      if (*space.FindString("spaceId") != space_id) {
++        continue;
++      }
++      std::vector<std::string> urls;
++      for (const base::Value& tab : *space.FindList("tabs")) {
++        urls.push_back(*tab.GetDict().FindString("url"));
++      }
++      return urls;
++    }
++    return std::nullopt;
++  }
++
++  GURL Page(const std::string& path) {
++    return embedded_test_server()->GetURL("a.test", path);
++  }
++
++  net::EmbeddedTestServer launcher_;
++  std::unique_ptr<network::SimpleURLLoader> approval_loader_;
++  base::Lock lock_;
++  std::vector<Recorded> recorded_;
++  std::string devices_json_ = "{\"devices\":[]}";
++  std::map<std::string, base::DictValue> profiles_;
++  base::test::ScopedFeatureList feature_list_;
++};
++
++// While signed out, nothing about tabs or profiles leaves the browser.
++IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest, SignedOutSendsNothing) {
++  ASSERT_TRUE(base::test::RunUntil([&] { return account()->loaded(); }));
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  OpenTab(WindowOf(space_id), Page("/title2.html"));
++  SpinFor(base::Seconds(1));
++  EXPECT_FALSE(sync()->active());
++  EXPECT_EQ(0u, SyncRequestCount());
++}
++
++// Open tabs upload: titles and addresses of the Space's tabs, without
++// fragments, without chrome:// pages and without incognito windows; again only
++// when something changed.
++IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest,
++                       UploadsOpenTabsOfLocalSpacesWhenTheyChange) {
++  ASSERT_TRUE(SignInAndWaitForLink());
++  EXPECT_TRUE(sync()->active());
++
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  BrowserWindowInterface* window = WindowOf(space_id);
++  ASSERT_NE(nullptr, window);
++
++  OpenTab(window, Page("/title2.html#section"));
++  OpenTab(window, GURL("chrome://version/"));
++  // An incognito window of the same profile family never syncs.
++  BrowserWindowInterface* incognito = CreateIncognitoBrowser(window->GetProfile());
++  ASSERT_TRUE(content::NavigateToURL(
++      incognito->GetTabStripModel()->GetActiveWebContents(),
++      Page("/title3.html")));
++
++  const std::string expected = Page("/title2.html").spec();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    const auto urls = LastUploadedUrls(space_id);
++    return urls && std::ranges::find(*urls, expected) != urls->end();
++  }));
++
++  const std::vector<Recorded> puts = Requests("PUT", "/api/sync/spaces/");
++  const Recorded& upload = puts.back();
++  EXPECT_EQ(std::string("Bearer ") + kSessionToken, upload.bearer);
++  const std::optional<base::DictValue> body = ParseBody(upload);
++  ASSERT_TRUE(body);
++  EXPECT_EQ(kInstallId, *body->FindString("installId"));
++  EXPECT_FALSE(body->FindString("deviceName")->empty());
++  // No fragment, no browser page, nothing from the incognito window.
++  EXPECT_EQ(std::string::npos, upload.body.find("#section"));
++  EXPECT_EQ(std::string::npos, upload.body.find("chrome://"));
++  EXPECT_EQ(std::string::npos, upload.body.find("title3.html"));
++  // The Space and its title are in the snapshot.
++  const base::ListValue* spaces = body->FindList("spaces");
++  ASSERT_TRUE(spaces);
++  const base::DictValue* ours = nullptr;
++  for (const base::Value& entry : *spaces) {
++    if (*entry.GetDict().FindString("spaceId") == space_id) {
++      ours = &entry.GetDict();
++    }
++  }
++  ASSERT_NE(nullptr, ours);
++  EXPECT_FALSE(ours->FindString("name")->empty());
++  bool saw_title = false;
++  for (const base::Value& tab : *ours->FindList("tabs")) {
++    if (*tab.GetDict().FindString("url") == expected) {
++      saw_title = *tab.GetDict().FindString("title") == "Title Of Awesomeness";
++    }
++  }
++  // The title is reported once the page set it; it may still be the address in
++  // the first upload.
++  if (!saw_title) {
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      const std::vector<Recorded> latest = Requests("PUT", "/api/sync/spaces/");
++      return latest.back().body.find("Title Of Awesomeness") !=
++             std::string::npos;
++    }));
++  }
++
++  // Unchanged tabs upload nothing, however many ticks pass.
++  SpinFor(base::Seconds(1));
++  const size_t settled = Count("PUT", "/api/sync/spaces/");
++  SpinFor(base::Milliseconds(1500));
++  EXPECT_EQ(settled, Count("PUT", "/api/sync/spaces/"));
++
++  // A change uploads again.
++  OpenTab(window, Page("/simple.html"));
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return Count("PUT", "/api/sync/spaces/") > settled;
++  }));
++  const auto urls = LastUploadedUrls(space_id);
++  ASSERT_TRUE(urls);
++  EXPECT_NE(urls->end(), std::ranges::find(*urls, Page("/simple.html").spec()));
++
++  CloseBrowserSynchronously(incognito);
++}
++
++// "Sync open tabs" off: no tabs are sent. Turning it off after tabs were sent
++// takes them off the account with one empty snapshot.
++IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest,
++                       ToggleOffSendsNoTabsAndTakesOldOnesBack) {
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  BrowserWindowInterface* window = WindowOf(space_id);
++  OpenTab(window, Page("/title2.html"));
++  SetTabSyncForAllSpaces(false);
++
++  ASSERT_TRUE(SignInAndWaitForLink());
++  // Sync is alive (it polled) and sent no tabs.
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return Count("GET", "/api/sync/spaces/") >= 2; }));
++  SpinFor(base::Milliseconds(1500));
++  EXPECT_EQ(0u, Count("PUT", "/api/sync/spaces/"));
++
++  // On again: the tabs go up.
++  SetTabSyncForAllSpaces(true);
++  const std::string expected = Page("/title2.html").spec();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    const auto urls = LastUploadedUrls(space_id);
++    return urls && std::ranges::find(*urls, expected) != urls->end();
++  }));
++
++  // Off again: one empty snapshot, then nothing more.
++  SetTabSyncForAllSpaces(false);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    const std::vector<Recorded> puts = Requests("PUT", "/api/sync/spaces/");
++    const std::optional<base::DictValue> body = ParseBody(puts.back());
++    return body && body->FindList("spaces") &&
++           body->FindList("spaces")->empty();
++  }));
++  const std::vector<Recorded> cleared = Requests("PUT", "/api/sync/spaces/");
++  EXPECT_EQ(std::string::npos, cleared.back().body.find("title2.html"));
++  SpinFor(base::Milliseconds(1500));
++  EXPECT_EQ(cleared.size(), Count("PUT", "/api/sync/spaces/"));
++}
++
++// The other devices' tabs appear in the command bar's "Other devices" section;
++// "Open here" opens one in a new tab of the Space.
++IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest,
++                       OtherDevicesRowsInTheCommandBarOpenHere) {
++  SetDevicesJson(RemoteDevicesJson());
++  ASSERT_TRUE(SignInAndWaitForLink());
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  BrowserWindowInterface* window = WindowOf(space_id);
++  window->GetWindow()->Show();
++  window->GetWindow()->Activate();
++  ASSERT_TRUE(base::test::RunUntil([&] { return !sync()->devices().empty(); }));
++  ASSERT_EQ(1u, sync()->devices().size());
++  EXPECT_EQ(kRemoteDeviceName, sync()->devices()[0].device_name);
++
++  ASSERT_TRUE(chrome::ExecuteCommand(window, IDC_NEW_TAB));
++  CommandBarService* bar = GetBar(window);
++  ASSERT_NE(nullptr, bar);
++  ASSERT_TRUE(bar->IsShowing());
++  SnapshotRecorder recorder(bar);
++  ASSERT_TRUE(bar->Query(bar->show_id(), 2'000'000, ""));
++  ASSERT_FALSE(recorder.snapshots().empty());
++  const CommandBarSnapshot& snapshot = recorder.snapshots().back();
++
++  const auto rows = RowsOfKind(snapshot, CommandBarItemKind::kRemoteTab);
++  ASSERT_EQ(1u, rows.size());
++  EXPECT_EQ(kRemoteTitle, rows[0]->title);
++  EXPECT_EQ(std::string(kRemoteDeviceName) + " · " + kRemoteSpaceName,
++            rows[0]->subtitle);
++  EXPECT_EQ("Other devices", rows[0]->space_label);
++  EXPECT_TRUE(rows[0]->enabled);
++  // The page is given no address and no id of another device's Space.
++  EXPECT_TRUE(rows[0]->url.empty());
++  // The Space is not paired with a Cloud Space: no move row.
++  EXPECT_TRUE(RowsOfKind(snapshot, CommandBarItemKind::kRemoteTabMove).empty());
++
++  TabStripModel* tabs = window->GetTabStripModel();
++  const int before = tabs->count();
++  const auto result = bar->Execute(bar->show_id(), rows[0]->id);
++  EXPECT_EQ(command_bar::CommandBarErrorCode::kOk, result.error);
++  ASSERT_TRUE(base::test::RunUntil([&] { return tabs->count() == before + 1; }));
++  content::WebContents* opened = tabs->GetActiveWebContents();
++  ASSERT_NE(nullptr, opened);
++  EXPECT_EQ(GURL(kRemoteUrl), opened->GetVisibleURL());
++}
++
++// A Space whose own "Sync open tabs" is off shows no Other devices section.
++IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest,
++                       NoOtherDevicesRowsWhenTabSyncIsOff) {
++  SetDevicesJson(RemoteDevicesJson());
++  ASSERT_TRUE(SignInAndWaitForLink());
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  BrowserWindowInterface* window = WindowOf(space_id);
++  window->GetWindow()->Show();
++  window->GetWindow()->Activate();
++  ASSERT_TRUE(base::test::RunUntil([&] { return !sync()->devices().empty(); }));
++  window->GetProfile()->GetPrefs()->SetBoolean(
++      prefs::kCloudChromeTabSyncEnabled, false);
++
++  ASSERT_TRUE(chrome::ExecuteCommand(window, IDC_NEW_TAB));
++  CommandBarService* bar = GetBar(window);
++  ASSERT_NE(nullptr, bar);
++  SnapshotRecorder recorder(bar);
++  ASSERT_TRUE(bar->Query(bar->show_id(), 2'000'000, ""));
++  EXPECT_TRUE(RowsOfKind(recorder.snapshots().back(),
++                         CommandBarItemKind::kRemoteTab)
++                  .empty());
++  bar->Hide();
++}
++
++// In a Space paired with a Cloud Space the section also offers "Move to Cloud
++// Space", through the existing Move flow. This build has no Move transport for
++// the bar yet, so the row says so and opens nothing.
++IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest,
++                       MoveToCloudSpaceRowUsesTheExistingMoveFlow) {
++  SetDevicesJson(RemoteDevicesJson());
++  ASSERT_TRUE(SignInAndWaitForLink());
++  const std::string space_id = CreateLocalSpace();
++  ASSERT_FALSE(space_id.empty());
++  BrowserWindowInterface* window = WindowOf(space_id);
++  window->GetWindow()->Show();
++  window->GetWindow()->Activate();
++  ASSERT_TRUE(space_service()->BindProductSpaceForWindow(
++      window, "product-space-1", "tab-sync-test-channel", 1));
++  ASSERT_TRUE(base::test::RunUntil([&] { return !sync()->devices().empty(); }));
++
++  ASSERT_TRUE(chrome::ExecuteCommand(window, IDC_NEW_TAB));
++  CommandBarService* bar = GetBar(window);
++  ASSERT_NE(nullptr, bar);
++  SnapshotRecorder recorder(bar);
++  ASSERT_TRUE(bar->Query(bar->show_id(), 2'000'000, ""));
++  const CommandBarSnapshot& snapshot = recorder.snapshots().back();
++  const auto moves = RowsOfKind(snapshot, CommandBarItemKind::kRemoteTabMove);
++  ASSERT_EQ(1u, moves.size());
++  EXPECT_EQ(kRemoteTitle, moves[0]->title);
++  EXPECT_FALSE(moves[0]->enabled);
++  EXPECT_EQ("MOVE_UNAVAILABLE", moves[0]->disabled_reason == command_bar::CommandBarDisabledReason::kMoveUnavailable ? "MOVE_UNAVAILABLE" : "other");
++
++  TabStripModel* tabs = window->GetTabStripModel();
++  const int before = tabs->count();
++  EXPECT_EQ(command_bar::CommandBarErrorCode::kRowDisabled,
++            bar->Execute(bar->show_id(), moves[0]->id).error);
++  EXPECT_EQ(before, tabs->count());
++  bar->Hide();
++}
++
++// Profiles: each profile gets a stable ID and is published; turning "Sync this
++// profile" off takes it back; "Profiles on your account" lists the others and
++// creates a local profile bound to one.
++IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest, ProfilesArePublishedAndListed) {
++  Profile* profile = GetProfile();
++  PrefService* prefs = profile->GetPrefs();
++  EXPECT_TRUE(prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled));
++  EXPECT_TRUE(prefs->GetString(prefs::kCloudChromeProfileSyncId).empty());
++
++  const std::string other_id = NewProfileSyncId();
++  AddAccountProfile(other_id, "Work laptop", 4);
++  ASSERT_TRUE(SignInAndWaitForLink());
++
++  // The profile got its ID once, and was published under it.
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !prefs->GetString(prefs::kCloudChromeProfileSyncId).empty() &&
++           Count("PUT", "/api/sync/profiles/") >= 1;
++  }));
++  const std::string id = prefs->GetString(prefs::kCloudChromeProfileSyncId);
++  EXPECT_TRUE(IsValidProfileSyncId(id));
++  {
++    const std::vector<Recorded> puts = Requests("PUT", "/api/sync/profiles/");
++    EXPECT_EQ(std::string("Bearer ") + kSessionToken, puts.back().bearer);
++    const std::optional<base::DictValue> body = ParseBody(puts.back());
++    ASSERT_TRUE(body);
++    bool found = false;
++    for (const base::Value& entry : *body->FindList("profiles")) {
++      const base::DictValue& dict = entry.GetDict();
++      if (*dict.FindString("profileSyncId") == id) {
++        found = true;
++        EXPECT_FALSE(dict.FindString("name")->empty());
++        EXPECT_EQ(false, *dict.FindBool("deleted"));
++      }
++    }
++    EXPECT_TRUE(found);
++  }
++
++  // The account's other profile is on offer; this install's own is not.
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return !sync()->AvailableAccountProfiles().empty(); }));
++  const std::vector<SyncedProfile> available = sync()->AvailableAccountProfiles();
++  ASSERT_EQ(1u, available.size());
++  EXPECT_EQ(other_id, available[0].profile_sync_id);
++  EXPECT_EQ("Work laptop", available[0].name);
++
++  // Turning "Sync this profile" off takes it back, under the same ID.
++  prefs->SetBoolean(prefs::kCloudChromeProfileSyncEnabled, false);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    const std::vector<Recorded> puts = Requests("PUT", "/api/sync/profiles/");
++    const std::optional<base::DictValue> body = ParseBody(puts.back());
++    if (!body) {
++      return false;
++    }
++    for (const base::Value& entry : *body->FindList("profiles")) {
++      const base::DictValue& dict = entry.GetDict();
++      if (*dict.FindString("profileSyncId") == id &&
++          *dict.FindBool("deleted")) {
++        return true;
++      }
++    }
++    return false;
++  }));
++  EXPECT_EQ(id, prefs->GetString(prefs::kCloudChromeProfileSyncId));
++  prefs->SetBoolean(prefs::kCloudChromeProfileSyncEnabled, true);
++
++  // Choosing the account's profile creates a local one bound to its ID.
++  base::test::TestFuture<bool> created;
++  sync()->CreateProfileForSyncId(other_id, created.GetCallback());
++  EXPECT_TRUE(created.Get());
++  Profile* bound = nullptr;
++  for (Profile* candidate :
++       g_browser_process->profile_manager()->GetLoadedProfiles()) {
++    if (candidate->GetPrefs()->GetString(
++            prefs::kCloudChromeProfileSyncId) == other_id) {
++      bound = candidate;
++    }
++  }
++  ASSERT_NE(nullptr, bound);
++  EXPECT_NE(profile, bound);
++  EXPECT_TRUE(bound->GetPrefs()->GetBoolean(
++      prefs::kCloudChromeProfileSyncEnabled));
++  // It is no longer on offer, and an unknown ID creates nothing.
++  EXPECT_TRUE(sync()->AvailableAccountProfiles().empty());
++  base::test::TestFuture<bool> again;
++  sync()->CreateProfileForSyncId(other_id, again.GetCallback());
++  EXPECT_FALSE(again.Get());
++  base::test::TestFuture<bool> unknown;
++  sync()->CreateProfileForSyncId(NewProfileSyncId(), unknown.GetCallback());
++  EXPECT_FALSE(unknown.Get());
++}
++
++}  // namespace
++}  // namespace cloud_chrome::tab_sync
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc4f6d6dec07b856b27d6fe4ddd04a9c0b822a8a
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.cc
+@@ -0,0 +1,402 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/uuid.h"
++#include "base/values.h"
++
++namespace cloud_chrome::tab_sync {
++
++namespace {
++
++// Headroom under the server's byte limit for what the estimate may miss.
++constexpr size_t kPayloadSlackBytes = 512;
++
++std::string Truncated(std::string_view text, size_t max_bytes) {
++  std::string out;
++  base::TruncateUTF8ToByteSize(std::string(text), max_bytes, &out);
++  return out;
++}
++
++// "2026-12-18T10:00:00.000Z" (what the server writes), or a null time.
++base::Time ParseIsoTime(const std::string& text) {
++  if (text.size() < 20 || text[4] != '-' || text[7] != '-' ||
++      text[10] != 'T' || text[13] != ':' || text[16] != ':') {
++    return base::Time();
++  }
++  base::Time::Exploded exploded = {};
++  if (!base::StringToInt(text.substr(0, 4), &exploded.year) ||
++      !base::StringToInt(text.substr(5, 2), &exploded.month) ||
++      !base::StringToInt(text.substr(8, 2), &exploded.day_of_month) ||
++      !base::StringToInt(text.substr(11, 2), &exploded.hour) ||
++      !base::StringToInt(text.substr(14, 2), &exploded.minute) ||
++      !base::StringToInt(text.substr(17, 2), &exploded.second)) {
++    return base::Time();
++  }
++  base::Time time;
++  return base::Time::FromUTCExploded(exploded, &time) ? time : base::Time();
++}
++
++std::string ToJson(const base::DictValue& dict) {
++  std::string json;
++  base::JSONWriter::Write(dict, &json);
++  return json;
++}
++
++base::DictValue TabToValue(const SyncedTab& tab) {
++  base::DictValue value;
++  value.Set("title", tab.title);
++  value.Set("url", tab.url);
++  value.Set("active", tab.active);
++  return value;
++}
++
++base::ListValue SpacesToValue(const std::vector<SyncedSpace>& spaces) {
++  base::ListValue list;
++  for (const SyncedSpace& space : spaces) {
++    base::DictValue entry;
++    entry.Set("spaceId", space.space_id);
++    entry.Set("name", space.name);
++    base::ListValue tabs;
++    for (const SyncedTab& tab : space.tabs) {
++      tabs.Append(TabToValue(tab));
++    }
++    entry.Set("tabs", std::move(tabs));
++    list.Append(std::move(entry));
++  }
++  return list;
++}
++
++std::string JsonOfList(base::ListValue list) {
++  std::string json;
++  base::JSONWriter::Write(base::Value(std::move(list)), &json);
++  return json;
++}
++
++size_t TabBytes(const SyncedTab& tab) {
++  std::string json;
++  base::JSONWriter::Write(TabToValue(tab), &json);
++  return json.size() + 1;  // The comma.
++}
++
++}  // namespace
++
++bool IsSyncableTabUrl(const GURL& url) {
++  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && url.has_host() &&
++         !url.has_username() && !url.has_password();
++}
++
++std::optional<std::string> SyncUrl(const GURL& url) {
++  if (!IsSyncableTabUrl(url)) {
++    return std::nullopt;
++  }
++  GURL::Replacements replacements;
++  replacements.ClearRef();
++  const GURL stripped = url.ReplaceComponents(replacements);
++  if (!stripped.is_valid() || stripped.spec().size() > kMaxUrlBytes) {
++    return std::nullopt;
++  }
++  return stripped.spec();
++}
++
++std::string CleanDeviceName(std::string_view device_name) {
++  std::string name(base::TrimWhitespaceASCII(device_name, base::TRIM_ALL));
++  if (name.empty()) {
++    return "This device";
++  }
++  return Truncated(name, kMaxDeviceNameBytes);
++}
++
++std::vector<SyncedSpace> BuildSyncedSpaces(
++    const std::vector<LocalSpace>& local_spaces,
++    std::string_view install_id,
++    std::string_view device_name) {
++  std::vector<SyncedSpace> spaces;
++  for (const LocalSpace& local : local_spaces) {
++    if (spaces.size() >= kMaxSpaces) {
++      break;
++    }
++    if (local.space_id.empty() || local.space_id.size() > 128) {
++      continue;
++    }
++    SyncedSpace space;
++    space.space_id = local.space_id;
++    space.name = Truncated(local.name, kMaxNameBytes);
++    for (const LocalTab& tab : local.tabs) {
++      if (space.tabs.size() >= kMaxTabsPerSpace) {
++        break;
++      }
++      std::optional<std::string> url = SyncUrl(tab.url);
++      if (!url) {
++        continue;
++      }
++      space.tabs.push_back(SyncedTab{.title = Truncated(tab.title, kMaxTitleBytes),
++                                     .url = std::move(*url),
++                                     .active = tab.active});
++    }
++    spaces.push_back(std::move(space));
++  }
++
++  // Fit the request under the server's byte limit.
++  std::string base_body = BuildSpacesUploadBody(
++      install_id, CleanDeviceName(device_name), [&] {
++        std::vector<SyncedSpace> shells;
++        for (const SyncedSpace& space : spaces) {
++          shells.push_back(
++              SyncedSpace{.space_id = space.space_id, .name = space.name});
++        }
++        return shells;
++      }());
++  size_t total = base_body.size() + kPayloadSlackBytes;
++  for (const SyncedSpace& space : spaces) {
++    for (const SyncedTab& tab : space.tabs) {
++      total += TabBytes(tab);
++    }
++  }
++  while (total > kMaxPayloadBytes) {
++    SyncedSpace* largest = nullptr;
++    for (SyncedSpace& space : spaces) {
++      if (!space.tabs.empty() &&
++          (!largest || space.tabs.size() > largest->tabs.size())) {
++        largest = &space;
++      }
++    }
++    if (!largest) {
++      break;
++    }
++    total -= TabBytes(largest->tabs.back());
++    largest->tabs.pop_back();
++  }
++  return spaces;
++}
++
++std::string BuildSpacesUploadBody(std::string_view install_id,
++                                  std::string_view device_name,
++                                  const std::vector<SyncedSpace>& spaces) {
++  base::DictValue body;
++  body.Set("installId", std::string(install_id));
++  body.Set("deviceName", CleanDeviceName(device_name));
++  body.Set("spaces", SpacesToValue(spaces));
++  return ToJson(body);
++}
++
++std::string SpacesFingerprint(const std::vector<SyncedSpace>& spaces) {
++  return JsonOfList(SpacesToValue(spaces));
++}
++
++std::optional<std::vector<DeviceSnapshot>> ParseDevicesResponse(
++    std::string_view body) {
++  std::optional<base::Value> parsed =
++      base::JSONReader::Read(body, base::JSON_PARSE_RFC);
++  if (!parsed || !parsed->is_dict()) {
++    return std::nullopt;
++  }
++  const base::ListValue* devices = parsed->GetDict().FindList("devices");
++  if (!devices) {
++    return std::nullopt;
++  }
++  std::vector<DeviceSnapshot> result;
++  for (const base::Value& device_value : *devices) {
++    const base::DictValue* device = device_value.GetIfDict();
++    if (!device) {
++      continue;
++    }
++    const std::string* install_id = device->FindString("installId");
++    const std::string* device_name = device->FindString("deviceName");
++    const base::ListValue* spaces = device->FindList("spaces");
++    if (!install_id || install_id->empty() || !device_name || !spaces) {
++      continue;
++    }
++    DeviceSnapshot snapshot;
++    snapshot.install_id = *install_id;
++    snapshot.device_name = CleanDeviceName(*device_name);
++    if (const std::string* updated = device->FindString("updatedAt")) {
++      snapshot.updated_at = ParseIsoTime(*updated);
++    }
++    for (const base::Value& space_value : *spaces) {
++      const base::DictValue* space = space_value.GetIfDict();
++      if (!space) {
++        continue;
++      }
++      const std::string* space_id = space->FindString("spaceId");
++      const std::string* name = space->FindString("name");
++      const base::ListValue* tabs = space->FindList("tabs");
++      if (!space_id || space_id->empty() || !tabs) {
++        continue;
++      }
++      SyncedSpace synced;
++      synced.space_id = *space_id;
++      synced.name = name ? Truncated(*name, kMaxNameBytes) : std::string();
++      for (const base::Value& tab_value : *tabs) {
++        const base::DictValue* tab = tab_value.GetIfDict();
++        if (!tab || synced.tabs.size() >= kMaxTabsPerSpace) {
++          continue;
++        }
++        const std::string* url = tab->FindString("url");
++        const std::string* title = tab->FindString("title");
++        if (!url) {
++          continue;
++        }
++        // A row of another device is data, not an instruction: only syncable
++        // addresses are kept, whatever the server held.
++        std::optional<std::string> clean = SyncUrl(GURL(*url));
++        if (!clean) {
++          continue;
++        }
++        synced.tabs.push_back(SyncedTab{
++            .title = title ? Truncated(*title, kMaxTitleBytes) : std::string(),
++            .url = std::move(*clean),
++            .active = tab->FindBool("active").value_or(false)});
++      }
++      snapshot.spaces.push_back(std::move(synced));
++      if (snapshot.spaces.size() >= kMaxSpaces) {
++        break;
++      }
++    }
++    result.push_back(std::move(snapshot));
++  }
++  return result;
++}
++
++// --- UploadChangeTracker ---
++
++UploadChangeTracker::UploadChangeTracker(base::TimeDelta min_interval)
++    : min_interval_(min_interval) {}
++
++UploadChangeTracker::UploadChangeTracker(const UploadChangeTracker&) = default;
++UploadChangeTracker& UploadChangeTracker::operator=(
++    const UploadChangeTracker&) = default;
++UploadChangeTracker::~UploadChangeTracker() = default;
++
++bool UploadChangeTracker::ShouldUpload(const std::string& fingerprint,
++                                       base::TimeTicks now) const {
++  if (last_uploaded_ && *last_uploaded_ == fingerprint) {
++    return false;
++  }
++  return !last_attempt_ || now - *last_attempt_ >= min_interval_;
++}
++
++bool UploadChangeTracker::ChangedButThrottled(const std::string& fingerprint,
++                                              base::TimeTicks now) const {
++  const bool changed = !last_uploaded_ || *last_uploaded_ != fingerprint;
++  return changed && !ShouldUpload(fingerprint, now);
++}
++
++void UploadChangeTracker::OnAttempt(base::TimeTicks now) {
++  last_attempt_ = now;
++}
++
++void UploadChangeTracker::OnUploaded(const std::string& fingerprint) {
++  last_uploaded_ = fingerprint;
++}
++
++void UploadChangeTracker::Reset() {
++  last_attempt_.reset();
++  last_uploaded_.reset();
++}
++
++// --- Profiles ---
++
++bool IsValidProfileSyncId(std::string_view id) {
++  const base::Uuid uuid = base::Uuid::ParseLowercase(id);
++  return uuid.is_valid();
++}
++
++std::string NewProfileSyncId() {
++  return base::Uuid::GenerateRandomV4().AsLowercaseString();
++}
++
++std::vector<SyncedProfile> CleanProfiles(std::vector<SyncedProfile> profiles) {
++  std::vector<SyncedProfile> result;
++  for (SyncedProfile& profile : profiles) {
++    if (result.size() >= kMaxProfiles) {
++      break;
++    }
++    if (!IsValidProfileSyncId(profile.profile_sync_id)) {
++      continue;
++    }
++    const bool duplicate = std::any_of(
++        result.begin(), result.end(), [&](const SyncedProfile& other) {
++          return other.profile_sync_id == profile.profile_sync_id;
++        });
++    if (duplicate) {
++      continue;
++    }
++    std::string name(base::TrimWhitespaceASCII(profile.name, base::TRIM_ALL));
++    profile.name = name.empty() ? "Profile" : Truncated(name, kMaxNameBytes);
++    profile.avatar_index = std::clamp(profile.avatar_index, 0, 1000);
++    result.push_back(std::move(profile));
++  }
++  return result;
++}
++
++namespace {
++
++base::ListValue ProfilesToValue(const std::vector<SyncedProfile>& profiles) {
++  base::ListValue list;
++  for (const SyncedProfile& profile : profiles) {
++    base::DictValue entry;
++    entry.Set("profileSyncId", profile.profile_sync_id);
++    entry.Set("name", profile.name);
++    entry.Set("avatarIndex", profile.avatar_index);
++    entry.Set("deleted", profile.deleted);
++    list.Append(std::move(entry));
++  }
++  return list;
++}
++
++}  // namespace
++
++std::string BuildProfilesUploadBody(
++    const std::vector<SyncedProfile>& profiles) {
++  base::DictValue body;
++  body.Set("profiles", ProfilesToValue(profiles));
++  return ToJson(body);
++}
++
++std::string ProfilesFingerprint(const std::vector<SyncedProfile>& profiles) {
++  return JsonOfList(ProfilesToValue(profiles));
++}
++
++std::optional<std::vector<SyncedProfile>> ParseProfilesResponse(
++    std::string_view body) {
++  std::optional<base::Value> parsed =
++      base::JSONReader::Read(body, base::JSON_PARSE_RFC);
++  if (!parsed || !parsed->is_dict()) {
++    return std::nullopt;
++  }
++  const base::ListValue* list = parsed->GetDict().FindList("profiles");
++  if (!list) {
++    return std::nullopt;
++  }
++  std::vector<SyncedProfile> result;
++  for (const base::Value& value : *list) {
++    const base::DictValue* entry = value.GetIfDict();
++    if (!entry) {
++      continue;
++    }
++    const std::string* id = entry->FindString("profileSyncId");
++    const std::string* name = entry->FindString("name");
++    if (!id || !IsValidProfileSyncId(*id) || !name) {
++      continue;
++    }
++    result.push_back(SyncedProfile{
++        .profile_sync_id = *id,
++        .name = Truncated(*name, kMaxNameBytes),
++        .avatar_index = std::clamp(entry->FindInt("avatarIndex").value_or(0),
++                                   0, 1000),
++        .deleted = entry->FindBool("deleted").value_or(false)});
++  }
++  return result;
++}
++
++}  // namespace cloud_chrome::tab_sync
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e3be9cf62d13189c2c9efbd029f7b46d94519a19
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h
+@@ -0,0 +1,188 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_TAB_SYNC_MODEL_H_
++#define CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_TAB_SYNC_MODEL_H_
++
++#include <cstddef>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/time/time.h"
++#include "url/gurl.h"
++
++namespace cloud_chrome::tab_sync {
++
++// Plain data and rules for syncing local Spaces, their open tabs and the
++// profile list with the CloudChromium account (design 04-account-sync,
++// sections D and E). The wire format is the launcher's
++// PUT|GET /api/sync/spaces and /api/sync/profiles
++// (packages/launcher/src/sync.ts); this file keeps its limits in step.
++//
++// Nothing here touches the browser, the network or prefs, so a unit test pins
++// every rule.
++
++// Server limits (packages/launcher/src/sync.ts). A request over any of them is
++// refused whole, so the client trims before it sends.
++inline constexpr size_t kMaxSpaces = 64;
++inline constexpr size_t kMaxTabsPerSpace = 200;
++inline constexpr size_t kMaxPayloadBytes = 256 * 1024;
++inline constexpr size_t kMaxUrlBytes = 4096;
++inline constexpr size_t kMaxTitleBytes = 1024;
++inline constexpr size_t kMaxNameBytes = 200;
++inline constexpr size_t kMaxDeviceNameBytes = 100;
++inline constexpr size_t kMaxProfiles = 100;
++
++// How often the service uploads at most, and polls while a window is focused.
++inline constexpr base::TimeDelta kUploadInterval = base::Seconds(30);
++inline constexpr base::TimeDelta kPollInterval = base::Seconds(60);
++
++// One tab as the browser knows it, before any filtering.
++struct LocalTab {
++  std::string title;
++  GURL url;
++  bool active = false;
++};
++
++// One local Space as the browser knows it, before any filtering.
++struct LocalSpace {
++  std::string space_id;
++  std::string name;
++  std::vector<LocalTab> tabs;
++};
++
++// What is stored and sent (the launcher's SyncedTab and SyncedSpace).
++struct SyncedTab {
++  std::string title;
++  std::string url;
++  bool active = false;
++
++  bool operator==(const SyncedTab&) const = default;
++};
++
++struct SyncedSpace {
++  std::string space_id;
++  std::string name;
++  std::vector<SyncedTab> tabs;
++
++  bool operator==(const SyncedSpace&) const = default;
++};
++
++// Another install's snapshot (GET /api/sync/spaces).
++struct DeviceSnapshot {
++  std::string install_id;
++  std::string device_name;
++  base::Time updated_at;
++  std::vector<SyncedSpace> spaces;
++
++  bool operator==(const DeviceSnapshot&) const = default;
++};
++
++// True for a page worth syncing: http or https with a host, no embedded
++// credentials and an address the server accepts. chrome://, file://,
++// devtools://, about:, data:, blob:, view-source: and extension pages never
++// sync (the server takes only http and https).
++bool IsSyncableTabUrl(const GURL& url);
++
++// `url` without its fragment, or nullopt when it is not syncable.
++std::optional<std::string> SyncUrl(const GURL& url);
++
++// Applies the filters and limits to the local Spaces:
++//  - tabs that are not syncable are dropped, fragments are stripped;
++//  - at most kMaxTabsPerSpace tabs per Space and kMaxSpaces Spaces;
++//  - titles and names are cut to the server limits on a character boundary;
++//  - when the encoded request would still pass kMaxPayloadBytes, tabs are
++//    dropped from the end of the largest Space until it fits.
++// Spaces keep their order. A Space with no syncable tab is still listed.
++// `install_id` and `device_name` are only used to measure the payload.
++std::vector<SyncedSpace> BuildSyncedSpaces(
++    const std::vector<LocalSpace>& local_spaces,
++    std::string_view install_id,
++    std::string_view device_name);
++
++// `device_name` cut to kMaxDeviceNameBytes; "This device" when empty.
++std::string CleanDeviceName(std::string_view device_name);
++
++// The body of PUT /api/sync/spaces.
++std::string BuildSpacesUploadBody(std::string_view install_id,
++                                  std::string_view device_name,
++                                  const std::vector<SyncedSpace>& spaces);
++
++// A stable fingerprint of what would be uploaded (the Spaces only: the install
++// and device name do not change what other devices see of the tabs). Equal
++// fingerprints mean nothing to upload.
++std::string SpacesFingerprint(const std::vector<SyncedSpace>& spaces);
++
++// Reads the body of GET /api/sync/spaces. nullopt when it is not the expected
++// shape. Entries that are malformed or not syncable are skipped, so a bad row
++// of another device never hides the rest.
++std::optional<std::vector<DeviceSnapshot>> ParseDevicesResponse(
++    std::string_view body);
++
++// Decides when an upload is due: only when the content changed since the last
++// successful upload, and at most once per interval (attempts count, so a
++// failing server is not hammered).
++class UploadChangeTracker {
++ public:
++  explicit UploadChangeTracker(base::TimeDelta min_interval = kUploadInterval);
++  UploadChangeTracker(const UploadChangeTracker&);
++  UploadChangeTracker& operator=(const UploadChangeTracker&);
++  ~UploadChangeTracker();
++
++  // True when `fingerprint` differs from the last uploaded one and at least
++  // the minimum interval has passed since the last attempt.
++  bool ShouldUpload(const std::string& fingerprint, base::TimeTicks now) const;
++  // True when only the interval is holding a changed fingerprint back.
++  bool ChangedButThrottled(const std::string& fingerprint,
++                           base::TimeTicks now) const;
++  void OnAttempt(base::TimeTicks now);
++  void OnUploaded(const std::string& fingerprint);
++  // True once an upload succeeded since the last Reset(): what the server holds
++  // may then be stale, so a change to "nothing" must still be sent.
++  bool has_uploaded() const { return last_uploaded_.has_value(); }
++  // Forget everything (signed out, unlinked, switched off): the next upload is
++  // unconditional.
++  void Reset();
++
++ private:
++  base::TimeDelta min_interval_;
++  std::optional<base::TimeTicks> last_attempt_;
++  std::optional<std::string> last_uploaded_;
++};
++
++// --- Profiles (design section E) ---
++
++// One profile of the account (the launcher's SyncedProfile / ProfileUpsert).
++struct SyncedProfile {
++  std::string profile_sync_id;
++  std::string name;
++  int avatar_index = 0;
++  bool deleted = false;
++
++  bool operator==(const SyncedProfile&) const = default;
++};
++
++// True for the lowercase UUID form the server stores.
++bool IsValidProfileSyncId(std::string_view id);
++// A new random profile sync ID.
++std::string NewProfileSyncId();
++
++// Cuts the name to the server limit; "Profile" when empty. Drops entries with
++// an invalid ID, entries beyond kMaxProfiles, and clamps the avatar index to
++// the server's 0..1000.
++std::vector<SyncedProfile> CleanProfiles(std::vector<SyncedProfile> profiles);
++
++// The body of PUT /api/sync/profiles.
++std::string BuildProfilesUploadBody(const std::vector<SyncedProfile>& profiles);
++std::string ProfilesFingerprint(const std::vector<SyncedProfile>& profiles);
++// Reads the body of GET /api/sync/profiles, tombstones included; callers
++// decide what to show.
++std::optional<std::vector<SyncedProfile>> ParseProfilesResponse(
++    std::string_view body);
++
++}  // namespace cloud_chrome::tab_sync
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_TAB_SYNC_MODEL_H_
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model_unittest.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model_unittest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc70d6c9b763964833ff9f5963717128110f0438
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model_unittest.cc
+@@ -0,0 +1,318 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
++
++#include <string>
++#include <vector>
++
++#include "base/json/json_reader.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++
++namespace cloud_chrome::tab_sync {
++namespace {
++
++constexpr char kInstall[] = "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
++
++LocalTab Tab(const std::string& url, const std::string& title = "T",
++             bool active = false) {
++  return LocalTab{.title = title, .url = GURL(url), .active = active};
++}
++
++LocalSpace Space(const std::string& id, std::vector<LocalTab> tabs,
++                 const std::string& name = "Work") {
++  return LocalSpace{.space_id = id, .name = name, .tabs = std::move(tabs)};
++}
++
++std::vector<SyncedSpace> Build(const std::vector<LocalSpace>& spaces) {
++  return BuildSyncedSpaces(spaces, kInstall, "Laptop");
++}
++
++TEST(CloudTabSyncModelTest, OnlyWebPagesSync) {
++  EXPECT_TRUE(IsSyncableTabUrl(GURL("https://example.com/a?b=1")));
++  EXPECT_TRUE(IsSyncableTabUrl(GURL("http://example.com/")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL("chrome://settings/")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL("file:///etc/hosts")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL("devtools://devtools/bundled/x.html")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL("about:blank")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL("data:text/html,hi")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL("view-source:https://example.com/")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL("chrome-extension://abc/page.html")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL("https://user:secret@example.com/")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL("not a url")));
++  EXPECT_FALSE(IsSyncableTabUrl(GURL()));
++}
++
++TEST(CloudTabSyncModelTest, FragmentsAreStripped) {
++  EXPECT_EQ("https://example.com/a?b=1",
++            SyncUrl(GURL("https://example.com/a?b=1#section")));
++  EXPECT_EQ("https://example.com/", SyncUrl(GURL("https://example.com/#")));
++  EXPECT_FALSE(SyncUrl(GURL("chrome://settings/#x")).has_value());
++}
++
++TEST(CloudTabSyncModelTest, FiltersTabsAndKeepsOrderAndActive) {
++  const auto spaces = Build({Space("s1", {
++      Tab("https://a.example/#top", "A", true),
++      Tab("chrome://newtab/"),
++      Tab("file:///tmp/x"),
++      Tab("devtools://devtools/x"),
++      Tab("https://b.example/", "B")})});
++  ASSERT_EQ(1u, spaces.size());
++  EXPECT_EQ("s1", spaces[0].space_id);
++  EXPECT_EQ("Work", spaces[0].name);
++  ASSERT_EQ(2u, spaces[0].tabs.size());
++  EXPECT_EQ((SyncedTab{"A", "https://a.example/", true}), spaces[0].tabs[0]);
++  EXPECT_EQ((SyncedTab{"B", "https://b.example/", false}), spaces[0].tabs[1]);
++}
++
++TEST(CloudTabSyncModelTest, ASpaceWithNoSyncableTabIsStillListed) {
++  const auto spaces = Build({Space("s1", {Tab("chrome://newtab/")})});
++  ASSERT_EQ(1u, spaces.size());
++  EXPECT_TRUE(spaces[0].tabs.empty());
++}
++
++TEST(CloudTabSyncModelTest, LimitsSpacesAndTabsPerSpace) {
++  std::vector<LocalTab> many;
++  for (size_t i = 0; i < kMaxTabsPerSpace + 25; ++i) {
++    many.push_back(Tab("https://e.example/" + base::NumberToString(i)));
++  }
++  std::vector<LocalSpace> locals;
++  for (size_t i = 0; i < kMaxSpaces + 5; ++i) {
++    locals.push_back(Space("s" + base::NumberToString(i), i == 0 ? many
++                                                                 : std::vector<LocalTab>{}));
++  }
++  const auto spaces = Build(locals);
++  ASSERT_EQ(kMaxSpaces, spaces.size());
++  EXPECT_EQ(kMaxTabsPerSpace, spaces[0].tabs.size());
++  EXPECT_EQ("https://e.example/0", spaces[0].tabs[0].url);
++}
++
++TEST(CloudTabSyncModelTest, TitlesAndNamesAreCutOnACharacterBoundary) {
++  // Each character is 3 bytes in UTF-8.
++  std::string long_title;
++  for (int i = 0; i < 1000; ++i) {
++    long_title += "\xE2\x82\xAC";
++  }
++  const auto spaces =
++      Build({Space("s1", {Tab("https://a.example/", long_title)}, long_title)});
++  ASSERT_EQ(1u, spaces.size());
++  EXPECT_LE(spaces[0].tabs[0].title.size(), kMaxTitleBytes);
++  EXPECT_LE(spaces[0].name.size(), kMaxNameBytes);
++  EXPECT_EQ(0u, spaces[0].tabs[0].title.size() % 3);
++}
++
++TEST(CloudTabSyncModelTest, OverlongAddressesAreDropped) {
++  const std::string long_url =
++      "https://a.example/" + std::string(kMaxUrlBytes, 'x');
++  const auto spaces = Build({Space("s1", {Tab(long_url),
++                                          Tab("https://b.example/")})});
++  ASSERT_EQ(1u, spaces[0].tabs.size());
++  EXPECT_EQ("https://b.example/", spaces[0].tabs[0].url);
++}
++
++TEST(CloudTabSyncModelTest, PayloadStaysUnderTheServerLimit) {
++  // 64 Spaces of 200 tabs with long addresses is far over 256 KB.
++  std::vector<LocalSpace> locals;
++  for (size_t s = 0; s < kMaxSpaces; ++s) {
++    std::vector<LocalTab> tabs;
++    for (size_t t = 0; t < kMaxTabsPerSpace; ++t) {
++      tabs.push_back(Tab("https://e.example/" + std::string(150, 'p') +
++                             base::NumberToString(s * 1000 + t),
++                         std::string(80, 'T')));
++    }
++    locals.push_back(Space("space-" + base::NumberToString(s), std::move(tabs)));
++  }
++  const auto spaces = Build(locals);
++  EXPECT_EQ(kMaxSpaces, spaces.size());
++  const std::string body = BuildSpacesUploadBody(kInstall, "Laptop", spaces);
++  EXPECT_LE(body.size(), kMaxPayloadBytes);
++  // It trims, it does not discard everything.
++  size_t kept = 0;
++  for (const SyncedSpace& space : spaces) {
++    kept += space.tabs.size();
++  }
++  EXPECT_GT(kept, 500u);
++}
++
++TEST(CloudTabSyncModelTest, UploadBodyHasTheServerShape) {
++  const auto spaces =
++      Build({Space("s1", {Tab("https://a.example/", "A", true)})});
++  const auto body = base::JSONReader::ReadDict(
++      BuildSpacesUploadBody(kInstall, "  Laptop  ", spaces),
++      base::JSON_PARSE_RFC);
++  ASSERT_TRUE(body);
++  EXPECT_EQ(kInstall, *body->FindString("installId"));
++  EXPECT_EQ("Laptop", *body->FindString("deviceName"));
++  const base::ListValue* list = body->FindList("spaces");
++  ASSERT_TRUE(list);
++  ASSERT_EQ(1u, list->size());
++  const base::DictValue& space = (*list)[0].GetDict();
++  EXPECT_EQ("s1", *space.FindString("spaceId"));
++  EXPECT_EQ("Work", *space.FindString("name"));
++  const base::DictValue& tab = (*space.FindList("tabs"))[0].GetDict();
++  EXPECT_EQ("A", *tab.FindString("title"));
++  EXPECT_EQ("https://a.example/", *tab.FindString("url"));
++  EXPECT_EQ(true, *tab.FindBool("active"));
++}
++
++TEST(CloudTabSyncModelTest, DeviceNameDefaultsAndIsCut) {
++  EXPECT_EQ("This device", CleanDeviceName("   "));
++  EXPECT_EQ(kMaxDeviceNameBytes,
++            CleanDeviceName(std::string(500, 'n')).size());
++}
++
++TEST(CloudTabSyncModelTest, FingerprintChangesOnlyWithContent) {
++  auto a = Build({Space("s1", {Tab("https://a.example/#one", "A")})});
++  auto same = Build({Space("s1", {Tab("https://a.example/#two", "A")})});
++  // Fragments are not content: moving within a page uploads nothing.
++  EXPECT_EQ(SpacesFingerprint(a), SpacesFingerprint(same));
++
++  EXPECT_NE(SpacesFingerprint(a),
++            SpacesFingerprint(Build({Space("s1", {Tab("https://a.example/", "B")})})));
++  EXPECT_NE(SpacesFingerprint(a),
++            SpacesFingerprint(Build({Space("s1", {Tab("https://a.example/", "A", true)})})));
++  EXPECT_NE(SpacesFingerprint(a),
++            SpacesFingerprint(Build({Space("s1", {Tab("https://a.example/", "A")}, "Home")})));
++  EXPECT_NE(SpacesFingerprint(a),
++            SpacesFingerprint(Build({Space("s1", {Tab("https://a.example/", "A"),
++                                                  Tab("https://c.example/")})})));
++  // A tab that is filtered out changes nothing.
++  EXPECT_EQ(SpacesFingerprint(a),
++            SpacesFingerprint(Build({Space("s1", {Tab("https://a.example/", "A"),
++                                                  Tab("chrome://newtab/")})})));
++}
++
++TEST(CloudTabSyncModelTest, TrackerUploadsOnlyOnChangeAndNotMoreOftenThanTheInterval) {
++  UploadChangeTracker tracker(base::Seconds(30));
++  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(1000);
++
++  // The first look always uploads.
++  EXPECT_TRUE(tracker.ShouldUpload("a", t0));
++  tracker.OnAttempt(t0);
++  tracker.OnUploaded("a");
++
++  // Unchanged: never, however long it has been.
++  EXPECT_FALSE(tracker.ShouldUpload("a", t0 + base::Seconds(31)));
++  EXPECT_FALSE(tracker.ShouldUpload("a", t0 + base::Hours(5)));
++  EXPECT_FALSE(tracker.ChangedButThrottled("a", t0 + base::Seconds(5)));
++
++  // Changed inside the interval: held back, then allowed.
++  EXPECT_FALSE(tracker.ShouldUpload("b", t0 + base::Seconds(29)));
++  EXPECT_TRUE(tracker.ChangedButThrottled("b", t0 + base::Seconds(29)));
++  EXPECT_TRUE(tracker.ShouldUpload("b", t0 + base::Seconds(30)));
++  EXPECT_FALSE(tracker.ChangedButThrottled("b", t0 + base::Seconds(30)));
++}
++
++TEST(CloudTabSyncModelTest, TrackerRetriesAFailedUploadAfterTheInterval) {
++  UploadChangeTracker tracker(base::Seconds(30));
++  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(1000);
++  EXPECT_TRUE(tracker.ShouldUpload("a", t0));
++  tracker.OnAttempt(t0);  // Failed: OnUploaded is never called.
++  EXPECT_FALSE(tracker.ShouldUpload("a", t0 + base::Seconds(10)));
++  EXPECT_TRUE(tracker.ShouldUpload("a", t0 + base::Seconds(30)));
++}
++
++TEST(CloudTabSyncModelTest, TrackerResetUploadsAgain) {
++  UploadChangeTracker tracker(base::Seconds(30));
++  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(1000);
++  tracker.OnAttempt(t0);
++  tracker.OnUploaded("a");
++  EXPECT_FALSE(tracker.ShouldUpload("a", t0 + base::Minutes(10)));
++  tracker.Reset();
++  EXPECT_TRUE(tracker.ShouldUpload("a", t0 + base::Seconds(1)));
++}
++
++TEST(CloudTabSyncModelTest, ParsesTheDevicesResponse) {
++  const char kBody[] = R"({"devices":[
++    {"installId":"i2","deviceName":"Desktop","updatedAt":"2026-12-18T10:00:00.000Z",
++     "spaces":[{"spaceId":"s1","name":"Work","tabs":[
++        {"title":"A","url":"https://a.example/#x","active":true},
++        {"title":"Bad","url":"chrome://settings/","active":false},
++        {"title":"Creds","url":"https://u:p@a.example/","active":false},
++        {"title":"B","url":"https://b.example/","active":false}]},
++       "not a space", {"spaceId":"","name":"x","tabs":[]}]},
++    "not a device",
++    {"installId":"","deviceName":"x","spaces":[]}]})";
++  const auto devices = ParseDevicesResponse(kBody);
++  ASSERT_TRUE(devices);
++  ASSERT_EQ(1u, devices->size());
++  const DeviceSnapshot& device = (*devices)[0];
++  EXPECT_EQ("i2", device.install_id);
++  EXPECT_EQ("Desktop", device.device_name);
++  EXPECT_FALSE(device.updated_at.is_null());
++  ASSERT_EQ(1u, device.spaces.size());
++  EXPECT_EQ("Work", device.spaces[0].name);
++  ASSERT_EQ(2u, device.spaces[0].tabs.size());
++  EXPECT_EQ((SyncedTab{"A", "https://a.example/", true}),
++            device.spaces[0].tabs[0]);
++  EXPECT_EQ("https://b.example/", device.spaces[0].tabs[1].url);
++}
++
++TEST(CloudTabSyncModelTest, RejectsAMalformedDevicesResponse) {
++  EXPECT_FALSE(ParseDevicesResponse("not json"));
++  EXPECT_FALSE(ParseDevicesResponse("[]"));
++  EXPECT_FALSE(ParseDevicesResponse("{}"));
++  EXPECT_FALSE(ParseDevicesResponse(R"({"devices":"x"})"));
++  const auto empty = ParseDevicesResponse(R"({"devices":[]})");
++  ASSERT_TRUE(empty);
++  EXPECT_TRUE(empty->empty());
++}
++
++TEST(CloudTabSyncModelTest, ProfilesAreCleaned) {
++  const std::string good = NewProfileSyncId();
++  EXPECT_TRUE(IsValidProfileSyncId(good));
++  EXPECT_FALSE(IsValidProfileSyncId("not-a-uuid"));
++  EXPECT_FALSE(IsValidProfileSyncId(""));
++  // Uppercase is not the stored form.
++  EXPECT_FALSE(IsValidProfileSyncId("0B6F7C1E-8F3A-4A7E-9A52-3C1D2B4E5F60"));
++  EXPECT_NE(good, NewProfileSyncId());
++
++  std::vector<SyncedProfile> input = {
++      {good, "  ", -4, false},
++      {good, "duplicate", 1, false},
++      {"bad", "x", 1, false},
++      {NewProfileSyncId(), std::string(500, 'n'), 5000, true},
++  };
++  const auto cleaned = CleanProfiles(input);
++  ASSERT_EQ(2u, cleaned.size());
++  EXPECT_EQ("Profile", cleaned[0].name);
++  EXPECT_EQ(0, cleaned[0].avatar_index);
++  EXPECT_EQ(kMaxNameBytes, cleaned[1].name.size());
++  EXPECT_EQ(1000, cleaned[1].avatar_index);
++  EXPECT_TRUE(cleaned[1].deleted);
++}
++
++TEST(CloudTabSyncModelTest, ProfilesRoundTripTheServerShape) {
++  const std::string id = NewProfileSyncId();
++  const std::vector<SyncedProfile> profiles = {{id, "Work", 3, false}};
++  const auto body = base::JSONReader::ReadDict(
++      BuildProfilesUploadBody(profiles), base::JSON_PARSE_RFC);
++  ASSERT_TRUE(body);
++  const base::DictValue& entry = (*body->FindList("profiles"))[0].GetDict();
++  EXPECT_EQ(id, *entry.FindString("profileSyncId"));
++  EXPECT_EQ("Work", *entry.FindString("name"));
++  EXPECT_EQ(3, *entry.FindInt("avatarIndex"));
++  EXPECT_EQ(false, *entry.FindBool("deleted"));
++
++  EXPECT_NE(ProfilesFingerprint(profiles),
++            ProfilesFingerprint({{id, "Work", 4, false}}));
++  EXPECT_NE(ProfilesFingerprint(profiles),
++            ProfilesFingerprint({{id, "Work", 3, true}}));
++
++  const auto parsed = ParseProfilesResponse(
++      R"({"profiles":[{"profileSyncId":")" + id +
++      R"(","name":"Work","avatarIndex":3,"updatedAtMs":5,"deleted":true},
++        {"profileSyncId":"bad","name":"x","avatarIndex":1,"deleted":false}]})");
++  ASSERT_TRUE(parsed);
++  ASSERT_EQ(1u, parsed->size());
++  EXPECT_EQ((SyncedProfile{id, "Work", 3, true}), (*parsed)[0]);
++  EXPECT_FALSE(ParseProfilesResponse("{}"));
++}
++
++}  // namespace
++}  // namespace cloud_chrome::tab_sync
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..7158516163cf5f995191ce3d82694207e8725f45
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.cc
+@@ -0,0 +1,667 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
++
++#include <algorithm>
++#include <map>
++#include <utility>
++
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
++#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
++#include "chrome/browser/global_features.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/tab_list/tab_list_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "net/base/load_flags.h"
++#include "net/base/network_interfaces.h"
++#include "net/http/http_request_headers.h"
++#include "net/http/http_response_headers.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/fetch_api.mojom.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "ui/base/base_window.h"
++#include "url/origin.h"
++
++namespace cloud_chrome::tab_sync {
++namespace {
++
++// "<upload_ms>,<poll_ms>": shortens both intervals and polls without a focused
++// window, so a browser test does not wait half a minute.
++constexpr char kIntervalsForTestingSwitch[] =
++    "cloud-chrome-tab-sync-for-testing";
++
++// The ids of profiles that stand for an account profile on this install
++// (published or created from the account), so "Profiles on your account" does
++// not offer them again, also while their profile is not loaded.
++constexpr char kBoundProfilesPref[] = "cloud_chrome.tab_sync.bound_profile_ids";
++
++constexpr size_t kMaxBodyBytes = 1024 * 1024;
++
++constexpr net::NetworkTrafficAnnotationTag kTabSyncTrafficAnnotation =
++    net::DefineNetworkTrafficAnnotation("cloudchromium_tab_sync", R"(
++        semantics {
++          sender: "CloudChromium tab and profile sync"
++          description:
++            "While the user is signed in to their CloudChromium account and "
++            "has 'Sync open tabs' on, uploads the title, address and active "
++            "flag of the open tabs of their local Spaces, and downloads the "
++            "tabs of their other devices. Also publishes the names of their "
++            "profiles and lists the account's profiles."
++          trigger:
++            "A change to the open tabs or profiles (at most every 30 "
++            "seconds), and a poll every minute while a browser window is "
++            "focused."
++          data:
++            "Page titles and addresses without fragments, Space and profile "
++            "names, a device name and the install ID. Nothing from "
++            "incognito windows, chrome:// pages or local files."
++          destination: OTHER
++          destination_other: "The CloudChromium service at cloudchromium.w3dev.app"
++        }
++        policy {
++          cookies_allowed: NO
++          setting:
++            "Turn off 'Sync open tabs' or sign out in "
++            "chrome://settings/cloudAccount."
++          policy_exception_justification:
++            "CloudChromium development builds have no policy for this yet."
++        })");
++
++bool IsSuccess(int status) {
++  return status >= 200 && status < 300;
++}
++
++// Profiles that can be published: ordinary, named profiles; never guest,
++// system or off-the-record ones.
++bool IsPublishableProfile(Profile* profile) {
++  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
++         !profile->IsGuestSession() && !profile->IsSystemProfile();
++}
++
++}  // namespace
++
++CloudTabSyncService::CloudTabSyncService()
++    : upload_interval_(kUploadInterval), poll_interval_(kPollInterval) {
++  const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
++  if (command_line->HasSwitch(kIntervalsForTestingSwitch)) {
++    const std::vector<std::string> parts = base::SplitString(
++        command_line->GetSwitchValueASCII(kIntervalsForTestingSwitch), ",",
++        base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
++    int upload_ms = 0;
++    int poll_ms = 0;
++    if (parts.size() == 2 && base::StringToInt(parts[0], &upload_ms) &&
++        base::StringToInt(parts[1], &poll_ms) && upload_ms > 0 && poll_ms > 0) {
++      upload_interval_ = base::Milliseconds(upload_ms);
++      poll_interval_ = base::Milliseconds(poll_ms);
++      poll_without_focus_ = true;
++    }
++  }
++  spaces_tracker_ = UploadChangeTracker(upload_interval_);
++  profiles_tracker_ = UploadChangeTracker(upload_interval_);
++}
++
++CloudTabSyncService::~CloudTabSyncService() = default;
++
++// static
++CloudTabSyncService* CloudTabSyncService::Get() {
++  if (!g_browser_process || !g_browser_process->GetFeatures()) {
++    return nullptr;
++  }
++  return g_browser_process->GetFeatures()->cloud_tab_sync_service();
++}
++
++// static
++void CloudTabSyncService::RegisterLocalStatePrefs(
++    PrefRegistrySimple* registry) {
++  registry->RegisterListPref(kBoundProfilesPref);
++}
++
++// static
++bool CloudTabSyncService::IsTabSyncEnabled(Profile* profile) {
++  return profile && profile->GetPrefs() &&
++         profile->GetPrefs()->GetBoolean(prefs::kCloudChromeTabSyncEnabled);
++}
++
++void CloudTabSyncService::Start() {
++  if (account::CloudAccountService* account =
++          account::CloudAccountService::Get()) {
++    account_observation_.Observe(account);
++    account->WhenLoaded(base::BindOnce(&CloudTabSyncService::OnCloudAccountChanged,
++                                       weak_factory_.GetWeakPtr()));
++  }
++}
++
++bool CloudTabSyncService::active() const {
++  account::CloudAccountService* account = account::CloudAccountService::Get();
++  return account && account->loaded() && account->signed_in() &&
++         account->linked() && account->uses_launcher();
++}
++
++void CloudTabSyncService::AddObserver(Observer* observer) {
++  observers_.AddObserver(observer);
++}
++
++void CloudTabSyncService::RemoveObserver(Observer* observer) {
++  observers_.RemoveObserver(observer);
++}
++
++void CloudTabSyncService::Notify() {
++  for (Observer& observer : observers_) {
++    observer.OnCloudSyncChanged();
++  }
++}
++
++void CloudTabSyncService::OnCloudAccountChanged() {
++  if (!active()) {
++    if (was_active_) {
++      BecomeInactive();
++    }
++    return;
++  }
++  if (!was_active_) {
++    was_active_ = true;
++    Notify();
++  }
++  SyncNow();
++}
++
++void CloudTabSyncService::BecomeInactive() {
++  was_active_ = false;
++  ++generation_;
++  tick_timer_.Stop();
++  spaces_up_loader_.reset();
++  profiles_up_loader_.reset();
++  devices_loader_.reset();
++  profiles_down_loader_.reset();
++  spaces_in_flight_ = false;
++  profiles_in_flight_ = false;
++  spaces_tracker_.Reset();
++  profiles_tracker_.Reset();
++  last_poll_ = base::TimeTicks();
++  devices_.clear();
++  account_profiles_.clear();
++  Notify();
++}
++
++void CloudTabSyncService::SyncNow() {
++  if (!active()) {
++    return;
++  }
++  OnTick();
++}
++
++void CloudTabSyncService::OnTick() {
++  if (!active()) {
++    return;
++  }
++  MaybeUploadSpaces();
++  MaybeUploadProfiles();
++  MaybePoll();
++  ScheduleTick();
++}
++
++void CloudTabSyncService::ScheduleTick() {
++  tick_timer_.Start(FROM_HERE, upload_interval_,
++                    base::BindOnce(&CloudTabSyncService::OnTick,
++                                   weak_factory_.GetWeakPtr()));
++}
++
++std::string CloudTabSyncService::DeviceName() const {
++  return CleanDeviceName(net::GetHostName());
++}
++
++// --- Local state to send ---
++
++std::vector<LocalSpace> CloudTabSyncService::CollectLocalSpaces(
++    bool* any_enabled) const {
++  *any_enabled = false;
++  std::vector<LocalSpace> result;
++  if (!g_browser_process || !g_browser_process->GetFeatures()) {
++    return result;
++  }
++  spaces::SpaceBrowserService* service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  if (!service) {
++    return result;
++  }
++  spaces::SpaceRegistry* registry = service->registry();
++  std::map<std::string, std::string> names;
++  for (const spaces::SpaceSidebarController::SpaceEntry& entry :
++       service->CreateSidebarController()->GetSnapshot()) {
++    names[entry.space_id] = entry.display_name;
++  }
++  for (const std::string& space_id : registry->GetSpaceIds()) {
++    Profile* profile = registry->GetProfile(space_id);
++    // Incognito windows belong to an off-the-record profile, never to the
++    // Space's own; a Space itself is never off the record.
++    if (!profile || !IsPublishableProfile(profile) ||
++        !IsTabSyncEnabled(profile)) {
++      continue;
++    }
++    *any_enabled = true;
++    LocalSpace space;
++    space.space_id = space_id;
++    const auto name = names.find(space_id);
++    space.name = name == names.end() ? std::string() : name->second;
++    const spaces::SpaceRegistry::Binding* binding = registry->Find(space_id);
++    std::vector<BrowserWindowInterface*> windows;
++    if (binding) {
++      if (binding->browser_window) {
++        windows.push_back(binding->browser_window);
++      }
++      for (const auto& child : binding->child_windows) {
++        windows.push_back(child.first);
++      }
++    }
++    for (BrowserWindowInterface* window : windows) {
++      TabListInterface* tab_list = TabListInterface::From(window);
++      if (!tab_list || window->GetProfile() != profile) {
++        continue;
++      }
++      for (tabs::TabInterface* tab : tab_list->GetAllTabs()) {
++        content::WebContents* contents = tab->GetContents();
++        if (!contents ||
++            Profile::FromBrowserContext(contents->GetBrowserContext()) !=
++                profile) {
++          continue;
++        }
++        space.tabs.push_back(LocalTab{.title = base::UTF16ToUTF8(tab->GetTitle()),
++                                      .url = tab->GetURL(),
++                                      .active = tab->IsActivated()});
++      }
++    }
++    result.push_back(std::move(space));
++  }
++  return result;
++}
++
++std::vector<SyncedProfile> CloudTabSyncService::CollectProfiles(
++    bool* any_enabled) {
++  *any_enabled = false;
++  std::vector<SyncedProfile> result;
++  ProfileManager* manager =
++      g_browser_process ? g_browser_process->profile_manager() : nullptr;
++  if (!manager) {
++    return result;
++  }
++  ProfileAttributesStorage& storage = manager->GetProfileAttributesStorage();
++  for (Profile* profile : manager->GetLoadedProfiles()) {
++    if (!IsPublishableProfile(profile) || !profile->GetPrefs()) {
++      continue;
++    }
++    PrefService* prefs = profile->GetPrefs();
++    std::string id = prefs->GetString(prefs::kCloudChromeProfileSyncId);
++    const bool enabled =
++        prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled);
++    if (enabled) {
++      if (!IsValidProfileSyncId(id)) {
++        // The ID is made once and never changes.
++        id = NewProfileSyncId();
++        prefs->SetString(prefs::kCloudChromeProfileSyncId, id);
++      }
++      RememberBoundProfile(id);
++      *any_enabled = true;
++    } else if (!IsValidProfileSyncId(id)) {
++      continue;  // Never published: nothing to take back.
++    }
++    SyncedProfile entry;
++    entry.profile_sync_id = id;
++    entry.deleted = !enabled;
++    if (ProfileAttributesEntry* attributes =
++            storage.GetProfileAttributesWithPath(profile->GetPath())) {
++      entry.name = base::UTF16ToUTF8(attributes->GetLocalProfileName());
++      entry.avatar_index = static_cast<int>(attributes->GetAvatarIconIndex());
++    }
++    result.push_back(std::move(entry));
++  }
++  return CleanProfiles(std::move(result));
++}
++
++// --- Upload ---
++
++void CloudTabSyncService::MaybeUploadSpaces() {
++  launcher::CloudLauncherClient* client =
++      launcher::CloudLauncherClient::Get();
++  if (!active() || !client || spaces_in_flight_) {
++    return;
++  }
++  const std::string install_id = client->install_id();
++  if (install_id.empty()) {
++    return;
++  }
++  bool any_enabled = false;
++  const std::vector<LocalSpace> locals = CollectLocalSpaces(&any_enabled);
++  // Nothing is sent while no Space has "Sync open tabs" on, unless something was
++  // sent before: then one empty snapshot takes the old tabs off the account.
++  if (!any_enabled && !spaces_tracker_.has_uploaded()) {
++    return;
++  }
++  const std::string device_name = DeviceName();
++  const std::vector<SyncedSpace> spaces =
++      BuildSyncedSpaces(locals, install_id, device_name);
++  std::string fingerprint = SpacesFingerprint(spaces);
++  const base::TimeTicks now = base::TimeTicks::Now();
++  if (!spaces_tracker_.ShouldUpload(fingerprint, now)) {
++    return;
++  }
++  spaces_tracker_.OnAttempt(now);
++  spaces_in_flight_ = true;
++  Send("PUT", "/api/sync/spaces/",
++       BuildSpacesUploadBody(install_id, device_name, spaces),
++       &spaces_up_loader_,
++       base::BindOnce(&CloudTabSyncService::OnSpacesUploaded,
++                      weak_factory_.GetWeakPtr(), std::move(fingerprint)));
++}
++
++void CloudTabSyncService::OnSpacesUploaded(std::string fingerprint,
++                                           std::optional<std::string> body,
++                                           int status) {
++  spaces_in_flight_ = false;
++  if (IsSuccess(status)) {
++    spaces_tracker_.OnUploaded(fingerprint);
++  }
++}
++
++void CloudTabSyncService::MaybeUploadProfiles() {
++  if (!active() || profiles_in_flight_) {
++    return;
++  }
++  bool any_enabled = false;
++  const std::vector<SyncedProfile> profiles = CollectProfiles(&any_enabled);
++  if (profiles.empty() && !profiles_tracker_.has_uploaded()) {
++    return;
++  }
++  std::string fingerprint = ProfilesFingerprint(profiles);
++  const base::TimeTicks now = base::TimeTicks::Now();
++  if (!profiles_tracker_.ShouldUpload(fingerprint, now)) {
++    return;
++  }
++  profiles_tracker_.OnAttempt(now);
++  profiles_in_flight_ = true;
++  Send("PUT", "/api/sync/profiles/", BuildProfilesUploadBody(profiles),
++       &profiles_up_loader_,
++       base::BindOnce(&CloudTabSyncService::OnProfilesUploaded,
++                      weak_factory_.GetWeakPtr(), std::move(fingerprint)));
++}
++
++void CloudTabSyncService::OnProfilesUploaded(std::string fingerprint,
++                                             std::optional<std::string> body,
++                                             int status) {
++  profiles_in_flight_ = false;
++  if (!IsSuccess(status)) {
++    return;
++  }
++  profiles_tracker_.OnUploaded(fingerprint);
++  // The reply is the account's list after the change.
++  OnProfilesPolled(std::move(body), status);
++}
++
++// --- Poll ---
++
++bool CloudTabSyncService::IsAnyWindowFocused() const {
++  if (poll_without_focus_) {
++    return true;
++  }
++  if (!g_browser_process || !g_browser_process->GetFeatures() ||
++      !g_browser_process->GetFeatures()->space_browser_service()) {
++    return false;
++  }
++  spaces::SpaceRegistry* registry =
++      g_browser_process->GetFeatures()->space_browser_service()->registry();
++  for (const std::string& space_id : registry->GetSpaceIds()) {
++    const spaces::SpaceRegistry::Binding* binding = registry->Find(space_id);
++    if (!binding) {
++      continue;
++    }
++    auto is_active = [](BrowserWindowInterface* window) {
++      return window && window->GetWindow() && window->GetWindow()->IsActive();
++    };
++    if (is_active(binding->browser_window)) {
++      return true;
++    }
++    for (const auto& child : binding->child_windows) {
++      if (is_active(child.first)) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++void CloudTabSyncService::MaybePoll() {
++  launcher::CloudLauncherClient* client =
++      launcher::CloudLauncherClient::Get();
++  if (!active() || !client || client->install_id().empty() ||
++      devices_loader_ || profiles_down_loader_) {
++    return;
++  }
++  const base::TimeTicks now = base::TimeTicks::Now();
++  if (!last_poll_.is_null() && now - last_poll_ < poll_interval_) {
++    return;
++  }
++  if (!IsAnyWindowFocused()) {
++    return;
++  }
++  last_poll_ = now;
++  Send("GET", "/api/sync/spaces/?installId=" + client->install_id(),
++       std::string(), &devices_loader_,
++       base::BindOnce(&CloudTabSyncService::OnDevicesPolled,
++                      weak_factory_.GetWeakPtr()));
++  Send("GET", "/api/sync/profiles/", std::string(), &profiles_down_loader_,
++       base::BindOnce(&CloudTabSyncService::OnProfilesPolled,
++                      weak_factory_.GetWeakPtr()));
++}
++
++void CloudTabSyncService::OnDevicesPolled(std::optional<std::string> body,
++                                          int status) {
++  if (!IsSuccess(status) || !body) {
++    return;
++  }
++  std::optional<std::vector<DeviceSnapshot>> devices =
++      ParseDevicesResponse(*body);
++  if (!devices || *devices == devices_) {
++    return;
++  }
++  devices_ = std::move(*devices);
++  Notify();
++}
++
++void CloudTabSyncService::OnProfilesPolled(std::optional<std::string> body,
++                                           int status) {
++  if (!IsSuccess(status) || !body) {
++    return;
++  }
++  std::optional<std::vector<SyncedProfile>> profiles =
++      ParseProfilesResponse(*body);
++  if (!profiles) {
++    return;
++  }
++  std::erase_if(*profiles,
++                [](const SyncedProfile& profile) { return profile.deleted; });
++  if (*profiles == account_profiles_) {
++    return;
++  }
++  account_profiles_ = std::move(*profiles);
++  Notify();
++}
++
++// --- Profiles on the account ---
++
++void CloudTabSyncService::RememberBoundProfile(
++    const std::string& profile_sync_id) {
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (!local_state) {
++    return;
++  }
++  const base::ListValue& known = local_state->GetList(kBoundProfilesPref);
++  for (const base::Value& value : known) {
++    if (value.is_string() && value.GetString() == profile_sync_id) {
++      return;
++    }
++  }
++  ScopedListPrefUpdate update(local_state, kBoundProfilesPref);
++  update->Append(profile_sync_id);
++}
++
++bool CloudTabSyncService::IsBoundLocally(
++    const std::string& profile_sync_id) const {
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (local_state) {
++    for (const base::Value& value : local_state->GetList(kBoundProfilesPref)) {
++      if (value.is_string() && value.GetString() == profile_sync_id) {
++        return true;
++      }
++    }
++  }
++  ProfileManager* manager =
++      g_browser_process ? g_browser_process->profile_manager() : nullptr;
++  if (manager) {
++    for (Profile* profile : manager->GetLoadedProfiles()) {
++      if (profile->GetPrefs() &&
++          profile->GetPrefs()->GetString(prefs::kCloudChromeProfileSyncId) ==
++              profile_sync_id) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++std::vector<SyncedProfile> CloudTabSyncService::AvailableAccountProfiles()
++    const {
++  std::vector<SyncedProfile> result;
++  if (!active()) {
++    return result;
++  }
++  for (const SyncedProfile& profile : account_profiles_) {
++    if (!profile.deleted && !IsBoundLocally(profile.profile_sync_id)) {
++      result.push_back(profile);
++    }
++  }
++  return result;
++}
++
++void CloudTabSyncService::CreateProfileForSyncId(
++    const std::string& profile_sync_id,
++    base::OnceCallback<void(bool)> callback) {
++  const std::vector<SyncedProfile> available = AvailableAccountProfiles();
++  const auto it = std::find_if(
++      available.begin(), available.end(), [&](const SyncedProfile& profile) {
++        return profile.profile_sync_id == profile_sync_id;
++      });
++  if (it == available.end()) {
++    std::move(callback).Run(false);
++    return;
++  }
++  // Claim the ID before the profile exists, so a second click cannot create a
++  // second profile for it.
++  RememberBoundProfile(profile_sync_id);
++  ProfileManager::CreateMultiProfileAsync(
++      base::UTF8ToUTF16(it->name), static_cast<size_t>(it->avatar_index),
++      /*is_hidden=*/false,
++      base::BindOnce(
++          [](base::WeakPtr<CloudTabSyncService> service,
++             std::string profile_sync_id, base::OnceCallback<void(bool)> done,
++             Profile* profile) {
++            if (!profile || !profile->GetPrefs()) {
++              std::move(done).Run(false);
++              return;
++            }
++            profile->GetPrefs()->SetString(prefs::kCloudChromeProfileSyncId,
++                                           profile_sync_id);
++            profile->GetPrefs()->SetBoolean(
++                prefs::kCloudChromeProfileSyncEnabled, true);
++            profiles::SwitchToProfile(profile->GetPath(),
++                                      /*always_create=*/false);
++            std::move(done).Run(true);
++            if (service) {
++              service->Notify();
++            }
++          },
++          weak_factory_.GetWeakPtr(), profile_sync_id, std::move(callback)));
++}
++
++// --- HTTP ---
++
++void CloudTabSyncService::Send(
++    const std::string& method,
++    const std::string& path,
++    std::string body,
++    std::unique_ptr<network::SimpleURLLoader>* slot,
++    ResponseCallback callback) {
++  account::CloudAccountService* account = account::CloudAccountService::Get();
++  if (!account || !account->signed_in()) {
++    return;
++  }
++  const GURL origin = account->product_origin();
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = origin.Resolve(path);
++  request->method = method;
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  request->redirect_mode = network::mojom::RedirectMode::kError;
++  request->load_flags = net::LOAD_DISABLE_CACHE;
++  if (method != "GET") {
++    // The launcher checks Origin on writes; this request speaks for its site.
++    request->headers.SetHeader(net::HttpRequestHeaders::kOrigin,
++                               url::Origin::Create(origin).Serialize());
++  }
++  request->headers.SetHeader(net::HttpRequestHeaders::kAuthorization,
++                             "Bearer " + account->session_token());
++  *slot = network::SimpleURLLoader::Create(std::move(request),
++                                           kTabSyncTrafficAnnotation);
++  if (method != "GET") {
++    (*slot)->AttachStringForUpload(std::move(body), "application/json");
++  }
++  (*slot)->SetAllowHttpErrorResults(true);
++  (*slot)->SetTimeoutDuration(base::Seconds(30));
++  (*slot)->DownloadToString(
++      g_browser_process->shared_url_loader_factory().get(),
++      base::BindOnce(&CloudTabSyncService::OnResponse,
++                     weak_factory_.GetWeakPtr(), generation_, slot,
++                     std::move(callback)),
++      kMaxBodyBytes);
++}
++
++void CloudTabSyncService::OnResponse(
++    uint64_t generation,
++    std::unique_ptr<network::SimpleURLLoader>* slot,
++    ResponseCallback callback,
++    std::optional<std::string> body) {
++  if (generation != generation_) {
++    return;  // Signed out or unlinked while in flight.
++  }
++  int status = -1;
++  if (*slot && (*slot)->ResponseInfo() && (*slot)->ResponseInfo()->headers) {
++    status = (*slot)->ResponseInfo()->headers->response_code();
++  }
++  slot->reset();
++  std::move(callback).Run(std::move(body), status);
++}
++
++}  // namespace cloud_chrome::tab_sync
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..38a31037d3c7af03a2785afa43e18eb579993e17
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h
+@@ -0,0 +1,179 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_TAB_SYNC_SERVICE_H_
++#define CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_TAB_SYNC_SERVICE_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/observer_list.h"
++#include "base/observer_list_types.h"
++#include "base/scoped_observation.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
++
++class PrefRegistrySimple;
++class Profile;
++
++namespace network {
++class SimpleURLLoader;
++}  // namespace network
++
++namespace cloud_chrome::tab_sync {
++
++// Syncs this install's local Spaces, their open tabs and its profile list with
++// the CloudChromium account, and keeps the other devices' snapshot (design
++// 04-account-sync, sections D and E).
++//
++// It runs only while the browser is signed in to the account and this install
++// is linked. Then:
++//  - every kUploadInterval at most, and only when it changed, it uploads the
++//    title, address and active flag of the open tabs of every local Space whose
++//    profile has "Sync open tabs" on (PUT /api/sync/spaces). Incognito
++//    windows and chrome://, file:// and devtools:// pages never leave the
++//    browser; fragments are stripped;
++//  - every kPollInterval, while a browser window is focused, it reads the other
++//    installs' snapshots (GET /api/sync/spaces) and the account's profile list
++//    (GET /api/sync/profiles);
++//  - it publishes the name and avatar of every profile with "Sync this
++//    profile" on (PUT /api/sync/profiles), under a stable profileSyncId kept in
++//    the profile's prefs.
++//
++// Nothing is sent for a Space or profile that has its toggle off, and nothing
++// at all while signed out.
++class CloudTabSyncService
++    : public account::CloudAccountService::Observer {
++ public:
++  class Observer : public base::CheckedObserver {
++   public:
++    // The other devices' snapshot or the account's profile list changed, or
++    // sync became active or inactive.
++    virtual void OnCloudSyncChanged() = 0;
++  };
++
++  CloudTabSyncService();
++  CloudTabSyncService(const CloudTabSyncService&) = delete;
++  CloudTabSyncService& operator=(const CloudTabSyncService&) = delete;
++  ~CloudTabSyncService() override;
++
++  // The service owned by GlobalFeatures, or null.
++  static CloudTabSyncService* Get();
++
++  static void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
++
++  // Starts watching the account. Call after CloudAccountService::Start().
++  void Start();
++
++  // Signed in and linked: the only state in which anything is sent or read.
++  bool active() const;
++
++  // The other installs' open tabs, as of the last poll. Empty while inactive.
++  const std::vector<DeviceSnapshot>& devices() const { return devices_; }
++
++  // The account's profiles that are not deleted, as of the last poll.
++  const std::vector<SyncedProfile>& account_profiles() const {
++    return account_profiles_;
++  }
++  // The account's profiles this install does not have yet ("Profiles on your
++  // account").
++  std::vector<SyncedProfile> AvailableAccountProfiles() const;
++
++  // Creates a local profile that stands for the account profile
++  // `profile_sync_id` (one of AvailableAccountProfiles()), then opens a window
++  // for it. `callback` gets false when the profile is not available or could
++  // not be created.
++  void CreateProfileForSyncId(const std::string& profile_sync_id,
++                              base::OnceCallback<void(bool)> callback);
++
++  // Whether the user turned "Sync open tabs" on for `profile` (the pref),
++  // regardless of sign-in.
++  static bool IsTabSyncEnabled(Profile* profile);
++
++  // Uploads and polls now if they are due, without waiting for the timers.
++  // Mostly for tests.
++  void SyncNow();
++
++  void AddObserver(Observer* observer);
++  void RemoveObserver(Observer* observer);
++
++  // account::CloudAccountService::Observer:
++  void OnCloudAccountChanged() override;
++
++ private:
++  using ResponseCallback =
++      base::OnceCallback<void(std::optional<std::string> body, int status)>;
++
++  void OnTick();
++  void MaybeUploadSpaces();
++  void MaybeUploadProfiles();
++  void MaybePoll();
++  bool IsAnyWindowFocused() const;
++  std::vector<LocalSpace> CollectLocalSpaces(bool* any_enabled) const;
++  std::vector<SyncedProfile> CollectProfiles(bool* any_enabled);
++  std::string DeviceName() const;
++
++  void Send(const std::string& method,
++            const std::string& path,
++            std::string body,
++            std::unique_ptr<network::SimpleURLLoader>* slot,
++            ResponseCallback callback);
++  void OnResponse(uint64_t generation,
++                  std::unique_ptr<network::SimpleURLLoader>* slot,
++                  ResponseCallback callback,
++                  std::optional<std::string> body);
++
++  void OnSpacesUploaded(std::string fingerprint,
++                        std::optional<std::string> body,
++                        int status);
++  void OnProfilesUploaded(std::string fingerprint,
++                          std::optional<std::string> body,
++                          int status);
++  void OnDevicesPolled(std::optional<std::string> body, int status);
++  void OnProfilesPolled(std::optional<std::string> body, int status);
++
++  void BecomeInactive();
++  void ScheduleTick();
++  void RememberBoundProfile(const std::string& profile_sync_id);
++  bool IsBoundLocally(const std::string& profile_sync_id) const;
++  void Notify();
++
++  base::TimeDelta upload_interval_;
++  base::TimeDelta poll_interval_;
++  // Set by --cloud-chrome-tab-sync-for-testing: polls without a focused window.
++  bool poll_without_focus_ = false;
++
++  bool was_active_ = false;
++  UploadChangeTracker spaces_tracker_;
++  UploadChangeTracker profiles_tracker_;
++  bool spaces_in_flight_ = false;
++  bool profiles_in_flight_ = false;
++  base::TimeTicks last_poll_;
++
++  std::vector<DeviceSnapshot> devices_;
++  std::vector<SyncedProfile> account_profiles_;
++
++  // Bumped on sign-out and unlink, so answers to old requests are dropped.
++  uint64_t generation_ = 0;
++  std::unique_ptr<network::SimpleURLLoader> spaces_up_loader_;
++  std::unique_ptr<network::SimpleURLLoader> profiles_up_loader_;
++  std::unique_ptr<network::SimpleURLLoader> devices_loader_;
++  std::unique_ptr<network::SimpleURLLoader> profiles_down_loader_;
++
++  base::OneShotTimer tick_timer_;
++  base::ObserverList<Observer> observers_;
++  base::ScopedObservation<account::CloudAccountService,
++                          account::CloudAccountService::Observer>
++      account_observation_{this};
++  base::WeakPtrFactory<CloudTabSyncService> weak_factory_{this};
++};
++
++}  // namespace cloud_chrome::tab_sync
++
++#endif  // CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_TAB_SYNC_SERVICE_H_
 diff --git a/chrome/browser/cloud_chrome/update/cloud_update_browsertest.cc b/chrome/browser/cloud_chrome/update/cloud_update_browsertest.cc
 new file mode 100644
 index 0000000000000000000000000000000000000000..4bd274a8aed5024d79899684a12c390dc93c3346
@@ -52696,10 +56123,10 @@ index 0000000000000000000000000000000000000000..494517a4e605a3c0a52e614e2dc018f0
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_UPDATE_UPDATE_PUBLIC_KEY_H_
 diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-index e41b8472d0f90206424dccf7a76281196ff93be3..86ed632a9067af24f82f54dbee902c7b53613b79 100644
+index e41b8472d0f90206424dccf7a76281196ff93be3..66efefe105c8ce4f38d53837b88e46d7279da82b 100644
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-@@ -304,6 +304,15 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
+@@ -304,6 +304,17 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
        settings_api::PrefType::kBoolean;
  #endif
    (*s_allowlist)[::prefs::kShowHomeButton] = settings_api::PrefType::kBoolean;
@@ -52712,27 +56139,30 @@ index e41b8472d0f90206424dccf7a76281196ff93be3..86ed632a9067af24f82f54dbee902c7b
 +  // Cloud Chromium: "Sync open tabs" on chrome://settings/cloudAccount.
 +  (*s_allowlist)[::prefs::kCloudChromeTabSyncEnabled] =
 +      settings_api::PrefType::kBoolean;
++  (*s_allowlist)[::prefs::kCloudChromeProfileSyncEnabled] =
++      settings_api::PrefType::kBoolean;
    (*s_allowlist)[contextual_search::kDriveConsentState] =
        settings_api::PrefType::kNumber;
    (*s_allowlist)[::prefs::kShowForwardButton] =
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
-index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..2e83106129dc634776156bc2c68e4b8c26b8ca61 100644
+index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..21a80242333c9052e058c4e699de39c51b402ac4 100644
 --- a/chrome/browser/global_features.cc
 +++ b/chrome/browser/global_features.cc
-@@ -14,6 +14,12 @@
+@@ -14,6 +14,13 @@
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
  #include "chrome/browser/browser_process.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
 +#endif
  #include "chrome/browser/glic/glic_profile_manager.h"               // nogncheck
  #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"  // nogncheck
  #include "chrome/browser/glic/public/glic_enabling.h"               // nogncheck
-@@ -269,9 +275,24 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
+@@ -269,9 +276,27 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
  
  void GlobalFeatures::Init() {
    global_browser_collection_ = CreateGlobalBrowserCollection();
@@ -52745,6 +56175,8 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..2e83106129dc634776156bc2c68e4b8c
 +      std::make_unique<cloud_chrome::launcher::CloudLauncherClient>();
 +  cloud_account_service_ =
 +      std::make_unique<cloud_chrome::account::CloudAccountService>();
++  cloud_tab_sync_service_ =
++      std::make_unique<cloud_chrome::tab_sync::CloudTabSyncService>();
 +#endif
  }
  
@@ -52753,11 +56185,12 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..2e83106129dc634776156bc2c68e4b8c
 +  space_browser_service_->InitializeProfiles();
 +  cloud_update_service_->Start();
 +  cloud_account_service_->Start();
++  cloud_tab_sync_service_->Start();
 +#endif
  #if BUILDFLAG(IS_MAC)
    if (features::IsGlassFrameEnabled()) {
      glass_frame_service_ =
-@@ -282,6 +303,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
+@@ -282,6 +307,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
  }
  
  void GlobalFeatures::PostMainMessageLoopRun() {
@@ -52772,10 +56205,10 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..2e83106129dc634776156bc2c68e4b8c
    smart_restart_manager_.reset();
    smart_restart_metrics_observer_.reset();
 diff --git a/chrome/browser/global_features.h b/chrome/browser/global_features.h
-index f55babb07908892bb9cdc5c16f304a49be59bf4f..d5579c296a7438ba99209d46d9cb8a116069d353 100644
+index f55babb07908892bb9cdc5c16f304a49be59bf4f..d743c2acc295b08c2547e66d1b303f2df8dc19fe 100644
 --- a/chrome/browser/global_features.h
 +++ b/chrome/browser/global_features.h
-@@ -43,6 +43,22 @@ class GlicProfileManager;
+@@ -43,6 +43,25 @@ class GlicProfileManager;
  class GlicSyntheticTrialManager;
  }  // namespace glic
  
@@ -52787,6 +56220,9 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..d5579c296a7438ba99209d46d9cb8a11
 +namespace cloud_chrome::launcher {
 +class CloudLauncherClient;
 +}  // namespace cloud_chrome::launcher
++namespace cloud_chrome::tab_sync {
++class CloudTabSyncService;
++}  // namespace cloud_chrome::tab_sync
 +namespace cloud_chrome::update {
 +class CloudUpdateService;
 +}  // namespace cloud_chrome::update
@@ -52798,7 +56234,7 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..d5579c296a7438ba99209d46d9cb8a11
  namespace omnibox_everywhere {
  class OmniboxEverywhereController;
  }
-@@ -222,6 +238,21 @@ class GlobalFeatures {
+@@ -222,6 +241,24 @@ class GlobalFeatures {
      return global_browser_collection_.get();
    }
  
@@ -52812,6 +56248,9 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..d5579c296a7438ba99209d46d9cb8a11
 +  cloud_chrome::account::CloudAccountService* cloud_account_service() {
 +    return cloud_account_service_.get();
 +  }
++  cloud_chrome::tab_sync::CloudTabSyncService* cloud_tab_sync_service() {
++    return cloud_tab_sync_service_.get();
++  }
 +  cloud_chrome::launcher::CloudLauncherClient* cloud_launcher_client() {
 +    return cloud_launcher_client_.get();
 +  }
@@ -52820,7 +56259,7 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..d5579c296a7438ba99209d46d9cb8a11
    static ui::UserDataFactoryWithOwner<BrowserProcess>&
    GetUserDataFactoryForTesting();
  
-@@ -285,6 +316,17 @@ class GlobalFeatures {
+@@ -285,6 +322,20 @@ class GlobalFeatures {
  
    std::unique_ptr<GlobalBrowserCollection> global_browser_collection_;
  
@@ -52833,6 +56272,9 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..d5579c296a7438ba99209d46d9cb8a11
 +      cloud_launcher_client_;
 +  std::unique_ptr<cloud_chrome::account::CloudAccountService>
 +      cloud_account_service_;
++  // After the account service: it observes it and is destroyed first.
++  std::unique_ptr<cloud_chrome::tab_sync::CloudTabSyncService>
++      cloud_tab_sync_service_;
 +#endif
 +
    std::unique_ptr<system_permission_settings::PlatformHandle>
@@ -52852,10 +56294,10 @@ index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..4002fc7e3a5ca3a0040b7fa8bd9b11c5
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..dbdd4e06f88a1157a5e85bdc502dac74f82443bc 100644
+index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..a7b4f864d5d3c894330536f59b2cf7b354f506f3 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -24,6 +24,12 @@
+@@ -24,6 +24,13 @@
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/accessibility/prefers_default_scrollbar_styles_prefs.h"
  #include "chrome/browser/browser_process_impl.h"
@@ -52863,12 +56305,13 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..dbdd4e06f88a1157a5e85bdc502dac74
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
 +#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
 +#endif
  #include "chrome/browser/chrome_content_browser_client.h"
  #include "chrome/browser/component_updater/component_updater_prefs.h"
  #include "chrome/browser/context_hub/prefs.h"
-@@ -1418,6 +1424,15 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1418,6 +1425,16 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    autofill::prefs::RegisterLocalStatePrefs(registry);
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
@@ -52877,6 +56320,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..dbdd4e06f88a1157a5e85bdc502dac74
 +  cloud_chrome::update::CloudUpdateService::RegisterLocalStatePrefs(registry);
 +  cloud_chrome::launcher::CloudLauncherClient::RegisterLocalStatePrefs(registry);
 +  cloud_chrome::account::CloudAccountService::RegisterLocalStatePrefs(registry);
++  cloud_chrome::tab_sync::CloudTabSyncService::RegisterLocalStatePrefs(registry);
 +  // The first-run Cloud browsing hint in the Space sidebar is shown until the
 +  // user dismisses it once, across profiles.
 +  registry->RegisterBooleanPref(prefs::kCloudChromeStatusHintDismissed, false);
@@ -52884,7 +56328,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..dbdd4e06f88a1157a5e85bdc502dac74
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -1740,6 +1755,12 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1740,6 +1757,14 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -52894,6 +56338,8 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..dbdd4e06f88a1157a5e85bdc502dac74
 +  registry->RegisterBooleanPref(prefs::kCloudChromeBrowsingEnabled, false);
 +  // Open tabs sync to the CloudChromium account once signed in (default on).
 +  registry->RegisterBooleanPref(prefs::kCloudChromeTabSyncEnabled, true);
++  registry->RegisterBooleanPref(prefs::kCloudChromeProfileSyncEnabled, true);
++  registry->RegisterStringPref(prefs::kCloudChromeProfileSyncId, std::string());
    // User prefs. Please keep this list alphabetized.
    AccessibilityLabelsService::RegisterProfilePrefs(registry);
    registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
@@ -53233,10 +56679,10 @@ index 0000000000000000000000000000000000000000..4fb97088629ea07ac892408ea175aea8
 +}
 diff --git a/chrome/browser/resources/cloud_chrome_command_bar/command_bar.ts b/chrome/browser/resources/cloud_chrome_command_bar/command_bar.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c94c75f32558597a841138ebf9452c84df7531c2
+index 0000000000000000000000000000000000000000..8a31a8c4a260fa66ed9827c4c2d5dbd095bdc7e6
 --- /dev/null
 +++ b/chrome/browser/resources/cloud_chrome_command_bar/command_bar.ts
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,559 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53318,6 +56764,10 @@ index 0000000000000000000000000000000000000000..c94c75f32558597a841138ebf9452c84
 +      return 'Cancel';
 +    case ItemKind.kMoveBack:
 +      return 'Back';
++    case ItemKind.kRemoteTab:
++      return 'Open here';
++    case ItemKind.kRemoteTabMove:
++      return 'Move to Cloud Space';
 +    case ItemKind.kStatus:
 +    default:
 +      return '';
@@ -53333,6 +56783,11 @@ index 0000000000000000000000000000000000000000..c94c75f32558597a841138ebf9452c84
 +  if (item.kind === ItemKind.kOtherSpaceTab) {
 +    // The owning Space's name, so a tab of another Space is never mistaken for
 +    // one of this Space.
++    return item.spaceLabel;
++  }
++  if (item.kind === ItemKind.kRemoteTab ||
++      item.kind === ItemKind.kRemoteTabMove) {
++    // "Other devices": the section these rows belong to.
 +    return item.spaceLabel;
 +  }
 +  return item.kind === ItemKind.kOpenTab ? 'Local' : '';
@@ -53383,6 +56838,10 @@ index 0000000000000000000000000000000000000000..c94c75f32558597a841138ebf9452c84
 +      return '☁';
 +    case ItemKind.kOtherSpaceTab:
 +      return '▤';  // A tab of another Space; no favicon is looked up.
++    case ItemKind.kRemoteTab:
++      return '◫';  // A tab of another device; no favicon is looked up.
++    case ItemKind.kRemoteTabMove:
++      return '☁';  // Moves it to a Cloud Space.
 +    default:
 +      return '';
 +  }
@@ -53393,7 +56852,9 @@ index 0000000000000000000000000000000000000000..c94c75f32558597a841138ebf9452c84
 +  const key = `${item.kind}|${item.title}|${item.url}`;
 +  // Tabs of different Spaces can share a title and, with no `url`, differ only
 +  // by Space and address.
-+  return item.kind === ItemKind.kOtherSpaceTab ?
++  return item.kind === ItemKind.kOtherSpaceTab ||
++          item.kind === ItemKind.kRemoteTab ||
++          item.kind === ItemKind.kRemoteTabMove ?
 +      `${key}|${item.spaceLabel}|${item.subtitle}` :
 +      key;
 +}
@@ -57680,6 +61141,161 @@ index 564554a675e1b9c16ecbd9414f14083ed1d024a3..632c39021aeb6d52919c2f8e4427a390
    ['/appearance', 'SettingsMenu_AppearanceClicked'],
    ['/search', 'SettingsMenu_SearchClicked'],
    ['/defaultBrowser', 'SettingsMenu_DefaultBrowserClicked'],
+diff --git a/chrome/browser/resources/signin/profile_picker/manage_profiles_browser_proxy.ts b/chrome/browser/resources/signin/profile_picker/manage_profiles_browser_proxy.ts
+index f1e9872161a027a0196f6dc676f45e589c4b40e6..91da9eef56e29af2c90dcecb12a0ac78f93c4014 100644
+--- a/chrome/browser/resources/signin/profile_picker/manage_profiles_browser_proxy.ts
++++ b/chrome/browser/resources/signin/profile_picker/manage_profiles_browser_proxy.ts
+@@ -164,6 +164,26 @@ export interface ManageProfilesBrowserProxy {
+    * Chrome" Help center page. Does not close the Picker.
+    */
+   onLearnMoreClicked(): void;
++
++  /**
++   * Cloud Chromium: the profiles of the CloudChromium account that this device
++   * does not have yet ("Profiles on your account"). Later changes arrive on the
++   * 'cloud-account-profiles-changed' WebUI listener.
++   */
++  getCloudAccountProfiles(): Promise<CloudAccountProfile[]>;
++
++  /**
++   * Cloud Chromium: creates a local profile for the account profile
++   * `profileSyncId` and opens it.
++   */
++  createCloudAccountProfile(profileSyncId: string): void;
++}
++
++/** A profile of the CloudChromium account that this device does not have. */
++export interface CloudAccountProfile {
++  profileSyncId: string;
++  name: string;
++  avatarIndex: number;
+ }
+ 
+ /** @implements {ManageProfilesBrowserProxy} */
+@@ -218,6 +238,14 @@ export class ManageProfilesBrowserProxyImpl {
+     return sendWithPromise<AvatarIcon[]>('getAvailableIcons');
+   }
+ 
++  getCloudAccountProfiles() {
++    return sendWithPromise<CloudAccountProfile[]>('getCloudAccountProfiles');
++  }
++
++  createCloudAccountProfile(profileSyncId: string) {
++    chrome.send('createCloudAccountProfile', [profileSyncId]);
++  }
++
+   continueWithoutAccount(profileColor: number) {
+     chrome.send('continueWithoutAccount', [profileColor]);
+   }
+diff --git a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
+index 81effe18499c2a47eb96e268e34daec1ba47b910..c3e26f954d8d3284d71be8e26cfb0ccd3367e73b 100644
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
+@@ -186,3 +186,21 @@ cr-checkbox {
+     --iron-icon-stroke-color: rgb(48, 48, 50);
+   }
+ }
++
++/* Cloud Chromium: "Profiles on your account". */
++#accountProfiles {
++  align-items: center;
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++  margin-top: 16px;
++}
++
++#accountProfiles .account-profile {
++  min-width: 240px;
++}
++
++#accountProfiles .account-profile-add {
++  color: var(--cr-link-color);
++  margin-inline-start: 12px;
++}
+diff --git a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts
+index 050843cc5b03008222b9762d3536bafa203083a3..3cbeaae6b4a81094eeaf2d6bc8bbc11c8b20c220 100644
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts
+@@ -42,6 +42,22 @@ ${isGlicVersion() ? html`
+       </cr-button>
+     </div>
+   </div>
++  ${this.accountProfiles_.length > 0 ? html`
++    <div id="accountProfiles">
++      <div id="accountProfilesTitle" class="subtitle">
++        $i18n{accountProfilesTitle}
++      </div>
++      ${this.accountProfiles_.map(profile => html`
++        <cr-button class="account-profile"
++            data-profile-sync-id="${profile.profileSyncId}"
++            ?disabled="${this.pickerButtonsDisabled_}"
++            @click="${this.onAddAccountProfileClick_}">
++          <div class="profile-card-info prominent-text">${profile.name}</div>
++          <span class="account-profile-add">$i18n{accountProfileAdd}</span>
++        </cr-button>
++      `)}
++    </div>
++  ` : ''}
+   <div id="footer-text" class="subtitle"
+       ?hidden="${this.shouldHideFooterText_()}">
+     $i18nRaw{glicAddProfileHelper}
+diff --git a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts
+index b3de5dba82eba6ee45dd0fd908d4315d6be8724a..2dc6841b37941938b936224d16dfba719e406e7e 100644
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts
+@@ -28,7 +28,7 @@ import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
+ import type {DraggableTileListInterface} from './drag_drop_reorder_tile_list_delegate.js';
+ import {DragDropReorderTileListDelegate} from './drag_drop_reorder_tile_list_delegate.js';
+-import type {ManageProfilesBrowserProxy, ProfileState} from './manage_profiles_browser_proxy.js';
++import type {CloudAccountProfile, ManageProfilesBrowserProxy, ProfileState} from './manage_profiles_browser_proxy.js';
+ import {ManageProfilesBrowserProxyImpl} from './manage_profiles_browser_proxy.js';
+ import {navigateTo, NavigationMixin, Routes} from './navigation_mixin.js';
+ import {isAskOnStartupAllowed, isGlicVersion, isProfileCreationAllowed, isUseRefreshedUI} from './profile_picker_flags.js';
+@@ -71,6 +71,7 @@ export class ProfilePickerMainViewElement extends
+        * Profiles list supplied by ManageProfilesBrowserProxy.
+        */
+       profilesList_: {type: Array},
++      accountProfiles_: {type: Array},
+       profilesListLoaded_: {type: Boolean},
+       hideAskOnStartup_: {type: Boolean},
+       askOnStartup_: {type: Boolean},
+@@ -87,6 +88,8 @@ export class ProfilePickerMainViewElement extends
+ 
+   protected accessor profilesList_: ProfileState[] = [];
+   protected accessor profilesListLoaded_: boolean = false;
++  // Cloud Chromium: the account's profiles that are not on this device yet.
++  protected accessor accountProfiles_: CloudAccountProfile[] = [];
+   protected accessor hideAskOnStartup_: boolean = false;
+   protected accessor askOnStartup_: boolean =
+       loadTimeData.getBoolean('askOnStartup');
+@@ -128,9 +131,25 @@ export class ProfilePickerMainViewElement extends
+           'guest-mode-availability-updated',
+           this.maybeUpdateGuestMode_.bind(this));
+     }
++    this.addWebUiListener(
++        'cloud-account-profiles-changed',
++        (profiles: CloudAccountProfile[]) => {
++          this.accountProfiles_ = profiles;
++        });
++    this.manageProfilesBrowserProxy_.getCloudAccountProfiles().then(
++        (profiles) => {
++          this.accountProfiles_ = profiles;
++        });
+     this.manageProfilesBrowserProxy_.initializeMainView();
+   }
+ 
++  protected onAddAccountProfileClick_(e: Event) {
++    const id = (e.currentTarget as HTMLElement).dataset['profileSyncId'];
++    if (id) {
++      this.manageProfilesBrowserProxy_.createCloudAccountProfile(id);
++    }
++  }
++
+   override disconnectedCallback() {
+     super.disconnectedCallback();
+     if (this.resizeObserver_) {
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
 index 684340e2ae22a97ffcbb010bc31c9f7c9433492e..7677636182912cf35c214942e5980af00ba91116 100644
 --- a/chrome/browser/sessions/session_restore.cc
@@ -63910,10 +67526,10 @@ index 0000000000000000000000000000000000000000..c124561c435b2cee1bb393830b70b3d4
 +}
 diff --git a/chrome/browser/ui/webui/cloud_chrome_command_bar/cloud_chrome_command_bar.mojom b/chrome/browser/ui/webui/cloud_chrome_command_bar/cloud_chrome_command_bar.mojom
 new file mode 100644
-index 0000000000000000000000000000000000000000..4e94d4624eec8b666122560a3a0824b0ab2d790a
+index 0000000000000000000000000000000000000000..65469f1e563bd99588a3ad35357e354b46672a23
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_command_bar/cloud_chrome_command_bar.mojom
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,151 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -63946,6 +67562,11 @@ index 0000000000000000000000000000000000000000..4e94d4624eec8b666122560a3a0824b0
 +  kMoveCancel,
 +  // Leave the Move picker.
 +  kMoveBack,
++  // A tab open on another device of the same CloudChromium account ("Other
++  // devices"). Selecting it opens it in a new tab here.
++  kRemoteTab,
++  // "Move to Cloud Space" for such a tab: opens it here, then the Move picker.
++  kRemoteTabMove,
 +};
 +
 +// What the open bar lists. Owned by the browser; the page only renders it.
@@ -63996,7 +67617,8 @@ index 0000000000000000000000000000000000000000..4e94d4624eec8b666122560a3a0824b0
 +  // Page URL for favicon lookup. Empty for rows with no page.
 +  string url;
 +  // Display name of the owning Space for kOtherSpaceTab rows (the Space
-+  // badge); empty for every other row. Never a Space id.
++  // badge), or the "Other devices" section label for kRemoteTab and
++  // kRemoteTabMove rows; empty for every other row. Never a Space id.
 +  string space_label;
 +  // Stable state of a move this row reports: "creating", "connecting",
 +  // "opening", "ready", "failed", "uncertain", "cancelled", "retrying" or
@@ -64061,10 +67683,10 @@ index 0000000000000000000000000000000000000000..4e94d4624eec8b666122560a3a0824b0
 +};
 diff --git a/chrome/browser/ui/webui/cloud_chrome_command_bar/command_bar_page_handler.cc b/chrome/browser/ui/webui/cloud_chrome_command_bar/command_bar_page_handler.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f38f26bc83630beaee4d389ca420abe12f945ea
+index 0000000000000000000000000000000000000000..82ef73897edc6c9c96148c5da26e3c78d65e2340
 --- /dev/null
 +++ b/chrome/browser/ui/webui/cloud_chrome_command_bar/command_bar_page_handler.cc
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,205 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -64115,6 +67737,10 @@ index 0000000000000000000000000000000000000000..5f38f26bc83630beaee4d389ca420abe
 +      return mojom::ItemKind::kMoveCancel;
 +    case CommandBarItemKind::kMoveBack:
 +      return mojom::ItemKind::kMoveBack;
++    case CommandBarItemKind::kRemoteTab:
++      return mojom::ItemKind::kRemoteTab;
++    case CommandBarItemKind::kRemoteTabMove:
++      return mojom::ItemKind::kRemoteTabMove;
 +  }
 +  return mojom::ItemKind::kStatus;
 +}
@@ -67742,7 +71368,7 @@ index 9c9878f6450b4c14b71cdce0c401410fea83c308..5ed17aed60afb78a74708f3b6a694f53
      "//chrome/app:generated_resources",
      "//chrome/app/vector_icons",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 35b8312c5630ec5d275b24d61d542fd1efa7033c..c457102bce89fa1fd971dc0f4fb7eb968536c656 100644
+index 35b8312c5630ec5d275b24d61d542fd1efa7033c..8a74ff626dbdb9567334f8702476b046600a3508 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -20,6 +20,7 @@
@@ -67801,7 +71427,7 @@ index 35b8312c5630ec5d275b24d61d542fd1efa7033c..c457102bce89fa1fd971dc0f4fb7eb96
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1267,6 +1302,34 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1267,6 +1302,39 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
    // UI no longer exists.
    static constexpr webui::LocalizedString kLocalizedStrings[] = {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
@@ -67824,6 +71450,11 @@ index 35b8312c5630ec5d275b24d61d542fd1efa7033c..c457102bce89fa1fd971dc0f4fb7eb96
 +      {"cloudAccountSandboxError", IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_ERROR},
 +      {"cloudAccountTabSync", IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC},
 +      {"cloudAccountTabSyncDescription", IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC_DESCRIPTION},
++      {"cloudAccountProfileSync", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC},
++      {"cloudAccountProfileSyncDescription", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC_DESCRIPTION},
++      {"cloudAccountProfilesOnAccount", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILES_ON_ACCOUNT},
++      {"cloudAccountProfilesOnAccountDescription", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILES_ON_ACCOUNT_DESCRIPTION},
++      {"cloudAccountAddProfile", IDS_SETTINGS_CLOUD_ACCOUNT_ADD_PROFILE},
 +      {"labsCloudBrowsingTitle", IDS_SETTINGS_LABS_CLOUD_BROWSING_TITLE},
 +      {"labsCloudBrowsingDescription",
 +       IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION},
@@ -67856,6 +71487,56 @@ index e1e844fb92cca699970e6958adf72979889092e2..a3e78770f6887b084127dd40003c4f62
    AddSettingsPageUIHandler(std::make_unique<ManageProfileHandler>(profile));
    AddSettingsPageUIHandler(std::make_unique<SystemHandler>());
  
+diff --git a/chrome/browser/ui/webui/signin/BUILD.gn b/chrome/browser/ui/webui/signin/BUILD.gn
+index 99dd4ff8ed09391a3fbe203257e0029faddb960d..466849e55294afbb676dc648fffd1e39a2af0e44 100644
+--- a/chrome/browser/ui/webui/signin/BUILD.gn
++++ b/chrome/browser/ui/webui/signin/BUILD.gn
+@@ -371,6 +371,7 @@ if (is_win || is_chromeos) {
+ if (!is_chromeos) {
+   source_set("profile") {
+     sources = [
++      "cloud_account_profiles_handler.h",
+       "managed_user_profile_notice_handler.h",
+       "managed_user_profile_notice_ui.h",
+       "profile_customization_handler.h",
+@@ -402,6 +403,7 @@ if (!is_chromeos) {
+ 
+   source_set("profile_impl") {
+     sources = [
++      "cloud_account_profiles_handler.cc",
+       "managed_user_profile_notice_handler.cc",
+       "managed_user_profile_notice_ui.cc",
+       "profile_customization_handler.cc",
+diff --git a/chrome/browser/ui/webui/signin/profile_picker_ui.cc b/chrome/browser/ui/webui/signin/profile_picker_ui.cc
+index caeb3974f34dcf1306ce9cb717b97532cef9153e..0004ba0933828b2529f6bccae431d1acda9fae5c 100644
+--- a/chrome/browser/ui/webui/signin/profile_picker_ui.cc
++++ b/chrome/browser/ui/webui/signin/profile_picker_ui.cc
+@@ -24,6 +24,7 @@
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/managed_ui.h"
+ #include "chrome/browser/ui/profiles/profile_picker.h"
++#include "chrome/browser/ui/webui/signin/cloud_account_profiles_handler.h"
+ #include "chrome/browser/ui/webui/signin/profile_picker_handler.h"
+ #include "chrome/browser/ui/webui/top_chrome/top_chrome_web_ui_controller.h"
+ #include "chrome/common/pref_names.h"
+@@ -122,6 +123,8 @@ void AddStrings(content::WebUIDataSource* html_source,
+                 bool is_first_run_desktop_refresh_enabled) {
+   constexpr webui::LocalizedString kLocalizedStrings[] = {
+       {"addSpaceButton", IDS_PROFILE_PICKER_ADD_SPACE_BUTTON},
++      {"accountProfilesTitle", IDS_PROFILE_PICKER_ACCOUNT_PROFILES_TITLE},
++      {"accountProfileAdd", IDS_PROFILE_PICKER_ACCOUNT_PROFILE_ADD},
+       {"askOnStartupText", IDS_PROFILE_PICKER_ASK_ON_STARTUP},
+       {"openAllProfilesButtonText",
+        IDS_PROFILE_PICKER_OPEN_ALL_PROFILES_BUTTON},
+@@ -308,6 +311,8 @@ ProfilePickerUI::ProfilePickerUI(content::WebUI* web_ui)
+       std::make_unique<ProfilePickerHandler>(is_glic_version);
+   profile_picker_handler_ = handler.get();
+   web_ui->AddMessageHandler(std::move(handler));
++  // Cloud Chromium: "Profiles on your account".
++  web_ui->AddMessageHandler(std::make_unique<CloudAccountProfilesHandler>());
+ 
+   // Same as above for usage of `content::WebContents::GetVisibleURL()`.
+   if (web_ui->GetWebContents()->GetVisibleURL().GetQuery() ==
 diff --git a/chrome/chrome_paks.gni b/chrome/chrome_paks.gni
 index bf4f4183dc28488c6b04370f45f96ae44aefc51f..5a0fbe42c07c67f792a7e153d0a2c54ce063225f 100644
 --- a/chrome/chrome_paks.gni
@@ -67948,10 +71629,10 @@ index 58a7df2b46a1479924464c847d7879d02baa9694..11e4b9337fb6ac134b5a524122c1d3d7
  inline constexpr char kEnableBookmarkUndo[] = "enable-bookmark-undo";
  
 diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
-index a4b175a64f5a58eec344df0b38c49df459f16ba7..92a1f2ba25d9cc0d5b0d50e4880e57780d52c607 100644
+index a4b175a64f5a58eec344df0b38c49df459f16ba7..b2b74bcc7e6fcea18e85800d7518c8b06217f8c3 100644
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
-@@ -3296,6 +3296,34 @@ inline constexpr char kCpuPerformanceTierOverride[] =
+@@ -3296,6 +3296,47 @@ inline constexpr char kCpuPerformanceTierOverride[] =
  // Value indicating that the CPU performance tier has not been overridden.
  inline constexpr int kCpuPerformanceTierOverrideNone = -1;
  
@@ -67976,6 +71657,19 @@ index a4b175a64f5a58eec344df0b38c49df459f16ba7..92a1f2ba25d9cc0d5b0d50e4880e5778
 +// turns it off with "Sync open tabs" in chrome://settings/cloudAccount.
 +inline constexpr char kCloudChromeTabSyncEnabled[] =
 +    "cloud_chrome.tab_sync_enabled";
++
++// Cloud Chromium: whether this profile is listed in "Profiles on your account"
++// (design 04-account-sync, section E). On by default; it has an effect only
++// while the browser is signed in to the account.
++inline constexpr char kCloudChromeProfileSyncEnabled[] =
++    "cloud_chrome.profile_sync_enabled";
++
++// Cloud Chromium: this profile's stable ID on the CloudChromium account (a
++// lowercase UUID), empty until the profile is first published. Never changes
++// once set; a profile created from "Profiles on your account" gets the ID of
++// the profile it stands for.
++inline constexpr char kCloudChromeProfileSyncId[] =
++    "cloud_chrome.profile_sync_id";
 +
 +// Cloud Chromium: whether the user dismissed the first-run Cloud browsing hint
 +// card in the Space sidebar. Persisted so the hint is shown only until it is
@@ -68048,6 +71742,35 @@ index 68e3a20254518a83defbae94fc3326fdca236f2c..5a63bcd47df853de2d42c1094c83a41b
  #if defined(USE_AURA)
    // Disable window animations under Ash as the animations effect the
    // coordinates returned and result in flake.
+diff --git a/chrome/test/data/webui/signin/test_manage_profiles_browser_proxy.ts b/chrome/test/data/webui/signin/test_manage_profiles_browser_proxy.ts
+index a096a050c82d5ae2da34dd85d6f985f3909719ea..a9d6865f59e159f0a3e7cd0828ca53e4a657b07a 100644
+--- a/chrome/test/data/webui/signin/test_manage_profiles_browser_proxy.ts
++++ b/chrome/test/data/webui/signin/test_manage_profiles_browser_proxy.ts
+@@ -33,6 +33,8 @@ export class TestManageProfilesBrowserProxy extends TestBrowserProxy implements
+       'cancelProfileSwitch',
+       'updateProfileOrder',
+       'onLearnMoreClicked',
++      'getCloudAccountProfiles',
++      'createCloudAccountProfile',
+     ]);
+ 
+     this.profileThemeInfo = {
+@@ -126,6 +128,15 @@ export class TestManageProfilesBrowserProxy extends TestBrowserProxy implements
+     this.methodCalled('setProfileName', [profilePath, profileName]);
+   }
+ 
++  getCloudAccountProfiles() {
++    this.methodCalled('getCloudAccountProfiles');
++    return Promise.resolve([]);
++  }
++
++  createCloudAccountProfile(profileSyncId: string) {
++    this.methodCalled('createCloudAccountProfile', profileSyncId);
++  }
++
+   recordSignInPromoImpression() {
+     this.methodCalled('recordSignInPromoImpression');
+   }
 diff --git a/components/autofill_payments_strings.grdp b/components/autofill_payments_strings.grdp
 index 80f5a653a4726ce432669d13f45e1e904045536b..46d8d43843053aa8a0f91cee00cfc3c8a58fd504 100644
 --- a/components/autofill_payments_strings.grdp
