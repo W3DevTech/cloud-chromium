@@ -94,7 +94,9 @@ export class BoatHttpClient implements BoatApi {
 
   async delete(sandboxId: string): Promise<void> {
     try {
-      await this.request("DELETE", "/sandboxes/" + id(sandboxId));
+      // boat refuses DELETE (409 delete_confirmation_required) unless the exact id is confirmed.
+      const target = id(sandboxId);
+      await this.request("DELETE", "/sandboxes/" + target, undefined, { "x-ascii-confirm-delete": target });
     } catch (error) {
       if (!(error instanceof BoatApiError && error.status === 404)) {
         throw error;
