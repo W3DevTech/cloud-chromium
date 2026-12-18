@@ -1,9 +1,12 @@
 # CloudChromium accounts: one cloud session and synced tabs across installs
 
-Status: **part 1 implemented and committed locally on main (not pushed, not
-deployed); part 2 not started.** Work packages S1, S2, S3, B1, B2, B3 and one
-review-fix commit exist. Production migration, Google OAuth setup, push,
-deploy and live check are still open (see Progress). Confirmed by the user on
+Status: **part 1 and part 2 work packages X0, X1, Y1 and X2 are committed
+locally on main (not pushed, not deployed). The review fixes (X3) are in the
+working tree, NOT committed, and their verification failed or was not
+completed.** Nothing is pushed, tagged or deployed; production migrations
+0003 to 0008, `CLOUD_CHROME_SYNC_KEYSTORE_SECRET` in Vercel, push, deploy,
+release tag and a live check with two real installs are still open (see
+"Progress (part 2)"). Confirmed by the user on
 2026-12-17. Two workflows implement it, in order:
 
 - [workflow.js](workflow.js), part 1: accounts, the shared cloud session, and
@@ -559,3 +562,96 @@ The harness mirrors the site's trailing-slash handling (`withoutTrailingSlash`)
 and gives each request its own client address, because Better Auth rate-limits
 per address.
 
+
+## X3: review fixes (2026-12-18)
+
+Changes after the Opus review of X1/X2. Existing tests changed on purpose are listed at the end.
+
+Server (packages/launcher, packages/auth):
+- Log redaction: `describeForLog` in handler.ts logs a Drizzle query error as `database_error[:SQLSTATE]` only (no SQL, no parameters).
+- Limits: COMMIT at most 200 entries, 64 progress markers, field length caps, per-account rate limit (300 sync commands a minute, 429 RATE_LIMITED), at most 100 profiles per account including tombstones (403 PROFILE_LIMIT_REACHED), 50,000 entities per profile, a 20 s request deadline (503 SYNC_BUSY) and a 10 s statement timeout. `client_command.max_commit_batch_size` is sent.
+- Quota counts the whole stored row (`rowBytes`, plus 256 bytes), not only the specifics. There is no account-wide byte quota: 100 profiles x 200 MB is the bound.
+- GET_UPDATES selects ids and sizes first and loads only the rows that fit the byte limit.
+- CLEAR_SERVER_DATA always changes the birthday.
+- HISTORY_DELETE_DIRECTIVES (global id, time range, url) are applied on the server: matching history rows become tombstones. History rows older than 90 days are removed by the reaper (`sync_entity.stored_at`, migration 0007).
+- Profile hidden flag (`account_profile.hidden`, migration 0008). The reaper keeps a profile's data until its tombstone is older than the cutoff.
+- CI starts a Postgres service and the five Postgres suites fail (not skip) when `CI` is set without the database URL.
+- New tests: rollback and parallel first requests on Postgres, redaction, rate limit, profile cap, limits, directives, expiry.
+
+Browser (deps/chromium):
+- `SyncService::UploadsToGoogle()` is false for a CloudChromium account, so `GetUploadToGoogleState` is NOT_ACTIVE and Safe Browsing history sync checks are off.
+- Addresses: CONTACT_INFO stays registered for a CloudChromium account (the earlier "contact info off" line is withdrawn: autofill addresses only sync through it, and it needs no Google service). The existing browser test that expected it to be absent was changed.
+- "Sync this profile" off now only hides the profile (`hidden=true`); nothing is deleted and the data keeps syncing. Delete is a separate, explicit action.
+- Profile sync IDs are kept per account (`cloud_chrome.profile_sync_ids_by_account`, owner pref). A profile created from "Profiles on your account" gets its ID recorded in Local State before the profile exists and the engine adopts it. A second account on the same profile gets its own ID. On a 409 the IDs are rotated at the next profile poll; the running engine only uses the new ID at its next start (known limitation).
+- New tests: SyncServiceImpl never touches invalidations for a cloud account, pending token fetch cases in SyncAuthManager, the existing-passphrase prompt in Settings, ID binding, account switch.
+- sync-e2e: the history-under-passphrase check is now a hard assertion (nothing in the second install, no new HISTORY rows); the passphrase prompt is driven through the page's input and button.
+
+Changed on purpose: the quota test numbers, the reaper test (a recent tombstone keeps its data), the browser assertion that CONTACT_INFO is not registered, and the toggle-off assertion (deleted became hidden).
+
+Not verified here: the full sync-e2e run with real browsers after these changes (see the final report of the run), engine restart on an ID change.
+
+## Progress (part 2, workflow run 2026-12-18)
+
+Commits are local on main. Chromium edits live in the deps/chromium working
+tree (a gitlink) and reach the repo only as `scripts/chromium/macos-source.patch`.
+
+### Work packages
+
+| WP | Commit | Built | Verified by (as reported) | Not done / unverified |
+| --- | --- | --- | --- | --- |
+| X0 | f530041 | Spike: Chromium sync engine runs with a CloudChromium account through a custom account source (auth seam) | components SyncService unit tests and the CloudChromium browser tests; the spike test used an in-test FakeServer | No real launcher route in the test; Settings gates (`people_handler.cc`) and default selected types left to X1; restart with a saved session, server-side unlink (403), passwords and encryption not tested; sync runs in transport mode; upstream tests that assume Google sign-in (`sync_service_factory_unittest`, sync integration tests) not run |
+| Y1 | a75b3ee | Sync server in the launcher (`/api/sync/<profileSyncId>/command/`), Postgres store, migration 0005, keystore keys sealed with `CLOUD_CHROME_SYNC_KEYSTORE_SECRET` | launcher unit tests with a Memory backend and protobufjs fixtures, Postgres-backed tests | Not tested against a real Chromium client in Y1 itself; migration 0005 not run in production; secret not set in Vercel (route answers 503 until it is); not ported: password notes carry-over, GC directives and full-update types, data type migrations, bag of chips, collaboration metadata, datatype-specific commit errors; the 2 MiB entity cap, 600 s client throttle and 4.5 MB body cap are our choices, not protocol values |
+| X1 | 2f6b6fd | Sync URL defaults to the launcher with the profile sync ID; default types (open tabs and device info on, the rest off); Settings sync controls, "Sync everything" per account and optional passphrase; patch script extended | Browser tests and unit tests in `cloud_account_sync_browsertest.cc`; the commit step did not rebuild or rerun anything, so the commit itself did not re-prove them | Only FakeServer in X1 tests; no Mocha/WebUI test for the new page; new strings are plain English, not GRD/GRDP; `DeviceStatisticsScheduler` keeps the sync URL from construction; history under an own passphrase untested then; two similar "open tabs" toggles; macOS and Android not built |
+| X2 | 54f9294 | End to end run of real CloudChromium installs through the real launcher handler on a throwaway Postgres (`tests/integration/sync-e2e.ts`, harness in `tests/fixtures/`); fixes found by it (account ownership of profile IDs, migration 0006, first-request claim, encrypted-field data type bug, passphrase prompt in transport mode, `--cloudchromium-launcher-origin-for-testing`) | Launcher tests 106 pass; auth tests 19 pass; control-plane tests 165 pass, 12 skip; typechecks clean; `components_unittests --gtest_filter='SyncUtil*'` 8 pass; `browser_tests --gtest_filter='CloudAccountSync*'` 3 pass; `bun tests/integration/sync-e2e.ts` 23 checks pass | Themes, extensions, autofill addresses, saved tab groups not verified end to end; sign-out, server-side unlink and the "Profiles on your account" adoption flow not covered; the 5-minute poll not waited for; after the last rebuild only the DefaultUrl browser test was rerun; migration 0006 not applied to production; a reaped tombstoned profile ID could in theory be reclaimed by another account |
+| X3 (review fixes) | **not committed** | Server and browser changes for the review findings (see "X3: review fixes" above) | The run's own result says `verified: false`. The listed commands and results for X3 are not recorded as passing, so treat X3 as unverified until the suites and `sync-e2e` are rerun | See below |
+
+### Review findings (Opus) and what happened
+
+The review fix step reported its changes in the "X3" section above. It was not
+verified (`verified: false`) and not committed, so "addressed" below means
+"changed in the working tree", not "proved". Items not covered by the X3
+description are stated as such.
+
+Blockers:
+- Failed sync query logs the user's synced data (handler.ts). X3: `describeForLog` logs only `database_error[:SQLSTATE]`; new redaction test; unverified.
+- Turning "Sync this profile" off deletes the account's profile data (cloud_tab_sync_service.cc). X3: the toggle now sets `hidden=true` (migration 0008), the reaper keeps data until the tombstone is older than the cutoff; unverified. Side effect: data keeps syncing while hidden. A separate explicit delete action is not built.
+- Profile created from "Profiles on your account" connected to the wrong data. X3: the chosen ID is recorded in Local State before the profile exists and the engine adopts it; ID-binding test added; unverified. The real flow was not run end to end.
+
+Majors:
+- `GetUploadToGoogleState` returned ACTIVE for our server. X3: `SyncService::UploadsToGoogle()` false for a CloudChromium account; unverified.
+- History the user clears never deleted on the server. X3: HISTORY_DELETE_DIRECTIVES applied (global id, time range, url) and 90-day history expiry in the reaper (migration 0007); unit and Postgres tests; the sync-e2e check for it was not confirmed to have run.
+- Quota counted only specifics. X3: whole row counted plus 256 bytes; no account-wide byte quota (bound is 100 profiles x 200 MB).
+- Unlimited profiles per account. X3: 100 per account including tombstones, 403 PROFILE_LIMIT_REACHED.
+- Unlimited COMMIT size and no timeouts. X3: 200 entries, 64 markers, field caps, 300 commands per minute per account (429), 20 s deadline (503 SYNC_BUSY), 10 s statement timeout.
+- GET_UPDATES loaded all rows. X3: ids and sizes first, then only rows that fit.
+- Account switch left sync broken. X3: profile sync IDs kept per account; on 409 the IDs rotate at the next profile poll, but the running engine uses the new ID only at its next start (known limitation).
+- Autofill addresses never synced. X3: CONTACT_INFO stays registered for a CloudChromium account (the earlier "contact info off" decision is withdrawn). The AUTOFILL (form entries) type is not asserted active in the browser test fixture.
+- CI skipped Postgres suites. X3: CI starts a Postgres service and the five Postgres suites fail when `CI` is set without the URL. The CI run itself has not been observed.
+- Test findings (CLEAR_SERVER_DATA birthday, sync-e2e history assertion, existing-passphrase prompt test, FCM/invalidation unit tests, pending token fetch tests, Postgres rollback and parallel first request tests): X3 reports tests added or tightened; none confirmed passing.
+
+### Minor findings left open (not stated as addressed by X3)
+
+- Tombstones keep the deleted item's name (bookmark title), and are not re-encrypted under a later passphrase.
+- `sync_profile_state` has no owner column or foreign key; a deleted user's data can be claimed in the window before the reaper runs. The reaper's two deletes are not in one transaction.
+- Profile claim happens before the request body is read.
+- Google-only type filter misses USER_EVENTS, SECURITY_EVENTS and the password sharing invitation types.
+- Sign-out sends an `/event` request the launcher does not handle, so the install's DEVICE_INFO and SESSIONS entities stay listed.
+- Tests missing: history under a passphrase in a browser test, `people_handler` cloud account branches, `SyncServiceImpl` custom-account unit tests, CloudSyncAccountSource failure branches, several engine branches (undelete, tag clash, deleted parent, permanent folder change, size cap, truncation, malformed tokens), `readBinary` limits (413, gzip bomb, 415), `launcherFromEnvironment` keystore secret wiring, thief scenario assertions in sync-e2e.
+- The "recorded request bytes" fixtures were generated with protobufjs from the copied protos, not recorded from Chromium.
+
+### Not done or unverified across part 2
+
+- X3 verification: server suites, Chromium build, browser tests and the full sync-e2e run after the review fixes are not recorded as passing.
+- Migrations 0005 to 0008 were run only on throwaway Postgres, not in production.
+- Engine restart on a profile sync ID change.
+- The rebuilt boat golden snapshot from part 1 is still pending.
+- No real launcher run against production, no run with two real installs.
+
+### Remaining steps that need the user
+
+1. Re-run the X3 verification (launcher, auth and control-plane tests with the throwaway Postgres, Chromium build, browser tests, `bun tests/integration/sync-e2e.ts`) and commit X3 only if it passes.
+2. Production migrations 0003 to 0008 (Neon URL through the secret prompt; migrations are pre-approved).
+3. Set `CLOUD_CHROME_SYNC_KEYSTORE_SECRET` in Vercel (through request_secret; the sync route answers 503 until then).
+4. Push and deploy.
+5. Release tag.
+6. Live check with two real installs on one account, including sign-out and "Profiles on your account".
