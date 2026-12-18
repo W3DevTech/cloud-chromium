@@ -1,6 +1,6 @@
 import type protobuf from "protobufjs";
 import {
-  type SyncBackend, type SyncEntityRow, type SyncTransaction, type UpdateQuery
+  rowBytes, type SyncBackend, type SyncEntityRow, type SyncTransaction, type UpdateQuery
 } from "./sync-backend";
 import { createKeystoreSealer, KeystoreError, type KeystoreSealer, KEYSTORE_SECRET_MIN_LENGTH } from "./sync-keystore";
 import { dataTypeOfSpecifics, emptySpecificsFor, syncProtocol, type SyncProtocol } from "./sync-proto";
@@ -32,6 +32,23 @@ export const SYNC_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const SYNC_MAX_GET_UPDATES_ENTITIES = 1000;
 export const SYNC_MAX_ENTITY_BYTES = 2 * 1024 * 1024;
 export const SYNC_THROTTLE_SECONDS = 600;
+/** One COMMIT carries at most this many entries; it is also told to clients as `max_commit_batch_size`. */
+export const SYNC_MAX_COMMIT_ENTRIES = 200;
+export const SYNC_MAX_PROGRESS_MARKERS = 64;
+/** Most entities (tombstones included) one profile may hold. */
+export const SYNC_MAX_ENTITIES = 50_000;
+/** Longest a request may run in the engine before it is abandoned and rolled back. */
+export const SYNC_MAX_REQUEST_MS = 20_000;
+/** Limits on client-controlled fields of an entity. */
+export const SYNC_MAX_ID_BYTES = 256;
+export const SYNC_MAX_NAME_BYTES = 4096;
+export const SYNC_MAX_TAG_BYTES = 64;
+export const SYNC_MAX_CACHE_GUID_BYTES = 64;
+export const SYNC_MAX_POSITION_BYTES = 4096;
+/** History entities older than this are dropped by the reaper (Chromium keeps 90 days of history itself). */
+export const SYNC_HISTORY_RETENTION_DAYS = 90;
+/** Microseconds from 1601-01-01 (base::Time) to 1970-01-01 (the UNIX epoch). */
+const UNIX_TO_WINDOWS_USEC = 11644473600000000n;
 const MAX_TREE_DEPTH = 200;
 const NIGORI_KEYSTORE_PASSPHRASE = 2;
 const ROOT_PARENT = "0";
@@ -56,12 +73,17 @@ export interface SyncProtocolServerOptions {
   quotaBytes?: number;
   maxResponseBytes?: number;
   maxGetUpdatesEntities?: number;
+  /** Most entities a profile may hold (default `SYNC_MAX_ENTITIES`). */
+  maxEntities?: number;
   pollIntervalSeconds?: number;
   now?: () => number;
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- decoded protobuf messages are plain objects */
 type Wire = Record<string, any>;
+
+/** A stored history visit as the directive logic sees it; `lastUrl` is the chain-end URL. */
+interface HistoryVisit { time: bigint; urls: string[]; lastUrl: string | undefined; appId: string | undefined }
 
 interface CommitResult {
   response_type: number;
@@ -78,10 +100,13 @@ export class SyncProtocolServer {
   private readonly quotaBytes: number;
   private readonly maxResponseBytes: number;
   private readonly maxEntities: number;
+  private readonly maxProfileEntities: number;
   private readonly pollInterval: number;
   private readonly now: () => number;
   private readonly backend: SyncBackend;
   private readonly syncEntity: protobuf.Type;
+  private readonly history: number;
+  private readonly historyDirective: number;
 
   constructor(options: SyncProtocolServerOptions) {
     if (options.keystoreSecret === undefined || options.keystoreSecret.length < KEYSTORE_SECRET_MIN_LENGTH) {
@@ -92,11 +117,14 @@ export class SyncProtocolServer {
     this.quotaBytes = options.quotaBytes ?? SYNC_QUOTA_BYTES;
     this.maxResponseBytes = options.maxResponseBytes ?? SYNC_MAX_RESPONSE_BYTES;
     this.maxEntities = options.maxGetUpdatesEntities ?? SYNC_MAX_GET_UPDATES_ENTITIES;
+    this.maxProfileEntities = options.maxEntities ?? SYNC_MAX_ENTITIES;
     this.pollInterval = options.pollIntervalSeconds ?? SYNC_POLL_INTERVAL_SECONDS;
     this.now = options.now ?? Date.now;
     this.bookmarks = this.proto.entitySpecifics.fields.bookmark!.id;
     this.nigori = this.proto.entitySpecifics.fields.nigori!.id;
     this.syncEntity = this.proto.root.lookupType("sync_pb.SyncEntity");
+    this.history = this.proto.entitySpecifics.fields.history!.id;
+    this.historyDirective = this.proto.entitySpecifics.fields.history_delete_directive!.id;
   }
 
   /** Handles one serialized ClientToServerMessage and returns the serialized response. */
@@ -108,6 +136,7 @@ export class SyncProtocolServer {
     } catch {
       throw new SyncProtocolError(400, "INVALID_MESSAGE", "Body is not a ClientToServerMessage");
     }
+    this.checkLimits(message);
     const sealer = await this.sealer;
     const response = await this.backend.transaction(profileSyncId, async () => ({
       storeBirthday: String(this.now()),
@@ -117,9 +146,34 @@ export class SyncProtocolServer {
     return type.encode(type.fromObject(response)).finish();
   }
 
+  /** Refuses oversized requests before any transaction is opened. */
+  private checkLimits(message: Wire): void {
+    const entries = message.commit?.entries;
+    if (Array.isArray(entries) && entries.length > SYNC_MAX_COMMIT_ENTRIES) {
+      throw new SyncProtocolError(400, "INVALID_MESSAGE", "A commit may carry at most " + SYNC_MAX_COMMIT_ENTRIES + " entries");
+    }
+    const markers = message.get_updates?.from_progress_marker;
+    if (Array.isArray(markers) && markers.length > SYNC_MAX_PROGRESS_MARKERS) {
+      throw new SyncProtocolError(400, "INVALID_MESSAGE", "Too many progress markers");
+    }
+    const guid = message.commit?.cache_guid;
+    if (guid !== undefined && !fieldFits(guid, SYNC_MAX_CACHE_GUID_BYTES)) {
+      throw new SyncProtocolError(400, "INVALID_MESSAGE", "cache_guid is invalid");
+    }
+  }
+
+  /** A birthday that differs from the previous one even when the clock has not moved. */
+  private newBirthday(previous: string): string {
+    const next = this.now();
+    const before = Number(previous);
+    return String(Number.isSafeInteger(before) && before >= next ? before + 1 : next);
+  }
+
   private async dispatch(profileSyncId: string, tx: SyncTransaction, message: Wire, sealer: KeystoreSealer): Promise<Wire> {
     await this.ensureRoots(tx);
-    const response: Wire = { client_command: { set_sync_poll_interval: this.pollInterval } };
+    const response: Wire = {
+      client_command: { set_sync_poll_interval: this.pollInterval, max_commit_batch_size: SYNC_MAX_COMMIT_ENTRIES }
+    };
     const contents = message.message_contents;
     if (typeof message.store_birthday === "string" && message.store_birthday !== "" && message.store_birthday !== tx.profile.storeBirthday) {
       // The server's data was reset since this client last synced.
@@ -144,7 +198,7 @@ export class SyncProtocolServer {
     } else if (contents === this.proto.messageContents.CLEAR_SERVER_DATA) {
       await tx.deleteAll();
       tx.profile.bytesUsed = 0;
-      tx.profile.storeBirthday = String(this.now());
+      tx.profile.storeBirthday = this.newBirthday(tx.profile.storeBirthday);
       tx.profile.keystoreKeys = await sealer.seal(profileSyncId, [sealer.generateKey()]);
       await this.ensureRoots(tx);
       response.clear_server_data = {};
@@ -175,7 +229,7 @@ export class SyncProtocolServer {
 
   /** Stores a row, keeping the profile's byte counter right. */
   private async save(tx: SyncTransaction, previous: SyncEntityRow | undefined, row: SyncEntityRow): Promise<void> {
-    tx.profile.bytesUsed += row.specifics.length - (previous?.specifics.length ?? 0);
+    tx.profile.bytesUsed = Math.max(0, tx.profile.bytesUsed + rowBytes(row) - (previous === undefined ? 0 : rowBytes(previous)));
     await tx.put(row);
   }
 
@@ -229,11 +283,6 @@ export class SyncProtocolServer {
     return entity;
   }
 
-  private estimateSize(row: SyncEntityRow): number {
-    return row.specifics.length + (row.uniquePosition?.length ?? 0) + 4 * (row.name.length + row.idString.length) +
-      (row.parentId?.length ?? 0) + (row.clientTagHash?.length ?? 0) + 160;
-  }
-
   /** The version in a progress-marker token: empty, "<version>" or "<migration>/<version>". */
   private parseToken(bytes: unknown): { empty: boolean; version: number } {
     const token = bytes instanceof Uint8Array ? new TextDecoder().decode(bytes) : "";
@@ -270,21 +319,10 @@ export class SyncProtocolServer {
     const queries: UpdateQuery[] = [...requested].map(([dataType, token]) => ({
       dataType, afterVersion: token.version, includeTombstones: !token.empty
     }));
-    const rows = await tx.listUpdates(queries, this.maxEntities + 1);
-    let truncated = rows.length > this.maxEntities;
-    const sent: SyncEntityRow[] = [];
-    let size = 0;
-    for (const row of rows.slice(0, this.maxEntities)) {
-      const rowSize = this.estimateSize(row);
-      if (sent.length > 0 && size + rowSize > this.maxResponseBytes) {
-        truncated = true;
-        break;
-      }
-      sent.push(row);
-      size += rowSize;
-    }
+    // The entity and byte limits apply in the database; only the rows that fit are loaded.
+    const { rows: sent, more } = await tx.listUpdates(queries, this.maxEntities, this.maxResponseBytes);
     const response: Wire = { entries: sent.map((row) => this.toWire(row)), changes_remaining: 0 };
-    if (truncated) {
+    if (more) {
       response.changes_remaining = Math.max(1, await tx.countUpdates(queries) - sent.length);
     }
     const highest = new Map<number, number>();
@@ -321,11 +359,16 @@ export class SyncProtocolServer {
     const idMap = new Map<string, string>();
     const throttledTypes = new Set<number>();
     const results: CommitResult[] = [];
+    const startedAt = Date.now();
+    const count = { value: -1 };
     for (const entry of (commit.entries ?? []) as Wire[]) {
+      if (Date.now() - startedAt > SYNC_MAX_REQUEST_MS) {
+        throw new SyncProtocolError(503, "SYNC_BUSY", "The commit took too long; retry with fewer entries");
+      }
       const dataType = entry.specifics === undefined ? 0 : dataTypeOfSpecifics(entry.specifics, this.proto.dataTypes);
       let result: CommitResult;
       try {
-        result = await this.commitEntry(tx, entry, dataType, cacheGuid, idMap, throttledTypes);
+        result = await this.commitEntry(tx, entry, dataType, cacheGuid, idMap, throttledTypes, count);
       } catch (error) {
         if (!(error instanceof EntryError)) throw error;
         result = { response_type: error.responseType, error_message: error.message, ...(error.idString === undefined ? {} : { id_string: error.idString }) };
@@ -336,11 +379,13 @@ export class SyncProtocolServer {
   }
 
   private async commitEntry(
-    tx: SyncTransaction, entry: Wire, dataType: number, cacheGuid: string, idMap: Map<string, string>, throttled: Set<number>
+    tx: SyncTransaction, entry: Wire, dataType: number, cacheGuid: string, idMap: Map<string, string>, throttled: Set<number>,
+    count: { value: number }
   ): Promise<CommitResult> {
     const rt = this.proto.responseType;
     if (dataType === 0) throw new EntryError(rt.INVALID_MESSAGE!, "Specifics are missing or of an unknown type");
     if (typeof entry.id_string !== "string" || entry.id_string === "") throw new EntryError(rt.INVALID_MESSAGE!, "id_string is required");
+    this.checkFields(entry);
     const specifics: Uint8Array = entry.specifics;
     if (specifics.length > SYNC_MAX_ENTITY_BYTES) throw new EntryError(rt.INVALID_MESSAGE!, "Entity is too large");
     const existing = await tx.get(entry.id_string);
@@ -352,11 +397,19 @@ export class SyncProtocolServer {
       return this.commitDeletion(tx, entry, dataType, existing, clientVersion);
     }
     // Storage quota: growth past the limit is refused; shrinking is always allowed.
-    const growth = specifics.length - (existing?.specifics.length ?? 0);
-    if (growth > 0 && tx.profile.bytesUsed + growth > this.quotaBytes) {
+    // The whole stored row counts, not just the specifics.
+    const growth = this.entryBytes(entry) - (existing === undefined ? 0 : rowBytes(existing));
+    let overQuota = growth > 0 && tx.profile.bytesUsed + growth > this.quotaBytes;
+    if (!overQuota && existing === undefined) {
+      // Entities are capped too, since every one costs an index entry whatever its size.
+      if (count.value < 0) count.value = await tx.countEntities();
+      overQuota = count.value >= this.maxProfileEntities;
+    }
+    if (overQuota) {
       throttled.add(dataType);
       return { response_type: rt.OVER_QUOTA!, error_message: "Over the sync storage quota" };
     }
+    if (existing === undefined && count.value >= 0) count.value += 1;
     if (dataType === this.nigori) {
       if (existing === undefined || existing.dataType !== this.nigori || existing.serverDefinedUniqueTag === null) {
         throw new EntryError(rt.INVALID_MESSAGE!, "Nigori can only update the permanent Nigori node");
@@ -367,7 +420,156 @@ export class SyncProtocolServer {
     if (dataType === this.bookmarks) {
       return this.commitBookmark(tx, entry, existing, clientVersion, parentId, cacheGuid, idMap);
     }
-    return this.commitUnique(tx, entry, dataType, existing, clientVersion);
+    const stored = await this.commitUnique(tx, entry, dataType, existing, clientVersion);
+    if (dataType === this.historyDirective && stored.response_type === rt.SUCCESS) {
+      await this.applyHistoryDirective(tx, specifics);
+    }
+    return stored;
+  }
+
+  /** What an entry will cost once stored (see `rowBytes`); the id gains a data type prefix. */
+  private entryBytes(entry: Wire): number {
+    const size = (value: unknown): number => typeof value === "string" ? Buffer.byteLength(value) : 0;
+    return (entry.specifics as Uint8Array).length + ((entry.unique_position as Uint8Array | undefined)?.length ?? 0) +
+      size(entry.name) + size(entry.id_string) + 12 + size(entry.parent_id_string) + size(entry.client_tag_hash) +
+      size(entry.originator_cache_guid) + size(entry.originator_client_item_id) + 256;
+  }
+
+  /** Rejects values a client controls that are over-long or hold NUL bytes (Postgres text cannot). */
+  private checkFields(entry: Wire): void {
+    const bad = (what: string): never => { throw new EntryError(this.proto.responseType.INVALID_MESSAGE!, what + " is invalid"); };
+    const limits: Array<[string, number]> = [
+      ["id_string", SYNC_MAX_ID_BYTES], ["parent_id_string", SYNC_MAX_ID_BYTES], ["name", SYNC_MAX_NAME_BYTES],
+      ["client_tag_hash", SYNC_MAX_TAG_BYTES], ["originator_cache_guid", SYNC_MAX_CACHE_GUID_BYTES],
+      ["originator_client_item_id", SYNC_MAX_ID_BYTES]
+    ];
+    for (const [name, max] of limits) {
+      if (entry[name] !== undefined && !fieldFits(entry[name], max)) bad(name);
+    }
+    const position = entry.unique_position;
+    if (position !== undefined && (!(position instanceof Uint8Array) || position.length > SYNC_MAX_POSITION_BYTES)) bad("unique_position");
+    for (const name of ["ctime", "mtime"]) {
+      if (entry[name] !== undefined && !(Number.isSafeInteger(entry[name]) && entry[name] >= 0)) bad(name);
+    }
+    if (entry.version !== undefined && !(Number.isSafeInteger(entry.version) && entry.version >= 0)) bad("version");
+  }
+
+  // ---- history deletion --------------------------------------------------------
+
+  /**
+   * A HISTORY_DELETE_DIRECTIVES entity says which visits the user deleted. Chromium
+   * sends no deletion for the HISTORY entities themselves and relies on the server
+   * to apply the directive, so the matching entities are tombstoned here, in the
+   * same transaction.
+   *
+   * Two clocks are involved. The directive bounds (start_time_usec, end_time_usec)
+   * are microseconds since the UNIX epoch (1970), while a visit time and a global_id
+   * are microseconds since 1601 (base::Time's internal value). Only the bounds are
+   * converted. This follows DeleteDirectiveHandler: a directive missing a required
+   * field is ignored, bounds are inclusive, a time range with start >= end is
+   * ignored, and a time range removes entries of every app unless it names an
+   * app_id. A global id directive removes every visit in its range whose final
+   * (chain end) URL is the final URL of a visit it names; redirect sources are ignored. A URL directive ignores app_id, as the client's does.
+   */
+  private async applyHistoryDirective(tx: SyncTransaction, specifics: Uint8Array): Promise<void> {
+    let directive: Wire | undefined;
+    try {
+      const type = this.proto.entitySpecifics;
+      directive = type.toObject(type.decode(specifics), { longs: String, defaults: false }).history_delete_directive;
+    } catch {
+      return;
+    }
+    if (directive === undefined) return;
+    const big = (value: unknown): bigint | undefined => {
+      try { return value === undefined || value === null ? undefined : BigInt(value as string); } catch { return undefined; }
+    };
+    const windows = (unixUsec: bigint) => unixUsec + UNIX_TO_WINDOWS_USEC;
+    const inRange = (visit: bigint, start: bigint, end: bigint) => visit >= start && visit <= end;
+    let test: (visit: bigint, urls: string[], appId: string | undefined, lastUrl: string | undefined) => boolean;
+    if (directive.global_id_directive !== undefined) {
+      const global = directive.global_id_directive;
+      const ids = new Set<string>(((global.global_id ?? []) as unknown[]).map(String));
+      const unixStart = big(global.start_time_usec);
+      const unixEnd = big(global.end_time_usec);
+      if (ids.size === 0 || unixStart === undefined || unixEnd === undefined) return;
+      const start = windows(unixStart);
+      const end = windows(unixEnd);
+      // First find the final URLs of the named visits (pages of updates may split them from
+      // the other visits), then delete every visit in range whose final URL is one of them.
+      // Chromium compares only chain-end URLs (QueryHistoryBasic returns CHAIN_END visits), so a
+      // shared redirect source must not pull in visits that ended on another page.
+      const urls = new Set<string>();
+      await this.scanHistory(tx, (visit) => {
+        if (visit.lastUrl !== undefined && ids.has(visit.time.toString()) && inRange(visit.time, start, end)) urls.add(visit.lastUrl);
+        return false;
+      });
+      if (urls.size === 0) return;
+      test = (visit, _urls, _appId, lastUrl) => inRange(visit, start, end) && lastUrl !== undefined && urls.has(lastUrl);
+    } else if (directive.time_range_directive !== undefined) {
+      const range = directive.time_range_directive;
+      const unixStart = big(range.start_time_usec);
+      const unixEnd = big(range.end_time_usec);
+      if (unixStart === undefined || unixEnd === undefined || unixStart >= unixEnd) return;
+      const start = windows(unixStart);
+      const end = windows(unixEnd);
+      const app: string | undefined = typeof range.app_id === "string" ? range.app_id : undefined;
+      test = (visit, _urls, appId) => inRange(visit, start, end) && (app === undefined || app === appId);
+    } else if (directive.url_directive !== undefined) {
+      const url = directive.url_directive;
+      const unixEnd = big(url.end_time_usec);
+      if (typeof url.url !== "string" || url.url === "" || unixEnd === undefined) return;
+      const end = windows(unixEnd);
+      const wanted: string = url.url;
+      test = (visit, urls) => visit <= end && urls.includes(wanted);
+    } else {
+      return;
+    }
+    await this.scanHistory(tx, (visit) => test(visit.time, visit.urls, visit.appId, visit.lastUrl), true);
+  }
+
+  /** Walks every live HISTORY entity page by page; with `remove` the ones `matches` accepts are tombstoned. */
+  private async scanHistory(
+    tx: SyncTransaction, matches: (visit: HistoryVisit) => boolean, remove = false
+  ): Promise<void> {
+    let after = 0;
+    for (;;) {
+      const { rows, more } = await tx.listUpdates(
+        [{ dataType: this.history, afterVersion: after, includeTombstones: false }], 500, SYNC_MAX_RESPONSE_BYTES
+      );
+      const doomed: SyncEntityRow[] = [];
+      for (const row of rows) {
+        after = Math.max(after, row.version);
+        const visit = this.historyVisit(row.specifics);
+        if (visit !== undefined && matches(visit) && remove) doomed.push(row);
+      }
+      if (doomed.length > 0) {
+        const tombstones: SyncEntityRow[] = [];
+        for (const row of doomed) tombstones.push(this.tombstone(row, await this.nextVersion(tx)));
+        for (let i = 0; i < doomed.length; i += 1) {
+          tx.profile.bytesUsed = Math.max(0, tx.profile.bytesUsed + rowBytes(tombstones[i]!) - rowBytes(doomed[i]!));
+        }
+        await tx.putMany(tombstones);
+      }
+      if (!more) return;
+    }
+  }
+
+  private historyVisit(specifics: Uint8Array): HistoryVisit | undefined {
+    try {
+      const type = this.proto.entitySpecifics;
+      const history = type.toObject(type.decode(specifics), { longs: String, defaults: false }).history;
+      if (history?.visit_time_windows_epoch_micros === undefined) return undefined;
+      const entries = (history.redirect_entries ?? []) as Wire[];
+      const last = entries.length > 0 ? entries[entries.length - 1]!.url : undefined;
+      return {
+        time: BigInt(history.visit_time_windows_epoch_micros),
+        urls: entries.map((entry) => entry.url).filter((url): url is string => typeof url === "string"),
+        lastUrl: typeof last === "string" ? last : undefined,
+        appId: history.app_id ?? undefined
+      };
+    } catch {
+      return undefined;
+    }
   }
 
   private async store(tx: SyncTransaction, previous: SyncEntityRow | undefined, row: SyncEntityRow): Promise<CommitResult> {
@@ -506,4 +708,9 @@ class EntryError extends Error {
   constructor(readonly responseType: number, message: string, readonly idString?: string) {
     super(message);
   }
+}
+
+/** A string within `max` bytes with no NUL byte. */
+function fieldFits(value: unknown, max: number): boolean {
+  return typeof value === "string" && Buffer.byteLength(value) <= max && !value.includes("\0");
 }

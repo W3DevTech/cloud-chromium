@@ -322,8 +322,15 @@ export class Install {
 
   /** The prompt shown on a second device that must enter the passphrase. */
   async enterPassphrase(passphrase: string): Promise<void> {
-    await this.browser.run(this.settings,
-      `chrome.send('SyncSetupSetDecryptionPassphrase', ['dec' + Math.random(), ${JSON.stringify(passphrase)}]); return 1`);
+    await this.browser.run(this.settings, `
+      const input = deepQuery('#existingPassphraseInput');
+      if (!input) throw new Error('the existing passphrase prompt is not shown');
+      const inner = input.shadowRoot.querySelector('input');
+      inner.value = ${JSON.stringify(passphrase)};
+      inner.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      deepQuery('#submitExistingPassphrase').click();
+      return 1`);
   }
 
   /** Asks the sync engine for updates now; there is no push without Google's messaging service. */
@@ -388,6 +395,49 @@ export class Install {
   async history(): Promise<string[]> {
     return JSON.parse(await this.browser.run<string>(this.probe,
       "return JSON.stringify((await chrome.history.search({ text: '', maxResults: 200, startTime: 0 })).map((h) => h.title + ' | ' + h.url))"));
+  }
+
+  /**
+   * Removes one page through chrome://history ("Remove from history" in the entry's menu). That is
+   * BrowsingHistoryService::RemoveVisits, which sends a global_id directive; chrome.history.deleteUrl
+   * is a different path (a url directive) and is not what a person's click does.
+   */
+  async removeFromHistoryPage(url: string, search: string): Promise<void> {
+    const page = await this.browser.open("chrome://history/?q=" + encodeURIComponent(search));
+    // No timers inside the page: a background tab throttles them. Each step is polled from here.
+    const click = (body: string) => this.browser.run<boolean>(page, body);
+    try {
+      await waitFor(() => click(`
+        const hits = [];
+        const walk = (root) => { for (const e of root.querySelectorAll('*')) { if (e.localName === 'history-item') hits.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
+        walk(document);
+        const item = hits.find((entry) => entry.item && entry.item.url === ${JSON.stringify(url)});
+        const button = item && item.shadowRoot.querySelector('#menuButton');
+        if (!button) return false;
+        button.click();
+        return true`), `${this.name} history entry for ${url}`, 30_000);
+      await waitFor(() => click(`
+        const button = deepQuery('#menuRemoveButton');
+        if (!button || !button.checkVisibility()) return false;
+        button.click();
+        return true`), `${this.name} "Remove from history" menu item`, 15_000);
+      await Bun.sleep(1000);
+    } finally {
+      await this.browser.close(page);
+    }
+  }
+
+  // Autofill addresses, through the Settings page's own autofill API.
+  async addAddress(fields: Record<string, string>): Promise<void> {
+    await this.browser.run(this.settings, `
+      chrome.autofillPrivate.saveAddress({ fields: ${JSON.stringify(Object.entries(fields).map(([type, value]) => ({ type, value })))} });
+      return 1`);
+  }
+  /** Saved addresses as their street line plus city. */
+  async addresses(): Promise<string[]> {
+    return JSON.parse(await this.browser.run<string>(this.settings, `
+      const list = await new Promise((resolve) => chrome.autofillPrivate.getAddressList(resolve));
+      return JSON.stringify(list.map((entry) => ['ADDRESS_HOME_STREET_ADDRESS', 'ADDRESS_HOME_CITY'].map((type) => entry.fields.find((f) => f.type === type)?.value ?? '').join(', ')));`));
   }
 
   // A synced preference: the Home button.

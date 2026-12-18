@@ -1,0 +1,2 @@
+ALTER TABLE "sync_entity" ADD COLUMN "stored_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
+CREATE INDEX "sync_entity_stored_at_idx" ON "sync_entity" USING btree ("data_type","stored_at");

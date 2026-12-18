@@ -4,16 +4,17 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
-import { inArray, eq } from "drizzle-orm";
+import { DrizzleQueryError, inArray, eq } from "drizzle-orm";
 import type protobuf from "protobufjs";
 import {
   BetterAuthLoginProvider, createAuthDatabaseClient, createProductAuthRoutes, createProductBetterAuth, DEFAULT_LOOPBACK_REDIRECT,
   MemoryProductSessionStore, syncEntity, syncProfileState, user
 } from "@cloud-chrome/auth";
 import {
-  createKeystoreSealer, createLauncherHandler, DrizzleSyncBackend, Launcher, MemoryInstallRegistry, MemorySandboxRegistry,
+  createKeystoreSealer, createLauncherHandler, describeForLog, DrizzleSyncBackend, SYNC_MAX_PROFILES, Launcher, MemoryInstallRegistry, MemorySandboxRegistry,
   DrizzleSyncStore, MemorySyncBackend, MemorySyncStore, SyncProtocolServer, syncProtocol, type BoatApi, type SyncBackend, type SyncProtocolServerOptions
 } from "../src";
+import { rowBytes } from "../src/sync-backend";
 import { canonicalJson, loadSyncProtoSources, protoDirectory } from "../scripts/build-sync-descriptor";
 
 // Fixtures are serialized with protobufjs from the copied .proto files (the real
@@ -25,6 +26,8 @@ const BOOKMARKS = SPECIFICS.fields.bookmark!.id;
 const NIGORI = SPECIFICS.fields.nigori!.id;
 const PREFERENCES = SPECIFICS.fields.preference!.id;
 const PASSWORDS = SPECIFICS.fields.password!.id;
+const HISTORY = SPECIFICS.fields.history!.id;
+const HISTORY_DIRECTIVES = SPECIFICS.fields.history_delete_directive!.id;
 const SECRET = "keystore-secret-that-is-at-least-32-chars";
 const ERROR = real.lookupEnum("sync_pb.SyncEnums.ErrorType").values as Record<string, number>;
 const RESPONSE = real.lookupEnum("sync_pb.CommitResponse.ResponseType").values as Record<string, number>;
@@ -354,7 +357,7 @@ function protocolScenarios(
     });
 
     test("a profile over its quota gets OVER_QUOTA, THROTTLED for those types, and can still delete", async () => {
-      const { server, profile } = make({ quotaBytes: 3_000 });
+      const { server, profile } = make({ quotaBytes: 5_000 }); // the stored row counts, not just its specifics, and so do the permanent roots
       const a = new FakeClient(server, profile());
       const ok = results(await a.commit([a.preference("small", "x".repeat(1_000))]));
       expect(ok[0]!.response_type).toBe(RESPONSE.SUCCESS!);
@@ -388,12 +391,305 @@ function protocolScenarios(
       const cleared = await a.send({ message_contents: "CLEAR_SERVER_DATA", clear_server_data: { share: "client@example.test" } });
       expect(cleared.clear_server_data).toBeDefined();
       expect(cleared.error_code ?? 0).toBe(ERROR.SUCCESS!);
+      expect(cleared.store_birthday).not.toBe(oldBirthday);
       const fresh = new FakeClient(server, a.profile);
       const after = await fresh.getUpdates([PREFERENCES, NIGORI], { need_encryption_key: true });
       expect((after.get_updates.entries as Plain[]).filter((e) => e.specifics.preference !== undefined)).toEqual([]);
       expect(Buffer.from(after.get_updates.encryption_keys[0]).equals(Buffer.from(keys))).toBe(false);
       expect(fresh.birthday).toBeDefined();
-      void oldBirthday;
+      expect(fresh.birthday).not.toBe(oldBirthday);
+      // A client that still holds the old birthday and its tokens is told to start over, and gets no data.
+      const stale = new FakeClient(server, a.profile);
+      stale.birthday = oldBirthday;
+      const told = await stale.getUpdates([PREFERENCES]);
+      expect(told.error_code).toBe(ERROR.NOT_MY_BIRTHDAY!);
+      expect(told.get_updates).toBeUndefined();
+    });
+
+    test("a clear gives a new birthday even when the clock has not moved", async () => {
+      const { server, profile } = make({ now: () => 1_700_000_000_000 });
+      const a = new FakeClient(server, profile());
+      await a.getUpdates([PREFERENCES]);
+      const before = a.birthday;
+      await a.send({ message_contents: "CLEAR_SERVER_DATA", clear_server_data: { share: "client@example.test" } });
+      expect(a.birthday).not.toBe(before);
+      await a.send({ message_contents: "CLEAR_SERVER_DATA", clear_server_data: { share: "client@example.test" } });
+      expect(a.birthday).not.toBe(before);
+    });
+
+    test("a clear with an advancing clock changes the birthday", async () => {
+      let t = 1_700_000_000_000;
+      const { server, profile } = make({ now: () => t++ });
+      const a = new FakeClient(server, profile());
+      await a.getUpdates([PREFERENCES]);
+      const before = a.birthday;
+      await a.send({ message_contents: "CLEAR_SERVER_DATA", clear_server_data: { share: "client@example.test" } });
+      expect(a.birthday).not.toBe(before);
+    });
+
+    test("over-long or NUL-holding client fields are refused per entry, and nothing is stored for them", async () => {
+      const { server, profile } = make();
+      const a = new FakeClient(server, profile());
+      await a.sync([PREFERENCES]);
+      const bad = [
+        a.preference("nul", "v", { name: "private\u0000title" }),
+        a.preference("longname", "v", { name: "n".repeat(4_097) }),
+        a.preference("longtag", "v", { client_tag_hash: "t".repeat(65) }),
+        a.preference("longid", "v", { id_string: "i".repeat(257) }),
+        a.preference("nulid", "v", { id_string: "a\u0000b" }),
+        a.preference("pos", "v", { unique_position: { custom_compressed_v1: Buffer.alloc(5_000) } }),
+        a.preference("fine", "v")
+      ];
+      const out = results(await a.commit(bad));
+      expect(out.slice(0, 6).map((r) => r.response_type)).toEqual(Array(6).fill(RESPONSE.INVALID_MESSAGE!));
+      expect(out[6]!.response_type).toBe(RESPONSE.SUCCESS!);
+      const all = await new FakeClient(server, a.profile).sync([PREFERENCES]);
+      expect(all.filter((e) => e.specifics.preference !== undefined).map((e) => e.specifics.preference.name)).toEqual(["fine"]);
+    });
+
+    test("a commit with too many entries is refused before anything runs, and clients are told the batch size", async () => {
+      const { server, profile } = make();
+      const a = new FakeClient(server, profile());
+      const first = await a.getUpdates([PREFERENCES]);
+      expect(first.client_command.max_commit_batch_size).toBe(200);
+      const entries = Array.from({ length: 201 }, (_, i) => a.preference("p" + i, "v"));
+      await expect(a.commit(entries)).rejects.toMatchObject({ status: 400, code: "INVALID_MESSAGE" });
+      const ok = await a.commit(entries.slice(0, 200));
+      expect(results(ok).every((r) => r.response_type === RESPONSE.SUCCESS!)).toBe(true);
+      const markers = Array.from({ length: 65 }, (_, i) => ({ data_type_id: 1000 + i }));
+      await expect(a.send({ message_contents: "GET_UPDATES", get_updates: { from_progress_marker: markers } }))
+        .rejects.toMatchObject({ status: 400 });
+    });
+
+    test("the quota counts the whole stored row, not only its specifics, and the entity count is capped", async () => {
+      // Names of 4 KB cost far more than their specifics: only a few fit in 20 KB.
+      const quota = make({ quotaBytes: 20_000 });
+      const a = new FakeClient(quota.server, quota.profile());
+      await a.sync([PREFERENCES]);
+      const outcome = results(await a.commit(Array.from({ length: 10 }, (_, i) => a.preference("q" + i, "v", { name: "x".repeat(4_000) }))));
+      const stored = outcome.filter((r) => r.response_type === RESPONSE.SUCCESS!).length;
+      expect(stored).toBeGreaterThan(0);
+      expect(stored).toBeLessThan(10);
+      expect(outcome.filter((r) => r.response_type === RESPONSE.OVER_QUOTA!).length).toBe(10 - stored);
+      const capped = make({ maxEntities: 10 });
+      const b = new FakeClient(capped.server, capped.profile());
+      await b.sync([PREFERENCES]);
+      const rows = results(await b.commit(Array.from({ length: 20 }, (_, i) => b.preference("c" + i, "v"))));
+      const accepted = rows.filter((r) => r.response_type === RESPONSE.SUCCESS!).length;
+      expect(accepted).toBeGreaterThan(0);
+      expect(accepted).toBeLessThan(20);
+      expect(rows.filter((r) => r.response_type === RESPONSE.OVER_QUOTA!).length).toBe(20 - accepted);
+    });
+
+    test("a download stops at the byte limit, always sends at least one entity, and continues from the markers", async () => {
+      const { server, profile } = make({ maxResponseBytes: 3_000 });
+      const a = new FakeClient(server, profile());
+      await a.sync([PREFERENCES]);
+      await a.commit(Array.from({ length: 12 }, (_, i) => a.preference("d" + i, "x".repeat(1_000))));
+      const reader = new FakeClient(server, a.profile);
+      const rounds: number[] = [];
+      const seen: string[] = [];
+      for (let round = 0; round < 40; round += 1) {
+        const response = await reader.getUpdates([PREFERENCES]);
+        const updates = response.get_updates;
+        rounds.push((updates.entries ?? []).length);
+        seen.push(...(updates.entries ?? []).map((e: Plain) => e.specifics.preference.name));
+        for (const marker of updates.new_progress_marker) reader.tokens.set(marker.data_type_id, marker.token);
+        if ((updates.changes_remaining ?? 0) === 0) break;
+        expect(updates.changes_remaining).toBeGreaterThan(0);
+      }
+      expect(seen.sort()).toEqual(Array.from({ length: 12 }, (_, i) => "d" + i).sort());
+      expect(Math.max(...rounds)).toBeLessThanOrEqual(3);
+      expect(Math.min(...rounds)).toBeGreaterThanOrEqual(1);
+      expect(rounds.length).toBeGreaterThan(3);
+    });
+
+    // Directive bounds are microseconds since the UNIX epoch; visit times and global ids are
+    // microseconds since 1601 (base::Time). The directives below are built as Chromium's
+    // DeleteDirectiveHandler builds them: UnixUsecToTime/TimeToUnixUsec for bounds,
+    // base::Time::ToInternalValue for global ids.
+    describe("history delete directives", () => {
+      const WINDOWS_OFFSET = 11644473600000000n;
+      const UNIX_BASE = 1_700_000_000_000_000n; // a visit's UNIX-epoch time, in microseconds
+      const winTime = (unix: bigint) => unix + WINDOWS_OFFSET;
+      const visit = (unixTime: bigint, url: string, extra: Plain = {}) => ({
+        id_string: uuid(), version: 0, name: "", client_tag_hash: tagHash(HISTORY, "v-" + unixTime + "-" + url + "-" + (extra.app_id ?? "")),
+        specifics: { history: { visit_time_windows_epoch_micros: String(winTime(unixTime)), originator_cache_guid: "g",
+          redirect_entries: [{ url: "https://a.test/" + url }, { url: "https://redirect.test/" + url }], ...extra } }
+      });
+      const directive = (body: Plain) => ({
+        id_string: uuid(), version: 0, name: "", client_tag_hash: tagHash(HISTORY_DIRECTIVES, "d" + Math.random()),
+        specifics: { history_delete_directive: body }
+      });
+      const setup = async (visits: Plain[]) => {
+        const { server, profile } = make();
+        const a = new FakeClient(server, profile());
+        await a.sync([HISTORY, HISTORY_DIRECTIVES]);
+        for (let i = 0; i < visits.length; i += 100) {
+          expect(results(await a.commit(visits.slice(i, i + 100))).every((r) => r.response_type === RESPONSE.SUCCESS!)).toBe(true);
+        }
+        const names = async () => (await new FakeClient(server, a.profile).sync([HISTORY])).filter((e) => !e.deleted)
+          .map((e) => (e.specifics.history.redirect_entries[0].url as string).replace("https://a.test/", "")).sort();
+        const send = async (body: Plain) => {
+          const result = results(await a.commit([directive(body)]));
+          expect(result[0]!.response_type).toBe(RESPONSE.SUCCESS!);
+        };
+        return { a, server, names, send };
+      };
+      /** What CreateTimeRangeDeleteDirective sends (a null begin becomes 0; end is inclusive). */
+      const range = (start: bigint, end: bigint, extra: Plain = {}) =>
+        ({ time_range_directive: { start_time_usec: String(start), end_time_usec: String(end), ...extra } });
+
+      test("a time range in UNIX microseconds deletes the visits in it and no others (guard against comparing 1601 times)", async () => {
+        const { names, send } = await setup([
+          visit(UNIX_BASE + 1n, "in"), visit(UNIX_BASE - 1_000_000n, "before"), visit(UNIX_BASE + 1_000_000n, "after")
+        ]);
+        await send(range(UNIX_BASE, UNIX_BASE + 10n));
+        expect(await names()).toEqual(["after", "before"]);
+      });
+
+      test("clearing all history (begin 0, end now) removes every visit; a 1601-epoch range matches nothing", async () => {
+        const { names, send } = await setup([visit(UNIX_BASE, "one"), visit(UNIX_BASE + 5n, "two")]);
+        // Bounds given on the wrong clock (1601) reach far into the future of 1970 and delete nothing of 2023.
+        await send(range(winTime(UNIX_BASE) - 100n, winTime(UNIX_BASE) + 100n));
+        expect(await names()).toEqual(["one", "two"]);
+        await send(range(0n, UNIX_BASE + 1_000_000n));
+        expect(await names()).toEqual([]);
+      });
+
+      test("time range bounds are inclusive on both ends", async () => {
+        const { names, send } = await setup([
+          visit(UNIX_BASE - 1n, "below"), visit(UNIX_BASE, "start"), visit(UNIX_BASE + 10n, "end"), visit(UNIX_BASE + 11n, "above")
+        ]);
+        await send(range(UNIX_BASE, UNIX_BASE + 10n));
+        expect(await names()).toEqual(["above", "below"]);
+      });
+
+      test("an incomplete or empty time range deletes nothing", async () => {
+        const { names, send } = await setup([visit(UNIX_BASE, "one"), visit(UNIX_BASE + 5n, "two")]);
+        await send({ time_range_directive: {} });
+        await send({ time_range_directive: { start_time_usec: "0" } });
+        await send({ time_range_directive: { end_time_usec: String(UNIX_BASE + 1_000_000n) } });
+        await send(range(UNIX_BASE + 10n, UNIX_BASE + 10n)); // start >= end is ignored by the client
+        await send(range(UNIX_BASE + 20n, UNIX_BASE + 10n));
+        await send({});
+        expect(await names()).toEqual(["one", "two"]);
+      });
+
+      test("a time range without app_id applies to every app; with app_id only to that app", async () => {
+        const { names, send } = await setup([
+          visit(UNIX_BASE, "plain"), visit(UNIX_BASE + 1n, "mine", { app_id: "app" }), visit(UNIX_BASE + 2n, "other", { app_id: "other" })
+        ]);
+        await send(range(UNIX_BASE, UNIX_BASE + 1n, { app_id: "app" }));
+        expect(await names()).toEqual(["other", "plain"]);
+        await send(range(UNIX_BASE, UNIX_BASE + 10n));
+        expect(await names()).toEqual([]);
+      });
+
+      test("a url directive deletes visits to the url up to its end time, in UNIX microseconds, and spares others", async () => {
+        const { names, send } = await setup([
+          visit(UNIX_BASE, "four"), visit(UNIX_BASE + 20n, "four"), visit(UNIX_BASE + 1n, "keep"), visit(UNIX_BASE + 2n, "app-four", { app_id: "app" })
+        ]);
+        await send({ url_directive: { url: "https://redirect.test/four", end_time_usec: String(UNIX_BASE + 10n) } });
+        expect(await names()).toEqual(["app-four", "four", "keep"]);
+        await send({ url_directive: { url: "https://a.test/four", end_time_usec: String(UNIX_BASE + 20n) } }); // end inclusive
+        expect(await names()).toEqual(["app-four", "keep"]);
+      });
+
+      test("an incomplete url directive deletes nothing", async () => {
+        const { names, send } = await setup([visit(UNIX_BASE, "one")]);
+        await send({ url_directive: { url: "https://a.test/one" } });
+        await send({ url_directive: { end_time_usec: String(UNIX_BASE + 10n) } });
+        await send({ url_directive: { url: "https://a.test/one", end_time_usec: String(UNIX_BASE - 1n) } });
+        expect(await names()).toEqual(["one"]);
+      });
+
+      test("a global id directive deletes every visit in range to the urls of the named visits", async () => {
+        const { names, send } = await setup([
+          visit(UNIX_BASE + 1n, "one"), visit(UNIX_BASE + 5n, "one"), visit(UNIX_BASE + 50n, "one"), visit(UNIX_BASE + 2n, "two"),
+          visit(UNIX_BASE + 3n, "three")
+        ]);
+        // The id is the visit time in 1601 microseconds; the range is in UNIX microseconds.
+        await send({ global_id_directive: { global_id: [String(winTime(UNIX_BASE + 1n))], start_time_usec: String(UNIX_BASE), end_time_usec: String(UNIX_BASE + 10n) } });
+        // "one" at +1 and +5 are gone; "one" at +50 is outside the range and stays; others stay.
+        expect(await names()).toEqual(["one", "three", "two"]);
+        const left = await setup([visit(UNIX_BASE + 1n, "x"), visit(UNIX_BASE + 4n, "x")]);
+        await left.send({ global_id_directive: { global_id: [String(winTime(UNIX_BASE + 4n))], start_time_usec: String(UNIX_BASE + 4n), end_time_usec: String(UNIX_BASE + 4n) } });
+        expect(await left.names()).toEqual(["x"]); // +1 is outside [start, end]
+      });
+
+      test("a global id directive compares only chain-end urls: visits sharing a redirect source but ending elsewhere survive", async () => {
+        const chain = (unix: bigint, source: string, end: string) => {
+          const v = visit(unix, end);
+          v.specifics.history.redirect_entries = [{ url: source }, { url: end }];
+          return v;
+        };
+        const { names, send } = await setup([
+          chain(UNIX_BASE + 1n, "https://site.test/", "https://site.test/inbox"),
+          chain(UNIX_BASE + 5n, "https://site.test/", "https://site.test/dashboard"),
+          chain(UNIX_BASE + 6n, "https://site.test/other", "https://site.test/inbox"),
+          chain(UNIX_BASE + 50n, "https://site.test/", "https://site.test/inbox")
+        ]);
+        await send({ global_id_directive: { global_id: [String(winTime(UNIX_BASE + 1n))], start_time_usec: String(UNIX_BASE), end_time_usec: String(UNIX_BASE + 10n) } });
+        // +1 and +6 end on /inbox and are in range; /dashboard (same source) and +50 (out of range) stay.
+        expect(await names()).toEqual(["https://site.test/", "https://site.test/"]);
+      });
+
+      test("a global id directive that names no visit in its range, or is incomplete, deletes nothing", async () => {
+        const { names, send } = await setup([visit(UNIX_BASE + 1n, "one")]);
+        const id = String(winTime(UNIX_BASE + 1n));
+        await send({ global_id_directive: { global_id: [id] } }); // no bounds
+        await send({ global_id_directive: { global_id: [id], start_time_usec: String(UNIX_BASE) } });
+        await send({ global_id_directive: { start_time_usec: String(UNIX_BASE), end_time_usec: String(UNIX_BASE + 10n) } }); // no ids
+        await send({ global_id_directive: { global_id: [String(UNIX_BASE + 1n)], start_time_usec: String(UNIX_BASE), end_time_usec: String(UNIX_BASE + 10n) } }); // a UNIX time is not a global id
+        await send({ global_id_directive: { global_id: [id], start_time_usec: String(UNIX_BASE + 2n), end_time_usec: String(UNIX_BASE + 10n) } });
+        expect(await names()).toEqual(["one"]);
+      });
+
+      test("matching works across pages of history (more visits than one page)", async () => {
+        const visits: Plain[] = [];
+        for (let n = 0; n < 700; n += 1) visits.push(visit(UNIX_BASE + BigInt(n), "p" + (n % 2 === 0 ? "even" : "odd")));
+        const { server, a, send } = await setup(visits);
+        // The named visit is the very last one; the others of its url span several pages.
+        await send({ global_id_directive: { global_id: [String(winTime(UNIX_BASE + 699n))], start_time_usec: String(UNIX_BASE), end_time_usec: String(UNIX_BASE + 1000n) } });
+        const left = (await new FakeClient(server, a.profile).sync([HISTORY])).filter((e) => !e.deleted);
+        expect(left.length).toBe(350);
+        expect(left.every((e) => e.specifics.history.redirect_entries[0].url === "https://a.test/peven")).toBe(true);
+        // 700 one-by-one committed visits are slow on Postgres; keep them (the page size is 500).
+      }, 30_000);
+
+      test("a new install downloads no cleared history; tombstones reach a client that had it", async () => {
+        const { server, a, send } = await setup([visit(UNIX_BASE + 1n, "gone"), visit(UNIX_BASE + 100n, "later")]);
+        const other = new FakeClient(server, a.profile);
+        expect((await other.sync([HISTORY])).filter((e) => !e.deleted).length).toBe(2);
+        await send(range(UNIX_BASE, UNIX_BASE + 10n));
+        const again = await other.sync([HISTORY]);
+        expect(again.filter((e) => e.deleted).length).toBe(1);
+        const fresh = await new FakeClient(server, a.profile).sync([HISTORY]);
+        expect(fresh.filter((e) => !e.deleted).length).toBe(1);
+        expect(fresh.filter((e) => e.deleted).length).toBe(0);
+      });
+    });
+
+    test("history tombstones free their bytes and reach clients that already had the visits", async () => {
+      const { server, profile } = make();
+      const a = new FakeClient(server, profile());
+      const b = new FakeClient(server, a.profile);
+      await a.sync([HISTORY, HISTORY_DIRECTIVES]);
+      const visit = (n: number) => ({
+        id_string: uuid(), version: 0, name: "", client_tag_hash: tagHash(HISTORY, "h" + n),
+        specifics: { history: { visit_time_windows_epoch_micros: String(13_300_000_000_000_000n + BigInt(n)), redirect_entries: [{ url: "https://x.test/" + n }] } }
+      });
+      await a.commit([visit(1), visit(2)]);
+      const before = await b.sync([HISTORY]);
+      expect(before.filter((e) => !e.deleted).length).toBe(2);
+      await a.commit([{
+        id_string: uuid(), version: 0, name: "", client_tag_hash: tagHash(HISTORY_DIRECTIVES, "d"),
+        specifics: { history_delete_directive: { time_range_directive: { start_time_usec: "0", end_time_usec: "99999999999999999" } } }
+      }]);
+      const after = await b.sync([HISTORY]);
+      expect(after.filter((e) => e.deleted).length).toBe(2);
+      expect(after.filter((e) => !e.deleted).length).toBe(0);
     });
 
     test("malformed requests are rejected without touching data", async () => {
@@ -554,7 +850,13 @@ describe("replaying recorded request bytes", () => {
 });
 
 const databaseUrl = process.env.CLOUD_CHROME_AUTH_TEST_DATABASE_URL;
-describe.skipIf(databaseUrl === undefined)("sync protocol server on Postgres", () => {
+// On CI a missing database must fail the run: a silently skipped suite would leave the code production runs untested.
+test("CI provides a test database, so the Postgres suites run instead of being skipped", () => {
+  if (process.env.CI !== undefined) {
+    expect(databaseUrl).toBeDefined();
+  }
+});
+describe.skipIf(databaseUrl === undefined && process.env.CI === undefined)("sync protocol server on Postgres", () => {
   let client: ReturnType<typeof createAuthDatabaseClient>;
   const profiles: string[] = [];
   beforeAll(async () => {
@@ -596,12 +898,12 @@ describe.skipIf(databaseUrl === undefined)("sync protocol server on Postgres", (
     expect(state!.keystoreKeys).not.toContain(Buffer.from(key).toString("base64"));
     const rows = await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, profile));
     expect(state!.nextVersion).toBe(Math.max(...rows.map((r) => Number(r.version))));
-    expect(state!.bytesUsed).toBe(rows.reduce((sum, r) => sum + r.specifics.length, 0));
+    expect(state!.bytesUsed).toBe(rows.reduce((sum, r) => sum + rowBytes(r), 0));
     const tagged = rows.find((r) => r.clientTagHash !== null)!;
     await expect((async () => { await client.db.insert(syncEntity).values({ ...tagged, idString: "dup" }); })()).rejects.toThrow();
   });
 
-  test("the reaper drops the sync data of profiles that are deleted or no longer on any account", async () => {
+  test("the reaper drops the sync data of profiles whose tombstone is older than the cutoff or that no account lists", async () => {
     const accountId = "reap-" + uuid();
     await client.db.insert(user).values({ id: accountId, name: "R", email: accountId + "@example.test" });
     try {
@@ -619,11 +921,166 @@ describe.skipIf(databaseUrl === undefined)("sync protocol server on Postgres", (
         await c.commit([c.preference("a", "1")]);
       }
       await store.upsertProfiles(accountId, [{ profileSyncId: removed, name: "Gone", avatarIndex: 0, deleted: true }], Date.now());
+      // A tombstone keeps the profile's data until it is older than the cutoff: a delete is not final at once.
       await store.reap(Date.now() - 1000);
+      expect((await client.db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, removed)))).toHaveLength(1);
+      await store.upsertProfiles(accountId, [{ profileSyncId: removed, name: "Gone", avatarIndex: 0, deleted: true }], Date.now() - 40 * 24 * 3600_000);
+      await store.reap(Date.now() - 30 * 24 * 3600_000);
       const left = await client.db.select().from(syncProfileState).where(inArray(syncProfileState.profileSyncId, [kept, removed]));
       expect(left.map((row) => row.profileSyncId)).toEqual([kept]);
       expect(await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, removed))).toEqual([]);
       expect((await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, kept))).length).toBeGreaterThan(0);
+    } finally {
+      await client.db.delete(user).where(eq(user.id, accountId));
+    }
+  });
+
+  test("a request that fails rolls back everything it wrote, for a new and for an existing profile", async () => {
+    const backend = new DrizzleSyncBackend(client.db);
+    const init = async () => ({ storeBirthday: "1", keystoreKeys: "k" });
+    const row = (id: string) => ({
+      idString: id, dataType: PREFERENCES, parentId: null, version: 1, ctime: 0, mtime: 0, name: "n", clientTagHash: "tag-" + id,
+      serverDefinedUniqueTag: null, originatorCacheGuid: null, originatorClientItemId: null, folder: false, deleted: false,
+      uniquePosition: null, specifics: new Uint8Array([1, 2, 3])
+    });
+    const state = async (id: string) => (await client.db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, id)))[0];
+    const rows = async (id: string) => client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, id));
+    // New profile: the write, the counters and even the profile row itself vanish.
+    const fresh = uuid();
+    profiles.push(fresh);
+    await expect(backend.transaction(fresh, init, async (tx) => {
+      await tx.put(row("a"));
+      await tx.putMany([row("b"), row("c")]);
+      tx.profile.nextVersion = 9;
+      tx.profile.bytesUsed = 999;
+      throw new Error("boom");
+    })).rejects.toThrow("boom");
+    expect(await state(fresh)).toBeUndefined();
+    expect(await rows(fresh)).toEqual([]);
+    // Existing profile: rows written before the failure are gone and the counters are unchanged.
+    const existing = uuid();
+    profiles.push(existing);
+    await backend.transaction(existing, init, async (tx) => { await tx.put(row("kept")); tx.profile.nextVersion = 1; tx.profile.bytesUsed = 5; });
+    await expect(backend.transaction(existing, init, async (tx) => {
+      await tx.put(row("lost"));
+      await tx.put({ ...row("kept"), name: "changed" });
+      tx.profile.nextVersion = 50;
+      tx.profile.bytesUsed = 500;
+      throw new Error("boom");
+    })).rejects.toThrow("boom");
+    expect((await rows(existing)).map((r) => [r.idString, r.name])).toEqual([["kept", "n"]]);
+    expect(await state(existing)).toMatchObject({ nextVersion: 1, bytesUsed: 5 });
+    // The same through the protocol: a commit that fails halfway stores none of its entries.
+    const server = new SyncProtocolServer({ backend: new DrizzleSyncBackend(client.db), keystoreSecret: SECRET });
+    const protocolProfile = uuid();
+    profiles.push(protocolProfile);
+    const c = new FakeClient(server, protocolProfile);
+    await c.commit([c.preference("first", "1")]);
+    const before = await state(protocolProfile);
+    const failing = new SyncProtocolServer({
+      backend: { transaction: (id, i, fn) => new DrizzleSyncBackend(client.db).transaction(id, i, async (tx) => {
+        let puts = 0;
+        const result = fn({ ...tx, put: async (r) => { if (++puts === 2) throw new Error("disk full"); await tx.put(r); } });
+        return result;
+      }) },
+      keystoreSecret: SECRET
+    });
+    const d = new FakeClient(failing, protocolProfile);
+    d.birthday = c.birthday;
+    await expect(d.commit([d.preference("x1", "1"), d.preference("x2", "2"), d.preference("x3", "3")])).rejects.toThrow("disk full");
+    expect((await rows(protocolProfile)).filter((r) => r.name.startsWith("x"))).toEqual([]);
+    expect(await state(protocolProfile)).toMatchObject({ nextVersion: before!.nextVersion, bytesUsed: before!.bytesUsed });
+  });
+
+  test("several first requests for a brand-new profile in parallel agree on the birthday and the keystore key", async () => {
+    const server = new SyncProtocolServer({ backend: new DrizzleSyncBackend(client.db), keystoreSecret: SECRET });
+    for (let round = 0; round < 3; round += 1) {
+      const profile = uuid();
+      profiles.push(profile);
+      const clients = Array.from({ length: 8 }, () => new FakeClient(server, profile));
+      const answers = await Promise.all(clients.map((c) => c.getUpdates([NIGORI, BOOKMARKS], { need_encryption_key: true })));
+      expect(new Set(answers.map((a) => a.store_birthday)).size).toBe(1);
+      expect(new Set(answers.map((a) => Buffer.from(a.get_updates.encryption_keys[0]).toString("base64"))).size).toBe(1);
+      expect(await client.db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, profile))).toHaveLength(1);
+      const roots = await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, profile));
+      expect(new Set(roots.map((r) => r.version)).size).toBe(roots.length);
+    }
+  });
+
+  test("a download loads only the rows that fit the byte limit, and the quota counter matches the stored rows", async () => {
+    const backend = new DrizzleSyncBackend(client.db);
+    const server = new SyncProtocolServer({ backend, keystoreSecret: SECRET });
+    const profile = uuid();
+    profiles.push(profile);
+    const c = new FakeClient(server, profile);
+    await c.sync([PREFERENCES]);
+    await c.commit(Array.from({ length: 30 }, (_, i) => c.preference("big" + i, "x".repeat(10_000))));
+    const found = await backend.transaction(profile, async () => ({ storeBirthday: "1", keystoreKeys: "k" }), async (tx) => {
+      const query = [{ dataType: PREFERENCES, afterVersion: 0, includeTombstones: true }];
+      const some = await tx.listUpdates(query, 1000, 35_000);
+      const one = await tx.listUpdates(query, 1000, 1);
+      const capped = await tx.listUpdates(query, 4, 10_000_000);
+      const total = (await tx.listUpdates(query, 1000, 10_000_000)).rows.length;
+      return { some, one, capped, total };
+    });
+    expect(found.total).toBe(30);
+    expect(found.some.rows.length).toBe(3);
+    expect(found.some.more).toBe(true);
+    expect(found.one.rows.length).toBe(1);
+    expect(found.capped.rows.length).toBe(4);
+    expect(found.capped.more).toBe(true);
+    expect(found.some.rows.map((r) => r.version)).toEqual([...found.some.rows.map((r) => r.version)].sort((a, b) => a - b));
+    const [state] = await client.db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, profile));
+    const stored = await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, profile));
+    expect(state!.bytesUsed).toBe(stored.reduce((sum, r) => sum + rowBytes(r), 0));
+    // The same measure in SQL and in TypeScript (names are counted too).
+    const named = await new FakeClient(server, profile).commit([c.preference("named", "v", { name: "é".repeat(500) })]);
+    expect(results(named)[0]!.response_type).toBe(RESPONSE.SUCCESS!);
+    const [after] = await client.db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, profile));
+    const storedAfter = await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, profile));
+    expect(after!.bytesUsed).toBe(storedAfter.reduce((sum, r) => sum + rowBytes(r), 0));
+    const sized = await backend.transaction(profile, async () => ({ storeBirthday: "1", keystoreKeys: "k" }), async (tx) =>
+      (await tx.listUpdates([{ dataType: PREFERENCES, afterVersion: 0, includeTombstones: true }], 1000, 10_000_000)).rows);
+    const fitting = sized.reduce((sum, r) => sum + rowBytes(r), 0);
+    const exact = await backend.transaction(profile, async () => ({ storeBirthday: "1", keystoreKeys: "k" }), async (tx) =>
+      tx.listUpdates([{ dataType: PREFERENCES, afterVersion: 0, includeTombstones: true }], 1000, fitting));
+    expect(exact.rows.length).toBe(sized.length);
+    expect(exact.more).toBe(false);
+    const short = await backend.transaction(profile, async () => ({ storeBirthday: "1", keystoreKeys: "k" }), async (tx) =>
+      tx.listUpdates([{ dataType: PREFERENCES, afterVersion: 0, includeTombstones: true }], 1000, fitting - 1));
+    expect(short.rows.length).toBe(sized.length - 1);
+  });
+
+  test("the reaper drops history older than the retention and frees its bytes, and leaves other types alone", async () => {
+    const accountId = "hist-" + uuid();
+    await client.db.insert(user).values({ id: accountId, name: "H", email: accountId + "@example.test" });
+    try {
+      const store = new DrizzleSyncStore(client.db);
+      const server = new SyncProtocolServer({ backend: new DrizzleSyncBackend(client.db), keystoreSecret: SECRET });
+      const profile = uuid();
+      profiles.push(profile);
+      await store.upsertProfiles(accountId, [{ profileSyncId: profile, name: "H", avatarIndex: 0, deleted: false }], Date.now());
+      const c = new FakeClient(server, profile);
+      await c.sync([HISTORY, PREFERENCES]);
+      const visit = (n: number) => ({
+        id_string: uuid(), version: 0, name: "", client_tag_hash: tagHash(HISTORY, "e" + n),
+        specifics: { history: { visit_time_windows_epoch_micros: String(13_300_000_000_000_000n + BigInt(n)), redirect_entries: [{ url: "https://x.test/" + n }] } }
+      });
+      await c.commit([visit(1), visit(2), c.preference("keep", "v")]);
+      const old = new Date(Date.now() - 100 * 24 * 3600_000);
+      await client.db.update(syncEntity).set({ storedAt: old }).where(eq(syncEntity.profileSyncId, profile));
+      // Only one visit is still fresh.
+      const fresh = await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, profile));
+      const keepVisit = fresh.find((r) => r.dataType === HISTORY)!;
+      await client.db.update(syncEntity).set({ storedAt: new Date() }).where(eq(syncEntity.idString, keepVisit.idString));
+      const [before] = await client.db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, profile));
+      await store.reap(Date.now() - 1000);
+      const left = await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, profile));
+      expect(left.filter((r) => r.dataType === HISTORY).map((r) => r.idString)).toEqual([keepVisit.idString]);
+      expect(left.some((r) => r.dataType === PREFERENCES)).toBe(true);
+      const [after] = await client.db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, profile));
+      expect(after!.bytesUsed).toBe(left.reduce((sum, r) => sum + rowBytes(r), 0));
+      expect(after!.bytesUsed).toBeLessThan(before!.bytesUsed);
     } finally {
       await client.db.delete(user).where(eq(user.id, accountId));
     }
@@ -648,11 +1105,11 @@ const AUTH_SECRET = "auth-secret-that-is-at-least-32-characters";
 const unusedBoat = new Proxy({}, { get: () => async () => { throw new Error("boat not used"); } }) as BoatApi;
 let ip = 0;
 
-function httpHarness(withProtocol = true) {
+function httpHarness(withProtocol = true, extra: { backend?: SyncBackend; handler?: Record<string, unknown> } = {}) {
   const installs = new MemoryInstallRegistry();
   const sync = new MemorySyncStore();
   const backend = new MemorySyncBackend();
-  const protocol = withProtocol ? new SyncProtocolServer({ backend, keystoreSecret: SECRET }) : undefined;
+  const protocol = withProtocol ? new SyncProtocolServer({ backend: extra.backend ?? backend, keystoreSecret: SECRET }) : undefined;
   const launcher = new Launcher({
     registry: new MemorySandboxRegistry(), boat: unusedBoat, launcherSecret: "launcher-secret-that-is-at-least-32-chars",
     launcherOrigin: ORIGIN, goldenSnapshot: "golden", maxRunning: 10
@@ -663,7 +1120,7 @@ function httpHarness(withProtocol = true) {
   });
   const provider = new BetterAuthLoginProvider({ publicOrigin: ORIGIN, sessions: new MemoryProductSessionStore() });
   const handle = createLauncherHandler({
-    provider, launcher, installs, sync, ...(protocol === undefined ? {} : { syncProtocol: protocol }), cronSecret: "cron-secret-0123456789",
+    provider, launcher, installs, sync, ...(protocol === undefined ? {} : { syncProtocol: protocol }), cronSecret: "cron-secret-0123456789", ...extra.handler,
     authRoutes: createProductAuthRoutes({ auth, provider, publicOrigin: ORIGIN, signUpOpen: true })
   });
   const json = async (path: string, init: { body?: unknown; bearer?: string; cookie?: string; method?: string } = {}) => {
@@ -780,6 +1237,88 @@ describe("sync command route", () => {
     await t.json("/api/sync/profiles", { method: "PUT", bearer: alice, body: { profiles: [{ profileSyncId: profile, name: "Work", avatarIndex: 1, deleted: true }] } });
     expect((await t.command(profile, alice, getUpdates)).status).toBe(403);
     expect(((await t.json("/api/sync/profiles", { bearer: alice })).body.profiles as any[])[0].deleted).toBe(true);
+  });
+
+  test("a failing database request logs the error class and SQLSTATE, never the query or its parameters", async () => {
+    const secretTitle = "private title for bookmark";
+    const secretSpecifics = "SECRET-SPECIFICS-0123456789";
+    const failing: SyncBackend = {
+      transaction: async () => {
+        throw new DrizzleQueryError(
+          "insert into \"sync_entity\" (name, specifics) values ($1, $2)", [secretTitle, secretSpecifics],
+          Object.assign(new Error("invalid byte sequence " + secretTitle), { code: "22021", detail: secretSpecifics })
+        );
+      }
+    };
+    const t = httpHarness(true, { backend: failing });
+    const token = await t.signIn("log-" + uuid() + "@example.test");
+    const profile = uuid();
+    await putProfile(t, token, profile);
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
+    let status: number;
+    try {
+      status = (await t.command(profile, token, getUpdates)).status;
+    } finally {
+      console.error = original;
+    }
+    expect(status).toBe(503);
+    expect(logged.length).toBeGreaterThan(0);
+    const text = logged.join("\n");
+    expect(text).toContain("22021");
+    for (const forbidden of [secretTitle, secretSpecifics, "sync_entity", "params", "Failed query"]) {
+      expect(text).not.toContain(forbidden);
+    }
+    // Other errors keep their message.
+    expect(describeForLog(new Error("plain failure"))).toBe("plain failure");
+    expect(describeForLog(new DrizzleQueryError("select 1", ["x"], new Error("y")))).toBe("database_error");
+  });
+
+  test("an account is limited in its sync requests per minute; another account is not", async () => {
+    const t = httpHarness(true, { handler: { syncCommandsPerMinute: 3 } });
+    const alice = await t.signIn("rate-a-" + uuid() + "@example.test");
+    const bob = await t.signIn("rate-b-" + uuid() + "@example.test");
+    const profile = uuid();
+    for (let i = 0; i < 3; i += 1) expect((await t.command(profile, alice, getUpdates)).status).toBe(200);
+    const limited = await t.command(profile, alice, getUpdates);
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(((await limited.json()) as Plain).errorCode).toBe("RATE_LIMITED");
+    expect((await t.command(uuid(), bob, getUpdates)).status).toBe(200);
+  });
+
+  test("an account cannot register more than the profile limit by syncing new IDs", async () => {
+    const t = httpHarness();
+    const alice = await t.signIn("cap-" + uuid() + "@example.test");
+    for (let i = 0; i < SYNC_MAX_PROFILES; i += 1) {
+      expect((await t.command(uuid(), alice, getUpdates)).status).toBe(200);
+    }
+    const refused = await t.command(uuid(), alice, getUpdates);
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as Plain).errorCode).toBe("PROFILE_LIMIT_REACHED");
+    const put = await t.json("/api/sync/profiles", {
+      method: "PUT", bearer: alice, body: { profiles: [{ profileSyncId: uuid(), name: "Extra", avatarIndex: 0 }] }
+    });
+    expect(put.status).toBe(403);
+    expect(put.body.errorCode).toBe("PROFILE_LIMIT_REACHED");
+  });
+
+  test("a hidden profile stays out of the list but keeps syncing; only a deleted one stops", async () => {
+    const t = httpHarness();
+    const alice = await t.signIn("hide-" + uuid() + "@example.test");
+    const profile = uuid();
+    const put = (extra: Record<string, unknown>) => t.json("/api/sync/profiles", {
+      method: "PUT", bearer: alice, body: { profiles: [{ profileSyncId: profile, name: "Work", avatarIndex: 1, ...extra }] }
+    });
+    expect((await put({})).status).toBe(200);
+    expect((await t.command(profile, alice, getUpdates)).status).toBe(200);
+    const hidden = await put({ hidden: true });
+    expect(hidden.body.profiles[0]).toMatchObject({ hidden: true, deleted: false });
+    expect((await t.command(profile, alice, getUpdates)).status).toBe(200);
+    expect((await put({ hidden: "yes" })).status).toBe(400);
+    await put({ deleted: true });
+    expect((await t.command(profile, alice, getUpdates)).status).toBe(403);
   });
 
   test("without the keystore secret the launcher has no sync protocol and answers 503", async () => {

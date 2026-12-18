@@ -4,7 +4,7 @@ import { BoatApiError } from "./boat";
 import { installKey, type InstallRegistry } from "./installs";
 import { Launcher, LauncherError } from "./launcher";
 import {
-  parseProfileUpserts, parseSyncedSpaces, SYNC_MAX_PAYLOAD_BYTES, SYNC_SNAPSHOT_TTL_MS, SyncProfileTakenError, SyncValidationError,
+  parseProfileUpserts, parseSyncedSpaces, SYNC_MAX_PAYLOAD_BYTES, SYNC_SNAPSHOT_TTL_MS, SyncProfileLimitError, SyncProfileTakenError, SyncValidationError,
   type SyncStore
 } from "./sync";
 import { constantTimeEqual } from "./secret";
@@ -21,6 +21,11 @@ export interface LauncherHandlerOptions {
   installDailyCap?: number;
   /** Synced Spaces and profiles (design D and E); the `/api/sync/*` routes answer 404 without it. */
   sync?: SyncStore;
+  /**
+   * Sync protocol requests one account may make per minute, counted per server
+   * instance (default 300). Past it the route answers 429 with `retry-after`.
+   */
+  syncCommandsPerMinute?: number;
   /**
    * Chromium's sync protocol (design F), at `POST /api/sync/<profileSyncId>/command/`.
    * Needs `sync` to check that the account owns the profile. Without it the
@@ -114,6 +119,25 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
   if (options.syncProtocol !== undefined && options.sync === undefined) {
     throw new Error("sync_protocol_needs_sync_store");
   }
+  const commandLimit = options.syncCommandsPerMinute ?? 300;
+  const commandWindows = new Map<string, { startedMs: number; count: number }>();
+  /** A fixed one-minute window per account; entries are dropped once their window has passed. */
+  function checkCommandRate(userId: string): void {
+    const now = Date.now();
+    if (commandWindows.size > 10_000) {
+      for (const [key, window] of commandWindows) if (now - window.startedMs >= 60_000) commandWindows.delete(key);
+    }
+    let window = commandWindows.get(userId);
+    if (window === undefined || now - window.startedMs >= 60_000) {
+      window = { startedMs: now, count: 0 };
+      commandWindows.set(userId, window);
+    }
+    window.count += 1;
+    if (window.count > commandLimit) {
+      const retry = Math.max(1, Math.ceil((window.startedMs + 60_000 - now) / 1000));
+      throw new LauncherError(429, "RATE_LIMITED", "Too many sync requests; retry in " + retry + " seconds", { "retry-after": String(retry) });
+    }
+  }
   async function handleSyncCommand(request: Request, profileSyncId: string): Promise<Response> {
     if (request.method !== "POST") {
       throw new LauncherError(405, "METHOD_NOT_ALLOWED", "Use POST");
@@ -122,9 +146,13 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
       return json({ errorCode: "SYNC_UNAVAILABLE", message: "Browser sync is not configured on this server" }, 503);
     }
     const { userId } = await syncCaller(request, undefined);
+    checkCommandRate(userId);
     const id = profileSyncId.toLowerCase();
     // A new profile's first request can beat its profile upload; see claimProfile.
     const status = await sync.claimProfile(userId, id, Date.now());
+    if (status === "limit") {
+      throw new LauncherError(403, "PROFILE_LIMIT_REACHED", "This account has reached its limit of synced profiles");
+    }
     if (status === "taken" || status === "deleted") {
       throw new LauncherError(403, "PROFILE_NOT_FOUND", "That profile is not on your account");
     }
@@ -151,6 +179,9 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
       } catch (error) {
         if (error instanceof SyncProfileTakenError) {
           throw new LauncherError(409, "PROFILE_ID_TAKEN", "That profile ID belongs to another account");
+        }
+        if (error instanceof SyncProfileLimitError) {
+          throw new LauncherError(403, "PROFILE_LIMIT_REACHED", "This account has reached its limit of synced profiles");
         }
         throw error;
       }
@@ -347,7 +378,7 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
 
 function errorResponse(error: unknown): Response {
   if (error instanceof LauncherError) {
-    return json({ errorCode: error.code, message: error.message }, error.status);
+    return json({ errorCode: error.code, message: error.message }, error.status, error.headers);
   }
   if (error instanceof SyncProtocolError) {
     return json({ errorCode: error.code, message: error.message }, error.status);
@@ -359,10 +390,32 @@ function errorResponse(error: unknown): Response {
     console.error(JSON.stringify({ service: "cloudchromium-launcher", error: error.code, status: error.status }));
     return json({ errorCode: "SANDBOX_PROVIDER_UNAVAILABLE", message: "The cloud provider did not respond; retry shortly" }, 502);
   }
-  console.error(JSON.stringify({
-    service: "cloudchromium-launcher", error: error instanceof Error ? error.message : String(error)
-  }));
+  console.error(JSON.stringify({ service: "cloudchromium-launcher", error: describeForLog(error) }));
   return json({ errorCode: "LAUNCHER_UNAVAILABLE", message: "Retry shortly" }, 503);
+}
+
+/**
+ * What may be logged about an unexpected error. A failed Drizzle query carries
+ * its SQL and every parameter in its message, and sync parameters are the
+ * user's bookmarks, history, tabs and keystore keys, so a database error is
+ * reduced to its class and SQLSTATE code (never the driver's `detail`, which can
+ * hold values). Other errors keep their message.
+ */
+export function describeForLog(error: unknown): string {
+  const chain: unknown[] = [];
+  for (let current: unknown = error; typeof current === "object" && current !== null && chain.length < 8; current = (current as { cause?: unknown }).cause) {
+    chain.push(current);
+  }
+  const database = chain.some((entry) => {
+    const record = entry as { name?: unknown; query?: unknown; params?: unknown; message?: unknown };
+    return record.name === "DrizzleQueryError" || record.query !== undefined || record.params !== undefined ||
+      (typeof record.message === "string" && record.message.startsWith("Failed query:"));
+  });
+  if (!database) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const code = chain.map((entry) => (entry as { code?: unknown }).code).find((value) => typeof value === "string" && /^[0-9A-Z]{5}$/.test(value));
+  return "database_error" + (code === undefined ? "" : ":" + code);
 }
 
 function requireMethod(request: Request, method: string): void {

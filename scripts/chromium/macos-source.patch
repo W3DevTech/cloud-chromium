@@ -3785,7 +3785,7 @@ index 237b2a8517c3c1e20595dacbb543a33d758b6c01..c4ed375752877c8998044ec1c43b2922
    <message name="IDS_SETTINGS_DICTATION_SHORTCUT_SUBLABEL" translateable="false" desc="Sublabel for the keyboard shortcut setting in Dictation settings page.">
      Open Dictation with a keyboard shortcut
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..4fc32ce03135476944429f6053b02bc550c1398e 100644
+index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..0691d28092e7a73231480c7c183ee1ba1bbe4925 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -256,6 +256,12 @@
@@ -3887,7 +3887,7 @@ index ddffbc0b1f6ed37f1ceef569ea7675bb9a64245a..4fc32ce03135476944429f6053b02bc5
 +      Sync this profile
 +    </message>
 +    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC_DESCRIPTION" desc="Cloud Chromium: Sub-label for the Sync this profile toggle.">
-+      This profile's name and picture are listed on your other devices, which can create a matching profile. Applies while you are signed in.
++      This profile's name and picture are listed on your other devices, which can create a matching profile. Turning it off only hides it from that list: the profile's synced data stays on your account and keeps syncing, and nothing is deleted. Applies while you are signed in.
 +    </message>
 +    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILES_ON_ACCOUNT" desc="Cloud Chromium: Heading of the list of profiles that belong to the CloudChromium account and are not on this device yet.">
 +      Profiles on your account
@@ -16057,10 +16057,10 @@ index 31f36e3ab558b9322f5d16e799f49ddd09078737..4a80083eadbd52e28f0807cfb67d2b7d
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
 diff --git a/chrome/browser/cloud_chrome/BUILD.gn b/chrome/browser/cloud_chrome/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..642f48d095908530409198affc69408566dc5e36
+index 0000000000000000000000000000000000000000..1e9d02fb668b89d8ad5e7366178708539e11c024
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/BUILD.gn
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,624 @@
 +# Copyright 2026 The Cloud Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -16510,6 +16510,7 @@ index 0000000000000000000000000000000000000000..642f48d095908530409198affc694085
 +      "command_bar/remote_device_tab_unittest.cc",
 +      "command_bar/space_action_provider_unittest.cc",
 +      "identity/login_callback_unittest.cc",
++      "sync/cloud_sync_account_source_unittest.cc",
 +      "sync/cloud_tab_sync_model_unittest.cc",
 +      "automation/command_dispatcher_unittest.cc",
 +      "automation/devtools_action_executor_unittest.cc",
@@ -16528,9 +16529,11 @@ index 0000000000000000000000000000000000000000..642f48d095908530409198affc694085
 +      ":identity",
 +      ":space_control_lease",
 +      ":spaces",
++      ":tab_sync",
 +      ":tab_sync_model",
 +      "//base/test:run_all_unittests",
 +      "//base/test:test_support",
++      "//components/prefs:test_support",
 +
 +      # :spaces and :automation call into the browser (TabStripModel,
 +      # ProfileManager, SessionService, ...) without linking it themselves.
@@ -52738,10 +52741,10 @@ index 0000000000000000000000000000000000000000..4e0b73b22eeb8b42252da777abb9dd0e
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_STATUS_CLOUD_STATUS_PROVIDER_H_
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc b/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f3159719076e
+index 0000000000000000000000000000000000000000..b026b8d44cc3ca15d48883ba9e29d531f0d3eb92
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_account_sync_browsertest.cc
-@@ -0,0 +1,866 @@
+@@ -0,0 +1,1059 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -52795,7 +52798,9 @@ index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f315
 +#include "components/password_manager/core/browser/password_string.h"
 +#include "components/sync/invalidations/sync_invalidations_service.h"
 +#include "components/sync/protocol/password_specifics.pb.h"
++#include "components/safe_browsing/core/browser/sync/sync_utils.h"
 +#include "components/sync/service/sync_service_impl.h"
++#include "components/sync/service/sync_service_utils.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/test/browser_test_utils.h"
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
@@ -52959,7 +52964,7 @@ index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f315
 +      response->set_code(net::HTTP_CREATED);
 +      response->set_content(
 +          std::string("{\"sessionId\":\"") + kSessionToken +
-+          "\",\"subjectId\":\"" + kSubject + "\",\"email\":\"" + kEmail +
++          "\",\"subjectId\":\"" + Subject() + "\",\"email\":\"" + kEmail +
 +          "\",\"credentialType\":\"product-session\",\"expiresAtMs\":" +
 +          base::NumberToString(
 +              (base::Time::Now() + base::Days(1))
@@ -52993,6 +52998,16 @@ index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f315
 +                                                            : it->second);
 +    }
 +    return nullptr;
++  }
++
++  // The account the fake launcher signs the next sign-in in as.
++  std::string Subject() {
++    base::AutoLock lock(lock_);
++    return subject_;
++  }
++  void SetSubject(const std::string& subject) {
++    base::AutoLock lock(lock_);
++    subject_ = subject;
 +  }
 +
 +  std::vector<std::string> SyncAuthorizations() {
@@ -53101,6 +53116,7 @@ index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f315
 +  std::unique_ptr<network::SimpleURLLoader> approval_loader_;
 +  base::Lock lock_;
 +  std::vector<std::string> authorizations_;
++  std::string subject_ = kSubject;
 +};
 +
 +// Before signing in there is no sync account and no sync request.
@@ -53214,11 +53230,14 @@ index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f315
 +  for (syncer::DataType google_only :
 +       {syncer::AUTOFILL_WALLET_DATA, syncer::AUTOFILL_WALLET_METADATA,
 +        syncer::AUTOFILL_WALLET_OFFER, syncer::AUTOFILL_WALLET_USAGE,
-+        syncer::AUTOFILL_WALLET_CREDENTIAL, syncer::CONTACT_INFO,
-+        syncer::SHARED_TAB_GROUP_DATA, syncer::SEND_TAB_TO_SELF}) {
++        syncer::AUTOFILL_WALLET_CREDENTIAL, syncer::SHARED_TAB_GROUP_DATA,
++        syncer::SEND_TAB_TO_SELF}) {
 +    EXPECT_FALSE(registered.Has(google_only))
 +        << syncer::DataTypeToDebugString(google_only);
 +  }
++  // Contact info is not Google-only: it carries the autofill addresses, and the
++  // CloudChromium server stores it like any client-tagged type.
++  EXPECT_TRUE(registered.Has(syncer::CONTACT_INFO));
 +  EXPECT_FALSE(settings->GetRegisteredSelectableTypes().Has(
 +      syncer::UserSelectableType::kPayments));
 +  EXPECT_TRUE(settings->GetRegisteredSelectableTypes().Has(
@@ -53244,6 +53263,104 @@ index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f315
 +  EXPECT_EQ(syncer::SyncService::UserActionableError::kNone,
 +            sync_service()->GetUserActionableError());
 +  EXPECT_FALSE(sync_service()->HasUnrecoverableError());
++}
++
++// Features read an active sync type as consent to send the same data to Google
++// (favicons of history and recent tabs, page images, Safe Browsing, URL-keyed
++// data collection). A CloudChromium account syncs to our server, so none of
++// them may see an upload to Google, whichever types are on.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
++                       SyncedTypesAreNeverAnUploadToGoogle) {
++  SignInAndWaitForLink();
++  syncer::SyncUserSettings* settings = sync_service()->GetUserSettings();
++  settings->SetSelectedTypes(/*sync_everything=*/true, {});
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetTransportState() ==
++               syncer::SyncService::TransportState::ACTIVE &&
++           sync_service()->GetActiveDataTypes().Has(syncer::SESSIONS) &&
++           sync_service()->GetActiveDataTypes().Has(syncer::HISTORY) &&
++           sync_service()->HasCompletedSyncCycle();
++  }));
++  EXPECT_FALSE(sync_service()->UploadsToGoogle());
++  for (syncer::DataType type :
++       {syncer::SESSIONS, syncer::HISTORY, syncer::HISTORY_DELETE_DIRECTIVES,
++        syncer::BOOKMARKS, syncer::PASSWORDS, syncer::DEVICE_INFO}) {
++    EXPECT_EQ(syncer::UploadState::NOT_ACTIVE,
++              syncer::GetUploadToGoogleState(sync_service(), type))
++        << syncer::DataTypeToDebugString(type);
++  }
++  EXPECT_FALSE(safe_browsing::SyncUtils::IsHistorySyncEnabled(sync_service()));
++}
++
++// Autofill addresses sync as CONTACT_INFO. (The AUTOFILL_PROFILE controller has
++// no account storage in transport mode, so addresses would otherwise never
++// leave the device although "Addresses and more" is offered.)
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest, AddressesSyncAsContactInfo) {
++  SignInAndWaitForActive();
++  syncer::SyncUserSettings* settings = sync_service()->GetUserSettings();
++  settings->SetSelectedType(syncer::UserSelectableType::kAutofill, true);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetActiveDataTypes().Has(syncer::CONTACT_INFO);
++  })) << "active types: " << sync_service()->GetActiveDataTypes().size();
++  // (AUTOFILL, the form-entry type, needs web data services this fixture
++  // does not run; addresses travel as CONTACT_INFO.)
++  settings->SetSelectedType(syncer::UserSelectableType::kAutofill, false);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !sync_service()->GetActiveDataTypes().Has(syncer::CONTACT_INFO);
++  }));
++}
++
++// One profile, two accounts in turn. A profile sync ID names the profile's data
++// on one account's server store and the server gives it to one account only, so
++// the second account must not reuse the first one's ID (it would be refused,
++// and so would everything else it uploads). Each account keeps its own, and
++// signing back in finds it again.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
++                       AnotherAccountOnTheSameProfileGetsItsOwnProfileSyncId) {
++  PrefService* prefs = GetProfile()->GetPrefs();
++  const std::string ada = "https://example.test/auth#ada";
++  const std::string bob = "https://example.test/auth#bob";
++  const auto sign_out = [&] {
++    base::test::TestFuture<bool> signed_out;
++    account::CloudAccountService::Get()->SignOut(signed_out.GetCallback());
++    ASSERT_TRUE(signed_out.Get());
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      return sync_service()->GetAccountInfo().IsEmpty();
++    }));
++  };
++
++  SetSubject(ada);
++  SignInAndWaitForActive();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !prefs->GetString(prefs::kCloudChromeProfileSyncId).empty();
++  }));
++  const std::string ada_id = prefs->GetString(prefs::kCloudChromeProfileSyncId);
++  EXPECT_EQ(ada, prefs->GetString(prefs::kCloudChromeProfileSyncIdOwner));
++  sign_out();
++
++  SetSubject(bob);
++  SignInAndWaitForActive();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return prefs->GetString(prefs::kCloudChromeProfileSyncIdOwner) == bob &&
++           !prefs->GetString(prefs::kCloudChromeProfileSyncId).empty();
++  }));
++  const std::string bob_id = prefs->GetString(prefs::kCloudChromeProfileSyncId);
++  EXPECT_TRUE(IsValidProfileSyncId(bob_id));
++  EXPECT_NE(ada_id, bob_id);
++  EXPECT_EQ(bob, sync_service()->GetAccountInfo().gaia.ToString());
++  sign_out();
++
++  // Back to the first account: its own ID again.
++  SetSubject(ada);
++  SignInAndWaitForActive();
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return prefs->GetString(prefs::kCloudChromeProfileSyncIdOwner) == ada;
++  }));
++  EXPECT_EQ(ada_id, prefs->GetString(prefs::kCloudChromeProfileSyncId));
++  const base::DictValue& by_account =
++      prefs->GetDict(prefs::kCloudChromeProfileSyncIdsByAccount);
++  EXPECT_EQ(ada_id, *by_account.FindString(ada));
++  EXPECT_EQ(bob_id, *by_account.FindString(bob));
 +}
 +
 +// "Sync everything" is off until chosen, belongs to the account, and syncs the
@@ -53465,6 +53582,85 @@ index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f315
 +            other_model->account_bookmark_bar_node()->children()[0]->url());
 +}
 +
++// A second install on data under a passphrase is asked for it in Settings (the
++// page's own prompt, not the C++ settings object): a wrong passphrase marks the
++// input invalid and changes nothing, the right one makes the prompt go away and
++// the profile decrypts.
++IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
++                       ExistingPassphrasePromptInSettings) {
++  SignInAndWaitForActive();
++  syncer::SyncUserSettings* settings = sync_service()->GetUserSettings();
++  settings->SetSelectedType(syncer::UserSelectableType::kBookmarks, true);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return sync_service()->GetActiveDataTypes().Has(syncer::BOOKMARKS);
++  }));
++  settings->SetEncryptionPassphrase("hunter2 hunter2");
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return settings->IsUsingExplicitPassphrase(); }));
++
++  // A second profile on the same sync data, which needs the passphrase.
++  base::FilePath user_data_dir;
++  ASSERT_TRUE(base::PathService::Get(chrome::DIR_USER_DATA, &user_data_dir));
++  Profile& other = profiles::testing::CreateProfileSync(
++      g_browser_process->profile_manager(), user_data_dir.AppendASCII("Profile 2"));
++  other.GetPrefs()->SetString(
++      prefs::kCloudChromeProfileSyncId,
++      GetProfile()->GetPrefs()->GetString(prefs::kCloudChromeProfileSyncId));
++  syncer::SyncService* other_sync = SyncServiceFactory::GetForProfile(&other);
++  ASSERT_NE(nullptr, other_sync);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return other_sync->GetTransportState() ==
++           syncer::SyncService::TransportState::ACTIVE;
++  }));
++  syncer::SyncUserSettings* other_settings = other_sync->GetUserSettings();
++  other_settings->SetSelectedType(syncer::UserSelectableType::kBookmarks, true);
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return other_settings->IsPassphraseRequired(); }));
++
++  BrowserWindowInterface* other_browser = CreateBrowser(&other);
++  ASSERT_NE(other_browser, nullptr);
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(
++      other_browser, GURL("chrome://settings/cloudAccount")));
++  content::WebContents* page =
++      other_browser->GetTabStripModel()->GetActiveWebContents();
++  ASSERT_TRUE(WaitForElement(page, "#existingPassphraseInput"));
++  EXPECT_TRUE(Js(page, "!!deepQuery('#existingPassphrase')").ExtractBool());
++
++  const auto type = [&](const std::string& text) {
++    ASSERT_TRUE(content::ExecJs(page, base::StrCat({kDeepQuery, R"JS(
++      const input = deepQuery('#existingPassphraseInput');
++      const inner = input.shadowRoot.querySelector('input');
++      inner.value = ')JS", text, R"JS(';
++      inner.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
++    )JS"})));
++    // The button enables once the page has taken the value.
++    ASSERT_TRUE(base::test::RunUntil([&] {
++      return Js(page, "!deepQuery('#submitExistingPassphrase').disabled")
++          .ExtractBool();
++    }));
++  };
++
++  // A wrong passphrase: the input is marked invalid, and the prompt stays.
++  type("not the passphrase");
++  Click(page, "#submitExistingPassphrase");
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return Js(page, "deepQuery('#existingPassphraseInput').invalid")
++        .ExtractBool();
++  }));
++  EXPECT_TRUE(other_settings->IsPassphraseRequired());
++  EXPECT_TRUE(Js(page, "!!deepQuery('#existingPassphrase')").ExtractBool());
++
++  // Typing again clears the error; the right passphrase removes the prompt.
++  type("hunter2 hunter2");
++  EXPECT_FALSE(Js(page, "deepQuery('#existingPassphraseInput').invalid")
++                   .ExtractBool());
++  Click(page, "#submitExistingPassphrase");
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return !Js(page, "!!deepQuery('#existingPassphrase')").ExtractBool();
++  }));
++  EXPECT_FALSE(other_settings->IsPassphraseRequired());
++}
++
 +// The own-passphrase option of the page works from the UI: the radio button
 +// opens the passphrase fields, and saving encrypts.
 +IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
@@ -53610,10 +53806,10 @@ index 0000000000000000000000000000000000000000..97ea38bc871728d5c1b0f06a8b18f315
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.cc b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb22383c07d855038659c2f375a3535f04219197
+index 0000000000000000000000000000000000000000..a3475c11adf6f147e039e0e1e0937362961cf0ef
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.cc
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,234 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53624,6 +53820,9 @@ index 0000000000000000000000000000000000000000..cb22383c07d855038659c2f375a3535f
 +#include <utility>
 +
 +#include "base/functional/bind.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "components/prefs/scoped_user_pref_update.h"
 +#include "base/time/time.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
@@ -53638,12 +53837,118 @@ index 0000000000000000000000000000000000000000..cb22383c07d855038659c2f375a3535f
 +// server rejects the token, so this only bounds how long one is cached.
 +constexpr base::TimeDelta kTokenLifetime = base::Hours(1);
 +
++// Local State: directory name of a profile about to be created -> {id,
++// subject} of the account profile it stands for.
++constexpr char kPendingProfileIdsPref[] =
++    "cloud_chrome.tab_sync.pending_profile_ids";
++
++std::string PendingKey(const base::FilePath& profile_path) {
++  return profile_path.BaseName().AsUTF8Unsafe();
++}
++
 +}  // namespace
++
++void RegisterSyncAccountLocalStatePrefs(PrefRegistrySimple* registry) {
++  registry->RegisterDictionaryPref(kPendingProfileIdsPref);
++}
++
++void BindPendingProfileSyncId(PrefService* local_state,
++                              const base::FilePath& profile_path,
++                              const std::string& subject,
++                              const std::string& profile_sync_id) {
++  if (!local_state) {
++    return;
++  }
++  base::DictValue entry;
++  entry.Set("id", profile_sync_id);
++  entry.Set("subject", subject);
++  ScopedDictPrefUpdate update(local_state, kPendingProfileIdsPref);
++  update->Set(PendingKey(profile_path), std::move(entry));
++}
++
++void ForgetPendingProfileSyncId(PrefService* local_state,
++                                const base::FilePath& profile_path) {
++  if (!local_state) {
++    return;
++  }
++  ScopedDictPrefUpdate update(local_state, kPendingProfileIdsPref);
++  update->Remove(PendingKey(profile_path));
++}
++
++void BindProfileSyncId(PrefService* profile_prefs,
++                       const std::string& subject,
++                       const std::string& profile_sync_id) {
++  profile_prefs->SetString(prefs::kCloudChromeProfileSyncId, profile_sync_id);
++  profile_prefs->SetString(prefs::kCloudChromeProfileSyncIdOwner, subject);
++  ScopedDictPrefUpdate update(profile_prefs,
++                              prefs::kCloudChromeProfileSyncIdsByAccount);
++  update->Set(subject, profile_sync_id);
++}
++
++std::string RotateProfileSyncId(PrefService* profile_prefs,
++                                const std::string& subject) {
++  const std::string id = NewProfileSyncId();
++  BindProfileSyncId(profile_prefs, subject, id);
++  return id;
++}
++
++std::string ResolveProfileSyncId(PrefService* profile_prefs,
++                                 PrefService* local_state,
++                                 const base::FilePath& profile_path,
++                                 const std::string& subject,
++                                 bool create) {
++  std::string id = profile_prefs->GetString(prefs::kCloudChromeProfileSyncId);
++  if (!IsValidProfileSyncId(id)) {
++    id.clear();
++  }
++  if (subject.empty()) {
++    return id;  // No account to bind an ID to yet.
++  }
++  const std::string owner =
++      profile_prefs->GetString(prefs::kCloudChromeProfileSyncIdOwner);
++  if (!id.empty() && owner.empty()) {
++    // From before owners were recorded: the first account to use it keeps it.
++    BindProfileSyncId(profile_prefs, subject, id);
++  } else if (owner != subject) {
++    // Another account was signed in last: park its ID, switch to ours.
++    if (!id.empty() && !owner.empty()) {
++      ScopedDictPrefUpdate update(profile_prefs,
++                                  prefs::kCloudChromeProfileSyncIdsByAccount);
++      update->Set(owner, id);
++    }
++    const std::string* known =
++        profile_prefs->GetDict(prefs::kCloudChromeProfileSyncIdsByAccount)
++            .FindString(subject);
++    id = known && IsValidProfileSyncId(*known) ? *known : std::string();
++    profile_prefs->SetString(prefs::kCloudChromeProfileSyncId, id);
++    profile_prefs->SetString(prefs::kCloudChromeProfileSyncIdOwner, subject);
++  }
++  if (local_state) {
++    const base::DictValue* pending =
++        local_state->GetDict(kPendingProfileIdsPref)
++            .FindDict(PendingKey(profile_path));
++    if (pending) {
++      const std::string* pending_id = pending->FindString("id");
++      const std::string* pending_subject = pending->FindString("subject");
++      if (id.empty() && pending_id && pending_subject &&
++          *pending_subject == subject && IsValidProfileSyncId(*pending_id)) {
++        id = *pending_id;
++        BindProfileSyncId(profile_prefs, subject, id);
++      }
++      ForgetPendingProfileSyncId(local_state, profile_path);
++    }
++  }
++  if (id.empty() && create) {
++    id = RotateProfileSyncId(profile_prefs, subject);
++  }
++  return id;
++}
 +
 +CloudSyncAccountSource::CloudSyncAccountSource(
 +    account::CloudAccountService* service,
-+    PrefService* prefs)
-+    : service_(service), prefs_(prefs) {
++    PrefService* prefs,
++    const base::FilePath& profile_path)
++    : service_(service), prefs_(prefs), profile_path_(profile_path) {
 +  observation_.Observe(service_);
 +}
 +
@@ -53651,12 +53956,13 @@ index 0000000000000000000000000000000000000000..cb22383c07d855038659c2f375a3535f
 +
 +// static
 +std::unique_ptr<syncer::SyncCustomAccountSource>
-+CloudSyncAccountSource::CreateForProfile(PrefService* prefs) {
++CloudSyncAccountSource::CreateForProfile(PrefService* prefs,
++                                         const base::FilePath& profile_path) {
 +  account::CloudAccountService* service = account::CloudAccountService::Get();
 +  if (!service || !prefs) {
 +    return nullptr;
 +  }
-+  return std::make_unique<CloudSyncAccountSource>(service, prefs);
++  return std::make_unique<CloudSyncAccountSource>(service, prefs, profile_path);
 +}
 +
 +// static
@@ -53722,17 +54028,13 @@ index 0000000000000000000000000000000000000000..cb22383c07d855038659c2f375a3535f
 +}
 +
 +std::string CloudSyncAccountSource::GetProfileSyncId(bool create) {
-+  // The same ID tab and profile sync publish the profile under: made once,
-+  // never changed.
-+  std::string id = prefs_->GetString(prefs::kCloudChromeProfileSyncId);
-+  if (!IsValidProfileSyncId(id)) {
-+    if (!create) {
-+      return std::string();
-+    }
-+    id = NewProfileSyncId();
-+    prefs_->SetString(prefs::kCloudChromeProfileSyncId, id);
-+  }
-+  return id;
++  // The same ID tab and profile sync publish the profile under: one per
++  // account, made once.
++  const std::optional<CoreAccountInfo> account = GetAccount();
++  return ResolveProfileSyncId(
++      prefs_, g_browser_process ? g_browser_process->local_state() : nullptr,
++      profile_path_, account ? account->gaia.ToString() : std::string(),
++      create);
 +}
 +
 +void CloudSyncAccountSource::OnCloudAccountChanged() {
@@ -53744,10 +54046,10 @@ index 0000000000000000000000000000000000000000..cb22383c07d855038659c2f375a3535f
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0261bf8f9223f1dddef5c3d8dbb4c92eebd4b7f4
+index 0000000000000000000000000000000000000000..e2ffdee21bcaf305fae57c8217b75df3c255cc6e
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,119 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53758,15 +54060,61 @@ index 0000000000000000000000000000000000000000..0261bf8f9223f1dddef5c3d8dbb4c92e
 +#include <memory>
 +#include <optional>
 +
++#include "base/files/file_path.h"
 +#include "base/functional/callback.h"
 +#include "base/memory/weak_ptr.h"
 +#include "base/scoped_observation.h"
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
++#include "components/prefs/pref_registry_simple.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/signin/public/identity_manager/account_info.h"
 +#include "components/sync/service/sync_custom_account_source.h"
 +
 +namespace cloud_chrome::tab_sync {
++
++// The profile sync ID (the name of a profile's sync data on the account's
++// server store) that `profile_prefs` uses for the account `subject`.
++//
++// An ID belongs to one account: the server hands it to the first account that
++// uses it, and refuses it to any other. So the profile keeps one ID per
++// account (kCloudChromeProfileSyncIdsByAccount), and
++// kCloudChromeProfileSyncId / ...Owner always hold the current account's.
++// Signing out of A and into B on one profile switches to B's ID (made when
++// `create`), and switching back to A finds A's again. An ID from before the
++// owner was recorded goes to the account that first uses it.
++//
++// A profile created from "Profiles on your account" has no ID yet but a
++// pending one for its directory in Local State (BindPendingProfileSyncId);
++// it is taken here, before a new one could be made.
++//
++// Returns "" with no subject and no ID, or no ID for this account when not
++// `create`. `local_state` may be null.
++std::string ResolveProfileSyncId(PrefService* profile_prefs,
++                                 PrefService* local_state,
++                                 const base::FilePath& profile_path,
++                                 const std::string& subject,
++                                 bool create);
++
++// Makes `profile_sync_id` the ID that `profile_prefs` uses for `subject`.
++void BindProfileSyncId(PrefService* profile_prefs,
++                       const std::string& subject,
++                       const std::string& profile_sync_id);
++
++// Replaces the ID that `profile_prefs` uses for `subject` by a new one, as when
++// the server says another account owns the old one. Returns the new ID.
++std::string RotateProfileSyncId(PrefService* profile_prefs,
++                                const std::string& subject);
++
++// Records, before the profile exists, that the profile that will be created
++// in `profile_path` stands for `profile_sync_id` on the account `subject`.
++void BindPendingProfileSyncId(PrefService* local_state,
++                              const base::FilePath& profile_path,
++                              const std::string& subject,
++                              const std::string& profile_sync_id);
++void ForgetPendingProfileSyncId(PrefService* local_state,
++                                const base::FilePath& profile_path);
++
++void RegisterSyncAccountLocalStatePrefs(PrefRegistrySimple* registry);
 +
 +// Gives Chromium's sync engine the CloudChromium account (design
 +// 04-account-sync, section F, "Browser auth"): the account is the one the
@@ -53778,7 +54126,8 @@ index 0000000000000000000000000000000000000000..0261bf8f9223f1dddef5c3d8dbb4c92e
 + public:
 +  // `service` and `prefs` must outlive this object. `prefs` are the profile's.
 +  CloudSyncAccountSource(account::CloudAccountService* service,
-+                         PrefService* prefs);
++                         PrefService* prefs,
++                         const base::FilePath& profile_path);
 +  CloudSyncAccountSource(const CloudSyncAccountSource&) = delete;
 +  CloudSyncAccountSource& operator=(const CloudSyncAccountSource&) = delete;
 +  ~CloudSyncAccountSource() override;
@@ -53786,7 +54135,8 @@ index 0000000000000000000000000000000000000000..0261bf8f9223f1dddef5c3d8dbb4c92e
 +  // The source for a new profile's sync service, or null when this browser has
 +  // no CloudChromium account service (sync then keeps using Google).
 +  static std::unique_ptr<syncer::SyncCustomAccountSource> CreateForProfile(
-+      PrefService* prefs);
++      PrefService* prefs,
++      const base::FilePath& profile_path);
 +
 +  // The sync account for a CloudChromium account. Pure; also for tests.
 +  static CoreAccountInfo MakeAccountInfo(const std::string& subject_id,
@@ -53808,6 +54158,7 @@ index 0000000000000000000000000000000000000000..0261bf8f9223f1dddef5c3d8dbb4c92e
 +
 +  const raw_ptr<account::CloudAccountService> service_;
 +  const raw_ptr<PrefService> prefs_;
++  const base::FilePath profile_path_;
 +  base::RepeatingClosure changed_callback_;
 +  base::ScopedObservation<account::CloudAccountService,
 +                          account::CloudAccountService::Observer>
@@ -53818,12 +54169,151 @@ index 0000000000000000000000000000000000000000..0261bf8f9223f1dddef5c3d8dbb4c92e
 +}  // namespace cloud_chrome::tab_sync
 +
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_SYNC_ACCOUNT_SOURCE_H_
+diff --git a/chrome/browser/cloud_chrome/sync/cloud_sync_account_source_unittest.cc b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source_unittest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..646ec946092171089fc845884bda2de6a3fdf4cb
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/sync/cloud_sync_account_source_unittest.cc
+@@ -0,0 +1,133 @@
++// Copyright 2026 The Cloud Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h"
++
++#include <string>
++
++#include "base/files/file_path.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/testing_pref_service.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace cloud_chrome::tab_sync {
++namespace {
++
++constexpr char kAda[] = "https://example.test/auth#ada";
++constexpr char kBob[] = "https://example.test/auth#bob";
++
++class ProfileSyncIdTest : public testing::Test {
++ protected:
++  ProfileSyncIdTest() {
++    profile_prefs_.registry()->RegisterStringPref(
++        prefs::kCloudChromeProfileSyncId, std::string());
++    profile_prefs_.registry()->RegisterStringPref(
++        prefs::kCloudChromeProfileSyncIdOwner, std::string());
++    profile_prefs_.registry()->RegisterDictionaryPref(
++        prefs::kCloudChromeProfileSyncIdsByAccount);
++    RegisterSyncAccountLocalStatePrefs(local_state_.registry());
++  }
++
++  std::string Resolve(const std::string& subject, bool create) {
++    return ResolveProfileSyncId(&profile_prefs_, &local_state_, path_, subject,
++                                create);
++  }
++
++  TestingPrefServiceSimple profile_prefs_;
++  TestingPrefServiceSimple local_state_;
++  base::FilePath path_ = base::FilePath::FromUTF8Unsafe("/data/Profile 2");
++};
++
++TEST_F(ProfileSyncIdTest, AnIdIsMadeOnceAndKeptForTheAccount) {
++  // Nothing is made without an account, or when not asked to.
++  EXPECT_EQ("", Resolve("", /*create=*/true));
++  EXPECT_EQ("", Resolve(kAda, /*create=*/false));
++  EXPECT_TRUE(profile_prefs_.GetString(prefs::kCloudChromeProfileSyncId).empty());
++
++  const std::string id = Resolve(kAda, /*create=*/true);
++  EXPECT_TRUE(IsValidProfileSyncId(id));
++  EXPECT_EQ(id, Resolve(kAda, /*create=*/true));
++  EXPECT_EQ(id, Resolve(kAda, /*create=*/false));
++  EXPECT_EQ(id, profile_prefs_.GetString(prefs::kCloudChromeProfileSyncId));
++  EXPECT_EQ(kAda,
++            profile_prefs_.GetString(prefs::kCloudChromeProfileSyncIdOwner));
++  // With no account known, the current ID is still readable.
++  EXPECT_EQ(id, Resolve("", /*create=*/false));
++}
++
++TEST_F(ProfileSyncIdTest, AnotherAccountGetsItsOwnIdAndSwitchingBackFindsTheFirst) {
++  const std::string ada = Resolve(kAda, /*create=*/true);
++
++  // Bob signs in on the same profile: not Ada's ID, which the server gives to
++  // one account only.
++  EXPECT_EQ("", Resolve(kBob, /*create=*/false));
++  const std::string bob = Resolve(kBob, /*create=*/true);
++  EXPECT_TRUE(IsValidProfileSyncId(bob));
++  EXPECT_NE(ada, bob);
++  EXPECT_EQ(kBob,
++            profile_prefs_.GetString(prefs::kCloudChromeProfileSyncIdOwner));
++  EXPECT_EQ(bob, profile_prefs_.GetString(prefs::kCloudChromeProfileSyncId));
++
++  // Back to Ada: hers again, and Bob's is kept for later.
++  EXPECT_EQ(ada, Resolve(kAda, /*create=*/false));
++  EXPECT_EQ(bob, Resolve(kBob, /*create=*/false));
++  EXPECT_EQ(ada, Resolve(kAda, /*create=*/true));
++}
++
++TEST_F(ProfileSyncIdTest, AnIdFromBeforeOwnersWereRecordedGoesToTheFirstAccount) {
++  const std::string old_id = NewProfileSyncId();
++  profile_prefs_.SetString(prefs::kCloudChromeProfileSyncId, old_id);
++  EXPECT_EQ(old_id, Resolve(kAda, /*create=*/false));
++  EXPECT_EQ(kAda,
++            profile_prefs_.GetString(prefs::kCloudChromeProfileSyncIdOwner));
++  EXPECT_NE(old_id, Resolve(kBob, /*create=*/true));
++  EXPECT_EQ(old_id, Resolve(kAda, /*create=*/false));
++}
++
++TEST_F(ProfileSyncIdTest, AProfileCreatedFromTheAccountTakesItsPendingId) {
++  const std::string chosen = NewProfileSyncId();
++  BindPendingProfileSyncId(&local_state_, path_, kAda, chosen);
++
++  // The sync engine starts before anything else could name the profile: the
++  // first thing it asks for, with create on, is the chosen ID, not a new one.
++  EXPECT_EQ(chosen, Resolve(kAda, /*create=*/true));
++  EXPECT_EQ(chosen, profile_prefs_.GetString(prefs::kCloudChromeProfileSyncId));
++  EXPECT_EQ(chosen, Resolve(kAda, /*create=*/true));
++  // It was used up.
++  EXPECT_TRUE(local_state_.GetDict("cloud_chrome.tab_sync.pending_profile_ids")
++                  .empty());
++}
++
++TEST_F(ProfileSyncIdTest, APendingIdIsForItsAccountAndItsDirectoryOnly) {
++  const std::string chosen = NewProfileSyncId();
++  // Recorded for Ada; Bob is signed in when the profile starts.
++  BindPendingProfileSyncId(&local_state_, path_, kAda, chosen);
++  const std::string bob = Resolve(kBob, /*create=*/true);
++  EXPECT_NE(chosen, bob);
++
++  // A pending ID for a different directory does not apply here.
++  const base::FilePath other = base::FilePath::FromUTF8Unsafe("/data/Profile 9");
++  BindPendingProfileSyncId(&local_state_, other, kBob, NewProfileSyncId());
++  EXPECT_EQ(bob, Resolve(kBob, /*create=*/true));
++
++  // And a profile that already has an ID keeps it.
++  ForgetPendingProfileSyncId(&local_state_, other);
++  BindPendingProfileSyncId(&local_state_, path_, kBob, NewProfileSyncId());
++  EXPECT_EQ(bob, Resolve(kBob, /*create=*/true));
++}
++
++TEST_F(ProfileSyncIdTest, ATakenIdIsReplacedForThatAccountOnly) {
++  const std::string ada = Resolve(kAda, /*create=*/true);
++  const std::string replaced = RotateProfileSyncId(&profile_prefs_, kAda);
++  EXPECT_NE(ada, replaced);
++  EXPECT_EQ(replaced, Resolve(kAda, /*create=*/false));
++  // Another account's ID on this profile is not touched.
++  const std::string bob = Resolve(kBob, /*create=*/true);
++  EXPECT_EQ(replaced, Resolve(kAda, /*create=*/false));
++  EXPECT_EQ(bob, Resolve(kBob, /*create=*/false));
++}
++
++}  // namespace
++}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543b8ec8008
+index 0000000000000000000000000000000000000000..0d23ee173c021aed0996c28a5c4232de38df825c
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_browsertest.cc
-@@ -0,0 +1,860 @@
+@@ -0,0 +1,928 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -53838,6 +54328,7 @@ index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543
 +#include <map>
 +#include <memory>
 +#include <optional>
++#include <set>
 +#include <string>
 +#include <string_view>
 +#include <vector>
@@ -53872,6 +54363,7 @@ index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543
 +#include "chrome/browser/profiles/profile_attributes_storage.h"
 +#include "chrome/browser/profiles/profile_avatar_icon_util.h"
 +#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/sync/sync_service_factory.h"
 +#include "chrome/browser/ui/browser.h"
 +#include "chrome/browser/ui/browser_commands.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -53881,6 +54373,7 @@ index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543
 +#include "chrome/common/pref_names.h"
 +#include "chrome/test/base/in_process_browser_test.h"
 +#include "components/prefs/pref_service.h"
++#include "components/sync/service/sync_service_impl.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/test/browser_test.h"
 +#include "content/public/test/browser_test_utils.h"
@@ -54133,6 +54626,22 @@ index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543
 +
 +  size_t Count(std::string_view method, std::string_view path_prefix) {
 +    return Requests(method, path_prefix).size();
++  }
++
++  // The profile IDs the sync engines sent protocol commands for
++  // (POST /api/sync/<id>/command/; the recorder files non-PUTs under "GET").
++  std::set<std::string> CommandIds() {
++    std::set<std::string> ids;
++    for (const Recorded& request : Requests("GET", "/api/sync/")) {
++      const std::string_view tail = std::string_view(request.path).substr(
++          std::string_view("/api/sync/").size());
++      const size_t slash = tail.find('/');
++      if (slash != std::string_view::npos &&
++          tail.substr(slash).starts_with("/command")) {
++        ids.insert(std::string(tail.substr(0, slash)));
++      }
++    }
++    return ids;
 +  }
 +
 +  size_t SyncRequestCount() {
@@ -54628,7 +55137,9 @@ index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543
 +  EXPECT_EQ(other_id, available[0].profile_sync_id);
 +  EXPECT_EQ("Work laptop", available[0].name);
 +
-+  // Turning "Sync this profile" off takes it back, under the same ID.
++  // Turning "Sync this profile" off hides it, under the same ID. It is never a
++  // deletion: that would end the profile's sync data for every install of the
++  // account.
 +  prefs->SetBoolean(prefs::kCloudChromeProfileSyncEnabled, false);
 +  ASSERT_TRUE(base::test::RunUntil([&] {
 +    const std::vector<Recorded> puts = Requests("PUT", "/api/sync/profiles/");
@@ -54639,14 +55150,36 @@ index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543
 +    for (const base::Value& entry : *body->FindList("profiles")) {
 +      const base::DictValue& dict = entry.GetDict();
 +      if (*dict.FindString("profileSyncId") == id &&
-+          *dict.FindBool("deleted")) {
++          *dict.FindBool("hidden")) {
 +        return true;
 +      }
 +    }
 +    return false;
 +  }));
 +  EXPECT_EQ(id, prefs->GetString(prefs::kCloudChromeProfileSyncId));
++  for (const Recorded& put : Requests("PUT", "/api/sync/profiles/")) {
++    const std::optional<base::DictValue> body = ParseBody(put);
++    ASSERT_TRUE(body);
++    for (const base::Value& entry : *body->FindList("profiles")) {
++      EXPECT_FALSE(*entry.GetDict().FindBool("deleted"));
++    }
++  }
 +  prefs->SetBoolean(prefs::kCloudChromeProfileSyncEnabled, true);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    const std::vector<Recorded> puts = Requests("PUT", "/api/sync/profiles/");
++    const std::optional<base::DictValue> body = ParseBody(puts.back());
++    if (!body) {
++      return false;
++    }
++    for (const base::Value& entry : *body->FindList("profiles")) {
++      const base::DictValue& dict = entry.GetDict();
++      if (*dict.FindString("profileSyncId") == id &&
++          !*dict.FindBool("hidden")) {
++        return true;
++      }
++    }
++    return false;
++  }));
 +
 +  // Choosing the account's profile creates a local one bound to its ID.
 +  base::test::TestFuture<bool> created;
@@ -54672,6 +55205,31 @@ index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543
 +  }
 +  EXPECT_TRUE(bound->GetPrefs()->GetBoolean(
 +      prefs::kCloudChromeProfileSyncEnabled));
++  // Its sync engine is on the chosen profile's data from the start: the URL
++  // uses that ID, its commands go there, and no random ID was made on the way
++  // (which the server would have registered as a stray profile).
++  syncer::SyncServiceImpl* bound_sync =
++      SyncServiceFactory::GetAsSyncServiceImplForProfileForTesting(bound);
++  ASSERT_NE(nullptr, bound_sync);
++  ASSERT_TRUE(base::test::RunUntil([&] {
++    return bound_sync->GetSyncServiceUrlForDebugging().spec() ==
++           launcher_.GetURL("/api/sync/" + other_id).spec();
++  })) << bound_sync->GetSyncServiceUrlForDebugging().spec();
++  ASSERT_TRUE(base::test::RunUntil(
++      [&] { return CommandIds().contains(other_id); }));
++  for (const std::string& command_id : CommandIds()) {
++    EXPECT_TRUE(command_id == id || command_id == other_id) << command_id;
++  }
++  EXPECT_EQ(other_id, bound->GetPrefs()->GetString(
++                          prefs::kCloudChromeProfileSyncId));
++  for (const Recorded& put : Requests("PUT", "/api/sync/profiles/")) {
++    const std::optional<base::DictValue> body = ParseBody(put);
++    ASSERT_TRUE(body);
++    for (const base::Value& entry : *body->FindList("profiles")) {
++      const std::string& listed = *entry.GetDict().FindString("profileSyncId");
++      EXPECT_TRUE(listed == id || listed == other_id) << listed;
++    }
++  }
 +  // It is no longer on offer, and an unknown ID creates nothing.
 +  EXPECT_TRUE(sync()->AvailableAccountProfiles().empty());
 +  base::test::TestFuture<bool> again;
@@ -54686,10 +55244,10 @@ index 0000000000000000000000000000000000000000..f3bcfecca0282f08c890164fa5a77543
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..522062781556b71ce3396e72c2f375b66be99b84
+index 0000000000000000000000000000000000000000..f0f61d8627b4aadcc1de5ffba36634b92c3a0567
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.cc
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,405 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -55042,6 +55600,7 @@ index 0000000000000000000000000000000000000000..522062781556b71ce3396e72c2f375b6
 +    entry.Set("name", profile.name);
 +    entry.Set("avatarIndex", profile.avatar_index);
 +    entry.Set("deleted", profile.deleted);
++    entry.Set("hidden", profile.hidden);
 +    list.Append(std::move(entry));
 +  }
 +  return list;
@@ -55087,7 +55646,8 @@ index 0000000000000000000000000000000000000000..522062781556b71ce3396e72c2f375b6
 +        .name = Truncated(*name, kMaxNameBytes),
 +        .avatar_index = std::clamp(entry->FindInt("avatarIndex").value_or(0),
 +                                   0, kMaxAvatarIndex),
-+        .deleted = entry->FindBool("deleted").value_or(false)});
++        .deleted = entry->FindBool("deleted").value_or(false),
++        .hidden = entry->FindBool("hidden").value_or(false)});
 +  }
 +  return result;
 +}
@@ -55095,10 +55655,10 @@ index 0000000000000000000000000000000000000000..522062781556b71ce3396e72c2f375b6
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5b65eb318f0761298f7767b799b4cbbc1a7a2414
+index 0000000000000000000000000000000000000000..92fe414e210c06ca03a02e04641a71869c0d198d
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,196 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -55264,7 +55824,12 @@ index 0000000000000000000000000000000000000000..5b65eb318f0761298f7767b799b4cbbc
 +  std::string profile_sync_id;
 +  std::string name;
 +  int avatar_index = 0;
++  // The profile is deleted from the account: its sync data goes too. Only an
++  // explicit "delete from my account" sets it.
 +  bool deleted = false;
++  // The profile is not listed under "Profiles on your account", but its sync
++  // data stays and keeps syncing. What turning "Sync this profile" off does.
++  bool hidden = false;
 +
 +  bool operator==(const SyncedProfile&) const = default;
 +};
@@ -55292,10 +55857,10 @@ index 0000000000000000000000000000000000000000..5b65eb318f0761298f7767b799b4cbbc
 +#endif  // CHROME_BROWSER_CLOUD_CHROME_SYNC_CLOUD_TAB_SYNC_MODEL_H_
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model_unittest.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..51975da8e807ef05c2b6ed89d45a135ed9e0f80b
+index 0000000000000000000000000000000000000000..34c6dcab41b0ccc4bfd7bd218a41975fe67c6dd3
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_model_unittest.cc
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,345 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -55596,11 +56161,25 @@ index 0000000000000000000000000000000000000000..51975da8e807ef05c2b6ed89d45a135e
 +  EXPECT_EQ("Work", *entry.FindString("name"));
 +  EXPECT_EQ(3, *entry.FindInt("avatarIndex"));
 +  EXPECT_EQ(false, *entry.FindBool("deleted"));
++  EXPECT_EQ(false, *entry.FindBool("hidden"));
 +
 +  EXPECT_NE(ProfilesFingerprint(profiles),
 +            ProfilesFingerprint({{id, "Work", 4, false}}));
 +  EXPECT_NE(ProfilesFingerprint(profiles),
 +            ProfilesFingerprint({{id, "Work", 3, true}}));
++  // Hidden is not deleted: both are published and told apart.
++  EXPECT_NE(ProfilesFingerprint(profiles),
++            ProfilesFingerprint({{id, "Work", 3, false, true}}));
++  EXPECT_NE(ProfilesFingerprint({{id, "Work", 3, true, false}}),
++            ProfilesFingerprint({{id, "Work", 3, false, true}}));
++  const auto hidden_body = base::JSONReader::ReadDict(
++      BuildProfilesUploadBody({{id, "Work", 3, false, true}}),
++      base::JSON_PARSE_RFC);
++  ASSERT_TRUE(hidden_body);
++  const base::DictValue& hidden_entry =
++      (*hidden_body->FindList("profiles"))[0].GetDict();
++  EXPECT_EQ(false, *hidden_entry.FindBool("deleted"));
++  EXPECT_EQ(true, *hidden_entry.FindBool("hidden"));
 +
 +  const auto parsed = ParseProfilesResponse(
 +      R"({"profiles":[{"profileSyncId":")" + id +
@@ -55608,7 +56187,12 @@ index 0000000000000000000000000000000000000000..51975da8e807ef05c2b6ed89d45a135e
 +        {"profileSyncId":"bad","name":"x","avatarIndex":1,"deleted":false}]})");
 +  ASSERT_TRUE(parsed);
 +  ASSERT_EQ(1u, parsed->size());
-+  EXPECT_EQ((SyncedProfile{id, "Work", 3, true}), (*parsed)[0]);
++  EXPECT_EQ((SyncedProfile{id, "Work", 3, true, false}), (*parsed)[0]);
++  const auto hidden_parsed = ParseProfilesResponse(
++      R"({"profiles":[{"profileSyncId":")" + id +
++      R"(","name":"Work","avatarIndex":3,"deleted":false,"hidden":true}]})");
++  ASSERT_TRUE(hidden_parsed);
++  EXPECT_EQ((SyncedProfile{id, "Work", 3, false, true}), (*hidden_parsed)[0]);
 +  EXPECT_FALSE(ParseProfilesResponse("{}"));
 +
 +  // An avatar index outside Chromium's icon range never reaches a profile.
@@ -55624,10 +56208,10 @@ index 0000000000000000000000000000000000000000..51975da8e807ef05c2b6ed89d45a135e
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.cc b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f4418c69137
+index 0000000000000000000000000000000000000000..eaeda6aaa330920a54e4676c27b5cb360cfb3e88
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.cc
-@@ -0,0 +1,747 @@
+@@ -0,0 +1,832 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -55650,6 +56234,7 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
++#include "chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h"
 +#include "chrome/browser/global_features.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -55774,6 +56359,7 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +void CloudTabSyncService::RegisterLocalStatePrefs(
 +    PrefRegistrySimple* registry) {
 +  registry->RegisterListPref(kBoundProfilesPref);
++  RegisterSyncAccountLocalStatePrefs(registry);
 +  registry->RegisterBooleanPref(kSpacesUploadedPref, false);
 +}
 +
@@ -56001,6 +56587,11 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +  return result;
 +}
 +
++std::string CloudTabSyncService::subject_id() const {
++  account::CloudAccountService* account = account::CloudAccountService::Get();
++  return account ? account->subject_id() : std::string();
++}
++
 +std::vector<SyncedProfile> CloudTabSyncService::CollectProfiles(
 +    bool* any_enabled) {
 +  *any_enabled = false;
@@ -56016,23 +56607,26 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +      continue;
 +    }
 +    PrefService* prefs = profile->GetPrefs();
-+    std::string id = prefs->GetString(prefs::kCloudChromeProfileSyncId);
 +    const bool enabled =
 +        prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled);
++    // The ID is the current account's: made once per account, and the one a
++    // profile created from the account was given before its sync engine started.
++    const std::string id = ResolveProfileSyncId(
++        prefs, g_browser_process->local_state(), profile->GetPath(),
++        subject_id(), /*create=*/enabled);
++    if (!IsValidProfileSyncId(id)) {
++      continue;  // Not enabled, and never published: nothing to hide.
++    }
 +    if (enabled) {
-+      if (!IsValidProfileSyncId(id)) {
-+        // The ID is made once and never changes.
-+        id = NewProfileSyncId();
-+        prefs->SetString(prefs::kCloudChromeProfileSyncId, id);
-+      }
 +      RememberBoundProfile(id);
 +      *any_enabled = true;
-+    } else if (!IsValidProfileSyncId(id)) {
-+      continue;  // Never published: nothing to take back.
 +    }
 +    SyncedProfile entry;
 +    entry.profile_sync_id = id;
-+    entry.deleted = !enabled;
++    // Turning the toggle off hides the profile; it never deletes it. Deleting
++    // is a tombstone on the server that ends the profile's sync data for every
++    // install of the account.
++    entry.hidden = !enabled;
 +    if (ProfileAttributesEntry* attributes =
 +            storage.GetProfileAttributesWithPath(profile->GetPath())) {
 +      entry.name = base::UTF16ToUTF8(attributes->GetLocalProfileName());
@@ -56119,6 +56713,14 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +                                             std::optional<std::string> body,
 +                                             int status) {
 +  profiles_in_flight_ = false;
++  if (status == 409) {
++    // PROFILE_ID_TAKEN refuses the whole request, so none of this install's
++    // profiles would be published. Read the account's list to find the ones
++    // that are not its own, and give them new IDs.
++    profile_id_conflict_ = true;
++    last_poll_ = base::TimeTicks();
++    return;
++  }
 +  if (!IsSuccess(status)) {
 +    return;
 +  }
@@ -56207,8 +56809,14 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +  if (!profiles) {
 +    return;
 +  }
-+  std::erase_if(*profiles,
-+                [](const SyncedProfile& profile) { return profile.deleted; });
++  if (profile_id_conflict_) {
++    profile_id_conflict_ = false;
++    ReplaceTakenProfileIds(*profiles);
++  }
++  // Deleted and hidden profiles are not offered.
++  std::erase_if(*profiles, [](const SyncedProfile& profile) {
++    return profile.deleted || profile.hidden;
++  });
 +  if (*profiles == account_profiles_) {
 +    return;
 +  }
@@ -56217,6 +56825,41 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +}
 +
 +// --- Profiles on the account ---
++
++void CloudTabSyncService::ReplaceTakenProfileIds(
++    const std::vector<SyncedProfile>& account_list) {
++  ProfileManager* manager =
++      g_browser_process ? g_browser_process->profile_manager() : nullptr;
++  const std::string subject = subject_id();
++  if (!manager || subject.empty()) {
++    return;
++  }
++  bool replaced = false;
++  for (Profile* profile : manager->GetLoadedProfiles()) {
++    if (!IsPublishableProfile(profile) || !profile->GetPrefs()) {
++      continue;
++    }
++    PrefService* prefs = profile->GetPrefs();
++    const std::string id = ResolveProfileSyncId(
++        prefs, g_browser_process->local_state(), profile->GetPath(), subject,
++        /*create=*/false);
++    if (!IsValidProfileSyncId(id)) {
++      continue;
++    }
++    // An ID the account does not list was refused: another account owns it.
++    const bool ours = std::any_of(
++        account_list.begin(), account_list.end(),
++        [&](const SyncedProfile& listed) { return listed.profile_sync_id == id; });
++    if (!ours) {
++      RememberBoundProfile(RotateProfileSyncId(prefs, subject));
++      replaced = true;
++    }
++  }
++  if (replaced) {
++    // Publish again with the new IDs.
++    profiles_tracker_ = UploadChangeTracker();
++  }
++}
 +
 +void CloudTabSyncService::RememberBoundProfile(
 +    const std::string& profile_sync_id) {
@@ -56267,7 +56910,8 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +    return result;
 +  }
 +  for (const SyncedProfile& profile : account_profiles_) {
-+    if (!profile.deleted && !IsBoundLocally(profile.profile_sync_id)) {
++    if (!profile.deleted && !profile.hidden &&
++        !IsBoundLocally(profile.profile_sync_id)) {
 +      result.push_back(profile);
 +    }
 +  }
@@ -56289,6 +56933,19 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +  // Claim the ID before the profile exists, so a second click cannot create a
 +  // second profile for it.
 +  RememberBoundProfile(profile_sync_id);
++  // The new profile's sync engine starts as soon as its services exist, before
++  // the callback below runs, and an engine without an ID makes a random one
++  // and syncs to it. So the ID is recorded for the directory the profile is
++  // about to get, and the sync account source takes it from there.
++  const std::string subject = subject_id();
++  ProfileManager* manager =
++      g_browser_process ? g_browser_process->profile_manager() : nullptr;
++  base::FilePath expected_path;
++  if (manager && !subject.empty()) {
++    expected_path = manager->GetNextExpectedProfileDirectoryPath();
++    BindPendingProfileSyncId(g_browser_process->local_state(), expected_path,
++                             subject, profile_sync_id);
++  }
 +  ProfileManager::CreateMultiProfileAsync(
 +      base::UTF8ToUTF16(it->name),
 +      // The server's number is not trusted: an index with no icon crashes
@@ -56297,14 +56954,25 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +      /*is_hidden=*/false,
 +      base::BindOnce(
 +          [](base::WeakPtr<CloudTabSyncService> service,
-+             std::string profile_sync_id, base::OnceCallback<void(bool)> done,
++             std::string profile_sync_id, std::string subject,
++             base::FilePath expected_path, base::OnceCallback<void(bool)> done,
 +             Profile* profile) {
++            if (!expected_path.empty()) {
++              ForgetPendingProfileSyncId(g_browser_process->local_state(),
++                                         expected_path);
++            }
 +            if (!profile || !profile->GetPrefs()) {
 +              std::move(done).Run(false);
 +              return;
 +            }
-+            profile->GetPrefs()->SetString(prefs::kCloudChromeProfileSyncId,
-+                                           profile_sync_id);
++            // Normally already bound by the sync account source; this covers a
++            // profile that was not created in the expected directory.
++            if (!subject.empty()) {
++              BindProfileSyncId(profile->GetPrefs(), subject, profile_sync_id);
++            } else {
++              profile->GetPrefs()->SetString(prefs::kCloudChromeProfileSyncId,
++                                             profile_sync_id);
++            }
 +            profile->GetPrefs()->SetBoolean(
 +                prefs::kCloudChromeProfileSyncEnabled, true);
 +            profiles::SwitchToProfile(profile->GetPath(),
@@ -56314,7 +56982,8 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +              service->Notify();
 +            }
 +          },
-+          weak_factory_.GetWeakPtr(), profile_sync_id, std::move(callback)));
++          weak_factory_.GetWeakPtr(), profile_sync_id, subject,
++          std::move(expected_path), std::move(callback)));
 +}
 +
 +// --- HTTP ---
@@ -56377,10 +57046,10 @@ index 0000000000000000000000000000000000000000..a5ebbc3bc2fedbf3e683f53b08090f44
 +}  // namespace cloud_chrome::tab_sync
 diff --git a/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4f0ed5a1fcbace6c52da5c7896510e5a4189f86
+index 0000000000000000000000000000000000000000..b0057287b08cfd3080bfb0dd364d33ccb1e3a12a
 --- /dev/null
 +++ b/chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,206 @@
 +// Copyright 2026 The Cloud Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -56503,6 +57172,11 @@ index 0000000000000000000000000000000000000000..a4f0ed5a1fcbace6c52da5c7896510e5
 +  bool IsAnyWindowFocused() const;
 +  std::vector<LocalSpace> CollectLocalSpaces(bool* any_enabled) const;
 +  std::vector<SyncedProfile> CollectProfiles(bool* any_enabled);
++  // The account's stable id (subject), or empty while signed out.
++  std::string subject_id() const;
++  // Gives local profiles an ID of their own when the server says the one they
++  // use belongs to another account (409 PROFILE_ID_TAKEN).
++  void ReplaceTakenProfileIds(const std::vector<SyncedProfile>& account_list);
 +  std::string DeviceName() const;
 +
 +  // True when the install token is known. Otherwise starts fetching it and
@@ -56552,6 +57226,9 @@ index 0000000000000000000000000000000000000000..a4f0ed5a1fcbace6c52da5c7896510e5
 +  UploadChangeTracker profiles_tracker_;
 +  bool spaces_in_flight_ = false;
 +  bool profiles_in_flight_ = false;
++  // The server refused the last profile upload because an ID is owned by
++  // another account; the next poll of the account's list finds which.
++  bool profile_id_conflict_ = false;
 +  base::TimeTicks last_poll_;
 +
 +  std::vector<DeviceSnapshot> devices_;
@@ -57970,7 +58647,7 @@ index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..4002fc7e3a5ca3a0040b7fa8bd9b11c5
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..a7b4f864d5d3c894330536f59b2cf7b354f506f3 100644
+index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..66bc53fb0de69ffa2eebf83b657a016cb6ceb229 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -24,6 +24,13 @@
@@ -58004,7 +58681,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..a7b4f864d5d3c894330536f59b2cf7b3
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -1740,6 +1757,14 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1740,6 +1757,17 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -58016,6 +58693,9 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..a7b4f864d5d3c894330536f59b2cf7b3
 +  registry->RegisterBooleanPref(prefs::kCloudChromeTabSyncEnabled, true);
 +  registry->RegisterBooleanPref(prefs::kCloudChromeProfileSyncEnabled, true);
 +  registry->RegisterStringPref(prefs::kCloudChromeProfileSyncId, std::string());
++  registry->RegisterStringPref(prefs::kCloudChromeProfileSyncIdOwner,
++                               std::string());
++  registry->RegisterDictionaryPref(prefs::kCloudChromeProfileSyncIdsByAccount);
    // User prefs. Please keep this list alphabetized.
    AccessibilityLabelsService::RegisterProfilePrefs(registry);
    registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
@@ -63505,7 +64185,7 @@ index 7d4c893cbcd995c48a00631f9cbfd736fb188e63..27b3bedc635a7b288966b63cdfe838de
  
  // static
 diff --git a/chrome/browser/sync/sync_service_factory.cc b/chrome/browser/sync/sync_service_factory.cc
-index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..75bf3e79dc7907f1b13230daa885390421dcb68a 100644
+index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..8e3133966ea112bad7e93bd7cc24d3937b825c98 100644
 --- a/chrome/browser/sync/sync_service_factory.cc
 +++ b/chrome/browser/sync/sync_service_factory.cc
 @@ -15,6 +15,9 @@
@@ -63518,7 +64198,7 @@ index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..75bf3e79dc7907f1b13230daa8853904
  #include "chrome/browser/autofill/personal_data_manager_factory.h"
  #include "chrome/browser/bookmarks/bookmark_model_factory.h"
  #include "chrome/browser/browser_process.h"
-@@ -406,6 +409,12 @@ std::unique_ptr<KeyedService> BuildSyncService(
+@@ -406,6 +409,13 @@ std::unique_ptr<KeyedService> BuildSyncService(
    CHECK(profiles::IsRegularUserProfile(profile));
  
    init_params.sync_client = BuildSyncClient(profile);
@@ -63526,7 +64206,8 @@ index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..75bf3e79dc7907f1b13230daa8853904
 +  // CloudChromium: sync runs against the CloudChromium account and its token
 +  // rather than a Google account (design 04-account-sync, section F).
 +  init_params.custom_account_source =
-+      cloud_chrome::tab_sync::CloudSyncAccountSource::CreateForProfile(profile->GetPrefs());
++      cloud_chrome::tab_sync::CloudSyncAccountSource::CreateForProfile(profile->GetPrefs(),
++                                                   profile->GetPath());
 +#endif
    init_params.url_loader_factory = profile->GetDefaultStoragePartition()
                                         ->GetURLLoaderFactoryForBrowserProcess();
@@ -74462,10 +75143,10 @@ index 58a7df2b46a1479924464c847d7879d02baa9694..11e4b9337fb6ac134b5a524122c1d3d7
  inline constexpr char kEnableBookmarkUndo[] = "enable-bookmark-undo";
  
 diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
-index a4b175a64f5a58eec344df0b38c49df459f16ba7..b2b74bcc7e6fcea18e85800d7518c8b06217f8c3 100644
+index a4b175a64f5a58eec344df0b38c49df459f16ba7..8e47553ff00c1efd464ba5bf9725f2314a74051c 100644
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
-@@ -3296,6 +3296,47 @@ inline constexpr char kCpuPerformanceTierOverride[] =
+@@ -3296,6 +3296,59 @@ inline constexpr char kCpuPerformanceTierOverride[] =
  // Value indicating that the CPU performance tier has not been overridden.
  inline constexpr int kCpuPerformanceTierOverrideNone = -1;
  
@@ -74503,6 +75184,18 @@ index a4b175a64f5a58eec344df0b38c49df459f16ba7..b2b74bcc7e6fcea18e85800d7518c8b0
 +// the profile it stands for.
 +inline constexpr char kCloudChromeProfileSyncId[] =
 +    "cloud_chrome.profile_sync_id";
++
++// Cloud Chromium: the account (subject) that kCloudChromeProfileSyncId
++// belongs to. An ID names the profile's sync data on one account's server
++// store, so a different account signing in to this profile gets an ID of its
++// own (kCloudChromeProfileSyncIdsByAccount), not this one.
++inline constexpr char kCloudChromeProfileSyncIdOwner[] =
++    "cloud_chrome.profile_sync_id_owner";
++
++// Cloud Chromium: dictionary of account subject to the profile sync ID this
++// profile uses on that account. Switching back to an account finds its ID.
++inline constexpr char kCloudChromeProfileSyncIdsByAccount[] =
++    "cloud_chrome.profile_sync_ids_by_account";
 +
 +// Cloud Chromium: whether the user dismissed the first-run Cloud browsing hint
 +// card in the Space sidebar. Persisted so the hint is shown only until it is
@@ -74974,6 +75667,35 @@ index 5f58c26466f0c0465d3b3edd715b59d28957d393..87d1a374a70e09d8b24a8a9b7e850a87
      </message>
    </if>
  </grit-part>
+diff --git a/components/safe_browsing/core/browser/sync/sync_utils.cc b/components/safe_browsing/core/browser/sync/sync_utils.cc
+index 6c02ebe76b1c80ba2aed04cfb98c3168efa9ea3f..c91f7b7dfb93d806f8aad44b5df8b238c3215b83 100644
+--- a/components/safe_browsing/core/browser/sync/sync_utils.cc
++++ b/components/safe_browsing/core/browser/sync/sync_utils.cc
+@@ -49,6 +49,7 @@ bool SyncUtils::AreSigninAndSyncSetUpForSafeBrowsingTokenFetches(
+ // here instead.
+ bool SyncUtils::IsHistorySyncEnabled(syncer::SyncService* sync_service) {
+   return sync_service && !sync_service->IsLocalSyncEnabled() &&
++         sync_service->UploadsToGoogle() &&
+          sync_service->GetActiveDataTypes().Has(
+              syncer::HISTORY_DELETE_DIRECTIVES);
+ }
+diff --git a/components/safe_browsing/core/browser/sync/sync_utils_unittest.cc b/components/safe_browsing/core/browser/sync/sync_utils_unittest.cc
+index 28eb41eb967654cd1bd86089c373b0a098d363a6..0dc2c00b565aed33fb93df192d94590a62faa4f0 100644
+--- a/components/safe_browsing/core/browser/sync/sync_utils_unittest.cc
++++ b/components/safe_browsing/core/browser/sync/sync_utils_unittest.cc
+@@ -106,6 +106,12 @@ TEST_F(SyncUtilsTest, IsHistorySyncEnabled) {
+ 
+   sync_service.SetLocalSyncEnabled(false);
+ 
++  // Sync goes to a custom server (a CloudChromium account), not to Google.
++  ASSERT_TRUE(SyncUtils::IsHistorySyncEnabled(&sync_service));
++  sync_service.SetUploadsToGoogle(false);
++  EXPECT_FALSE(SyncUtils::IsHistorySyncEnabled(&sync_service));
++  sync_service.SetUploadsToGoogle(true);
++
+   // The sync machinery is disabled for some reason (e.g. via enterprise
+   // policy).
+   ASSERT_TRUE(SyncUtils::IsHistorySyncEnabled(&sync_service));
 diff --git a/components/search_engine_choice_strings.grdp b/components/search_engine_choice_strings.grdp
 index cc85a72337f126301cb36d578413313dff2b082e..5f95f7e4ca9fead11ec5aa0e034ea0e95d26e36f 100644
 --- a/components/search_engine_choice_strings.grdp
@@ -75539,7 +76261,7 @@ index 7233e047cff63645c1e02b5574a041f51cbf66dd..2b7406f7e7c027ba6f878358a4e66eda
    // If RequestAccessToken fails with transient error then retry requesting
    // access token with exponential backoff.
 diff --git a/components/sync/service/sync_auth_manager_unittest.cc b/components/sync/service/sync_auth_manager_unittest.cc
-index a63b3de92c2568feb0d89f2355962409d578e7c9..6d56a143334860091f793535bdf2462ad2635f61 100644
+index a63b3de92c2568feb0d89f2355962409d578e7c9..9ea7fff8355fe51974f1ef85f80320fb6e37c4cb 100644
 --- a/components/sync/service/sync_auth_manager_unittest.cc
 +++ b/components/sync/service/sync_auth_manager_unittest.cc
 @@ -4,6 +4,9 @@
@@ -75561,7 +76283,7 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..6d56a143334860091f793535bdf2462a
  #include "net/base/net_errors.h"
  #include "services/network/test/test_url_loader_factory.h"
  #include "testing/gmock/include/gmock/gmock.h"
-@@ -1283,6 +1288,138 @@ TEST_P(SyncAuthManagerTest, FetchAccessTokenReturnsEmptyTokenOnPermanentError) {
+@@ -1283,6 +1288,226 @@ TEST_P(SyncAuthManagerTest, FetchAccessTokenReturnsEmptyTokenOnPermanentError) {
                CREDENTIALS_REJECTED_BY_SERVER));
  }
  
@@ -75573,7 +76295,16 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..6d56a143334860091f793535bdf2462a
 +  bool IsLoaded() const override { return loaded_; }
 +  void FetchAccessToken(TokenCallback callback) override {
 +    ++token_requests_;
-+    if (token_.empty()) {
++    if (hold_) {
++      // Like the real source, whose token comes from an asynchronous
++      // registration: the answer arrives later, with the token of this moment.
++      held_.push_back({std::move(callback), token_});
++      return;
++    }
++    Answer(std::move(callback), token_);
++  }
++  void Answer(TokenCallback callback, const std::string& token) {
++    if (token.empty()) {
 +      std::move(callback).Run(
 +          GoogleServiceAuthError::FromConnectionError(net::ERR_FAILED),
 +          signin::AccessTokenInfo());
@@ -75581,7 +76312,15 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..6d56a143334860091f793535bdf2462a
 +    }
 +    std::move(callback).Run(GoogleServiceAuthError::AuthErrorNone(),
 +                            signin::AccessTokenInfo(
-+                                token_, base::Time::Now() + base::Hours(1), ""));
++                                token, base::Time::Now() + base::Hours(1), ""));
++  }
++  // Holds the answers to token requests until ReleaseHeld().
++  void HoldTokens() { hold_ = true; }
++  size_t held() const { return held_.size(); }
++  void ReleaseHeld(size_t index) {
++    Held entry = std::move(held_[index]);
++    held_.erase(held_.begin() + index);
++    Answer(std::move(entry.callback), entry.token);
 +  }
 +  void SetAccountChangedCallback(base::RepeatingClosure callback) override {
 +    changed_ = std::move(callback);
@@ -75590,9 +76329,10 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..6d56a143334860091f793535bdf2462a
 +    return "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
 +  }
 +
-+  void SignIn(const std::string& token) {
++  void SignIn(const std::string& token,
++              const std::string& subject = "subject-1") {
 +    account_ = CoreAccountInfo();
-+    account_->gaia = GaiaId("subject-1");
++    account_->gaia = GaiaId(subject);
 +    account_->account_id = CoreAccountId::FromGaiaId(account_->gaia);
 +    account_->email = "ada@example.test";
 +    token_ = token;
@@ -75611,6 +76351,12 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..6d56a143334860091f793535bdf2462a
 +  int token_requests_ = 0;
 +
 + private:
++  struct Held {
++    TokenCallback callback;
++    std::string token;
++  };
++  bool hold_ = false;
++  std::vector<Held> held_;
 +  std::optional<CoreAccountInfo> account_;
 +  std::string token_;
 +  bool loaded_ = false;
@@ -75686,6 +76432,70 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..6d56a143334860091f793535bdf2462a
 +  EXPECT_TRUE(auth_manager->GetCredentials().access_token_info.token.empty());
 +  EXPECT_TRUE(auth_manager->IsRetryingAccessTokenFetchForTest());
 +  EXPECT_FALSE(auth_manager->IsSyncPaused());
++}
++
++// The real source answers asynchronously (the install may have to register
++// first), so the fetch is in flight for a while.
++TEST_P(SyncAuthManagerCustomAccountTest, AuthErrorWhileTheFetchIsPendingAsksOnce) {
++  std::unique_ptr<SyncAuthManager> auth_manager = CreateWithSource();
++  auth_manager->RegisterForAuthNotifications();
++  source_->HoldTokens();
++  source_->SignIn("bearer-1");
++
++  auth_manager->ConnectionOpened();
++  ASSERT_EQ(1, source_->token_requests_);
++  ASSERT_EQ(1u, source_->held());
++  EXPECT_TRUE(auth_manager->GetCredentials().access_token_info.token.empty());
++
++  // The connection reports a rejected token before the first answer: no second
++  // request goes out, and nothing is scheduled.
++  auth_manager->ConnectionStatusChanged(CONNECTION_AUTH_ERROR);
++  EXPECT_EQ(1, source_->token_requests_);
++  EXPECT_FALSE(auth_manager->IsRetryingAccessTokenFetchForTest());
++
++  source_->ReleaseHeld(0);
++  EXPECT_EQ("bearer-1", auth_manager->GetCredentials().access_token_info.token);
++  EXPECT_EQ(1, source_->token_requests_);
++}
++
++TEST_P(SyncAuthManagerCustomAccountTest, SignOutWhileTheFetchIsPendingDropsTheLateToken) {
++  std::unique_ptr<SyncAuthManager> auth_manager = CreateWithSource();
++  auth_manager->RegisterForAuthNotifications();
++  source_->HoldTokens();
++  source_->SignIn("bearer-1");
++  auth_manager->ConnectionOpened();
++  ASSERT_EQ(1u, source_->held());
++
++  source_->SignOut();
++  EXPECT_TRUE(auth_manager->GetActiveAccountInfo().account_info.IsEmpty());
++
++  // The answer that arrives afterwards is ignored: no token, no crash, no
++  // credentials for a signed-out account.
++  source_->ReleaseHeld(0);
++  EXPECT_TRUE(auth_manager->GetCredentials().access_token_info.token.empty());
++  EXPECT_FALSE(auth_manager->IsRetryingAccessTokenFetchForTest());
++}
++
++TEST_P(SyncAuthManagerCustomAccountTest, SwitchingAccountsWhileTheFetchIsPendingUsesOnlyTheSecondToken) {
++  std::unique_ptr<SyncAuthManager> auth_manager = CreateWithSource();
++  auth_manager->RegisterForAuthNotifications();
++  source_->HoldTokens();
++  source_->SignIn("bearer-a", "subject-a");
++  auth_manager->ConnectionOpened();
++  ASSERT_EQ(1u, source_->held());
++
++  // Account B signs in before A's token arrived; the engine reconnects.
++  source_->SignIn("bearer-b", "subject-b");
++  EXPECT_EQ("subject-b", auth_manager->GetActiveAccountInfo().account_info.gaia.ToString());
++  auth_manager->ConnectionClosed();
++  auth_manager->ConnectionOpened();
++  ASSERT_EQ(2u, source_->held());
++
++  // A's late answer comes first and is ignored; B's is the one used.
++  source_->ReleaseHeld(0);
++  EXPECT_TRUE(auth_manager->GetCredentials().access_token_info.token.empty());
++  source_->ReleaseHeld(0);
++  EXPECT_EQ("bearer-b", auth_manager->GetCredentials().access_token_info.token);
 +}
 +
 +TEST_P(SyncAuthManagerCustomAccountTest, SignedOutOnceLoaded) {
@@ -75906,11 +76716,44 @@ index 404f1d2ea454a1361f895e16669b12b7b75216aa..c2f1e96ac08c1725b3265985308f2738
  TEST_F(SyncPrefsTest, EncryptionBootstrapTokenPerAccountSignedOut) {
    scoped_refptr<os_crypt_async::Encryptor> encryptor =
        os_crypt_async::GetTestEncryptorForTesting();
+diff --git a/components/sync/service/sync_service.cc b/components/sync/service/sync_service.cc
+index 20f88ed604fc753b8745ff1914403fcf63c68438..a16cfa69f774a8fa31f7e8a1f7abc0cafb6f1bbd 100644
+--- a/components/sync/service/sync_service.cc
++++ b/components/sync/service/sync_service.cc
+@@ -20,6 +20,10 @@ SyncSetupInProgressHandle::~SyncSetupInProgressHandle() {
+   std::move(on_destroy_).Run();
+ }
+ 
++bool SyncService::UploadsToGoogle() const {
++  return true;
++}
++
+ bool SyncService::HasCompletedSyncCycle() const {
+   // Stats on the last Sync cycle are only available in internal "for debugging"
+   // information. Better to access that here than making clients do it.
+diff --git a/components/sync/service/sync_service.h b/components/sync/service/sync_service.h
+index 4b6a81215bfd9ba4269728063e43c45f24faaa90..7a6d969c9e679577d5653628631d97002e0263c0 100644
+--- a/components/sync/service/sync_service.h
++++ b/components/sync/service/sync_service.h
+@@ -330,6 +330,13 @@ class SyncService : public KeyedService {
+   // etc. is considered not granted.
+   virtual bool IsLocalSyncEnabled() const = 0;
+ 
++  // CloudChromium: false when sync talks to a custom, non-Google server (a
++  // CloudChromium account). Chromium features read an active sync type as
++  // consent to send the same data to Google (favicon, page image and Safe
++  // Browsing services, URL-keyed data collection), so GetUploadToGoogleState()
++  // reports NOT_ACTIVE for such a service, as it does for local sync.
++  virtual bool UploadsToGoogle() const;
++
+   // Information about the primary account. Note that this account doesn't
+   // necessarily have Sync consent (in that case, only Sync-the-transport may be
+   // running).
 diff --git a/components/sync/service/sync_service_impl.cc b/components/sync/service/sync_service_impl.cc
-index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce47450a0b4ec9 100644
+index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a64e5a22a3 100644
 --- a/components/sync/service/sync_service_impl.cc
 +++ b/components/sync/service/sync_service_impl.cc
-@@ -89,6 +89,29 @@ namespace syncer {
+@@ -89,6 +89,31 @@ namespace syncer {
  
  namespace {
  
@@ -75925,7 +76768,9 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
 +    case AUTOFILL_WALLET_CREDENTIAL:
 +    case AUTOFILL_VALUABLE:
 +    case AUTOFILL_VALUABLE_METADATA:
-+    case CONTACT_INFO:
++    // CONTACT_INFO is not here: it carries autofill addresses (the AUTOFILL
++    // controllers have no account-store delegate in transport mode), and is an
++    // ordinary client-tagged type that the CloudChromium server stores.
 +    case SHARED_TAB_GROUP_DATA:
 +    case SHARED_TAB_GROUP_ACCOUNT_DATA:
 +    case SHARED_COMMENT:
@@ -75940,7 +76785,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
  BASE_FEATURE(kSyncUnsubscribeFromTypesWithPermanentErrors,
               base::FEATURE_ENABLED_BY_DEFAULT);
  
-@@ -233,7 +256,8 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
+@@ -233,7 +258,8 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
        auth_manager_(std::make_unique<SyncAuthManager>(
            identity_manager_,
            /*delegate=*/this,
@@ -75950,7 +76795,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
        channel_(init_params.channel),
        debug_identifier_(std::move(init_params.debug_identifier)),
        sync_service_url_(
-@@ -251,6 +275,12 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
+@@ -251,6 +277,12 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
    // shouldn't be instantiated.
    DCHECK(IsSyncAllowedByFlag());
  
@@ -75963,13 +76808,13 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
    sync_stopped_reporter_ = std::make_unique<SyncStoppedReporter>(
        sync_service_url_, MakeUserAgentForSync(channel_), url_loader_factory_);
  
-@@ -308,6 +338,14 @@ SyncServiceImpl::~SyncServiceImpl() {
+@@ -308,6 +340,14 @@ SyncServiceImpl::~SyncServiceImpl() {
  void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
  
 +  if (auth_manager_->custom_account_source()) {
 +    // CloudChromium: types that only exist in Google's services (Wallet,
-+    // contact info, shared tab groups, send tab to self) are never offered.
++    // shared tab groups, send tab to self) are never offered.
 +    std::erase_if(controllers, [](const std::unique_ptr<DataTypeController>& c) {
 +      return IsGoogleOnlyDataType(c->type());
 +    });
@@ -75978,7 +76823,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
    data_type_manager_ = std::make_unique<DataTypeManagerImpl>(
        std::move(controllers), &crypto_, this);
  
-@@ -323,14 +361,17 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
+@@ -323,14 +363,17 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
      // Trigger a refresh when additional data types get enabled for
      // invalidations. This is needed to get the latest data after subscribing
      // for the updates.
@@ -76001,7 +76846,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
        // Start receiving invalidations as soon as possible since GCMDriver drops
        // incoming FCM messages otherwise. The messages will be collected by
        // SyncInvalidationsService until sync engine is initialized and ready to
-@@ -436,6 +477,28 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
+@@ -436,6 +479,28 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
        sync_client_->GetIdentityManager(), sync_service_url_);
  }
  
@@ -76030,7 +76875,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
  void SyncServiceImpl::StartSyncingWithServer() {
    if (engine_) {
      engine_->StartSyncingWithServer();
-@@ -636,6 +699,7 @@ void SyncServiceImpl::TryStartImpl(
+@@ -636,6 +701,7 @@ void SyncServiceImpl::TryStartImpl(
    params.encryption_observer_proxy = crypto_.GetEncryptionObserverProxy();
  
    params.extensions_activity = sync_client_->GetExtensionsActivity();
@@ -76038,7 +76883,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
    params.service_url = sync_service_url_;
    params.http_factory_getter = base::BindOnce(
        create_http_post_provider_factory_override_for_test_.value_or(
-@@ -662,7 +726,9 @@ void SyncServiceImpl::TryStartImpl(
+@@ -662,7 +728,9 @@ void SyncServiceImpl::TryStartImpl(
      // Ensures that invalidations are enabled, e.g. when the sync was just
      // enabled or after the engine was stopped with clearing data. Note that
      // invalidations are not supported for local sync.
@@ -76049,7 +76894,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
    }
  
    engine_->Initialize(std::move(params));
-@@ -741,12 +807,16 @@ std::unique_ptr<SyncEngine> SyncServiceImpl::ResetEngine(
+@@ -741,12 +809,16 @@ std::unique_ptr<SyncEngine> SyncServiceImpl::ResetEngine(
        RemoveClientFromServer();
        break;
      case ShutdownReason::DISABLE_SYNC_AND_CLEAR_DATA: {
@@ -76068,8 +76913,21 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..03e170f1cfea0f0dbdb81bb464ce4745
        break;
    }
  
+@@ -1585,6 +1657,12 @@ SyncServiceImpl::GetSetupInProgressHandle() {
+                           weak_factory_.GetWeakPtr()));
+ }
+ 
++bool SyncServiceImpl::UploadsToGoogle() const {
++  // A custom account source means a CloudChromium account and server: nothing
++  // that syncs there is data Google receives.
++  return !auth_manager_->custom_account_source();
++}
++
+ bool SyncServiceImpl::IsLocalSyncEnabled() const {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+   return sync_prefs_.IsLocalSyncEnabled();
 diff --git a/components/sync/service/sync_service_impl.h b/components/sync/service/sync_service_impl.h
-index b963a2639297fdb169017709b1ef6193ad20af76..17775381b6eda36a01c39ba4bf371041f96e2956 100644
+index b963a2639297fdb169017709b1ef6193ad20af76..2d52d0321caa841a8c2729b8a9964eadaba882bd 100644
 --- a/components/sync/service/sync_service_impl.h
 +++ b/components/sync/service/sync_service_impl.h
 @@ -41,6 +41,7 @@
@@ -76090,7 +76948,15 @@ index b963a2639297fdb169017709b1ef6193ad20af76..17775381b6eda36a01c39ba4bf371041
    };
  
    explicit SyncServiceImpl(InitParams init_params);
-@@ -369,6 +373,15 @@ class SyncServiceImpl : public SyncService,
+@@ -128,6 +132,7 @@ class SyncServiceImpl : public SyncService,
+   TransportState GetTransportState() const override;
+   UserActionableError GetUserActionableError() const override;
+   bool IsLocalSyncEnabled() const override;
++  bool UploadsToGoogle() const override;
+   CoreAccountInfo GetAccountInfo() const override;
+   bool HasSyncConsent() const override;
+   GoogleServiceAuthError GetAuthError() const override;
+@@ -369,6 +374,15 @@ class SyncServiceImpl : public SyncService,
    // Called when configuration is complete.
    void StartSyncingWithServer();
  
@@ -76106,7 +76972,7 @@ index b963a2639297fdb169017709b1ef6193ad20af76..17775381b6eda36a01c39ba4bf371041
    // Notify all observers that a change has occurred.
    void NotifyObservers();
  
-@@ -471,7 +484,8 @@ class SyncServiceImpl : public SyncService,
+@@ -471,7 +485,8 @@ class SyncServiceImpl : public SyncService,
    const std::string debug_identifier_;
  
    // This specifies where to find the sync server.
@@ -76116,6 +76982,199 @@ index b963a2639297fdb169017709b1ef6193ad20af76..17775381b6eda36a01c39ba4bf371041
  
    // A utility object containing logic and state relating to encryption.
    SyncServiceCrypto crypto_;
+diff --git a/components/sync/service/sync_service_impl_unittest.cc b/components/sync/service/sync_service_impl_unittest.cc
+index 78d104372f08485d1a57af21149f11d21c90cd65..02159c700da310e493bb4a067e8329db8ac93c87 100644
+--- a/components/sync/service/sync_service_impl_unittest.cc
++++ b/components/sync/service/sync_service_impl_unittest.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <map>
+ #include <memory>
++#include <optional>
+ #include <string>
+ #include <utility>
+ 
+@@ -56,7 +57,10 @@
+ #include "components/sync/test/sync_service_impl_bundle.h"
+ #include "components/sync_preferences/testing_pref_service_syncable.h"
+ #include "components/trusted_vault/test/fake_trusted_vault_client.h"
++#include "components/signin/public/identity_manager/access_token_info.h"
++#include "components/sync/service/sync_custom_account_source.h"
+ #include "google_apis/gaia/gaia_id.h"
++#include "google_apis/gaia/google_service_auth_error.h"
+ #include "testing/gmock/include/gmock/gmock.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+@@ -87,6 +91,42 @@ namespace {
+ 
+ constexpr char kTestUser[] = "test_user@gmail.com";
+ 
++// CloudChromium: a custom account source stands for a CloudChromium account,
++// which syncs to its own server and never to Google.
++class FakeCloudAccountSource : public SyncCustomAccountSource {
++ public:
++  std::optional<CoreAccountInfo> GetAccount() const override { return account_; }
++  bool IsLoaded() const override { return true; }
++  void FetchAccessToken(TokenCallback callback) override {
++    std::move(callback).Run(
++        GoogleServiceAuthError::AuthErrorNone(),
++        signin::AccessTokenInfo("cloud-token", base::Time::Now() + base::Hours(1),
++                                ""));
++  }
++  void SetAccountChangedCallback(base::RepeatingClosure callback) override {
++    changed_ = std::move(callback);
++  }
++  std::string GetProfileSyncId(bool create) override {
++    return "0b6f7c1e-8f3a-4a7e-9a52-3c1d2b4e5f60";
++  }
++
++  void SignIn() {
++    account_ = CoreAccountInfo();
++    account_->gaia = GaiaId("cloud-subject");
++    account_->account_id = CoreAccountId::FromGaiaId(account_->gaia);
++    account_->email = "ada@example.test";
++    changed_.Run();
++  }
++  void SignOut() {
++    account_.reset();
++    changed_.Run();
++  }
++
++ private:
++  std::optional<CoreAccountInfo> account_;
++  base::RepeatingClosure changed_;
++};
++
+ // Construction parameters for FakeDataTypeController.
+ struct FakeControllerInitParams {
+   DataType data_type;
+@@ -208,6 +248,26 @@ class SyncServiceImplTest : public ::testing::Test {
+         std::move(registered_types_controller_params)));
+   }
+ 
++  // Returns the source, which the service owns.
++  FakeCloudAccountSource* InitializeServiceWithCloudAccount(
++      std::vector<FakeControllerInitParams> registered_types_controller_params) {
++    DCHECK(!service_);
++    std::unique_ptr<SyncClientMock> sync_client =
++        sync_service_impl_bundle_.CreateSyncClientMock();
++    sync_client_ = sync_client.get();
++    ON_CALL(*sync_client, GetIdentityManager)
++        .WillByDefault(Return(identity_manager()));
++    SyncServiceImpl::InitParams init_params =
++        sync_service_impl_bundle_.CreateBasicInitParams(std::move(sync_client));
++    auto source = std::make_unique<FakeCloudAccountSource>();
++    FakeCloudAccountSource* raw_source = source.get();
++    init_params.custom_account_source = std::move(source);
++    service_ = std::make_unique<SyncServiceImpl>(std::move(init_params));
++    service_->Initialize(CreateAndRegisterFakeControllers(
++        std::move(registered_types_controller_params)));
++    return raw_source;
++  }
++
+   void InitializeServiceWithLocalSyncBackend() {
+     // Include a regular controller and a transport-mode controller.
+     std::vector<FakeControllerInitParams> params;
+@@ -2134,6 +2194,52 @@ TEST_F(SyncServiceImplTest,
+   base::RunLoop().RunUntilIdle();
+ }
+ 
++// CloudChromium: with a CloudChromium account there is no Google FCM, so none of
++// the invalidation entry points may run, whatever the sync service goes
++// through. Strict expectations are set before the service exists.
++TEST_F(SyncServiceImplTest, CloudAccountNeverTouchesInvalidations) {
++  EXPECT_CALL(*sync_invalidations_service(), StartListening()).Times(0);
++  EXPECT_CALL(*sync_invalidations_service(), StopListening()).Times(0);
++  EXPECT_CALL(*sync_invalidations_service(), StopListeningPermanently())
++      .Times(0);
++  EXPECT_CALL(*sync_invalidations_service(),
++              SetCommittedAdditionalInterestedDataTypesCallback(_))
++      .Times(0);
++
++  std::vector<FakeControllerInitParams> params;
++  params.emplace_back(BOOKMARKS, /*enable_transport_mode=*/true);
++  params.emplace_back(DEVICE_INFO, /*enable_transport_mode=*/true);
++  FakeCloudAccountSource* source =
++      InitializeServiceWithCloudAccount(std::move(params));
++  base::RunLoop().RunUntilIdle();
++
++  // Sign in: the engine starts (the transport reaches ACTIVE), and listening
++  // for invalidations never starts.
++  source->SignIn();
++  RunUntilSyncTransportState(SyncService::TransportState::ACTIVE);
++  EXPECT_FALSE(service()->UploadsToGoogle());
++  ASSERT_NE(nullptr, engine());
++  base::RunLoop().RunUntilIdle();
++
++  // Sign out clears the data (a permanent stop for Google accounts).
++  source->SignOut();
++  base::RunLoop().RunUntilIdle();
++  EXPECT_EQ(SyncService::TransportState::DISABLED,
++            service()->GetTransportState());
++
++  // Signing in again and a browser shutdown (a plain stop for Google
++  // accounts) do not touch them either.
++  source->SignIn();
++  RunUntilSyncTransportState(SyncService::TransportState::ACTIVE);
++  ShutdownAndReleaseService();
++}
++
++TEST_F(SyncServiceImplTest, GoogleAccountUploadsToGoogle) {
++  SignInWithoutSyncConsent();
++  InitializeService();
++  EXPECT_TRUE(service()->UploadsToGoogle());
++}
++
+ TEST_F(SyncServiceImplTest,
+        ShouldNotStopListeningPermanentlyOnShutdownBrowserAndKeepData) {
+   SignInWithSyncConsent();
+diff --git a/components/sync/service/sync_service_utils.cc b/components/sync/service/sync_service_utils.cc
+index 57a480752f319808e5b7e6c75027603ebcd00343..a6e1e99035db8b1cf69fa2da4e2a0591947ad1db 100644
+--- a/components/sync/service/sync_service_utils.cc
++++ b/components/sync/service/sync_service_utils.cc
+@@ -15,8 +15,10 @@ namespace syncer {
+ 
+ UploadState GetUploadToGoogleState(const SyncService* sync_service,
+                                    DataType type) {
+-  // Without a SyncService, or in local-sync mode, there's no upload to Google.
+-  if (!sync_service || sync_service->IsLocalSyncEnabled()) {
++  // Without a SyncService, in local-sync mode, or with a custom (CloudChromium)
++  // server, there's no upload to Google.
++  if (!sync_service || sync_service->IsLocalSyncEnabled() ||
++      !sync_service->UploadsToGoogle()) {
+     return UploadState::NOT_ACTIVE;
+   }
+ 
+diff --git a/components/sync/service/sync_service_utils_unittest.cc b/components/sync/service/sync_service_utils_unittest.cc
+index 95129f7f488bec436e5ec9dec8e553c4c1ad0962..e198c1704119ed236f7948c5d76b927f94e5cb7e 100644
+--- a/components/sync/service/sync_service_utils_unittest.cc
++++ b/components/sync/service/sync_service_utils_unittest.cc
+@@ -124,6 +124,25 @@ TEST(SyncServiceUtilsTest, UploadToGoogleDisabledIfLocalSyncEnabled) {
+             GetUploadToGoogleState(&service, syncer::BOOKMARKS));
+ }
+ 
++// CloudChromium: a type that syncs to the CloudChromium server (a custom
++// account) is not consent to send the same data to Google, though the sync
++// types and transport are all active.
++TEST(SyncServiceUtilsTest, UploadToGoogleDisabledForACustomServer) {
++  TestSyncService service;
++  service.GetUserSettings()->SetSelectedTypes(
++      /*sync_everything=*/true,
++      /*types=*/UserSelectableTypeSet::All());
++  service.SetNonEmptyLastCycleSnapshot();
++  ASSERT_EQ(UploadState::ACTIVE,
++            GetUploadToGoogleState(&service, syncer::SESSIONS));
++
++  service.SetUploadsToGoogle(false);
++  for (DataType type : {syncer::SESSIONS, syncer::HISTORY, syncer::BOOKMARKS,
++                        syncer::HISTORY_DELETE_DIRECTIVES}) {
++    EXPECT_EQ(UploadState::NOT_ACTIVE, GetUploadToGoogleState(&service, type));
++  }
++}
++
+ TEST(SyncServiceUtilsTest, UploadToGoogleDisabledOnPersistentAuthError) {
+   TestSyncService service;
+   service.GetUserSettings()->SetSelectedTypes(
 diff --git a/components/sync/service/sync_user_settings_impl.cc b/components/sync/service/sync_user_settings_impl.cc
 index 2cc72205ef6538f2c183cb215a5fbb4113ba6eed..a5311ce85e8dc526243f45855f21e44f31591556 100644
 --- a/components/sync/service/sync_user_settings_impl.cc
@@ -76164,6 +77223,53 @@ index 2cc72205ef6538f2c183cb215a5fbb4113ba6eed..a5311ce85e8dc526243f45855f21e44f
        prefs_->SetSelectedTypeForAccount(
            type, is_type_on, delegate_->GetSyncAccountInfoForPrefs().gaia);
  #if BUILDFLAG(IS_CHROMEOS)
+diff --git a/components/sync/test/test_sync_service.cc b/components/sync/test/test_sync_service.cc
+index 60d4da95d4326e0c24c209d7c47dd0a3ee915a63..a6364c55cb7f913913afe30f78331cd0581f8bbe 100644
+--- a/components/sync/test/test_sync_service.cc
++++ b/components/sync/test/test_sync_service.cc
+@@ -294,6 +294,10 @@ SyncService::UserActionableError TestSyncService::GetUserActionableError()
+   return UserActionableError::kNone;
+ }
+ 
++bool TestSyncService::UploadsToGoogle() const {
++  return uploads_to_google_;
++}
++
+ bool TestSyncService::IsLocalSyncEnabled() const {
+   return local_sync_enabled_;
+ }
+diff --git a/components/sync/test/test_sync_service.h b/components/sync/test/test_sync_service.h
+index 6d335271c1fe7ddd8697dda4616eac361a2476ad..2f0b1a0c52fef4fbf935e18f7e4ee1c2000e7c92 100644
+--- a/components/sync/test/test_sync_service.h
++++ b/components/sync/test/test_sync_service.h
+@@ -76,6 +76,11 @@ class TestSyncService : public SyncService {
+   // Disabling local sync will set the account info to a default value.
+   void SetLocalSyncEnabled(bool local_sync_enabled);
+ 
++  // CloudChromium: false stands for sync to a custom (non-Google) server.
++  void SetUploadsToGoogle(bool uploads_to_google) {
++    uploads_to_google_ = uploads_to_google;
++  }
++
+   // Setters to mimic common auth error scenarios. Note that these functions
+   // may change the transport state, as returned by GetTransportState().
+   // SetSignedOut() resets the auth error.
+@@ -133,6 +138,7 @@ class TestSyncService : public SyncService {
+   TransportState GetTransportState() const override;
+   UserActionableError GetUserActionableError() const override;
+   bool IsLocalSyncEnabled() const override;
++  bool UploadsToGoogle() const override;
+   CoreAccountInfo GetAccountInfo() const override;
+   bool HasSyncConsent() const override;
+   GoogleServiceAuthError GetAuthError() const override;
+@@ -209,6 +215,7 @@ class TestSyncService : public SyncService {
+   TransportState max_transport_state_ = TransportState::ACTIVE;
+   bool has_persistent_auth_error_ = false;
+   bool local_sync_enabled_ = false;
++  bool uploads_to_google_ = true;
+   CoreAccountInfo account_info_;
+   bool has_sync_consent_ = true;
+   int outstanding_setup_in_progress_handles_ = 0;
 diff --git a/components/tabs/public/tab_context_menu_command.h b/components/tabs/public/tab_context_menu_command.h
 index 125d83fd5d378d40a3249a6b10596ac94874715e..6814d4608835fda8c0e6163738098a91b231b425 100644
 --- a/components/tabs/public/tab_context_menu_command.h

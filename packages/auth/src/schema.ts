@@ -128,7 +128,9 @@ export const accountProfile = pgTable("account_profile", {
   name: text("name").notNull(),
   avatarIndex: integer("avatar_index").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  deleted: boolean("deleted").notNull().default(false)
+  deleted: boolean("deleted").notNull().default(false),
+  // Not listed in "Profiles on your account"; unlike `deleted` it keeps the profile's sync data.
+  hidden: boolean("hidden").notNull().default(false)
 }, (table) => [
   primaryKey({ columns: [table.userId, table.profileSyncId] }),
   // One owner per profile ID: the ID names the profile's sync data, so a second
@@ -174,13 +176,16 @@ export const syncEntity = pgTable("sync_entity", {
   folder: boolean("folder").notNull().default(false),
   deleted: boolean("deleted").notNull().default(false),
   uniquePosition: bytea("unique_position"),
-  specifics: bytea("specifics").notNull()
+  specifics: bytea("specifics").notNull(),
+  /** When the row was last written; history entities expire by it. */
+  storedAt: timestamp("stored_at", { withTimezone: true }).notNull().defaultNow()
 }, (table) => [
   primaryKey({ columns: [table.profileSyncId, table.idString] }),
   foreignKey({ columns: [table.profileSyncId], foreignColumns: [syncProfileState.profileSyncId], name: "sync_entity_profile_fk" }).onDelete("cascade"),
   uniqueIndex("sync_entity_client_tag_idx").on(table.profileSyncId, table.dataType, table.clientTagHash),
   index("sync_entity_version_idx").on(table.profileSyncId, table.dataType, table.version),
-  index("sync_entity_parent_idx").on(table.profileSyncId, table.parentId)
+  index("sync_entity_parent_idx").on(table.profileSyncId, table.parentId),
+  index("sync_entity_stored_at_idx").on(table.dataType, table.storedAt)
 ]);
 
 /**

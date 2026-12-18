@@ -50,6 +50,20 @@
       "when": 1797602461983,
       "tag": "0006_profile_id_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797609525582,
+      "tag": "0007_sync_entity_stored_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797609673999,
+      "tag": "0008_account_profile_hidden",
+      "breakpoints": true
     }
   ]
 }

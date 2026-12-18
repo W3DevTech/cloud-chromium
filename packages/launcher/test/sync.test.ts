@@ -23,6 +23,8 @@ import {
   MemorySandboxRegistry,
   MemorySyncStore,
   SYNC_SNAPSHOT_TTL_MS,
+  SYNC_MAX_PROFILES,
+  SyncProfileLimitError,
   SyncProfileTakenError,
   type BoatApi,
   type InstallRegistry,
@@ -314,6 +316,34 @@ function syncScenarios(label: string, make: () => Promise<{ t: Harness; reapAll?
 
 syncScenarios("memory", async () => ({ t: build(new MemoryInstallRegistry(), new MemorySyncStore()) }));
 
+describe("the profile limit per account", () => {
+  const profile = (id: string, extra: Record<string, unknown> = {}) => ({ profileSyncId: id, name: "P", avatarIndex: 0, deleted: false, ...extra });
+
+  test("claims and uploads stop at SYNC_MAX_PROFILES, tombstones included; known IDs still update", async () => {
+    const store = new MemorySyncStore();
+    const ids = Array.from({ length: SYNC_MAX_PROFILES }, () => crypto.randomUUID());
+    for (const id of ids) expect(await store.claimProfile("alice", id, 1)).toBe("claimed");
+    expect(await store.claimProfile("alice", crypto.randomUUID(), 1)).toBe("limit");
+    await expect(store.upsertProfiles("alice", [profile(crypto.randomUUID())], 1)).rejects.toBeInstanceOf(SyncProfileLimitError);
+    // A tombstone still counts; an update of a known ID is not new.
+    await store.upsertProfiles("alice", [profile(ids[0]!, { deleted: true })], 1);
+    expect(await store.claimProfile("alice", crypto.randomUUID(), 1)).toBe("limit");
+    await store.upsertProfiles("alice", [profile(ids[1]!, { name: "Renamed" })], 1);
+    // Another account has its own allowance.
+    expect(await store.claimProfile("bob", crypto.randomUUID(), 1)).toBe("claimed");
+  });
+
+  test("hidden profiles are listed as hidden and stay owned", async () => {
+    const store = new MemorySyncStore();
+    const id = crypto.randomUUID();
+    await store.upsertProfiles("alice", [profile(id, { hidden: true })], 1);
+    expect((await store.listProfiles("alice"))[0]).toMatchObject({ hidden: true, deleted: false });
+    expect(await store.claimProfile("alice", id, 2)).toBe("owned");
+    await store.upsertProfiles("alice", [profile(id)], 3);
+    expect((await store.listProfiles("alice"))[0]).toMatchObject({ hidden: false });
+  });
+});
+
 describe("sync reap on the memory store", () => {
   test("the reaper route drops snapshots older than 30 days and reports how many", async () => {
     const sync = new MemorySyncStore();
@@ -355,7 +385,13 @@ describe("sync reap on the memory store", () => {
 });
 
 const databaseUrl = process.env.CLOUD_CHROME_AUTH_TEST_DATABASE_URL;
-describe.skipIf(databaseUrl === undefined)("synced spaces and profiles on Postgres", () => {
+// On CI a missing database must fail the run: a silently skipped suite would leave the code production runs untested.
+test("CI provides a test database, so the Postgres suites run instead of being skipped", () => {
+  if (process.env.CI !== undefined) {
+    expect(databaseUrl).toBeDefined();
+  }
+});
+describe.skipIf(databaseUrl === undefined && process.env.CI === undefined)("synced spaces and profiles on Postgres", () => {
   let client: ReturnType<typeof createAuthDatabaseClient>;
   const emails: string[] = [];
   const installIds: string[] = [];
@@ -474,6 +510,35 @@ describe.skipIf(databaseUrl === undefined)("synced spaces and profiles on Postgr
       store.upsertProfiles(who.userId, [{ profileSyncId: uploaded, name: "N", avatarIndex: 0, deleted: false }], Date.now())));
     expect(uploads.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect((uploads.find((result) => result.status === "rejected") as PromiseRejectedResult).reason).toBeInstanceOf(SyncProfileTakenError);
+  });
+
+  test("the profile limit holds under concurrent first requests and uploads for one account", async () => {
+    const t = postgresHarness();
+    const alice = await t.signIn("cap-" + crypto.randomUUID() + "@example.test");
+    await client.db.insert(user).values({ id: alice.userId, name: "S", email: alice.userId + "@sync.example.test" }).onConflictDoNothing();
+    emails.push(alice.userId);
+    const store = new DrizzleSyncStore(client.db);
+    const claims = await Promise.all(Array.from({ length: SYNC_MAX_PROFILES + 50 }, () => store.claimProfile(alice.userId, crypto.randomUUID(), Date.now())));
+    expect(claims.filter((result) => result === "claimed")).toHaveLength(SYNC_MAX_PROFILES);
+    expect(claims.filter((result) => result === "limit")).toHaveLength(50);
+    expect(await client.db.select().from(accountProfile).where(eq(accountProfile.userId, alice.userId))).toHaveLength(SYNC_MAX_PROFILES);
+    expect((await store.listProfiles(alice.userId))).toHaveLength(SYNC_MAX_PROFILES);
+    await expect(store.upsertProfiles(alice.userId, [{ profileSyncId: crypto.randomUUID(), name: "N", avatarIndex: 0, deleted: false }], Date.now()))
+      .rejects.toBeInstanceOf(SyncProfileLimitError);
+    // An upload that mixes known and new IDs is refused whole, and storing nothing.
+    const known = (await store.listProfiles(alice.userId))[0]!.profileSyncId;
+    await expect(store.upsertProfiles(alice.userId, [
+      { profileSyncId: known, name: "Changed", avatarIndex: 0, deleted: false }, { profileSyncId: crypto.randomUUID(), name: "N", avatarIndex: 0, deleted: false }
+    ], Date.now())).rejects.toBeInstanceOf(SyncProfileLimitError);
+    expect((await store.listProfiles(alice.userId)).find((p) => p.profileSyncId === known)!.name).not.toBe("Changed");
+    // Concurrent uploads of new IDs cannot slip past the count either.
+    const bob = await t.signIn("cap-b-" + crypto.randomUUID() + "@example.test");
+    await client.db.insert(user).values({ id: bob.userId, name: "S", email: bob.userId + "@sync.example.test" }).onConflictDoNothing();
+    emails.push(bob.userId);
+    const raced = await Promise.allSettled(Array.from({ length: 8 }, () => store.upsertProfiles(bob.userId,
+      Array.from({ length: 20 }, () => ({ profileSyncId: crypto.randomUUID(), name: "N", avatarIndex: 0, deleted: false })), Date.now())));
+    expect(raced.filter((r) => r.status === "fulfilled")).toHaveLength(5);
+    expect((await store.listProfiles(bob.userId))).toHaveLength(100);
   });
 
   test("deleting the account removes its snapshots and profiles", async () => {

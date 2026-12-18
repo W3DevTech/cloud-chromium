@@ -339,7 +339,13 @@ linkScenarios("memory", async () => ({
 }));
 
 const databaseUrl = process.env.CLOUD_CHROME_AUTH_TEST_DATABASE_URL;
-describe.skipIf(databaseUrl === undefined)("link install, postgres setup", () => {
+// On CI a missing database must fail the run: a silently skipped suite would leave the code production runs untested.
+test("CI provides a test database, so the Postgres suites run instead of being skipped", () => {
+  if (process.env.CI !== undefined) {
+    expect(databaseUrl).toBeDefined();
+  }
+});
+describe.skipIf(databaseUrl === undefined && process.env.CI === undefined)("link install, postgres setup", () => {
   let client: ReturnType<typeof createAuthDatabaseClient>;
   const userIds: string[] = [];
   const installIds: string[] = [];

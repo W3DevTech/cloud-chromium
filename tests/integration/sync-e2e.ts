@@ -122,6 +122,16 @@ try {
   await a.setHomeButton(!homeBefore);
   await a.addPassword("https://login.example", "ada", "Secret-password-from-A");
 
+  const clearedUrl = page("histclear", "/to-clear");
+  const keptUrl = page("histkeep", "/to-keep");
+  for (const url of [clearedUrl, keptUrl]) {
+    const tab = await a.openTab(url);
+    await Bun.sleep(1500);
+    await a.browser.close(tab);
+  }
+  await a.addAddress({ NAME_FULL: "Ada Lovelace", ADDRESS_HOME_STREET_ADDRESS: "12 Analytical Street", ADDRESS_HOME_CITY: "London",
+    ADDRESS_HOME_ZIP: "N1 9GU", ADDRESS_HOME_COUNTRY: "GB" });
+
   // What install B sees.
   await b.eventually("bookmark", async () => (await b.bookmarks()).includes("Bookmark from A | https://bookmark.example/from-a"));
   pass("bookmarks: added in A, present in B");
@@ -129,6 +139,12 @@ try {
   pass("reading list: added in A, present in B");
   await b.eventually("history", async () => (await b.history()).includes("Page /visited-on-a | " + page("history", "/visited-on-a")));
   pass("history: a page visited in A is in B's history");
+  await b.eventually("both pages to clear and keep", async () => {
+    const history = await b.history();
+    return history.some((entry) => entry.endsWith(clearedUrl)) && history.some((entry) => entry.endsWith(keptUrl));
+  });
+  await b.eventually("address", async () => (await b.addresses()).includes("12 Analytical Street, London"));
+  pass("autofill: an address saved in A (Settings) is in B");
   await b.eventually("open tabs from other devices", async () =>
     (await b.foreignTabs()).includes("Page /open-on-a | " + page("tabs", "/open-on-a")));
   pass("open tabs: A's tab is under Tabs from other devices in B");
@@ -149,6 +165,29 @@ try {
   await b.removeBookmark(fromB);
   await a.eventually("deletion", async () => !(await a.bookmarks()).includes("Bookmark from B | https://bookmark.example/from-b"));
   pass("a deleted bookmark is deleted in the other install");
+
+  // Clearing history in A removes it from the server, so a NEW install never downloads it.
+  const liveHistory = async (needle: string) => Number((await queryRows(launcher!.databaseUrl,
+    `select count(*)::int as n from sync_entity where profile_sync_id = '${aliceProfile}' and data_type = 963985 and not deleted ` +
+    `and position('${needle}' in encode(specifics, 'escape')) > 0`))[0]!.n);
+  assert((await liveHistory("histclear.sync.test")) > 0, "the page to clear is on the server before it is cleared");
+  await a.removeFromHistoryPage(clearedUrl, "histclear.sync.test");
+  assert(!(await a.history()).some((entry) => entry.endsWith(clearedUrl)), "A no longer has the cleared page");
+  await a.eventually("server forgets the cleared page", async () => (await liveHistory("histclear.sync.test")) === 0,
+    180_000); // the client sends the delete directive after its own backoff, which can take a while
+  assert((await liveHistory("histkeep.sync.test")) > 0, "an uncleared page is still on the server");
+  pass("clearing history: the server has no live history row for the cleared page, and still has the other");
+  await b.eventually("B drops the cleared page", async () => !(await b.history()).some((entry) => entry.endsWith(clearedUrl)));
+  const f = await start("alice-f", aliceProfile);
+  await f.signIn(ALICE, PASSWORD);
+  await f.selectTypes(SYNC_TYPES);
+  await f.eventually("the uncleared page arrives in a new install", async () => (await f.history()).some((entry) => entry.endsWith(keptUrl)));
+  await f.eventually("the address arrives in a new install", async () => (await f.addresses()).includes("12 Analytical Street, London"));
+  await f.refresh();
+  await Bun.sleep(3000);
+  assert(!(await f.history()).some((entry) => entry.endsWith(clearedUrl)), "a new install never receives the cleared page");
+  pass("a new install on the account gets the uncleared page and not the cleared one");
+  await f.stop();
 
   // The server keeps passwords encrypted, but can read the keystore-encrypted rest.
   const aliceStored = await storedText(aliceProfile);
@@ -247,12 +286,18 @@ try {
 
   // History: Chrome stops syncing it when the data is encrypted with a passphrase.
   const carolHistoryUrl = page("carolhistory", "/carol-visited");
-  const historyInE = (await e.history()).some((entry) => entry.includes(carolHistoryUrl));
-  if (historyInE) {
-    notVerified.push("history with a custom passphrase: unexpectedly synced");
-  } else {
-    pass("history stops syncing under a custom passphrase, as in Chrome");
-  }
+  const historyRows = async () => Number((await queryRows(launcher!.databaseUrl,
+    `select count(*)::int as n from sync_entity where profile_sync_id = '${carolProfile}' and data_type = 963985`))[0]?.n ?? 0);
+  const historyBefore = await historyRows();
+  await d.refresh();
+  await e.refresh();
+  await Bun.sleep(4_000);
+  await e.refresh();
+  await Bun.sleep(1_500);
+  assert(!(await e.history()).some((entry) => entry.includes(carolHistoryUrl)),
+    "history must not sync under a custom passphrase");
+  assert.equal(await historyRows(), historyBefore, "no history rows are uploaded after the passphrase was set");
+  pass("history stops syncing under a custom passphrase, as in Chrome (nothing in E, no new rows on the server)");
 
   const carolStored = await storedText(carolProfile);
   for (const secret of ["private-bookmark", "private-reading", "Carol-bank-password", "carol-open-tab", "carol-visited"]) {

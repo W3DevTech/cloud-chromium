@@ -15,7 +15,8 @@ git -C "$fork" add -u -- chrome content third_party/blink/public/devtools_protoc
   ':(glob)components/*strings*.grd' ':(glob)components/*strings*.grdp' \
   ':(glob)extensions/strings/*.grdp' \
   components/tabs/public/tab_context_menu_command.h \
-  components/sync/service components/sync/base \
+  components/sync/service components/sync/base components/sync/test \
+  components/safe_browsing/core/browser/sync \
   tools/metrics/histograms/metadata/page/histograms.xml \
   tools/metrics/histograms/metadata/profile/enums.xml \
   tools/metrics/histograms/metadata/ui/histograms.xml

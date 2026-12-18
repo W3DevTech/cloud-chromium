@@ -1,5 +1,8 @@
 import { and, eq, gte, inArray, lt, ne, notExists, notInArray, or, sql } from "drizzle-orm";
-import { accountProfile, cloudInstall, deviceSpaceSnapshot, syncProfileState, type AuthDatabase } from "@cloud-chrome/auth";
+import { accountProfile, cloudInstall, deviceSpaceSnapshot, syncEntity, syncProfileState, type AuthDatabase } from "@cloud-chrome/auth";
+import { rowBytes } from "./sync-backend";
+import { SYNC_HISTORY_RETENTION_DAYS } from "./sync-engine";
+import { syncProtocol } from "./sync-proto";
 
 /** Limits on what one install may upload (design section D). */
 export const SYNC_MAX_SPACES = 64;
@@ -7,6 +10,7 @@ export const SYNC_MAX_TABS_PER_SPACE = 200;
 export const SYNC_MAX_PAYLOAD_BYTES = 256 * 1024;
 /** Snapshots of installs not seen for this long are dropped by the reaper. */
 export const SYNC_SNAPSHOT_TTL_MS = 30 * 24 * 3600_000;
+/** Most profiles one account may hold, tombstones included. Both `PUT /api/sync/profiles` and a first sync request count. */
 export const SYNC_MAX_PROFILES = 100;
 /** Chromium has 56 default avatar icons (indexes 0 to 55); anything else crashes icon lookups. */
 export const SYNC_MAX_AVATAR_INDEX = 55;
@@ -35,7 +39,10 @@ export interface SyncedProfile {
   name: string;
   avatarIndex: number;
   updatedAtMs: number;
+  /** The person deleted the profile from the account: its sync data goes. */
   deleted: boolean;
+  /** Not listed in "Profiles on your account"; its sync data stays and keeps syncing. */
+  hidden: boolean;
 }
 
 export interface ProfileUpsert {
@@ -43,6 +50,7 @@ export interface ProfileUpsert {
   name: string;
   avatarIndex: number;
   deleted: boolean;
+  hidden?: boolean;
 }
 
 export interface SyncStore {
@@ -54,7 +62,9 @@ export interface SyncStore {
   /**
    * Drops snapshots of installs not seen since `cutoffMs`, snapshots of installs
    * no longer linked to their account, and profile tombstones older than the
-   * cutoff. Returns how many snapshots went.
+   * cutoff, and Chromium sync data of profiles with no row on any account (a
+   * deleted profile keeps its data until its tombstone is that old) and history
+   * entities past their retention. Returns how many snapshots went.
    */
   reap(cutoffMs: number): Promise<number>;
   listProfiles(userId: string): Promise<SyncedProfile[]>;
@@ -65,8 +75,11 @@ export interface SyncStore {
    * upload replaces. An ID another account owns is `taken`; one the account
    * deleted stays `deleted`.
    */
-  claimProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"owned" | "claimed" | "taken" | "deleted">;
-  /** Throws SyncProfileTakenError, storing nothing, if any ID belongs to another account. */
+  claimProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"owned" | "claimed" | "taken" | "deleted" | "limit">;
+  /**
+   * Throws SyncProfileTakenError, storing nothing, if any ID belongs to another
+   * account, and SyncProfileLimitError if the account would pass SYNC_MAX_PROFILES.
+   */
   upsertProfiles(userId: string, profiles: ProfileUpsert[], nowMs: number): Promise<void>;
 }
 
@@ -77,6 +90,14 @@ export class SyncProfileTakenError extends Error {
   constructor() {
     super("profile_sync_id_taken");
     this.name = "SyncProfileTakenError";
+  }
+}
+
+/** The account already has `SYNC_MAX_PROFILES` profiles (tombstones included). */
+export class SyncProfileLimitError extends Error {
+  constructor() {
+    super("profile_limit_reached");
+    this.name = "SyncProfileLimitError";
   }
 }
 
@@ -177,7 +198,11 @@ export function parseProfileUpserts(value: unknown): ProfileUpsert[] {
     if (typeof deleted !== "boolean") {
       throw new SyncValidationError("deleted must be a boolean");
     }
-    return { profileSyncId, name: text(profile.name, "name", NAME_MAX), avatarIndex, deleted };
+    const hidden = profile.hidden ?? false;
+    if (typeof hidden !== "boolean") {
+      throw new SyncValidationError("hidden must be a boolean");
+    }
+    return { profileSyncId, name: text(profile.name, "name", NAME_MAX), avatarIndex, deleted, hidden };
   });
 }
 
@@ -220,11 +245,14 @@ export class MemorySyncStore implements SyncStore {
       .map(({ userId: _owner, ...profile }) => profile);
   }
 
-  async claimProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"owned" | "claimed" | "taken" | "deleted"> {
+  async claimProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"owned" | "claimed" | "taken" | "deleted" | "limit"> {
     const id = profileSyncId.toLowerCase();
     const existing = [...this.profiles.values()].find((row) => row.profileSyncId.toLowerCase() === id);
     if (existing === undefined) {
-      this.profiles.set(userId + "\0" + id, { userId, profileSyncId: id, name: CLAIMED_PROFILE_NAME, avatarIndex: 0, deleted: false, updatedAtMs: nowMs });
+      if ([...this.profiles.values()].filter((row) => row.userId === userId).length >= SYNC_MAX_PROFILES) {
+        return "limit";
+      }
+      this.profiles.set(userId + "\0" + id, { userId, profileSyncId: id, name: CLAIMED_PROFILE_NAME, avatarIndex: 0, deleted: false, hidden: false, updatedAtMs: nowMs });
       return "claimed";
     }
     return existing.userId !== userId ? "taken" : existing.deleted ? "deleted" : "owned";
@@ -237,8 +265,12 @@ export class MemorySyncStore implements SyncStore {
         throw new SyncProfileTakenError();
       }
     }
+    const mine = new Set([...this.profiles.values()].filter((row) => row.userId === userId).map((row) => row.profileSyncId.toLowerCase()));
+    if (mine.size + profiles.filter((profile) => !mine.has(profile.profileSyncId.toLowerCase())).length > SYNC_MAX_PROFILES) {
+      throw new SyncProfileLimitError();
+    }
     for (const profile of profiles) {
-      this.profiles.set(userId + "\0" + profile.profileSyncId, { userId, ...profile, updatedAtMs: nowMs });
+      this.profiles.set(userId + "\0" + profile.profileSyncId, { userId, ...profile, hidden: profile.hidden ?? false, updatedAtMs: nowMs });
     }
   }
 }
@@ -295,12 +327,35 @@ export class DrizzleSyncStore implements SyncStore {
       .returning({ installId: deviceSpaceSnapshot.installId });
     await this.db.delete(accountProfile)
       .where(and(eq(accountProfile.deleted, true), lt(accountProfile.updatedAt, cutoff)));
-    // Chromium sync data (entities go with it, by cascade) of profiles that are deleted or gone.
-    const live = this.db.select({ one: sql`1` }).from(accountProfile).where(and(
-      eq(accountProfile.profileSyncId, syncProfileState.profileSyncId), eq(accountProfile.deleted, false)
-    ));
-    await this.db.delete(syncProfileState).where(notExists(live));
+    // Chromium sync data (entities go with it, by cascade) of profiles no account has a row for. A
+    // deleted profile keeps its data, for the same grace period as its tombstone, so a mistaken
+    // delete (or another install that still syncs it) does not lose data at once.
+    const listed = this.db.select({ one: sql`1` }).from(accountProfile).where(
+      eq(accountProfile.profileSyncId, syncProfileState.profileSyncId)
+    );
+    await this.db.delete(syncProfileState).where(notExists(listed));
+    await this.expireHistory(Date.now());
     return dropped.length;
+  }
+
+  /** Drops HISTORY entities not written for `SYNC_HISTORY_RETENTION_DAYS`, profile by profile, and their bytes. */
+  private async expireHistory(nowMs: number): Promise<void> {
+    const history = syncProtocol().entitySpecifics.fields.history!.id;
+    const before = new Date(nowMs - SYNC_HISTORY_RETENTION_DAYS * 24 * 3600_000);
+    const stale = await this.db.selectDistinct({ id: syncEntity.profileSyncId }).from(syncEntity)
+      .where(and(eq(syncEntity.dataType, history), lt(syncEntity.storedAt, before)));
+    for (const { id } of stale) {
+      await this.db.transaction(async (db) => {
+        // Same order as a sync request (profile row first), so the two cannot deadlock.
+        await db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, id)).for("update");
+        const gone = await db.delete(syncEntity).where(and(
+          eq(syncEntity.profileSyncId, id), eq(syncEntity.dataType, history), lt(syncEntity.storedAt, before)
+        )).returning();
+        const freed = gone.reduce((sum, row) => sum + rowBytes(row), 0);
+        await db.update(syncProfileState).set({ bytesUsed: sql`greatest(0, ${syncProfileState.bytesUsed} - ${freed})` })
+          .where(eq(syncProfileState.profileSyncId, id));
+      });
+    }
   }
 
   async listProfiles(userId: string): Promise<SyncedProfile[]> {
@@ -310,49 +365,72 @@ export class DrizzleSyncStore implements SyncStore {
       name: row.name,
       avatarIndex: row.avatarIndex,
       updatedAtMs: row.updatedAt.getTime(),
-      deleted: row.deleted
+      deleted: row.deleted,
+      hidden: row.hidden
     }));
   }
 
-  async claimProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"owned" | "claimed" | "taken" | "deleted"> {
+  /** Serialises changes to one account's profile list, so the count and the insert cannot race. */
+  private async withAccountLock<T>(userId: string, fn: (db: AuthDatabase) => Promise<T>): Promise<T> {
+    return this.db.transaction(async (db) => {
+      await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"account_profile:" + userId}, 0))`);
+      return fn(db as unknown as AuthDatabase);
+    });
+  }
+
+  async claimProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"owned" | "claimed" | "taken" | "deleted" | "limit"> {
     const id = profileSyncId.toLowerCase();
-    const claimed = await this.db.insert(accountProfile)
-      .values({ userId, profileSyncId: id, name: CLAIMED_PROFILE_NAME, avatarIndex: 0, deleted: false, updatedAt: new Date(nowMs) })
-      .onConflictDoNothing().returning({ id: accountProfile.profileSyncId });
-    if (claimed.length > 0) {
-      return "claimed";
-    }
-    const [row] = await this.db.select({ userId: accountProfile.userId, deleted: accountProfile.deleted })
-      .from(accountProfile).where(eq(accountProfile.profileSyncId, id)).limit(1);
-    return row === undefined || row.userId !== userId ? "taken" : row.deleted ? "deleted" : "owned";
+    return this.withAccountLock(userId, async (db) => {
+      const [row] = await db.select({ userId: accountProfile.userId, deleted: accountProfile.deleted })
+        .from(accountProfile).where(eq(accountProfile.profileSyncId, id)).limit(1);
+      if (row !== undefined) {
+        return row.userId !== userId ? "taken" : row.deleted ? "deleted" : "owned";
+      }
+      const [count] = await db.select({ count: sql<number>`count(*)::int` }).from(accountProfile).where(eq(accountProfile.userId, userId));
+      if ((count?.count ?? 0) >= SYNC_MAX_PROFILES) {
+        return "limit";
+      }
+      const claimed = await db.insert(accountProfile)
+        .values({ userId, profileSyncId: id, name: CLAIMED_PROFILE_NAME, avatarIndex: 0, deleted: false, hidden: false, updatedAt: new Date(nowMs) })
+        .onConflictDoNothing().returning({ id: accountProfile.profileSyncId });
+      // Another account took the ID between the read and the insert.
+      return claimed.length > 0 ? "claimed" : "taken";
+    });
   }
 
   async upsertProfiles(userId: string, profiles: ProfileUpsert[], nowMs: number): Promise<void> {
     if (profiles.length === 0) return;
     const updatedAt = new Date(nowMs);
     const ids = profiles.map((profile) => profile.profileSyncId.toLowerCase());
-    const taken = await this.db.select({ id: accountProfile.profileSyncId }).from(accountProfile)
-      .where(and(inArray(accountProfile.profileSyncId, ids), ne(accountProfile.userId, userId))).limit(1);
-    if (taken.length > 0) {
-      throw new SyncProfileTakenError();
-    }
-    try {
-      await this.db.insert(accountProfile)
-        .values(profiles.map((profile) => ({ userId, ...profile, updatedAt })))
-        .onConflictDoUpdate({
-          target: [accountProfile.userId, accountProfile.profileSyncId],
-          set: {
-            name: sql`excluded.name`, avatarIndex: sql`excluded.avatar_index`,
-            deleted: sql`excluded.deleted`, updatedAt
-          }
-        });
-    } catch (error) {
-      // Two accounts claiming one ID at the same moment: the unique index decides.
-      if (isUniqueViolation(error)) {
+    await this.withAccountLock(userId, async (db) => {
+      const taken = await db.select({ id: accountProfile.profileSyncId }).from(accountProfile)
+        .where(and(inArray(accountProfile.profileSyncId, ids), ne(accountProfile.userId, userId))).limit(1);
+      if (taken.length > 0) {
         throw new SyncProfileTakenError();
       }
-      throw error;
-    }
+      const mine = await db.select({ id: accountProfile.profileSyncId }).from(accountProfile).where(eq(accountProfile.userId, userId));
+      const known = new Set(mine.map((row) => row.id.toLowerCase()));
+      if (mine.length + ids.filter((id) => !known.has(id)).length > SYNC_MAX_PROFILES) {
+        throw new SyncProfileLimitError();
+      }
+      try {
+        await db.insert(accountProfile)
+          .values(profiles.map((profile) => ({ userId, ...profile, hidden: profile.hidden ?? false, updatedAt })))
+          .onConflictDoUpdate({
+            target: [accountProfile.userId, accountProfile.profileSyncId],
+            set: {
+              name: sql`excluded.name`, avatarIndex: sql`excluded.avatar_index`,
+              deleted: sql`excluded.deleted`, hidden: sql`excluded.hidden`, updatedAt
+            }
+          });
+      } catch (error) {
+        // Two accounts claiming one ID at the same moment: the unique index decides.
+        if (isUniqueViolation(error)) {
+          throw new SyncProfileTakenError();
+        }
+        throw error;
+      }
+    });
   }
 }
 
