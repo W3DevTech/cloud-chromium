@@ -9,6 +9,8 @@ export interface ProductAuthRoutesOptions {
   provider: BetterAuthLoginProvider;
   publicOrigin: string;
   signUpOpen: boolean;
+  /** Show "Continue with Google"; set only when the auth instance has Google configured. */
+  googleEnabled?: boolean;
 }
 
 export interface ProductAuthRoutes {
@@ -54,7 +56,7 @@ async function authorizePage(request: Request, options: ProductAuthRoutesOptions
   const current = await options.auth.api.getSession({ headers: request.headers }).catch(() => null);
   const email = current?.user.email;
   const body = email === undefined
-    ? signInForm(options.signUpOpen)
+    ? signInForm(options.signUpOpen, options.googleEnabled === true)
     : `<h1>Continue to CloudChromium</h1>
 <p class="lede">You are signed in as <strong>${escapeHtml(email)}</strong>.</p>
 <div class="actions">
@@ -102,12 +104,17 @@ async function authorizeDecision(
   }
 }
 
-function signInForm(signUpOpen: boolean): string {
+function signInForm(signUpOpen: boolean, googleEnabled: boolean): string {
   const signUp = signUpOpen
     ? `<p class="switch"><button type="button" id="mode" class="link">Create an account</button></p>`
     : "";
+  const google = googleEnabled
+    ? `<button type="button" id="google" class="quiet">Continue with Google</button>
+<p class="hint">or use your email</p>`
+    : "";
   return `<h1 id="title">Sign in to CloudChromium</h1>
 <p class="lede" id="lede">Use your CloudChromium account to open your cloud Spaces.</p>
+${google}
 <form id="form" novalidate>
   <label id="name-row" hidden>Name<input id="name" name="name" autocomplete="name" maxlength="80"></label>
   <label>Email<input id="email" name="email" type="email" autocomplete="username" required maxlength="254"></label>
@@ -190,6 +197,22 @@ const other = document.getElementById("switch");
 if (other) other.addEventListener("click", async () => {
   await fetch(api + "/sign-out", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}" });
   location.reload();
+});
+const google = document.getElementById("google");
+if (google) google.addEventListener("click", async () => {
+  google.disabled = true; say("");
+  const response = await fetch(api + "/sign-in/social", {
+    method: "POST", credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "google", callbackURL: location.pathname + location.search, errorCallbackURL: location.pathname + location.search })
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || typeof body.url !== "string") {
+    google.disabled = false;
+    say(response.status === 429 ? "Too many attempts. Wait a minute and try again." : "Google sign-in is not available right now.");
+    return;
+  }
+  location.assign(body.url);
 });
 const mode = document.getElementById("mode");
 if (mode) mode.addEventListener("click", () => {

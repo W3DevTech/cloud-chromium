@@ -1,5 +1,5 @@
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { createProductBetterAuth, requireOrigin } from "./better-auth";
+import { createProductBetterAuth, googleClientFromEnvironment, requireOrigin } from "./better-auth";
 import { createAuthDatabaseClient, type AuthDatabase } from "./db";
 import { DrizzleLoginFlowStore } from "./flow-store";
 import { BetterAuthLoginProvider } from "./login-provider";
@@ -34,13 +34,15 @@ export function productAuthFromEnvironment(
   const origin = requireOrigin(publicOrigin);
   const signUpAllowlist = (environment.CLOUD_CHROME_AUTH_SIGNUP_ALLOWLIST ?? "")
     .split(",").map((entry) => entry.trim()).filter(Boolean);
+  const google = googleClientFromEnvironment(environment);
   const ttl = environment.CLOUD_CHROME_PRODUCT_SESSION_TTL_SECONDS;
   const client = createAuthDatabaseClient(databaseUrl, options);
   const auth = createProductBetterAuth({
     publicOrigin: origin,
     secret,
     database: drizzleAdapter(client.db, { provider: "pg", schema: authSchema }),
-    signUpAllowlist
+    signUpAllowlist,
+    ...(google === undefined ? {} : { google })
   });
   const provider = new BetterAuthLoginProvider({
     publicOrigin: origin,
@@ -50,7 +52,9 @@ export function productAuthFromEnvironment(
   });
   return {
     provider,
-    routes: createProductAuthRoutes({ auth, provider, publicOrigin: origin, signUpOpen: signUpAllowlist.length > 0 }),
+    routes: createProductAuthRoutes({ auth, provider, publicOrigin: origin, signUpOpen: signUpAllowlist.length > 0,
+      googleEnabled: google !== undefined
+    }),
     database: client.db,
     close: client.close
   };

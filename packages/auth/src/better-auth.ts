@@ -15,6 +15,20 @@ export interface ProductBetterAuthOptions {
    * sign in.
    */
   signUpAllowlist: readonly string[];
+  /**
+   * Google OAuth client. Google sign-in is enabled only when both values are
+   * non-empty. The sign-up allowlist applies to Google accounts as well.
+   */
+  google?: { clientId: string; clientSecret: string };
+}
+
+/** The Google client when both values are set, otherwise undefined. */
+export function googleClientFromEnvironment(
+  environment: Record<string, string | undefined>
+): { clientId: string; clientSecret: string } | undefined {
+  const clientId = environment.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = environment.GOOGLE_CLIENT_SECRET?.trim();
+  return clientId && clientSecret ? { clientId, clientSecret } : undefined;
 }
 
 export const AUTH_BASE_PATH = "/auth/api";
@@ -25,6 +39,8 @@ export function createProductBetterAuth(options: ProductBetterAuthOptions) {
     throw new Error("auth_secret_must_have_at_least_32_characters");
   }
   const allowlist = options.signUpAllowlist.map((entry) => entry.trim().toLowerCase()).filter(Boolean);
+  const google = options.google !== undefined && options.google.clientId !== "" && options.google.clientSecret !== ""
+    ? options.google : undefined;
   return betterAuth({
     appName: "CloudChromium",
     baseURL: origin,
@@ -41,6 +57,7 @@ export function createProductBetterAuth(options: ProductBetterAuthOptions) {
       autoSignIn: true,
       requireEmailVerification: false
     },
+    ...(google === undefined ? {} : { socialProviders: { google: { clientId: google.clientId, clientSecret: google.clientSecret } } }),
     session: {
       expiresIn: 60 * 60 * 24 * 7,
       updateAge: 60 * 60 * 24

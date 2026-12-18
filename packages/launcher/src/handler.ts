@@ -3,6 +3,10 @@ import type { BetterAuthLoginProvider, ProductAuthRoutes } from "@cloud-chrome/a
 import { BoatApiError } from "./boat";
 import { installKey, type InstallRegistry } from "./installs";
 import { Launcher, LauncherError } from "./launcher";
+import {
+  parseProfileUpserts, parseSyncedSpaces, SYNC_MAX_PAYLOAD_BYTES, SYNC_SNAPSHOT_TTL_MS, SyncValidationError,
+  type SyncStore
+} from "./sync";
 import { constantTimeEqual } from "./secret";
 
 export interface LauncherHandlerOptions {
@@ -13,6 +17,8 @@ export interface LauncherHandlerOptions {
   installs: InstallRegistry;
   /** Most installs that may register in any 24 hours. */
   installDailyCap?: number;
+  /** Synced Spaces and profiles (design D and E); the `/api/sync/*` routes answer 404 without it. */
+  sync?: SyncStore;
   /** Bearer the scheduler sends to `/api/cron/reap` (Vercel sends `CRON_SECRET`). */
   cronSecret: string;
 }
@@ -36,6 +42,8 @@ const INSTALL_TOKEN_CHECK_MS = 3600_000;
  * - `POST /api/installs`              register a browser install; returns its id and token once
  * - `POST /api/installs/link`         link an install (body `installToken`) to the signed-in account
  * - `POST /api/installs/unlink`       unlink; bearer is the install token, or a session with body `installId`
+ * - `PUT|GET /api/sync/spaces`       a linked install's Spaces and tabs, and the account's other installs'
+ * - `PUT|GET /api/sync/profiles`      the account's synced profiles
  * - `GET  /api/sandbox`               the account's or install's sandbox state
  * - `POST /api/sandbox`               start that sandbox; poll until `running`
  * - `POST /api/sessions/introspect`   a worker checks a product session or install token
@@ -59,9 +67,74 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
     const userId = session === undefined ? undefined : provider.userIdFor(session.subjectId);
     return session === undefined || userId === undefined ? undefined : { key: userId, subjectId: session.subjectId };
   }
+  const sync = options.sync;
+
+  /**
+   * The account behind a sync request: a linked install's token, or a product
+   * session. An unlinked install is refused with 403. `installId` is the
+   * install the request speaks for, when it is known.
+   */
+  async function syncCaller(
+    request: Request, claimedInstallId: string | undefined
+  ): Promise<{ userId: string; installId?: string }> {
+    const token = bearer(request);
+    const install = await installs.resolve(token, Date.now());
+    if (install !== undefined) {
+      if (install.userId === undefined) {
+        throw new LauncherError(403, "INSTALL_NOT_LINKED", "Sign in to link this install to an account");
+      }
+      if (claimedInstallId !== undefined && claimedInstallId !== install.installId) {
+        throw new LauncherError(403, "INSTALL_MISMATCH", "installId does not match the token");
+      }
+      return { userId: install.userId, installId: install.installId };
+    }
+    const session = await provider.getSession(token);
+    const userId = session === undefined ? undefined : provider.userIdFor(session.subjectId);
+    if (userId === undefined) {
+      throw new LauncherError(401, "NOT_AUTHORIZED", "Sign in again");
+    }
+    if (claimedInstallId !== undefined && await installs.linkedUser(claimedInstallId) !== userId) {
+      throw new LauncherError(403, "INSTALL_NOT_LINKED", "That install is not linked to your account");
+    }
+    return claimedInstallId === undefined ? { userId } : { userId, installId: claimedInstallId };
+  }
   if (options.cronSecret.length < 16) {
     throw new Error("cron_secret_too_short");
   }
+  async function handleSync(request: Request, path: string, store: SyncStore): Promise<Response> {
+    const now = Date.now();
+    if (path === "/api/sync/profiles") {
+      if (request.method === "GET") {
+        const { userId } = await syncCaller(request, undefined);
+        return json({ profiles: await store.listProfiles(userId) });
+      }
+      const body = await readJson(request, SYNC_MAX_PAYLOAD_BYTES);
+      const { userId } = await syncCaller(request, undefined);
+      const profiles = validated(() => parseProfileUpserts(body.profiles));
+      await store.upsertProfiles(userId, profiles, now);
+      return json({ profiles: await store.listProfiles(userId) });
+    }
+    if (request.method === "GET") {
+      const claimed = new URL(request.url).searchParams.get("installId") ?? undefined;
+      const caller = await syncCaller(request, claimed);
+      const devices = await store.listSnapshots(caller.userId, caller.installId);
+      return json({ devices: devices.map(({ updatedAtMs, ...device }) => ({ ...device, updatedAt: new Date(updatedAtMs).toISOString() })) });
+    }
+    const body = await readJson(request, SYNC_MAX_PAYLOAD_BYTES);
+    const installId = field(body, "installId");
+    const caller = await syncCaller(request, installId);
+    const deviceName = validated(() => {
+      const value = body.deviceName;
+      if (typeof value !== "string" || value.trim() === "" || value.length > 100) {
+        throw new SyncValidationError("deviceName is invalid");
+      }
+      return value;
+    });
+    const spaces = validated(() => parseSyncedSpaces(body.spaces));
+    await store.putSnapshot(caller.userId, installId, deviceName, spaces, now);
+    return json({ status: "stored", spaces: spaces.length });
+  }
+
   return async (request) => {
     const path = new URL(request.url).pathname;
     if (path === options.authRoutes.prefix || path.startsWith(options.authRoutes.prefix + "/")) {
@@ -139,6 +212,15 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         await launcher.unlinkInstall(installId);
         return json({ status: "unlinked", installId, subjectId: provider.subjectFor(installKey(installId)) });
       }
+      if (path === "/api/sync/spaces" || path === "/api/sync/profiles") {
+        if (sync === undefined) {
+          return json({ errorCode: "NOT_FOUND" }, 404);
+        }
+        if (request.method !== "GET" && request.method !== "PUT") {
+          throw new LauncherError(405, "METHOD_NOT_ALLOWED", "Use GET or PUT");
+        }
+        return await handleSync(request, path, sync);
+      }
       if (path === "/api/sandbox") {
         if (request.method !== "GET" && request.method !== "POST") {
           throw new LauncherError(405, "METHOD_NOT_ALLOWED", "Use GET or POST");
@@ -203,7 +285,9 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         if (!constantTimeEqual(bearer(request), options.cronSecret)) {
           throw new LauncherError(401, "NOT_AUTHORIZED", "Unknown scheduler");
         }
-        return json(await launcher.reapDetailed());
+        const reaped = await launcher.reapDetailed();
+        const snapshotsDropped = sync === undefined ? 0 : await sync.reap(Date.now() - SYNC_SNAPSHOT_TTL_MS);
+        return json(sync === undefined ? reaped : { ...reaped, snapshotsDropped });
       }
       return json({ errorCode: "NOT_FOUND" }, 404);
     } catch (error) {
@@ -244,13 +328,24 @@ function bearer(request: Request): string {
   return match[1]!;
 }
 
-async function readJson(request: Request): Promise<Record<string, unknown>> {
+function validated<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch (error) {
+    if (error instanceof SyncValidationError) {
+      throw new LauncherError(400, "INVALID_ARGUMENT", error.message);
+    }
+    throw error;
+  }
+}
+
+async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const type = request.headers.get("content-type") ?? "";
   if (!type.toLowerCase().startsWith("application/json")) {
     throw new LauncherError(415, "INVALID_ARGUMENT", "Send application/json");
   }
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) {
+  if (Buffer.byteLength(text) > maxBytes) {
     throw new LauncherError(413, "INVALID_ARGUMENT", "Body too large");
   }
   let value: unknown;

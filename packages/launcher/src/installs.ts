@@ -28,6 +28,8 @@ export interface InstallRegistry {
   /** The install a token belongs to, or undefined. Records that the install was seen. */
   resolve(token: string, nowMs: number): Promise<ResolvedInstall | undefined>;
   exists(installId: string): Promise<boolean>;
+  /** The account an install is linked to, or undefined when unlinked or unknown. */
+  linkedUser(installId: string): Promise<string | undefined>;
   /** Links an install to an account. Linking to the same account again changes nothing. */
   link(installId: string, userId: string, nowMs: number): Promise<LinkResult>;
   /**
@@ -91,6 +93,10 @@ export class MemoryInstallRegistry implements InstallRegistry {
 
   async exists(installId: string): Promise<boolean> {
     return this.installs.has(installId);
+  }
+
+  async linkedUser(installId: string): Promise<string | undefined> {
+    return this.installs.get(installId)?.userId;
   }
 
   async link(installId: string, userId: string, nowMs: number): Promise<LinkResult> {
@@ -172,6 +178,12 @@ export class DrizzleInstallRegistry implements InstallRegistry {
       .where(and(eq(cloudInstall.installId, installId), eq(cloudInstall.userId, previous)))
       .returning({ installId: cloudInstall.installId });
     return changed.length > 0 ? previous : undefined;
+  }
+
+  async linkedUser(installId: string): Promise<string | undefined> {
+    const rows = await this.db.select({ userId: cloudInstall.userId }).from(cloudInstall)
+      .where(eq(cloudInstall.installId, installId)).limit(1);
+    return rows[0]?.userId ?? undefined;
   }
 
   async exists(installId: string): Promise<boolean> {

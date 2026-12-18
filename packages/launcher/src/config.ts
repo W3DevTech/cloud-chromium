@@ -3,6 +3,7 @@ import { BoatHttpClient } from "./boat";
 import { createLauncherHandler, type LauncherHandler } from "./handler";
 import { DrizzleInstallRegistry } from "./installs";
 import { Launcher } from "./launcher";
+import { DrizzleSyncStore } from "./sync";
 import { DrizzleSandboxRegistry } from "./registry";
 
 export interface LauncherService {
@@ -56,6 +57,7 @@ export function launcherFromEnvironment(
       authRoutes: accounts.routes,
       launcher,
       installs: new DrizzleInstallRegistry(accounts.database),
+      sync: new DrizzleSyncStore(accounts.database),
       installDailyCap: positiveInteger(environment.CLOUD_CHROME_INSTALL_DAILY_CAP, 50),
       cronSecret: environment.CRON_SECRET!
     }),

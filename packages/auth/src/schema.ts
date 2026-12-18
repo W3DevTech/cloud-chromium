@@ -1,4 +1,4 @@
-import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 // Better Auth core tables. Property names are the field names Better Auth
 // expects; column names follow Postgres snake_case.
@@ -114,6 +114,22 @@ export const deviceSpaceSnapshot = pgTable("device_space_snapshot", {
 ]);
 
 /**
+ * The profiles an account syncs across its installs. `profile_sync_id` is
+ * chosen by the browser and also keys the profile's sync data. Deleting a
+ * profile keeps a tombstone (`deleted`) so other installs learn about it.
+ */
+export const accountProfile = pgTable("account_profile", {
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  profileSyncId: uuid("profile_sync_id").notNull(),
+  name: text("name").notNull(),
+  avatarIndex: integer("avatar_index").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  deleted: boolean("deleted").notNull().default(false)
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.profileSyncId] })
+]);
+
+/**
  * One row per account or installation approved for a cloud sandbox. A row
  * exists only after an operator approves it; the launcher fills in the boat
  * sandbox. `user_id` is a Better Auth user id, or `install:<installId>` for an
@@ -141,5 +157,5 @@ export const cloudSandbox = pgTable("cloud_sandbox", {
 }, (table) => [index("cloud_sandbox_status_idx").on(table.status)]);
 
 export const authSchema = {
-  user, session, account, verification, productSession, productLoginFlow, cloudInstall, deviceSpaceSnapshot, cloudSandbox
+  user, session, account, verification, productSession, productLoginFlow, cloudInstall, deviceSpaceSnapshot, accountProfile, cloudSandbox
 };

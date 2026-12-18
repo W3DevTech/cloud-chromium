@@ -5,3 +5,4 @@ export * from "./installs";
 export * from "./launcher";
 export * from "./registry";
 export * from "./secret";
+export * from "./sync";
