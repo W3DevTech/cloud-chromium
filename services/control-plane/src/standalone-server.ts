@@ -85,6 +85,12 @@ export interface StandaloneControlPlaneConfig {
   /** Use tracking for a launcher-managed sandbox. */
   activity?: WorkerActivity;
   nativeBridgeToken?: string;
+  /**
+   * The owner this worker's saved state may still belong to, when its account
+   * changed (an install signed in). Only a saved owner equal to this value is
+   * moved to `principalId`; any other owner mismatch still refuses to start.
+   */
+  previousPrincipalId?: string;
 }
 
 export interface StandaloneControlPlane {
@@ -500,7 +506,14 @@ async function prepareLocalState(
   const path = requireAbsolutePath(config.statePath, "statePath");
   const file = await LocalControlPlaneStateFile.acquire(path);
   try {
-    const state = await file.persistence.load();
+    let state = await file.persistence.load();
+    if (config.previousPrincipalId !== undefined) {
+      const migrated = migrateOwner(state, services, config.previousPrincipalId);
+      if (migrated !== undefined) {
+        await file.persistence.save(migrated);
+        state = migrated;
+      }
+    }
     services.nativeControl = new NativeControlAckRegistry(state.nativeControl);
     const tabCheckpoints = await file.loadTabCheckpoints();
     if (config.remoteDestination !== undefined) {
@@ -569,6 +582,34 @@ async function prepareLocalState(
     await file.close();
     throw error;
   }
+}
+
+/**
+ * Moves saved ownership from `previousPrincipalId` to the worker's configured
+ * principal. Returns undefined (nothing to do) when the state is empty or its
+ * owner is not the previous principal, so a no-op after migration and every
+ * other mismatch fall through to the normal identity check.
+ */
+function migrateOwner(
+  state: ControlPlaneState,
+  services: StandaloneServices,
+  previousPrincipalId: string
+): ControlPlaneState | undefined {
+  const next = services.principalId;
+  if (previousPrincipalId === next) {
+    return undefined;
+  }
+  const saved = state.spaces.find((space) => space.id === services.spaceId);
+  if (saved === undefined || saved.ownerId !== previousPrincipalId) {
+    return undefined;
+  }
+  const swap = (id: string) => (id === previousPrincipalId ? next : id);
+  return {
+    ...state,
+    spaces: state.spaces.map((space) => ({ ...space, ownerId: swap(space.ownerId) })),
+    memberships: state.memberships.map((membership) => ({ ...membership, subjectId: swap(membership.subjectId) })),
+    leases: state.leases.map((lease) => ({ ...lease, principalId: swap(lease.principalId) }))
+  };
 }
 
 async function saveStandaloneState(
@@ -722,6 +763,10 @@ export function standaloneConfigFromEnvironment(
     healthPath: environment.CLOUD_CHROME_HEALTH_PATH,
     screenshotPath: environment.CLOUD_CHROME_SCREENSHOT_PATH,
     principalId: environment.CLOUD_CHROME_PRINCIPAL_ID,
+    ...(environment.CLOUD_CHROME_PREVIOUS_PRINCIPAL_ID === undefined ||
+      environment.CLOUD_CHROME_PREVIOUS_PRINCIPAL_ID.trim() === "" ? {} : {
+      previousPrincipalId: environment.CLOUD_CHROME_PREVIOUS_PRINCIPAL_ID
+    }),
     teamId: environment.CLOUD_CHROME_TEAM_ID,
     spaceId: environment.CLOUD_CHROME_SPACE_ID,
     pageId: environment.CLOUD_CHROME_PAGE_ID,

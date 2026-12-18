@@ -7,6 +7,12 @@
 #   CLOUD_CHROME_SANDBOX_ID       this sandbox
 #   CLOUD_CHROME_SANDBOX_SECRET   per-sandbox secret (moved to a file below)
 #   CLOUD_CHROME_PRINCIPAL_ID     the owning account's subject
+#   CLOUD_CHROME_PREVIOUS_PRINCIPAL_ID  optional; the owner the saved state may
+#                                 still have, which the worker then replaces
+#   CLOUD_CHROME_BRIDGE_VALUE     per-sandbox native bridge token (moved to a
+#                                 0600 file below)
+# The launcher's command prefix may already have written the bridge file and
+# set CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE; this script does the same when not.
 set -euo pipefail
 : "${CLOUD_CHROME_LAUNCHER_ORIGIN:?}" "${CLOUD_CHROME_SANDBOX_ID:?}"
 : "${CLOUD_CHROME_SANDBOX_SECRET:?}" "${CLOUD_CHROME_PRINCIPAL_ID:?}"
@@ -20,6 +26,17 @@ mkdir -p "$STATE/profiles"
 # Keep the secret out of the environment that Chromium inherits.
 printf '%s' "$CLOUD_CHROME_SANDBOX_SECRET" > "$STATE/sandbox-secret"
 unset CLOUD_CHROME_SANDBOX_SECRET
+
+# The native bridge credential, so /product/native-spaces/* works.
+if [ -z "${CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE:-}" ] && [ -n "${CLOUD_CHROME_BRIDGE_VALUE:-}" ]; then
+  mkdir -p "$STATE/bridge"
+  chmod 700 "$STATE/bridge"
+  rm -f "$STATE/bridge/native-bridge.token"
+  printf '%s' "$CLOUD_CHROME_BRIDGE_VALUE" > "$STATE/bridge/native-bridge.token"
+  chmod 600 "$STATE/bridge/native-bridge.token"
+  export CLOUD_CHROME_NATIVE_BRIDGE_TOKEN_FILE="$STATE/bridge/native-bridge.token"
+fi
+unset CLOUD_CHROME_BRIDGE_VALUE
 
 # A worker that already answers keeps running (a quick resume keeps processes).
 if curl -fsS -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
