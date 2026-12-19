@@ -25,6 +25,19 @@ export interface CloudAccountProfile {
   avatarIndex: number;
 }
 
+// Usage statistics. Off until the person turns it on. The browser never sends
+// the random id here, only whether the switch is on.
+export interface CloudAnalyticsState {
+  // The service is running in this browser.
+  available: boolean;
+  enabled: boolean;
+  // This launch is an automation or test run (or opted out by flag or
+  // environment). It never sends, and the switch cannot be turned on.
+  blocked: boolean;
+  // The privacy page that lists everything that is counted.
+  privacyUrl: string;
+}
+
 export interface CloudAccountState {
   // False when the browser has no account service (for example in a guest
   // session).
@@ -41,6 +54,7 @@ export interface CloudAccountState {
   sandbox: CloudAccountSandbox;
   // "Profiles on your account": the account's profiles not yet on this device.
   accountProfiles: CloudAccountProfile[];
+  analytics: CloudAnalyticsState;
 }
 
 export interface CloudAccountBrowserProxy {
@@ -57,6 +71,9 @@ export interface CloudAccountBrowserProxy {
   // Creates a local profile for the account profile `profileSyncId` and opens
   // it. The result arrives as a state change.
   createProfile(profileSyncId: string): void;
+
+  // Turns anonymous usage statistics on or off. Off deletes the random id.
+  setAnalyticsEnabled(enabled: boolean): void;
 }
 
 export class CloudAccountBrowserProxyImpl implements CloudAccountBrowserProxy {
@@ -74,6 +91,10 @@ export class CloudAccountBrowserProxyImpl implements CloudAccountBrowserProxy {
 
   createProfile(profileSyncId: string) {
     chrome.send('cloudAccountCreateProfile', [profileSyncId]);
+  }
+
+  setAnalyticsEnabled(enabled: boolean) {
+    chrome.send('cloudAnalyticsSetEnabled', [enabled]);
   }
 
   static getInstance(): CloudAccountBrowserProxy {

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
 #include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
@@ -71,6 +72,10 @@ void CloudAccountHandler::RegisterMessages() {
       base::BindRepeating(&CloudAccountHandler::HandleCreateProfile,
                           base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
+      "cloudAnalyticsSetEnabled",
+      base::BindRepeating(&CloudAccountHandler::HandleSetAnalyticsEnabled,
+                          base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
       "cloudAccountSignOut",
       base::BindRepeating(&CloudAccountHandler::HandleSignOut,
                           base::Unretained(this)));
@@ -84,11 +89,16 @@ void CloudAccountHandler::OnJavascriptAllowed() {
           cloud_chrome::tab_sync::CloudTabSyncService::Get()) {
     sync_observation_.Observe(sync);
   }
+  if (cloud_chrome::analytics::AnalyticsService* analytics =
+          cloud_chrome::analytics::GetAnalyticsService()) {
+    analytics_observation_.Observe(analytics);
+  }
 }
 
 void CloudAccountHandler::OnJavascriptDisallowed() {
   observation_.Reset();
   sync_observation_.Reset();
+  analytics_observation_.Reset();
   weak_factory_.InvalidateWeakPtrs();
 }
 
@@ -97,6 +107,24 @@ void CloudAccountHandler::OnCloudAccountChanged() {
 }
 
 void CloudAccountHandler::OnCloudSyncChanged() {
+  FireState();
+}
+
+void CloudAccountHandler::OnAnalyticsStateChanged() {
+  FireState();
+}
+
+void CloudAccountHandler::HandleSetAnalyticsEnabled(
+    const base::ListValue& args) {
+  AllowJavascript();
+  cloud_chrome::analytics::AnalyticsService* analytics =
+      cloud_chrome::analytics::GetAnalyticsService();
+  if (!analytics || args.size() != 1 || !args[0].is_bool()) {
+    return;
+  }
+  // The switch is the only way to a yes besides the prompt, and turning it off
+  // deletes the id at once. A launch that is not eligible refuses a yes.
+  analytics->SetEnabled(args[0].GetBool());
   FireState();
 }
 
@@ -130,6 +158,15 @@ base::DictValue CloudAccountHandler::BuildState() const {
     }
   }
   state.Set("accountProfiles", std::move(account_profiles));
+  // Usage statistics. Never the id, only whether the switch is on.
+  base::DictValue analytics_state;
+  cloud_chrome::analytics::AnalyticsService* analytics =
+      cloud_chrome::analytics::GetAnalyticsService();
+  analytics_state.Set("available", analytics && analytics->started());
+  analytics_state.Set("enabled", analytics && analytics->enabled());
+  analytics_state.Set("blocked", analytics && !analytics->eligible());
+  analytics_state.Set("privacyUrl", cloud_chrome::analytics::PrivacyPageUrl().spec());
+  state.Set("analytics", std::move(analytics_state));
   return state;
 }
 

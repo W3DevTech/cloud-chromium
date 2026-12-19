@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "chrome/browser/cloud_chrome/analytics/analytics_recorder.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/uuid.h"
@@ -503,6 +504,18 @@ CommandBarService::ExecuteResult CommandBarService::Reject(
 }
 
 CommandBarService::ExecuteResult CommandBarService::Execute(
+    uint64_t show_id,
+    std::string_view item_id) {
+  ExecuteResult result = ExecuteRow(show_id, item_id);
+  if (result.error == CommandBarErrorCode::kOk) {
+    // Usage statistics, if the person agreed: that an action was chosen, never
+    // which row or what was typed.
+    analytics::Record(analytics::Event::kCommandBarUsed);
+  }
+  return result;
+}
+
+CommandBarService::ExecuteResult CommandBarService::ExecuteRow(
     uint64_t show_id,
     std::string_view item_id) {
   if (!showing_ || show_id != show_id_) {
@@ -1057,6 +1070,15 @@ void CommandBarService::OnMoveProgress(uint64_t show_id,
        move_.progress.retryable);
   if (!resumable && MoveRank(progress.state) < MoveRank(move_.progress.state)) {
     return;
+  }
+  // Usage statistics: how a move ended, once per outcome (a late repeat of
+  // the same state is not counted again). Nothing about the tab is reported.
+  if (progress.state != move_.progress.state) {
+    if (progress.state == MoveTabState::kReady) {
+      analytics::Record(analytics::Event::kTabMovedToCloud);
+    } else if (progress.state == MoveTabState::kFailed) {
+      analytics::RecordError(analytics::ErrorCode::kCloudTabMoveFailed);
+    }
   }
   move_.progress = progress;
   move_.retrying = false;

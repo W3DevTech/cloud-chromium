@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/path_service.h"
 #include "base/rand_util.h"
+#include "chrome/browser/cloud_chrome/analytics/analytics_recorder.h"
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -316,6 +317,10 @@ void CloudUpdateService::OnFetchComplete(
 }
 
 void CloudUpdateService::Finish(State state, std::string error) {
+  if (state == State::kError) {
+    // Usage statistics, if the person agreed: the fixed code, not the error.
+    analytics::RecordError(analytics::ErrorCode::kUpdateFailed);
+  }
   status_.state = state;
   status_.error = std::move(error);
   status_.last_check = base::Time::Now();

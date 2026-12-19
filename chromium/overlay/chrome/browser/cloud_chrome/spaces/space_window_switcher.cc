@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "chrome/browser/cloud_chrome/analytics/analytics_recorder.h"
 #include "base/auto_reset.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
@@ -487,6 +488,8 @@ void SpaceWindowSwitcher::CreateSpace(Profile* profile,
               }
               switcher->Track(window);
               switcher->SwitchTo(window);
+              // Usage statistics, if the person agreed.
+              analytics::Record(analytics::Event::kSpaceCreated);
             }
             if (callback) {
               std::move(callback).Run(switcher ? window : nullptr);

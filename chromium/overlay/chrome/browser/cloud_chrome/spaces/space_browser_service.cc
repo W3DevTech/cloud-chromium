@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "chrome/browser/cloud_chrome/analytics/analytics_recorder.h"
 #include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -467,6 +468,10 @@ void SpaceBrowserService::CreateLocalSpace() {
                 service->browser_controller_.CreateWindowForSpace(
                     space_id, profile,
                     base::BindOnce([](BrowserWindowInterface* created) {
+                      if (created) {
+                        // Usage statistics, if the person agreed.
+                        analytics::Record(analytics::Event::kSpaceCreated);
+                      }
                       if (created && created->GetWindow()) {
                         created->GetWindow()->Show();
                         created->GetWindow()->Activate();

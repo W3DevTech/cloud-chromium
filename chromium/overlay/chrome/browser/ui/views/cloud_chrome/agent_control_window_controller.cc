@@ -19,6 +19,7 @@
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_session.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/cloud_chrome/agent_control_overlay_view.h"
+#include "chrome/browser/ui/views/cloud_chrome/analytics_prompt.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/events/event.h"
@@ -113,6 +114,9 @@ AgentControlWindowController::AgentControlWindowController(
   if (browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
     service_->MaybeAttachTestWindow(browser_);
   }
+  // Every normal window can ask the one question about usage statistics (a
+  // no-op when it was answered or this launch may never send).
+  AnalyticsPromptController::MaybeStart(browser_);
   Rebuild();
 }
 

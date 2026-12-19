@@ -135,6 +135,10 @@ class CommandBarService {
   ExecuteResult Execute(uint64_t show_id, std::string_view item_id);
 
  private:
+  // Execute() without the usage statistics event (reported there, once, for a
+  // row that ran).
+  ExecuteResult ExecuteRow(uint64_t show_id, std::string_view item_id);
+
   // What a token resolves to. Captured at render time; the effect re-checks
   // everything it can against fresh state.
   struct RowTarget {

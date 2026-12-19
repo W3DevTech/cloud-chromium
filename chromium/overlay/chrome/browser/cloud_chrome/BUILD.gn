@@ -100,6 +100,7 @@ source_set("tab_sync") {
     "sync/cloud_tab_sync_service.h",
   ]
   public_deps = [
+    ":analytics_events",
     ":account",
     ":tab_sync_model",
     "//base",
@@ -149,6 +150,7 @@ source_set("agent_control") {
     "agent_control/control_view_tracker.h",
   ]
   public_deps = [
+    ":analytics_events",
     "//base",
     "//url",
   ]
@@ -156,6 +158,71 @@ source_set("agent_control") {
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
+  ]
+}
+
+# Opt-in usage statistics. The allowlist (generated from
+# packages/launcher/src/analytics-allowlist.ts) and the one place the rest of
+# the browser says that something happened. Nothing here can carry text.
+source_set("analytics_events") {
+  sources = [
+    "analytics/analytics_allowlist.cc",
+    "analytics/analytics_allowlist.h",
+    "analytics/analytics_recorder.cc",
+    "analytics/analytics_recorder.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+# The answer and id (Local State), the checks that keep sandboxes and test runs
+# out, the batch builder and the sender that talks to the launcher only. No
+# browser, no UI: unit tests link only this.
+source_set("analytics_core") {
+  sources = [
+    "analytics/analytics_batch.cc",
+    "analytics/analytics_batch.h",
+    "analytics/analytics_consent.cc",
+    "analytics/analytics_consent.h",
+    "analytics/analytics_eligibility.cc",
+    "analytics/analytics_eligibility.h",
+    "analytics/analytics_sender.cc",
+    "analytics/analytics_sender.h",
+    "analytics/analytics_service.cc",
+    "analytics/analytics_service.h",
+  ]
+  public_deps = [
+    ":analytics_events",
+    "//base",
+    "//components/prefs",
+    "//url",
+  ]
+  deps = [
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+  ]
+}
+
+# The service as the browser process runs it (Local State, the system network
+# context, the launcher's origin, the version).
+source_set("analytics") {
+  sources = [
+    "analytics/analytics_browser.cc",
+    "analytics/analytics_browser.h",
+    "analytics/analytics_crash_observer.cc",
+    "analytics/analytics_crash_observer.h",
+  ]
+  public_deps = [
+    ":analytics_core",
+    "//base",
+  ]
+  deps = [
+    ":launcher",
+    "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
+    "//components/prefs",
+    "//components/version_info",
+    "//content/public/browser",
   ]
 }
 
@@ -238,6 +305,7 @@ source_set("command_bar") {
     "command_bar/space_action_provider.h",
   ]
   public_deps = [
+    ":analytics_events",
     ":space_control_lease",
     "//base",
     "//url",
@@ -313,6 +381,7 @@ source_set("spaces") {
   ]
 
   public_deps = [
+    ":analytics_events",
     ":agent_control",
     ":space_control_lease",
     "//base",
@@ -391,6 +460,7 @@ source_set("launcher") {
     "launcher/cloud_launcher_client.h",
   ]
   public_deps = [
+    ":analytics_events",
     "//base",
     "//url",
   ]
@@ -412,6 +482,7 @@ source_set("update") {
     "update/cloud_update_service.h",
   ]
   public_deps = [
+    ":analytics_events",
     ":update_manifest",
     "//base",
     "//url",
@@ -557,6 +628,34 @@ if (!is_android) {
     ]
   }
 
+  # Usage statistics: the allowlist, the batch builder, the answer and id, the
+  # checks that keep sandboxes and test runs out, the sender and the service,
+  # with a fake network. Links only :analytics_core (no browser). The sender and
+  # the service make real URL loaders, so Mojo is initialised (the Mojo test
+  # main).
+  test("cloud_chrome_analytics_unittests") {
+    sources = [
+      "analytics/analytics_batch_unittest.cc",
+      "analytics/analytics_consent_unittest.cc",
+      "analytics/analytics_eligibility_unittest.cc",
+      "analytics/analytics_sender_unittest.cc",
+      "analytics/analytics_service_unittest.cc",
+    ]
+    deps = [
+      ":analytics_core",
+      ":analytics_events",
+      "//base/test:test_support",
+      "//components/prefs:test_support",
+      "//mojo/core/test:run_all_unittests",
+      "//net",
+      "//services/network:test_support",
+      "//services/network/public/cpp",
+      "//services/network/public/mojom",
+      "//testing/gtest",
+      "//url",
+    ]
+  }
+
   test("cloud_chrome_update_unittests") {
     sources = [ "update/update_manifest_unittest.cc" ]
     deps = [
@@ -636,6 +735,7 @@ if (!is_android) {
     }
     if (is_linux) {
       sources += [
+        "analytics/analytics_browsertest.cc",
         "agent_control/agent_control_browsertest.cc",
         "spaces/space_input_event_handler_browsertest.cc",
       ]
@@ -654,6 +754,7 @@ if (!is_android) {
       "//chrome/test/base:profile_lifecycle_test_utils",
       ":account",
       ":agent_control",
+      ":analytics",
       ":automation",
       ":cloud_browsing",
       ":cloud_status",

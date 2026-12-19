@@ -8,6 +8,7 @@
 #include <map>
 #include <utility>
 
+#include "chrome/browser/cloud_chrome/analytics/analytics_recorder.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
@@ -826,6 +827,11 @@ void CloudTabSyncService::OnResponse(
     status = (*slot)->ResponseInfo()->headers->response_code();
   }
   slot->reset();
+  if (!IsSuccess(status) && status != 409) {
+    // Usage statistics, if the person agreed: a request to the sync service
+    // failed (409 is an expected answer that is handled).
+    analytics::RecordError(analytics::ErrorCode::kSyncFailed);
+  }
   std::move(callback).Run(std::move(body), status);
 }
 

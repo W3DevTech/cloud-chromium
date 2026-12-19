@@ -8,6 +8,7 @@ source_set("cloud_chrome") {
   public = [
     "agent_control_overlay_view.h",
     "agent_control_window_controller.h",
+    "analytics_prompt.h",
     "command_bar_host.h",
     "space_control_indicator.h",
     "space_sidebar_host_view.h",
@@ -20,6 +21,8 @@ source_set("cloud_chrome") {
     "agent_control_overlay_view.h",
     "agent_control_window_controller.cc",
     "agent_control_window_controller.h",
+    "analytics_prompt.cc",
+    "analytics_prompt.h",
     "command_bar_host.cc",
     "command_bar_host.h",
     "space_control_indicator.cc",
@@ -35,6 +38,7 @@ source_set("cloud_chrome") {
   public_deps = [
     "//base",
     "//chrome/browser/cloud_chrome:agent_control",
+    "//chrome/browser/cloud_chrome:analytics",
     "//chrome/browser/cloud_chrome:command_bar",
     "//chrome/browser/cloud_chrome:spaces",
     "//chrome/browser/ui/tabs",

@@ -73,6 +73,36 @@ export function getHtml(this: SettingsCloudAccountPageElement) {
       label="$i18n{cloudAccountProfileSync}"
       sub-label="$i18n{cloudAccountProfileSyncDescription}">
   </settings-toggle-button>
+  ${this.showAnalytics_() ? html`
+    <div class="cr-row hr" id="analyticsHeader">
+      <div class="flex cr-padded-text">
+        <h2 class="cr-title-text">$i18n{cloudAnalyticsTitle}</h2>
+      </div>
+    </div>
+    <div class="cr-row" id="analyticsRow">
+      <div class="flex cr-padded-text">
+        <div id="analyticsLabel">$i18n{cloudAnalyticsToggle}</div>
+        <div class="secondary" id="analyticsDescription">
+          ${this.isAnalyticsBlocked_() ?
+            html`$i18n{cloudAnalyticsBlocked}` :
+            html`$i18n{cloudAnalyticsDescription}`}
+        </div>
+        ${this.getAnalyticsPrivacyUrl_() ? html`
+          <a id="analyticsPrivacyLink" class="secondary" target="_blank"
+              rel="noopener noreferrer"
+              href="${this.getAnalyticsPrivacyUrl_()}">
+            $i18n{cloudAnalyticsLink}
+          </a>
+        ` : ''}
+      </div>
+      <div class="separator"></div>
+      <cr-toggle id="analyticsToggle" aria-labelledby="analyticsLabel"
+          .checked="${this.isAnalyticsEnabled_()}"
+          ?disabled="${this.isAnalyticsBlocked_()}"
+          @change="${this.onAnalyticsToggleChange_}">
+      </cr-toggle>
+    </div>
+  ` : ''}
   ${this.getAccountProfiles_().length > 0 ? html`
     <div class="cr-row hr" id="profilesOnAccount">
       <div class="flex cr-padded-text">

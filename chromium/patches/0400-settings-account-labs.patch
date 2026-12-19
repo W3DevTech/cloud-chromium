@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index c8b580b62400227c47a3f36b1383708f6da183f5..f957e7338e52a634933e4187ef4648fac5e93d23 100644
+index c8b580b62400227c47a3f36b1383708f6da183f5..4560a7369c5868a6c52c0a1dd6392e0de0941dde 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -211,6 +211,12 @@
@@ -21,7 +21,7 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..f957e7338e52a634933e4187ef4648fa
      <message name="IDS_SETTINGS_CTRL_TAB_MRU" desc="Label for the checkbox which enables or disables switching between the two most recently used tabs with Ctrl+Tab.">
        Switch between two most recently used tabs with Ctrl+Tab
      </message>
-@@ -952,6 +958,100 @@
+@@ -952,6 +958,115 @@
        Please enter a shorter URL
      </message>
  
@@ -102,6 +102,21 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..f957e7338e52a634933e4187ef4648fa
 +    </message>
 +    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC_DESCRIPTION" desc="Cloud Chromium: Sub-label for the Sync open tabs toggle.">
 +      Your open tabs appear under Spaces on your other devices. Applies while you are signed in.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ANALYTICS_TITLE" desc="Cloud Chromium: Heading of the usage statistics section in the CloudChromium account settings.">
++      Usage statistics
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ANALYTICS_TOGGLE" desc="Cloud Chromium: Label for the switch that allows anonymous usage statistics. Off until the user turns it on.">
++      Share anonymous usage statistics
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ANALYTICS_DESCRIPTION" desc="Cloud Chromium: Sub-label for the usage statistics switch. Says what is counted and what is never collected.">
++      Off unless you turn it on. Counts which features are used and fixed error codes, with this version and your operating system. Never web addresses, page titles, searches, names, prompts, page content or your account.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ANALYTICS_LINK" desc="Cloud Chromium: Link text next to the usage statistics switch that opens the privacy page listing everything that is collected.">
++      What is collected and how it is handled
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ANALYTICS_BLOCKED" desc="Cloud Chromium: Shown instead of the usage statistics switch when this browser was started for automation or tests, which never send statistics.">
++      Usage statistics are never sent from automated or test launches, so they cannot be turned on in this one.
 +    </message>
 +    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC" desc="Cloud Chromium: Label for the toggle that lists this profile under Profiles on your account.">
 +      Sync this profile
@@ -284,7 +299,7 @@ index 1323457cd9314b62e9235633e628ac072b281a17..271aeccf509e1dae0ba637e129ec588c
        ['/search', 'SettingsMenu_SearchClicked'],
        ['/defaultBrowser', 'SettingsMenu_DefaultBrowserClicked'],
 diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
-index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..32d206afefb4c2cb3a985ff35348c8b2a811d4f5 100644
+index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..38ac31f72a50f2a595f60b016d9c64f12bc47e2c 100644
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
 @@ -31,6 +31,7 @@ source_set("settings") {
@@ -295,16 +310,17 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..32d206afefb4c2cb3a985ff35348c8b2
      "downloads_handler.h",
      "font_handler.h",
      "glic_handler.h",
-@@ -67,6 +68,8 @@ source_set("settings") {
+@@ -67,6 +68,9 @@ source_set("settings") {
    ]
  
    public_deps = [
 +    "//chrome/browser/cloud_chrome:account",
++    "//chrome/browser/cloud_chrome:analytics",
 +    "//chrome/browser/cloud_chrome:tab_sync",
      ":element_ids",
      "//base",
      "//chrome/browser:shell_integration",
-@@ -157,6 +160,7 @@ source_set("settings") {
+@@ -157,6 +161,7 @@ source_set("settings") {
  
  source_set("impl") {
    sources = [
@@ -312,7 +328,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..32d206afefb4c2cb3a985ff35348c8b2
      "about_handler.cc",
      "accessibility_main_handler.cc",
      "appearance_handler.cc",
-@@ -203,6 +207,9 @@ source_set("impl") {
+@@ -203,6 +208,9 @@ source_set("impl") {
  
    deps = [
      ":settings",
@@ -323,7 +339,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..32d206afefb4c2cb3a985ff35348c8b2
      "//chrome/app:generated_resources",
      "//chrome/app/vector_icons",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..b6912943aac50ef11ecba950e1d48c183c3c5fda 100644
+index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..396dd6746e284a096ec4d39256f2f255b696b05b 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -23,6 +23,7 @@
@@ -382,7 +398,7 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..b6912943aac50ef11ecba950e1d48c18
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1386,6 +1421,39 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1386,6 +1421,44 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
        {"performanceGeneralPageTitle",
         IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
@@ -405,6 +421,11 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..b6912943aac50ef11ecba950e1d48c18
 +      {"cloudAccountSandboxError", IDS_SETTINGS_CLOUD_ACCOUNT_SANDBOX_ERROR},
 +      {"cloudAccountTabSync", IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC},
 +      {"cloudAccountTabSyncDescription", IDS_SETTINGS_CLOUD_ACCOUNT_TAB_SYNC_DESCRIPTION},
++      {"cloudAnalyticsTitle", IDS_SETTINGS_CLOUD_ANALYTICS_TITLE},
++      {"cloudAnalyticsToggle", IDS_SETTINGS_CLOUD_ANALYTICS_TOGGLE},
++      {"cloudAnalyticsDescription", IDS_SETTINGS_CLOUD_ANALYTICS_DESCRIPTION},
++      {"cloudAnalyticsLink", IDS_SETTINGS_CLOUD_ANALYTICS_LINK},
++      {"cloudAnalyticsBlocked", IDS_SETTINGS_CLOUD_ANALYTICS_BLOCKED},
 +      {"cloudAccountProfileSync", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC},
 +      {"cloudAccountProfileSyncDescription", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC_DESCRIPTION},
 +      {"cloudAccountProfilesOnAccount", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILES_ON_ACCOUNT},
@@ -422,7 +443,7 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..b6912943aac50ef11ecba950e1d48c18
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
        {"memorySaverModeLabel",
-@@ -1462,6 +1530,22 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1462,6 +1535,22 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"cpuPerformanceTierUltra", IDS_SETTINGS_CPU_PERFORMANCE_TIER_ULTRA},
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);

@@ -11,6 +11,7 @@
 #include "base/scoped_observation.h"
 #include "base/values.h"
 #include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
+#include "chrome/browser/cloud_chrome/analytics/analytics_service.h"
 #include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
 #include "chrome/browser/ui/webui/settings/settings_page_ui_handler.h"
 
@@ -25,6 +26,7 @@ namespace settings {
 class CloudAccountHandler
     : public SettingsPageUIHandler,
       public cloud_chrome::account::CloudAccountService::Observer,
+      public cloud_chrome::analytics::AnalyticsService::Observer,
       public cloud_chrome::tab_sync::CloudTabSyncService::Observer {
  public:
   CloudAccountHandler();
@@ -43,11 +45,15 @@ class CloudAccountHandler
   // CloudTabSyncService::Observer:
   void OnCloudSyncChanged() override;
 
+  // AnalyticsService::Observer:
+  void OnAnalyticsStateChanged() override;
+
  private:
   void HandleGetState(const base::ListValue& args);
   void HandleSignIn(const base::ListValue& args);
   void HandleSignOut(const base::ListValue& args);
   void HandleCreateProfile(const base::ListValue& args);
+  void HandleSetAnalyticsEnabled(const base::ListValue& args);
   void OnProfileCreated(bool success);
 
   void ResolveState(const std::string& callback_id);
@@ -66,6 +72,10 @@ class CloudAccountHandler
       cloud_chrome::tab_sync::CloudTabSyncService,
       cloud_chrome::tab_sync::CloudTabSyncService::Observer>
       sync_observation_{this};
+  base::ScopedObservation<
+      cloud_chrome::analytics::AnalyticsService,
+      cloud_chrome::analytics::AnalyticsService::Observer>
+      analytics_observation_{this};
   base::WeakPtrFactory<CloudAccountHandler> weak_factory_{this};
 };
 

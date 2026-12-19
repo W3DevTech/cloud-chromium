@@ -13,6 +13,7 @@
 #include "base/json/json_reader.h"
 #include "base/strings/string_util.h"
 #include "base/uuid.h"
+#include "chrome/browser/cloud_chrome/analytics/analytics_recorder.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
@@ -374,6 +375,10 @@ void CloudLauncherClient::Fail(std::string message) {
 
 void CloudLauncherClient::Finish(SandboxStatus status) {
   step_ = Step::kIdle;
+  if (status.kind == SandboxStatus::Kind::kError) {
+    // Usage statistics, if the person agreed: the fixed code, not the message.
+    analytics::RecordError(analytics::ErrorCode::kCloudSandboxUnavailable);
+  }
   last_status_ = status;
   last_status_->session_token.clear();
   last_status_->bridge_token.clear();

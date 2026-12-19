@@ -12,6 +12,7 @@
  */
 import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_input/cr_input.js';
+import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
 import '../controls/settings_toggle_button.js';
 import '../people_page/sync_controls.js';
 import '../people_page/sync_encryption_options.js';
@@ -224,6 +225,31 @@ export class SettingsCloudAccountPageElement extends
     if (id) {
       this.browserProxy_.createProfile(id);
     }
+  }
+
+  protected showAnalytics_(): boolean {
+    return !!this.state_ && !!this.state_.analytics &&
+        this.state_.analytics.available;
+  }
+
+  protected isAnalyticsBlocked_(): boolean {
+    return !!this.state_ && !!this.state_.analytics &&
+        this.state_.analytics.blocked;
+  }
+
+  protected isAnalyticsEnabled_(): boolean {
+    return !!this.state_ && !!this.state_.analytics &&
+        this.state_.analytics.enabled;
+  }
+
+  protected getAnalyticsPrivacyUrl_(): string {
+    return this.state_ && this.state_.analytics ?
+        this.state_.analytics.privacyUrl :
+        '';
+  }
+
+  protected onAnalyticsToggleChange_(e: CustomEvent<boolean>) {
+    this.browserProxy_.setAnalyticsEnabled(e.detail);
   }
 
   // SettingsPlugin implementation. The section is not searchable yet.

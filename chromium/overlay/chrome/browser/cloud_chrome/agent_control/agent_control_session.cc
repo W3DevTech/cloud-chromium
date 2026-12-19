@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "chrome/browser/cloud_chrome/analytics/analytics_recorder.h"
 
 namespace cloud_chrome::agent_control {
 
@@ -102,6 +103,7 @@ void AgentControlSession::OnControlView(ControlView view, ViewSource source) {
 void AgentControlSession::ReceiveView(ControlView view, ViewSource source) {
   const Phase before = tracker_.view().phase;
   const bool had_view = tracker_.has_view();
+  const bool stop_was_requested = pending_ == PendingRequest::kStop;
   if (!tracker_.Update(std::move(view), source)) {
     return;
   }
@@ -120,6 +122,19 @@ void AgentControlSession::ReceiveView(ControlView view, ViewSource source) {
   }
   if (pending_ == PendingRequest::kStop && after == Phase::kNone) {
     SetPending(PendingRequest::kNone);
+  }
+  // Usage statistics, if the person agreed (no text, no names: an event only).
+  // Only a change seen on a view that follows an earlier one counts, so
+  // opening a window on a Space that already has an agent or a person in
+  // control reports nothing.
+  if (had_view && after != before) {
+    if (after == Phase::kPerson) {
+      analytics::Record(analytics::Event::kTakeoverUsed);
+    } else if (after == Phase::kNone && before != Phase::kNone) {
+      analytics::Record(stop_was_requested
+                            ? analytics::Event::kAgentTaskStopped
+                            : analytics::Event::kAgentTaskFinished);
+    }
   }
   if (after != before || !had_view) {
     ClearError();
@@ -143,6 +158,7 @@ void AgentControlSession::OnRequestFinished(RequestKind kind,
                                             const std::u16string& error) {
   SetPending(PendingRequest::kNone);
   if (!error.empty()) {
+    analytics::RecordError(analytics::ErrorCode::kAgentControlFailed);
     request_error_ = error;
     error_timer_.Start(FROM_HERE, kErrorLifetime,
                        base::BindOnce(
@@ -156,6 +172,9 @@ void AgentControlSession::OnRequestFinished(RequestKind kind,
 }
 
 void AgentControlSession::OnConnectionLost() {
+  if (!connection_lost_) {
+    analytics::RecordError(analytics::ErrorCode::kAgentControlFailed);
+  }
   connection_lost_ = true;
 }
 
