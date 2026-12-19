@@ -2,7 +2,9 @@ import {
   ContractErrorException,
   DEFAULT_MAX_COMMAND_DEADLINE_MS,
   PROTOCOL_VERSION,
+  sanitizeLabelText,
   type CommandEnvelope,
+  type ControlRefusal,
   type Receipt,
   validateCommandEnvelope
 } from "@cloud-chrome/contracts";
@@ -21,6 +23,57 @@ export interface CommandDispatchOptions {
    * DEFAULT_COMMAND_TIMEOUT_MS and cannot exceed the contract maximum.
    */
   timeoutMs?: number;
+  /**
+   * Optional name of what the action targets, as a person would read it (the
+   * accessible name of the button or field, for example "Pay"). The control
+   * plane shows it in the agent's cursor label ("Clicking Pay") in the
+   * browser. It is sent as `params.presentation.targetName` by the commands
+   * that act on an element (click, fill and their frame variants) and ignored
+   * by every other command. At most 60 characters are kept; never pass a
+   * value the agent types. Purely cosmetic: it does not change what the
+   * command does.
+   */
+  actionLabel?: string;
+}
+
+/** Longest action label the SDK sends; the control plane cuts at the same length. */
+export const MAX_ACTION_LABEL_LENGTH = 60;
+
+/**
+ * `params.presentation` for a command that acts on an element, or `undefined`
+ * when there is no usable label. Control characters are removed and the text is
+ * cut to MAX_ACTION_LABEL_LENGTH.
+ */
+export function presentationParams(
+  actionLabel: string | undefined
+): { presentation: { targetName: string } } | undefined {
+  if (actionLabel === undefined) {
+    return undefined;
+  }
+  const targetName = sanitizeLabelText(actionLabel, MAX_ACTION_LABEL_LENGTH);
+  return targetName === "" ? undefined : { presentation: { targetName } };
+}
+
+/**
+ * A ContractErrorException for a receipt that did not apply. When the control
+ * view refused the action, `refusal` says why (person in control, takeover
+ * pending, snapshot required, with the current lease epoch).
+ */
+export class ReceiptFailureException extends ContractErrorException {
+  readonly refusal?: ControlRefusal;
+
+  constructor(receipt: Receipt, message: string) {
+    super(receipt.errorCode ?? "OUTCOME_UNKNOWN", receipt.refusal === undefined ? message : message + ": " + receipt.refusal.message);
+    this.name = "ReceiptFailureException";
+    if (receipt.refusal !== undefined) {
+      this.refusal = receipt.refusal;
+    }
+  }
+}
+
+/** The refusal of a receipt, if the control view refused the action. */
+export function receiptRefusal(receipt: Receipt): ControlRefusal | undefined {
+  return receipt.refusal;
 }
 
 export interface CommandScope {

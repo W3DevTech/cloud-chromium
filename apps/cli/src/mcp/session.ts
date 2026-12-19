@@ -1,5 +1,8 @@
 import {
   type AccessibilitySnapshotNode,
+  type ControlRefusal,
+  type ControlView,
+  type ControlViewPhase,
   type PageSummary,
   type Receipt,
   type Task
@@ -16,7 +19,7 @@ import {
 } from "../../../../packages/sdk/src";
 import { extractBridge } from "./bridge";
 import { ControlPlane, type AuthorizedFetch, type SpaceInfo } from "./control-plane";
-import { McpToolError, normalizeError, receiptError } from "./errors";
+import { McpToolError, normalizeError, receiptError, refusalError } from "./errors";
 import {
   agentExpression,
   markAttribute,
@@ -46,9 +49,61 @@ export interface McpSessionOptions {
 
 interface RefEntry {
   role: string;
+  /** The element's accessible name; also the label the browser's control bar shows for an action on it. */
   name: string;
   /** The id the page script knows the element by. */
   inPageId: string;
+  /** The field's value as the snapshot showed it. Never part of a label (see safeLabel). */
+  value?: string;
+}
+
+/** How much typed text a task remembers for safeLabel. Older entries are dropped first. */
+const MAX_REMEMBERED_TYPED = 200;
+
+/** Lower-case, whitespace-collapsed: how typed text and names are compared, so a page that reformats the text still matches. */
+function fold(text: string): string {
+  return text.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** Letters and digits only (NFKC, lower-case): a page that adds or removes separators ("4111 1111", "(555) 123-4567") still matches. */
+function alnum(text: string): string {
+  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** The shortest typed text (in letters and digits) compared without its separators, so a short word is not dropped for appearing in a name. */
+const MIN_ALNUM_ECHO = 6;
+
+/** A piece of typed text this long that shows up in a name is treated as the typed text echoed (the snapshot cuts names and values, so the whole text may be gone). */
+const ECHO_WINDOW = 24;
+/** The shortest start of the typed text that, at the very end of a (cut) name, counts as the typed text echoed. */
+const ECHO_TAIL = 8;
+
+/**
+ * Whether a folded name carries text from a folded source (typed text or a field's value). The snapshot cuts names
+ * to 256 characters and values to 200 plus "...", so a long text echoed into a name is often only partly there:
+ * a short source must appear whole, a long one counts when any ECHO_WINDOW characters of it appear in the name, or
+ * when the name ends in the start of it (a name cut in the middle of the echo). The comparison is made twice: on the
+ * folded text, and on its letters and digits alone (at least MIN_ALNUM_ECHO of them), so added or removed separators
+ * do not hide an echo.
+ */
+function echoes(name: string, source: string): boolean {
+  if (source.endsWith("...")) source = source.slice(0, -3).trimEnd();
+  if (source === "" || name === "") return false;
+  if (echoesText(name, source)) return true;
+  const bareSource = alnum(source);
+  return bareSource.length >= MIN_ALNUM_ECHO && echoesText(alnum(name), bareSource);
+}
+
+function echoesText(name: string, source: string): boolean {
+  if (source === "" || name === "") return false;
+  if (source.length <= ECHO_WINDOW) return name.includes(source);
+  for (let at = 0; at + ECHO_WINDOW <= name.length; at++) {
+    if (source.includes(name.slice(at, at + ECHO_WINDOW))) return true;
+  }
+  for (let size = Math.min(name.length, ECHO_WINDOW - 1); size >= ECHO_TAIL; size--) {
+    if (source.startsWith(name.slice(name.length - size))) return true;
+  }
+  return false;
 }
 
 /** A JavaScript dialog (alert, confirm, prompt, beforeunload) the browser reported as open. */
@@ -76,6 +131,8 @@ interface Located {
   target: AgentTarget;
   /** For messages: the ref (with its role and name) or the selector, as the agent wrote it. */
   display: string;
+  /** The element's own accessible name, when the snapshot knew it: the action label for the control bar. */
+  label?: string;
 }
 
 interface TaskState {
@@ -88,6 +145,18 @@ interface TaskState {
   control: ControlHolder;
   controlNote?: string;
   humanSince?: number;
+  /** The title the person sees in the browser's control bar. */
+  name?: string;
+  /**
+   * The control plane (not this session's request_takeover) told us a person is in control. Such a task still
+   * asks the control plane before each action, because only the person can end it (Hand back in the browser).
+   */
+  observedHuman: boolean;
+  /**
+   * A person handed control back after changing the page. Page tools other than page_snapshot refuse with
+   * SNAPSHOT_REQUIRED until a snapshot is taken, as the control plane would.
+   */
+  snapshotRequired: boolean;
   /** True when the control plane also stopped the Task (Task.interrupt succeeded). */
   serverPaused: boolean;
   /** The pages this task may act on: opened by it, or adopted with `adopt`. */
@@ -98,6 +167,8 @@ interface TaskState {
   events: { cursor: number; retryAtMs: number };
   /** Refs are numbered per task, so a ref never means two elements, even on different pages. */
   refCounter: number;
+  /** Text this task typed (folded, see fold): kept only to keep it out of action labels, never sent anywhere. */
+  typed: string[];
   ended?: "finished" | "cancelled";
   running: number;
   mutex: Mutex;
@@ -160,9 +231,34 @@ function clipText(value: string, max = 300): string {
   return value.length > max ? value.slice(0, max) + "..." : value;
 }
 
+/** The phases in which the control plane accepts no action of the agent because a person has, or is taking, control. */
+export function isPersonPhase(phase: ControlViewPhase | undefined): boolean {
+  return phase === "person" || phase === "takeover_requested" || phase === "click_in_flight";
+}
+
+/** What the control plane would have said: for a phase read from the control view instead of from a receipt. */
+function refusalForPhase(phase: ControlViewPhase, epoch: number): ControlRefusal {
+  return phase === "person"
+    ? { reason: "person_in_control", message: "The person is in control of this browser.", retryable: true,
+      nextStep: "Wait for the person to hand control back, then take a new snapshot." }
+    : { reason: "takeover_pending", message: "The person is taking over this browser.", retryable: true,
+      nextStep: "Wait for the person to hand control back, then take a new snapshot.", currentEpoch: epoch };
+}
+
+/** What the control plane knows about who is in control of a Space. */
+interface CurrentControl {
+  /** The control view's phase. Undefined on endpoints without a control view, unless the listing shows a person holds the lease. */
+  phase?: ControlViewPhase;
+  epoch: number;
+  snapshotRequired: boolean;
+  view?: ControlView;
+}
+
 export class McpSession {
   private readonly client: CloudChromeClient;
   private readonly tasks = new Map<string, TaskState>();
+  /** The newest lease epoch seen per Space, so a pinned Space does not start tasks with an epoch from before a hand back. */
+  private readonly epochs = new Map<string, number>();
   private lastTaskId?: string;
   private readonly quickMs: number;
   private readonly navigateMs: number;
@@ -233,7 +329,7 @@ export class McpSession {
   private async resolveSpace(spaceId: string | undefined, signal: AbortSignal): Promise<SpaceInfo> {
     const explicit = this.options.explicitSpace;
     if (explicit !== undefined && (spaceId === undefined || spaceId === explicit.spaceId)) {
-      return { ...explicit, running: true };
+      return { ...explicit, epoch: Math.max(explicit.epoch, this.epochs.get(explicit.spaceId) ?? 0), running: true };
     }
     const spaces = await this.options.controlPlane.listSpaces(signal);
     let space: SpaceInfo | undefined;
@@ -268,24 +364,49 @@ export class McpSession {
     return space;
   }
 
-  async createTask(input: { spaceId?: string }): Promise<{ taskId: string; spaceId: string; control: ControlHolder }> {
+  async createTask(input: { spaceId?: string; name?: string }): Promise<{ taskId: string; spaceId: string; control: ControlHolder; name?: string }> {
     return this.withDeadline("task_create", this.navigateMs, async (signal) => {
-      const scope = await this.resolveSpace(input.spaceId, signal);
-      const space = new SpaceHandle(this.client, scope.spaceId, scope.epoch, scope.runtimeGeneration);
-      const receipt = await space.createTask({ signal });
-      if (receipt.status !== "applied") throw receiptError(receipt, "Creating the task");
+      let scope = await this.resolveSpace(input.spaceId, signal);
+      let receipt: Receipt | undefined;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const space = new SpaceHandle(this.client, scope.spaceId, scope.epoch, scope.runtimeGeneration);
+        receipt = await space.createTask({ signal, ...(input.name === undefined ? {} : { name: input.name }) });
+        if (receipt.status === "applied") break;
+        if (receipt.refusal?.reason === "snapshot_required" && receipt.refusal.currentEpoch !== undefined) {
+          // A person handed control back. Starting a task is not acting on a page, and a new task has seen nothing
+          // that could be out of date, but the control plane lets only a look through: take one for it.
+          scope = { ...scope, epoch: receipt.refusal.currentEpoch };
+          this.epochs.set(scope.spaceId, scope.epoch);
+          await this.lookToClear(scope, signal);
+          continue;
+        }
+        if (receipt.refusal === undefined && receipt.errorCode === "LEASE_STALE" && attempt === 0) {
+          const now = await this.currentControl(scope.spaceId, signal);
+          if (now !== undefined && now.epoch !== scope.epoch && !isPersonPhase(now.phase)) {
+            scope = { ...scope, epoch: now.epoch };
+            this.epochs.set(scope.spaceId, scope.epoch);
+            continue;
+          }
+        }
+        break;
+      }
+      if (receipt === undefined || receipt.status !== "applied") throw receiptError(receipt!, "Creating the task");
       const created = (receipt.result as { task?: Task } | undefined)?.task;
       if (created === undefined || typeof created.id !== "string") {
         throw new McpToolError("INTERNAL", "The control plane created a task but did not name it.");
       }
+      this.epochs.set(scope.spaceId, scope.epoch);
+      const space = new SpaceHandle(this.client, scope.spaceId, scope.epoch, scope.runtimeGeneration);
       const state: TaskState = {
         id: created.id, ns: randomToken(), scope, space, handle: space.task(created.id), control: "agent", serverPaused: false,
+        observedHuman: false, snapshotRequired: false,
+        ...(typeof created.name === "string" ? { name: created.name } : {}),
         pages: new Map(), dialogs: new Map(), events: { cursor: 0, retryAtMs: 0 },
-        refCounter: 0, running: 0, mutex: new Mutex()
+        refCounter: 0, typed: [], running: 0, mutex: new Mutex()
       };
       this.tasks.set(created.id, state);
       this.lastTaskId = created.id;
-      return { taskId: created.id, spaceId: scope.spaceId, control: state.control };
+      return { taskId: created.id, spaceId: scope.spaceId, control: state.control, ...(state.name === undefined ? {} : { name: state.name }) };
     });
   }
 
@@ -322,9 +443,9 @@ export class McpSession {
   }> {
     const task = this.requireTask(input.taskId);
     return this.withDeadline("task_stop", this.quickMs, async (signal) => {
-      const receipt = input.outcome === "cancel"
-        ? await task.handle.cancel(input.reason, { signal })
-        : await task.handle.finish(input.keepPages, { signal });
+      const receipt = await this.sendTask(task, signal, "Stopping task " + task.id, () => input.outcome === "cancel"
+        ? task.handle.cancel(input.reason, { signal })
+        : task.handle.finish(input.keepPages, { signal }));
       if (receipt.status !== "applied") throw receiptError(receipt, "Stopping task " + task.id);
       const result = receipt.result as { task?: Task; closedPageIds?: string[]; retainedTaskPageIds?: string[] } | undefined;
       task.ended = input.outcome === "cancel" ? "cancelled" : "finished";
@@ -337,12 +458,140 @@ export class McpSession {
 
   // ----- control -----
 
+  /**
+   * Who is in control of the Space and at which lease epoch. The control view (product endpoint) says it
+   * exactly; the operator endpoint has none, so the Space listing is used. Undefined when it cannot be read.
+   */
+  private async currentControl(spaceId: string, signal: AbortSignal): Promise<CurrentControl | undefined> {
+    try {
+      const view = await this.options.controlPlane.controlView(spaceId, signal);
+      if (view !== undefined) {
+        return { phase: view.phase, epoch: view.leaseEpoch, snapshotRequired: view.snapshotRequired, view };
+      }
+      const space = (await this.options.controlPlane.listSpaces(signal)).find((candidate) => candidate.spaceId === spaceId);
+      if (space === undefined) return undefined;
+      return {
+        epoch: space.epoch, snapshotRequired: false,
+        ...(space.leaseHolder !== undefined && space.leaseHolder !== "agent" ? { phase: "person" as const } : {})
+      };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return undefined;
+    }
+  }
+
+  /** Switches a task to a newer lease epoch: the hand back (or any change of control) gave the Space a new one. */
+  private adoptEpoch(task: TaskState, epoch: number): void {
+    if (epoch === task.scope.epoch) return;
+    task.scope = { ...task.scope, epoch };
+    task.space = new SpaceHandle(this.client, task.scope.spaceId, epoch, task.scope.runtimeGeneration);
+    task.handle = task.space.task(task.id);
+    this.epochs.set(task.scope.spaceId, Math.max(epoch, this.epochs.get(task.scope.spaceId) ?? 0));
+  }
+
+  /** A person handed control back: the page may have changed, so everything the agent knew about it is void. */
+  private markHandedBack(task: TaskState, note = "The person handed control back in the browser."): void {
+    task.snapshotRequired = true;
+    if (task.control === "agent" || task.observedHuman) {
+      this.handedBack(task, note);
+    } else {
+      // The agent asked for the takeover itself: resume_control ends it (see resumeControl). Refs are void either way.
+      for (const page of task.pages.values()) delete page.snapshot;
+    }
+  }
+
+  private markPersonInControl(task: TaskState): void {
+    if (task.control === "human") return;
+    task.control = "human";
+    task.observedHuman = true;
+    task.serverPaused = true;
+    task.humanSince = Date.now();
+    task.controlNote = "A person took control in the browser.";
+  }
+
+  /** Keeps the session's picture of control in step with what the control plane refused. */
+  private observe(task: TaskState, error: unknown): void {
+    if (!(error instanceof McpToolError)) return;
+    if (error.code === "SNAPSHOT_REQUIRED") {
+      if (error.currentEpoch !== undefined) this.adoptEpoch(task, error.currentEpoch);
+      this.markHandedBack(task);
+    } else if (error.code === "PERSON_IN_CONTROL" || error.code === "TAKEOVER_PENDING") {
+      this.markPersonInControl(task);
+    }
+  }
+
+  /**
+   * A command failed with LEASE_STALE and no reason: control of the Space changed hands since this task's
+   * epoch. Reads what happened. Throws the precise refusal when a person is in control, or (unless `adoptOnly`
+   * or `remedy`) SNAPSHOT_REQUIRED after a hand back. Returns "retry" when the task has taken the new epoch
+   * and the command may be sent again, "unchanged" when nothing explains the failure.
+   */
+  private async reconcile(
+    task: TaskState, signal: AbortSignal, what: string, options: { adoptOnly?: boolean; remedy?: boolean } = {}
+  ): Promise<"retry" | "unchanged"> {
+    const now = await this.currentControl(task.scope.spaceId, signal);
+    if (now === undefined) return "unchanged";
+    if (isPersonPhase(now.phase)) throw refusalError(refusalForPhase(now.phase!, now.epoch), what);
+    if (now.epoch === task.scope.epoch) return "unchanged";
+    this.adoptEpoch(task, now.epoch);
+    if (now.view === undefined) {
+      // No control view (operator endpoint), so no phase: a task the control plane has paused means a person took
+      // over, and whatever happens next, the page may have changed under the agent.
+      const got = await this.client.dispatch(this.command(task, "task.get", {}), { signal });
+      if ((got.result as { task?: Task } | undefined)?.task?.state === "interrupted") {
+        task.snapshotRequired = true;
+        throw refusalError(refusalForPhase("person", now.epoch), what);
+      }
+    }
+    // Without a control view an epoch that moved is taken to be a hand back: it costs a snapshot at worst.
+    const handedBack = now.phase === "handed_back" || now.snapshotRequired || now.view === undefined;
+    if (handedBack) {
+      this.markHandedBack(task);
+      if (options.adoptOnly !== true && options.remedy !== true) {
+        throw refusalError({
+          reason: "snapshot_required", message: "", retryable: true, nextStep: "", currentEpoch: now.epoch
+        }, what);
+      }
+    }
+    return "retry";
+  }
+
+  /** Sends a task-level command and, when control changed hands since the task's epoch, sends it again with the new one. */
+  private async sendTask(task: TaskState, signal: AbortSignal, what: string, send: () => Promise<Receipt>): Promise<Receipt> {
+    const receipt = await send();
+    if (receipt.status !== "applied" && receipt.refusal === undefined && receipt.errorCode === "LEASE_STALE" &&
+      await this.reconcile(task, signal, what, { adoptOnly: true }) === "retry") {
+      return send();
+    }
+    return receipt;
+  }
+
+  /** Looks at an open page of a Space (not as a task): the one thing the control plane accepts after a hand back. */
+  private async lookToClear(scope: SpaceInfo, signal: AbortSignal): Promise<void> {
+    const space = new SpaceHandle(this.client, scope.spaceId, scope.epoch, scope.runtimeGeneration);
+    const listed = await space.listPages({ signal });
+    if (listed.status !== "applied") throw receiptError(listed, "Listing pages");
+    const pages = ((listed.result as { pages?: PageSummary[] } | undefined)?.pages ?? []).filter((page) => page.lifecycleState === "open");
+    const page = pages.find((candidate) => candidate.active) ?? pages[0];
+    if (page === undefined) {
+      throw new McpToolError("SNAPSHOT_REQUIRED",
+        "The person handed control back and the browser has no open page to look at, which the control plane requires before it accepts an action.",
+        "Ask the person to open or restore a tab in the browser, then repeat the call.");
+    }
+    const looked = await space.page(page.pageId, page.documentGeneration).snapshot({ signal });
+    if (looked.status !== "applied") throw receiptError(looked, "Looking at the page again");
+  }
+
   /** Asks the control plane for the Task's state and applies a takeover or hand-back done outside this session. */
-  private async preflight(task: TaskState, signal: AbortSignal): Promise<void> {
+  private async preflight(task: TaskState, signal: AbortSignal, options: { remedy?: boolean } = {}): Promise<void> {
     if (task.control === "human" && !task.serverPaused) {
       throw this.takeoverError(task);
     }
-    const receipt = await this.client.dispatch(this.command(task, "task.get", {}), { signal });
+    let receipt = await this.client.dispatch(this.command(task, "task.get", {}), { signal });
+    if (receipt.status !== "applied" && receipt.refusal === undefined && receipt.errorCode === "LEASE_STALE" &&
+      await this.reconcile(task, signal, "Checking task " + task.id, options) === "retry") {
+      receipt = await this.client.dispatch(this.command(task, "task.get", {}), { signal });
+    }
     if (receipt.status !== "applied") throw receiptError(receipt, "Checking task " + task.id);
     const state = (receipt.result as { task?: Task } | undefined)?.task?.state;
     if (state === "interrupted") {
@@ -374,6 +623,7 @@ export class McpSession {
   private handedBack(task: TaskState, note: string): void {
     task.control = "agent";
     task.serverPaused = false;
+    task.observedHuman = false;
     task.controlNote = note;
     delete task.humanSince;
     // The person may have changed the page: every earlier snapshot is out of date.
@@ -382,10 +632,18 @@ export class McpSession {
 
   async requestTakeover(input: { taskId?: string; reason?: string }): Promise<{
     taskId: string; control: ControlHolder; serverPaused: boolean; inFlightAction: "none" | "finished" | "still-running";
+    phase?: ControlViewPhase; leaseEpoch?: number;
   }> {
     const task = this.requireTask(input.taskId);
+    const where = async (): Promise<{ phase?: ControlViewPhase; leaseEpoch?: number }> => {
+      const now = await this.withDeadline("request_takeover", this.quickMs, (signal) => this.currentControl(task.scope.spaceId, signal))
+        .catch(() => undefined);
+      return now === undefined ? {} : {
+        ...(now.view === undefined ? {} : { phase: now.phase }), leaseEpoch: now.epoch
+      };
+    };
     if (task.control === "human") {
-      return { taskId: task.id, control: "human", serverPaused: task.serverPaused, inFlightAction: "none" };
+      return { taskId: task.id, control: "human", serverPaused: task.serverPaused, inFlightAction: "none", ...(await where()) };
     }
     // From here on no new action starts, even before the control plane has answered.
     task.control = "human";
@@ -393,7 +651,7 @@ export class McpSession {
     task.controlNote = input.reason ?? "The agent asked the person to take over.";
     const inFlight = task.running > 0;
     const paused = await this.withDeadline("request_takeover", this.quickMs, async (signal) => {
-      const receipt = await task.handle.interrupt({ signal });
+      const receipt = await this.sendTask(task, signal, "Pausing task " + task.id, () => task.handle.interrupt({ signal }));
       return receipt.status === "applied";
     }).catch(() => false);
     task.serverPaused = paused;
@@ -403,15 +661,40 @@ export class McpSession {
       while (task.running > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
       inFlightAction = task.running > 0 ? "still-running" : "finished";
     }
-    return { taskId: task.id, control: "human", serverPaused: paused, inFlightAction };
+    return { taskId: task.id, control: "human", serverPaused: paused, inFlightAction, ...(await where()) };
   }
 
   async controlStatus(input: { taskId?: string }): Promise<{
     taskId: string; control: ControlHolder; note?: string; sinceMs?: number; serverState: string;
+    /** The control view's phase (product endpoint): agent, takeover_requested, click_in_flight, person, handed_back. */
+    phase?: ControlViewPhase; leaseEpoch?: number; snapshotRequired: boolean; taskName?: string;
   }> {
     const task = this.requireTask(input.taskId);
     return this.withDeadline("control_status", this.quickMs, async (signal) => {
-      const receipt = await this.client.dispatch(this.command(task, "task.get", {}), { signal });
+      const now = await this.currentControl(task.scope.spaceId, signal);
+      const extra = () => ({
+        ...(now?.view === undefined ? {} : { phase: now.phase }),
+        ...(now === undefined ? {} : { leaseEpoch: now.epoch }),
+        snapshotRequired: task.snapshotRequired,
+        ...(now?.view?.taskName === undefined ? task.name === undefined ? {} : { taskName: task.name } : { taskName: now.view.taskName })
+      });
+      if (now !== undefined && isPersonPhase(now.phase)) {
+        // The control plane refuses even task.get now, so the answer comes from the view.
+        this.markPersonInControl(task);
+        return {
+          taskId: task.id, control: task.control, serverState: now.view?.pausedTaskIds.includes(task.id) || task.serverPaused ? "interrupted" : "unknown",
+          ...(task.controlNote === undefined ? {} : { note: task.controlNote }),
+          ...(task.humanSince === undefined ? {} : { sinceMs: Date.now() - task.humanSince }),
+          ...extra()
+        };
+      }
+      if (now !== undefined && now.epoch !== task.scope.epoch) {
+        this.adoptEpoch(task, now.epoch);
+        if (now.phase === "handed_back" || now.snapshotRequired || now.view === undefined) this.markHandedBack(task);
+      } else if (now !== undefined && (now.phase === "handed_back" || now.snapshotRequired)) {
+        task.snapshotRequired = true;
+      }
+      const receipt = await this.sendTask(task, signal, "Reading task " + task.id, () => this.client.dispatch(this.command(task, "task.get", {}), { signal }));
       if (receipt.status !== "applied") throw receiptError(receipt, "Reading task " + task.id);
       const serverState = (receipt.result as { task?: Task } | undefined)?.task?.state ?? "unknown";
       if (serverState === "interrupted" && task.control === "agent") {
@@ -425,41 +708,54 @@ export class McpSession {
       return {
         taskId: task.id, control: task.control, serverState,
         ...(task.controlNote === undefined ? {} : { note: task.controlNote }),
-        ...(task.humanSince === undefined ? {} : { sinceMs: Date.now() - task.humanSince })
+        ...(task.humanSince === undefined ? {} : { sinceMs: Date.now() - task.humanSince }),
+        ...extra()
       };
     });
   }
 
-  async resumeControl(input: { taskId?: string }): Promise<{ taskId: string; control: ControlHolder; confirmedBy: string }> {
+  async resumeControl(input: { taskId?: string }): Promise<{ taskId: string; control: ControlHolder; confirmedBy: string; snapshotRequired: boolean }> {
     const task = this.requireTask(input.taskId);
     if (task.control === "agent") {
-      return { taskId: task.id, control: "agent", confirmedBy: "not needed" };
+      return { taskId: task.id, control: "agent", confirmedBy: "not needed", snapshotRequired: task.snapshotRequired };
+    }
+    // The control view says whether the person pressed Hand back in the browser, which is confirmation enough.
+    const now = await this.withDeadline("resume_control", this.quickMs, (signal) => this.currentControl(task.scope.spaceId, signal))
+      .catch(() => undefined);
+    if (now !== undefined && isPersonPhase(now.phase)) {
+      throw refusalError(refusalForPhase(now.phase!, now.epoch), "Taking control back");
     }
     let confirmedBy: string;
-    const answer = this.options.askHandBack === undefined ? "unsupported"
-      : await this.options.askHandBack(
-        "The agent wants to continue task " + task.id + ". Choose Accept only if you are done and want the agent to take over the browser again.");
-    if (answer === "declined") {
-      throw new McpToolError("HANDBACK_REQUIRES_PERSON", "The person did not hand control back.",
-        "Keep waiting. Ask the user to tell you when they are done.");
-    }
-    if (answer === "accepted") {
-      confirmedBy = "the person, through the client's confirmation prompt";
-    } else if (this.options.allowAgentResume) {
-      confirmedBy = "the agent (--allow-agent-resume is set; this client cannot ask the person)";
+    if (now !== undefined && now.view !== undefined && (now.phase === "handed_back" || now.snapshotRequired)) {
+      confirmedBy = "the person, who pressed Hand back in the browser";
     } else {
-      throw new McpToolError("HANDBACK_REQUIRES_PERSON",
-        "Only the person can hand control back, and this client cannot ask them.",
-        "Ask the user to hand control back in the browser, then call control_status. Operators can start the server with --allow-agent-resume for clients without prompts.");
+      const answer = this.options.askHandBack === undefined ? "unsupported"
+        : await this.options.askHandBack(
+          "The agent wants to continue task " + task.id + ". Choose Accept only if you are done and want the agent to take over the browser again.");
+      if (answer === "declined") {
+        throw new McpToolError("HANDBACK_REQUIRES_PERSON", "The person did not hand control back.",
+          "Keep waiting. Ask the user to tell you when they are done.");
+      }
+      if (answer === "accepted") {
+        confirmedBy = "the person, through the client's confirmation prompt";
+      } else if (this.options.allowAgentResume) {
+        confirmedBy = "the agent (--allow-agent-resume is set; this client cannot ask the person)";
+      } else {
+        throw new McpToolError("HANDBACK_REQUIRES_PERSON",
+          "Only the person can hand control back, and this client cannot ask them.",
+          "Ask the user to hand control back in the browser, then call control_status. Operators can start the server with --allow-agent-resume for clients without prompts.");
+      }
     }
+    if (now !== undefined && now.epoch !== task.scope.epoch) this.adoptEpoch(task, now.epoch);
     if (task.serverPaused) {
       await this.withDeadline("resume_control", this.quickMs, async (signal) => {
-        const receipt = await task.handle.resume({ signal });
+        const receipt = await this.sendTask(task, signal, "Resuming task " + task.id, () => task.handle.resume({ signal }));
         if (receipt.status !== "applied") throw receiptError(receipt, "Resuming task " + task.id);
       });
     }
     this.handedBack(task, "Control was handed back (confirmed by " + confirmedBy + ").");
-    return { taskId: task.id, control: "agent", confirmedBy };
+    if (now !== undefined && now.view !== undefined && (now.phase === "handed_back" || now.snapshotRequired)) task.snapshotRequired = true;
+    return { taskId: task.id, control: "agent", confirmedBy, snapshotRequired: task.snapshotRequired };
   }
 
   // ----- running an action on a task -----
@@ -473,10 +769,13 @@ export class McpSession {
   private async act<T>(
     tool: string, taskId: string | undefined, timeoutMs: number,
     work: (task: TaskState, signal: AbortSignal) => Promise<T>,
-    options: { dialogs?: "guard" | "ignore" } = {}
+    options: { dialogs?: "guard" | "ignore"; remedy?: boolean } = {}
   ): Promise<T> {
     const task = this.requireTask(taskId);
-    if (task.control === "human") throw this.takeoverError(task);
+    // A person the control plane told us about still has to be asked: only the person's Hand back ends it.
+    if (task.control === "human" && !task.observedHuman) throw this.takeoverError(task);
+    // After a hand back nothing but a snapshot is accepted (`remedy` marks the tool that is the way out).
+    if (task.snapshotRequired && options.remedy !== true && task.control === "agent") throw this.snapshotGate(task, tool);
     const guard = options.dialogs !== "ignore";
     try {
       return await this.withDeadline(tool, timeoutMs, async (signal) => {
@@ -484,7 +783,9 @@ export class McpSession {
         task.running += 1;
         try {
           // A takeover may have arrived while this call waited its turn.
-          await this.preflight(task, signal);
+          await this.preflight(task, signal, { ...(options.remedy === true ? { remedy: true } : {}) });
+          // ... and a hand back, which preflight has just noticed.
+          if (task.snapshotRequired && options.remedy !== true) throw this.snapshotGate(task, tool);
           await this.syncEvents(task, signal);
           if (!guard) return await work(task, signal);
           return await this.withDialogWatch(tool, task, signal, work);
@@ -494,8 +795,40 @@ export class McpSession {
         }
       });
     } catch (error) {
-      throw await this.explainStall(tool, task, error);
+      this.observe(task, error);
+      throw await this.explainStall(tool, task, await this.explainStale(tool, task, error, options.remedy === true));
     }
+  }
+
+  /**
+   * LEASE_STALE with no reason given: control of the Space moved since the task's epoch (some endpoints answer
+   * task.get whatever the epoch, so it can surface in the middle of an action). Say what moved instead of sending
+   * the agent off to start a new task: a person in control, a hand back (snapshot required), or just a new epoch.
+   */
+  private async explainStale(tool: string, task: TaskState, error: unknown, remedy: boolean): Promise<unknown> {
+    if (!(error instanceof McpToolError) || error.code !== "LEASE_STALE" || error.refusal !== undefined) return error;
+    const probe = new AbortController();
+    const timer = setTimeout(() => probe.abort(), 3_000);
+    const before = task.scope.epoch;
+    try {
+      const outcome = await this.reconcile(task, probe.signal, tool, { remedy });
+      if (outcome === "unchanged") return error;
+      return new McpToolError("LEASE_STALE",
+        tool + " was not done: control of the Space moved on (lease epoch " + before + " to " + task.scope.epoch + ") since this task last looked.",
+        "Repeat the call: this session now uses the new epoch.");
+    } catch (reconciled) {
+      this.observe(task, reconciled);
+      return reconciled instanceof McpToolError ? reconciled : error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private snapshotGate(task: TaskState, tool: string): McpToolError {
+    const error = refusalError({
+      reason: "snapshot_required", message: "", retryable: true, nextStep: "", currentEpoch: task.scope.epoch
+    }, tool);
+    return error;
   }
 
   /** Runs `work`, and gives up on it with DIALOG_OPEN as soon as a dialog opens on a page of the task. */
@@ -684,8 +1017,16 @@ export class McpSession {
     return task.handle.page(pageId, generation);
   }
 
-  private opts(signal: AbortSignal, timeoutMs?: number): CommandDispatchOptions {
-    return { signal, ...(timeoutMs === undefined ? {} : { timeoutMs }) };
+  /**
+   * `actionLabel` is the accessible name of the element the command acts on (never what is typed): the browser
+   * shows it in its control bar as "Clicking <label>". The SDK keeps at most 60 characters.
+   */
+  private opts(signal: AbortSignal, timeoutMs?: number, actionLabel?: string): CommandDispatchOptions {
+    return {
+      signal,
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      ...(actionLabel === undefined ? {} : { actionLabel })
+    };
   }
 
   /** Run one command of the page script. Endpoints that do not allow page.evaluate are named as such. */
@@ -693,8 +1034,9 @@ export class McpSession {
     try {
       return await page.evaluate(agentExpression({ ...body, ns: task.ns } as AgentCommand), [], this.opts(signal, timeoutMs));
     } catch (error) {
-      if (error instanceof HttpCommandTransportError && error.status === 400 && this.options.controlPlane.product
-        && JSON.stringify(error.body ?? "").includes("Unsupported product command")) {
+      // The product gateway answers a command it does not allow with a bare 400 (INVALID_ARGUMENT, no message), and
+      // the helper script only ever sends page.evaluate, so a 400 there means "not allowed on this endpoint".
+      if (error instanceof HttpCommandTransportError && error.status === 400 && this.options.controlPlane.product) {
         throw new McpToolError("UNSUPPORTED_ENDPOINT",
           "The product gateway does not allow page.evaluate, which element refs, select_option, key defaults and page_errors depend on.",
           "Use page_snapshot for the outline, and the tools that need no helper script: page_open, page_navigate, wait_for with a selector. Refs and typing need the operator endpoint until the gateway allows page.evaluate.");
@@ -824,18 +1166,44 @@ export class McpSession {
       }
       const entry = owner.snapshot!.refs.get(input.ref)!;
       const fresh = await this.freshPage(task, owner.pageId, signal);
-      const display = describeTarget({ ref: input.ref }, entry);
+      const name = this.safeLabel(task, entry);
+      const display = describeTarget({ ref: input.ref }, { role: entry.role, name });
       if (fresh.summary.documentGeneration !== owner.snapshot!.generation) {
         throw new McpToolError("REF_STALE", display + " is from a snapshot of an earlier document: page " + owner.pageId +
           " has navigated since (a click, key press or script moved it).", "Call page_snapshot again and use the new refs.");
       }
-      return { page: owner, generation: owner.snapshot!.generation, target: { ref: entry.inPageId }, display };
+      return { page: owner, generation: owner.snapshot!.generation, target: { ref: entry.inPageId }, display,
+        ...(name === "" ? {} : { label: name }) };
     }
     const fresh = await this.freshPage(task, input.pageId, signal, input.adopt === true);
     return {
       page: fresh.state, generation: fresh.summary.documentGeneration, target: { selector: input.selector },
       display: describeTarget({ selector: input.selector })
     };
+  }
+
+  /**
+   * The element's name as the label of an action, or "" when it may hold typed text. A page can echo what a person
+   * (or this agent) typed into the field's own name (a floating label, a live counter, a validation message wired
+   * in with aria-labelledby), and the snapshot the name comes from may be newer than the typing. A name that
+   * contains the field's value in that snapshot, or any text this task typed, is therefore not used at all. The
+   * snapshot cuts long names and values, so a name that holds only a piece of a long text counts too (see echoes).
+   */
+  private safeLabel(task: TaskState, entry: RefEntry): string {
+    const name = fold(entry.name);
+    if (name === "") return "";
+    const value = entry.value === undefined ? "" : fold(entry.value);
+    if (value !== "" && value !== "(hidden)" && echoes(name, value)) return "";
+    for (const typed of task.typed) if (echoes(name, typed)) return "";
+    return entry.name;
+  }
+
+  /** Remember typed text so safeLabel can keep it out of labels. */
+  private rememberTyped(task: TaskState, text: string): void {
+    const folded = fold(text);
+    if (folded === "" || task.typed.includes(folded)) return;
+    task.typed.push(folded);
+    if (task.typed.length > MAX_REMEMBERED_TYPED) task.typed.shift();
   }
 
   /** Mark the target in the page (see page-agent.ts) and return the selector the SDK's real input commands can use. */
@@ -861,18 +1229,18 @@ export class McpSession {
       task.pages.set(created.pageId, { pageId: created.pageId });
       task.lastPageId = created.pageId;
       // pages.create returns before the document has loaded; give it a moment to commit.
-      const summary = await this.waitForLoad(task, created.pageId, signal);
+      const summary = await this.waitForLoad(task, created.pageId, signal, input.url !== "about:blank");
       return { ...summary, ownedByTask: true };
     });
   }
 
-  private async waitForLoad(task: TaskState, pageId: string, signal: AbortSignal): Promise<PageSummary> {
+  private async waitForLoad(task: TaskState, pageId: string, signal: AbortSignal, notBlank: boolean): Promise<PageSummary> {
     let summary: PageSummary | undefined;
     for (let attempt = 0; attempt < 40 && !signal.aborted; attempt += 1) {
       summary = (await this.listPageSummaries(task, signal)).find((page) => page.pageId === pageId);
       if (summary === undefined) throw new McpToolError("UNKNOWN_PAGE", "Page " + pageId + " closed while loading.");
       const receipt = await this.agent(task, this.handle(task, pageId, summary.documentGeneration),
-        { op: "wait", networkIdle: false, idleMs: 0, timeoutMs: 8000, ready: true }, signal)
+        { op: "wait", networkIdle: false, idleMs: 0, timeoutMs: 8000, ready: true, notBlank }, signal)
         .catch((error: unknown) => {
           // Waiting for load is a courtesy: an endpoint without the helper script just skips it.
           if (error instanceof McpToolError && error.code === "UNSUPPORTED_ENDPOINT") return undefined;
@@ -931,10 +1299,29 @@ export class McpSession {
     });
   }
 
+  /** The first look after a hand back: a plain page.snapshot, which is what the control plane waits for. */
+  private async lookToClearTask(task: TaskState, pageId: string | undefined, signal: AbortSignal): Promise<void> {
+    const open = (await this.listPageSummaries(task, signal)).filter((page) => page.lifecycleState === "open");
+    const wanted = pageId ?? task.lastPageId;
+    const page = open.find((candidate) => candidate.pageId === wanted) ?? open.find((candidate) => task.pages.has(candidate.pageId)) ??
+      open.find((candidate) => candidate.active) ?? open[0];
+    if (page === undefined) {
+      throw new McpToolError("SNAPSHOT_REQUIRED",
+        "The person handed control back and the browser has no open page to look at, which the control plane requires before it accepts an action.",
+        "Ask the person to open or restore a tab in the browser, then call page_snapshot.");
+    }
+    const owned = task.pages.has(page.pageId);
+    const handle = owned ? task.handle.page(page.pageId, page.documentGeneration) : task.space.page(page.pageId, page.documentGeneration);
+    await this.ok(await handle.snapshot(this.opts(signal)), "Looking at the page again");
+    task.snapshotRequired = false;
+  }
+
   async snapshot(input: { taskId?: string; pageId?: string; maxLines?: number; adopt?: boolean }): Promise<{
     page: PageSummary; text: string; elements: SnapshotElement[]; truncated: boolean;
   }> {
     return this.act("page_snapshot", input.taskId, this.quickMs, async (task, signal) => {
+      // After a hand back the control plane accepts nothing but a plain look first; this is the way out.
+      if (task.snapshotRequired) await this.lookToClearTask(task, input.pageId, signal);
       const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true);
       let read: Awaited<ReturnType<McpSession["readBridge"]>> & { payload: { elements: EnumeratedElement[]; truncated: boolean; nonce?: string } | undefined };
       try {
@@ -975,7 +1362,7 @@ export class McpSession {
       });
       state.snapshot = {
         generation,
-        refs: new Map(formatted.elements.map((element) => [element.ref, { role: element.role, name: element.name, inPageId: toolRefs.get(element.ref)! }]))
+        refs: new Map(formatted.elements.map((element) => [element.ref, { role: element.role, name: element.name, inPageId: toolRefs.get(element.ref)!, ...(element.value === undefined ? {} : { value: element.value }) }]))
       };
       const note = read.payload === undefined
         ? "\n\nNotes: element refs are unavailable for this page (the page blocked the helper script); use CSS selectors."
@@ -984,7 +1371,7 @@ export class McpSession {
         page: read.summary, text: formatted.text + note, elements: formatted.elements,
         truncated: read.truncated
       };
-    });
+    }, { remedy: true });
   }
 
   async click(input: { taskId?: string; pageId?: string; ref?: string; selector?: string; x?: number; y?: number; adopt?: boolean }): Promise<{ target: string; pageId: string }> {
@@ -1002,7 +1389,8 @@ export class McpSession {
       const located = await this.locate(task, input, signal);
       const what = "Clicking " + located.display;
       const { selector } = await this.markTarget(task, located, "click", signal, what);
-      await this.ok(await this.handle(task, located.page.pageId, located.generation).click(selector, this.opts(signal)), what);
+      await this.ok(await this.handle(task, located.page.pageId, located.generation)
+        .click(selector, this.opts(signal, undefined, located.label)), what);
       return { target: located.display, pageId: located.page.pageId };
     });
   }
@@ -1013,10 +1401,12 @@ export class McpSession {
     return this.act("type", input.taskId, this.quickMs, async (task, signal) => {
       const located = await this.locate(task, input, signal);
       const { page, generation } = located;
+      // Remembered before the field is filled, so even a failed or partial attempt never reaches a later label.
+      this.rememberTyped(task, input.text);
       const what = "Typing into " + located.display;
       const { selector, mark } = await this.markTarget(task, located, "type", signal, what);
       const handle = this.handle(task, page.pageId, generation);
-      const filled = await handle.fill(selector, input.text, this.opts(signal));
+      const filled = await handle.fill(selector, input.text, this.opts(signal, undefined, located.label));
       if (filled.status !== "applied") {
         if (filled.errorCode === "REF_STALE" || (filled.errorCode === "INVALID_ARGUMENT" && await this.navigatedSince(task, page.pageId, generation, signal))) {
           throw this.navigatedError(what);

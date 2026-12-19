@@ -9,12 +9,18 @@ import {
 import {
   CloudChromeClient,
   createCommand,
+  ReceiptFailureException,
   type CommandDispatchOptions
 } from "./client";
 import { TaskHandle } from "./task";
 import { PageHandle } from "./page";
 import { ResumedTaskHandle } from "./task-session";
 import type { EventSource } from "./events";
+
+export interface CreateTaskOptions extends CommandDispatchOptions {
+  /** Title of the Task, shown to the person in the browser. Optional. */
+  name?: string;
+}
 
 export class SpaceHandle {
   constructor(
@@ -50,7 +56,7 @@ export class SpaceHandle {
       replay: async (afterCursor) => {
         const receipt = await this.dispatch("browser.events.read", { afterCursor });
         if (receipt.status !== "applied") {
-          throw new ContractErrorException(receipt.errorCode ?? "OUTCOME_UNKNOWN", "Could not read browser events");
+          throw new ReceiptFailureException(receipt, "Could not read browser events");
         }
         return receipt.result as EventReplayResult<BrowserEventPayloadMap[BrowserEventType]>;
       }
@@ -79,8 +85,17 @@ export class SpaceHandle {
     );
   }
 
-  createTask(options?: CommandDispatchOptions): Promise<Receipt> {
-    return this.dispatch("task.create", {}, options);
+  /**
+   * Starts a Task. `name` is optional: a short title for what the agent is
+   * doing, which the browser shows in its agent control bar. The control plane
+   * cleans it (one line, at most 80 characters).
+   */
+  createTask(options?: CreateTaskOptions): Promise<Receipt> {
+    const name = options?.name;
+    if (name !== undefined && (typeof name !== "string" || name.trim().length === 0 || name.length > 200)) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "name must be a short, non-empty string");
+    }
+    return this.dispatch("task.create", name === undefined ? {} : { name }, options);
   }
 
   listTasks(options?: CommandDispatchOptions): Promise<Receipt> {
@@ -90,7 +105,7 @@ export class SpaceHandle {
   async attachTask(taskId: string, options?: CommandDispatchOptions): Promise<ResumedTaskHandle> {
     const receipt = await this.dispatch("task.get", {}, options, undefined, taskId);
     if (receipt.status !== "applied") {
-      throw new ContractErrorException(receipt.errorCode ?? "OUTCOME_UNKNOWN", "Could not fetch Task");
+      throw new ReceiptFailureException(receipt, "Could not fetch Task");
     }
     if (receipt.runtimeGeneration !== this.runtimeGeneration) {
       throw new ContractErrorException("RUNTIME_REPLACED", "Task response has a different runtime generation");

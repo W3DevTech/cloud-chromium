@@ -102,7 +102,7 @@ the limits below for what the product endpoint cannot do yet.
 
 | Tool | Purpose |
 | --- | --- |
-| `task_create`, `task_list`, `task_stop` | Start, list and finish a task (a browser session in a Space). |
+| `task_create`, `task_list`, `task_stop` | Start, list and finish a task (a browser session in a Space). `task_create` takes an optional `name` (at most 80 characters): the browser shows it to the person in its agent control bar while the agent works. |
 | `page_open`, `page_list`, `page_close`, `page_navigate` | Manage pages and go to URLs. A task acts only on pages it opened (or adopted, see Pages and sessions). |
 | `page_snapshot` | Outline of the page. Interactive elements carry `[ref=eN]`, with value, checked, options, disabled, required and href. Form labels are part of each field's name. |
 | `click` | By ref, CSS selector, or `x`/`y` coordinates. |
@@ -113,7 +113,7 @@ the limits below for what the product endpoint cannot do yet.
 | `screenshot` | PNG returned as an MCP image. |
 | `dialog` | Accept or dismiss a JavaScript alert, confirm, prompt or leave-page dialog (`promptText` answers a prompt). |
 | `page_errors` | Console errors, uncaught exceptions and failed requests, collected from the first `page_errors` call on a document. |
-| `request_takeover`, `resume_control`, `control_status` | Hand control to the person and get it back. |
+| `request_takeover`, `resume_control`, `control_status` | Hand control to the person and get it back; report the control plane's lease phase (see Takeover). |
 
 Refs are numbered per task and stable for an element within one document.
 They are dropped when the page closes, is navigated with `page_navigate`, or
@@ -162,6 +162,7 @@ loads that the browser had already recorded are listed too. The first call says
 Every failure is an MCP tool error (`isError: true`) shaped as
 `[CODE] message` plus `Next step: ...`, with the same fields in
 `structuredContent.error`. Codes include `TOOL_TIMEOUT`, `TAKEOVER_ACTIVE`,
+`PERSON_IN_CONTROL`, `TAKEOVER_PENDING`, `SNAPSHOT_REQUIRED`,
 `HANDBACK_REQUIRES_PERSON`, `NO_TASK`, `UNKNOWN_PAGE`, `PAGE_NOT_OWNED`,
 `DIALOG_OPEN`, `NO_DIALOG`, `NAVIGATED`, `VALUE_NOT_APPLIED`, `REF_*`, `TARGET_*`
 (`TARGET_OBSCURED`, `TARGET_DISABLED`, `TARGET_NOT_VISIBLE` and similar),
@@ -170,15 +171,75 @@ Every failure is an MCP tool error (`isError: true`) shaped as
 call has a deadline (20 s, navigation about 45 s, waits up to 55 s). Actions on
 one task run one at a time.
 
-## Takeover
+## Takeover and the control view
 
-`request_takeover` sets control to the person at once, pauses the task on the
-server (`task.interrupt`) and reports who is in control. While the person is in
-control every page tool, including snapshot and screenshot, fails with
-`TAKEOVER_ACTIVE`. A takeover or hand-back done in the browser is noticed
-before the next action. `resume_control` asks the person to confirm through MCP
-elicitation. Clients without elicitation get `HANDBACK_REQUIRES_PERSON` unless
-`--allow-agent-resume` is set. Resuming clears all snapshots and refs.
+The person can take control of the browser at any time with **Take over** in
+the browser's agent control bar, and give it back with **Hand back**. The
+control plane's agent control view (`packages/contracts/src/control-view.ts`)
+says who is in control; the server turns what it says into precise errors, so
+an agent knows whether to wait, to look, or to carry on.
+
+| Lease phase | Meaning | What a page tool does |
+| --- | --- | --- |
+| `agent` | The agent is in control. | Works. |
+| `takeover_requested`, `click_in_flight` | The person pressed Take over; a click that was under way is still finishing. | `TAKEOVER_PENDING`: wait, then `control_status`. |
+| `person` | The agent has really stopped and the person is in control. | `PERSON_IN_CONTROL`: do not act, do not poll in a loop; tell the user you are waiting. |
+| `handed_back` | The person pressed Hand back; the page may have changed. | `SNAPSHOT_REQUIRED` (with the new lease epoch) until `page_snapshot` has been called. |
+
+`SNAPSHOT_REQUIRED` means nothing was done. The session takes the new lease
+epoch at once (the hand back gave the Space a new one, and `structuredContent.error.currentEpoch`
+says which), refuses every page tool locally until `page_snapshot` has run, and
+`page_snapshot` itself looks at the page first, which is the one thing the
+control plane accepts after a hand back, then reads it. Earlier refs are void.
+Nothing wedges: a person can take over again before the agent has looked, a
+task without a page of its own is cleared by the same look, and a new
+`task_create` after a hand back looks at an open page by itself because a
+new task has seen nothing that could be out of date. `task_stop`, `task_list`
+and `control_status` never need a snapshot.
+
+`request_takeover` asks the person to take over: it sets control to the person
+at once, pauses the task on the server (`task.interrupt`), and reports the lease
+phase (usually still `agent` until the person presses Take over). While a
+takeover that the agent asked for is under way every page tool, including
+snapshot and screenshot, fails with `TAKEOVER_ACTIVE`. `control_status` returns
+the phase (`phase`, `leaseEpoch`, `snapshotRequired`, `taskName`), also while
+the person is in control, and notices a takeover or hand back done in the
+browser. `resume_control` takes control back: if the person pressed Hand back in
+the browser that is their confirmation; while they still have control it fails
+with `PERSON_IN_CONTROL`; otherwise it asks the person to confirm through MCP
+elicitation, and clients without elicitation get `HANDBACK_REQUIRES_PERSON`
+unless `--allow-agent-resume` is set. Resuming clears all snapshots and refs.
+
+The lease phase is only available on the product endpoint
+(`.../product/commands`, which has `/product/control/view`). On the operator
+endpoint (`/commands`) there is no control view: `phase` is absent, a
+paused task or a lease epoch that moved is read as a takeover or hand back,
+and the same errors apply, at worst with one more snapshot.
+
+### What the person sees of the agent
+
+The browser draws a glow, a cursor and a control bar from the control view. The
+server gives it three things:
+
+- The task `name` from `task_create` (cleaned to one line of at most 80
+  characters).
+- A label for each action on an element. Clicks and typing carry the
+  element's own accessible name (what the snapshot shows as its name, cut to 60
+  characters), which the control plane shows as "Clicking Pay" or "Typing in
+  Email". Typed text is never part of it, and neither is any other page
+  content. A page can echo typed text into a field's own name (a floating
+  label or a live counter); such a name is not used at all, and the action is
+  labelled "Typing" only. This holds for the field's value in the snapshot and
+  for anything the task typed earlier, and it also holds when the snapshot cut a
+  long echo (a name with only a piece of the text, or ending in its start, is
+  not used either). The comparison also ignores case and separators: a name that
+  reformats the text ("4111 1111 1111 1111" for "4111111111111111", "(555) 123-4567"
+  for "555-123-4567") is dropped too, for typed text of at least 6 letters and digits.
+  A target given as a CSS selector has no known accessible name, so
+  its action is labelled "Clicking" or "Typing" only. Other actions get the
+  control plane's own labels ("Reading the page", "Opening example.com").
+- Nothing about positions: the control plane works out where a click lands.
+  `click` with `x` and `y` is the only call that names a point.
 
 ## Limits
 
@@ -200,6 +261,11 @@ elicitation. Clients without elicitation get `HANDBACK_REQUIRES_PERSON` unless
   can report success for a field of a page that is about to be replaced.
 - Shadow DOM and cross-origin frames are only partly covered.
 - `type` replaces content; there is no append mode.
+- The browser's control bar shows the key of a `press_key` ("Pressing Enter"),
+  so a single character given to `press_key` is visible there. Use `type` for
+  text; it never appears in the bar.
+- The control view and the lease phase exist on the product endpoint only
+  (see Takeover and the control view).
 
 ## Troubleshooting
 
@@ -215,4 +281,15 @@ elicitation. Clients without elicitation get `HANDBACK_REQUIRES_PERSON` unless
 `bun run test:mcp` runs the unit, in-memory and stdio tests, using the local
 CloudChromium build under `deps/chromium/out` (override with
 `CLOUD_CHROME_TEST_CHROME_BINARY`). Without a browser binary the real-page
-tests skip.
+tests skip. The control view has its own files:
+
+- `apps/cli/test/mcp/control-view.test.ts`: refusals, hand back, snapshot
+  gate, phases, task name; the fake plane
+  (`apps/cli/test/mcp/fake-plane.ts`) runs the real state machine of
+  `packages/contracts`.
+- `tests/integration/mcp-control-view.test.ts` (not in the `test:mcp` list,
+  run it directly): stdio against the fake plane over HTTP; with a browser
+  (`CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium`)
+  stdio against the real product gateway (fill, takeover, person acts, hand
+  back, `SNAPSHOT_REQUIRED`, snapshot, continue), the task name and action
+  label in the real control view, and the operator endpoint.

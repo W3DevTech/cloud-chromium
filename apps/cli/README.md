@@ -168,5 +168,12 @@ claude mcp add cloudchromium \
   -- bun /absolute/path/to/cloud-chromium/apps/cli/src/entry.ts mcp
 ```
 
+Give `task_create` a short `name`: the browser shows it in its agent control
+bar. When the person presses Take over in the browser, every page tool fails
+with `PERSON_IN_CONTROL` (or `TAKEOVER_PENDING` while the takeover is still
+being carried out); after they press Hand back, the first page tool fails with
+`SNAPSHOT_REQUIRED` and the agent continues after `page_snapshot`.
+`request_takeover` and `control_status` report the lease phase.
+
 See [docs/mcp.md](docs/mcp.md) for Codex and Cursor configuration, the tool
 list, takeover behaviour, error codes and limits.

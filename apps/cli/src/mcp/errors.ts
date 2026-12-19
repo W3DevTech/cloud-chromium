@@ -1,14 +1,18 @@
 import {
   ContractErrorException,
   type ContractErrorCode,
+  type ControlRefusal,
   type Receipt
 } from "../../../../packages/contracts/src";
-import { HttpCommandTransportError } from "../../../../packages/sdk/src";
+import { HttpCommandTransportError, ReceiptFailureException } from "../../../../packages/sdk/src";
 
 export type McpErrorCode =
   | ContractErrorCode
   | "TOOL_TIMEOUT"
   | "TAKEOVER_ACTIVE"
+  | "PERSON_IN_CONTROL"
+  | "TAKEOVER_PENDING"
+  | "SNAPSHOT_REQUIRED"
   | "HANDBACK_REQUIRES_PERSON"
   | "NO_TASK"
   | "TASK_ENDED"
@@ -44,6 +48,11 @@ export type McpErrorCode =
 
 /** An error a tool reports to the MCP client: a stable code, the cause, and what to do next. */
 export class McpToolError extends Error {
+  /** Present when the control plane refused the action because of who is in control (see refusalError). */
+  refusal?: ControlRefusal;
+  /** The lease epoch the control plane is at now (SNAPSHOT_REQUIRED): the session adopts it. */
+  currentEpoch?: number;
+
   constructor(
     readonly code: McpErrorCode,
     message: string,
@@ -93,10 +102,50 @@ const CONTRACT_MESSAGES: Record<ContractErrorCode, { message: string; recovery: 
   }
 };
 
+/**
+ * The precise tool error for a refusal of the control view. The receipt's
+ * `errorCode` is the old, coarse one (LEASE_STALE); the refusal says why.
+ * The recovery speaks in tools of this server, not in protocol methods.
+ */
+export function refusalError(refusal: ControlRefusal, what: string): McpToolError {
+  let error: McpToolError;
+  switch (refusal.reason) {
+    case "person_in_control":
+      error = new McpToolError("PERSON_IN_CONTROL",
+        what + " was refused: a person is in control of this browser (they pressed Take over), so no agent action is accepted.",
+        "Do not act and do not retry in a loop. Tell the user you are waiting. When they have pressed Hand back in the browser, call page_snapshot (control_status shows the phase).");
+      break;
+    case "takeover_pending":
+      error = new McpToolError("TAKEOVER_PENDING",
+        what + " was refused: a person is taking over this browser, and no new agent action is accepted.",
+        "Stop acting. Wait a moment, then call control_status. Once the person has handed control back, call page_snapshot.");
+      break;
+    case "snapshot_required":
+      error = new McpToolError("SNAPSHOT_REQUIRED",
+        what + " was refused: the person changed the page and handed control back" +
+        (refusal.currentEpoch === undefined ? "" : " (lease epoch " + refusal.currentEpoch + ")") +
+        ", so what you saw earlier may be out of date. Nothing was done.",
+        "Call page_snapshot now (it uses the new epoch), then act on the refs it returns.");
+      if (refusal.currentEpoch !== undefined) error.currentEpoch = refusal.currentEpoch;
+      break;
+    default:
+      // A reason this client does not know (a newer server): treat it like a pending takeover, the safe reading.
+      error = new McpToolError("TAKEOVER_PENDING",
+        what + " was refused by the browser's control view, and no new agent action is accepted right now.",
+        "Stop acting. Call control_status, and once control is back with you, call page_snapshot.");
+      break;
+  }
+  error.refusal = refusal;
+  return error;
+}
+
 /** Translate a failed receipt into a tool error. `what` names the action for the message. */
 export function receiptError(receipt: Receipt, what: string): McpToolError {
   if (receipt.status === "cancelled") {
     return new McpToolError("OUTCOME_UNKNOWN", what + " was cancelled before the browser ran it.");
+  }
+  if (receipt.refusal !== undefined) {
+    return refusalError(receipt.refusal, what);
   }
   const code = receipt.errorCode ?? (receipt.status === "unknown" ? "OUTCOME_UNKNOWN" : "INVALID_ARGUMENT");
   const known = CONTRACT_MESSAGES[code];
@@ -120,6 +169,9 @@ export function normalizeError(error: unknown, what: string): McpToolError {
     }
     return new McpToolError("ENDPOINT_REJECTED", what + " failed: the control plane answered HTTP " + error.status +
       (errorCode === undefined ? "" : " (" + errorCode + ")") + ".");
+  }
+  if (error instanceof ReceiptFailureException && error.refusal !== undefined) {
+    return refusalError(error.refusal, what);
   }
   if (error instanceof ContractErrorException) {
     const known = CONTRACT_MESSAGES[error.code];

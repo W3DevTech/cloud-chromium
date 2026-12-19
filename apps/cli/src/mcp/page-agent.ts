@@ -39,7 +39,7 @@ export type AgentCommandBody =
   | { op: "mark"; mark: string; purpose: "click" | "type" | "select" | "read"; target: AgentTarget }
   | { op: "select"; mark: string; target: AgentTarget; value?: string; label?: string; index?: number }
   | { op: "commit"; mark: string }
-  | { op: "wait"; text?: string; textGone?: string; networkIdle?: boolean; ready?: boolean; idleMs: number; timeoutMs: number }
+  | { op: "wait"; text?: string; textGone?: string; networkIdle?: boolean; ready?: boolean; notBlank?: boolean; idleMs: number; timeoutMs: number }
   | { op: "errors"; token: string; clear: boolean }
   | { op: "verify"; token: string; mark: string; text: string }
   | { op: "failure"; token: string }
@@ -480,6 +480,8 @@ export async function pageAgent(cmd: any): Promise<any> {
         if (wantedText !== undefined && !bodyText().includes(wantedText)) satisfied = false;
         if (goneText !== undefined && bodyText().includes(goneText)) satisfied = false;
         if (cmd.ready && document.readyState !== "complete") satisfied = false;
+        // A page that was just created still shows the initial about:blank until its first navigation commits.
+        if (cmd.notBlank && location.href === "about:blank") satisfied = false;
         if (cmd.networkIdle) {
           const resources = performance.getEntriesByType("resource").length;
           if (resources !== lastResources || hub.inflight > 0 || document.readyState !== "complete") {

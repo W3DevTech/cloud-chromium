@@ -25,8 +25,20 @@ Layers, all under `apps/cli/src/mcp/`:
 - `apps/cli/src/connection.ts` is the endpoint/credential code moved out of
   `entry.ts` unchanged.
 
-SDK change (additive): `CommandDispatchOptions.timeoutMs`, passed through the
-page, task and space handles, so a tool deadline reaches the HTTP request.
+SDK changes (all additive):
+
+- `CommandDispatchOptions.timeoutMs`, passed through the page, task and space
+  handles, so a tool deadline reaches the HTTP request.
+- Phase 4 follow-up: the HTTP transport keeps `Receipt.refusal` (typed from
+  `packages/contracts`, validated, dropped if malformed); `ReceiptFailureException`
+  (a `ContractErrorException` with `.refusal`) is what `attachTask`,
+  `browserEvents().replay` and `decodeInlineDownload` throw; `SpaceHandle.createTask({ name })`
+  sends the Task name; `CommandDispatchOptions.actionLabel` is sent by click, fill and
+  their frame variants as `params.presentation.targetName` (the server builds
+  "Clicking Pay"; at most 60 characters, control characters removed); and
+  `ControlViewClient` / `controlViewUrl` read `POST /product/control/view`. That route
+  exists on the product gateway only: the operator endpoint has no control view,
+  so the client reports `supported: false` there.
 
 ### How refs work without touching services/ or contracts/
 
@@ -57,16 +69,57 @@ missing, invalid selector) and surface as precise `TARGET_*` / `REF_*` codes.
 Tests for them are in `tests/integration/mcp-executor-browse-issues.test.ts` and
 run on a real browser page.
 
-### Takeover
+### Takeover and the control view (phase 4)
 
 `request_takeover` flips local control to the person immediately, then calls
-`task.interrupt` so the server also pauses. While the person is in control all
-page tools, snapshot and screenshot included, fail with `TAKEOVER_ACTIVE`. Each
-action preflights `task.get`, so a takeover or hand-back made in the browser is
-seen. `resume_control` needs the person's confirmation through elicitation
-(`HANDBACK_REQUIRES_PERSON` otherwise) unless `--allow-agent-resume` /
-`CLOUD_CHROME_MCP_ALLOW_AGENT_RESUME=1`. Resuming calls `task.resume` and drops
-all snapshots and refs.
+`task.interrupt` so the server also pauses, and reports the lease phase.
+While a takeover the agent asked for is under way all page tools, snapshot and
+screenshot included, fail with `TAKEOVER_ACTIVE`. `resume_control` needs the
+person's confirmation through elicitation (`HANDBACK_REQUIRES_PERSON`
+otherwise) unless `--allow-agent-resume` /
+`CLOUD_CHROME_MCP_ALLOW_AGENT_RESUME=1`; if the control view says the person
+pressed Hand back in the browser, that is the confirmation, and while the person
+still has control it fails with `PERSON_IN_CONTROL`. Resuming calls
+`task.resume` and drops all snapshots and refs.
+
+The server maps `Receipt.refusal.reason` to tool errors (`errors.ts`
+`refusalError`): `person_in_control` to `PERSON_IN_CONTROL`, `takeover_pending`
+to `TAKEOVER_PENDING`, `snapshot_required` to `SNAPSHOT_REQUIRED` (with
+`currentEpoch` in `structuredContent.error` and a "Next step" that says to call
+`page_snapshot`). The receipt's `errorCode` stays `LEASE_STALE`, which
+older code already handled; a `LEASE_STALE` without a refusal (the epoch moved
+and no action was admitted yet, for example `task.get` after a hand back) is
+explained by reading the control view (`ControlPlane.controlView`, product
+endpoint) or, without one, the Space listing (`McpSession.reconcile`):
+
+- person or takeover phase: `PERSON_IN_CONTROL` / `TAKEOVER_PENDING`;
+- hand back (phase `handed_back`, or, without a control view, an epoch that moved
+  while the task is not paused): the session adopts the new epoch (task, space and
+  page handles are rebuilt) and raises `SNAPSHOT_REQUIRED`;
+- a task the control plane paused with a moved epoch, without a view: a takeover.
+
+After a hand back the session sets `snapshotRequired` on the task. Every page tool
+except `page_snapshot` is then refused locally with `SNAPSHOT_REQUIRED` (no
+request is sent). `page_snapshot` first sends a plain `page.snapshot` (the one
+command the control plane accepts, because the helper script's `page.evaluate` is
+refused until a look has happened), clears the flag, then reads the page as
+before. If the task has no open page of its own it still looks at the Space's
+active page, so `page_open` is allowed afterwards (nothing wedges). `task_create`
+after a hand back takes the epoch from the refusal and looks at an open page
+by itself (a new task has seen nothing that could be stale). `task_stop`,
+`request_takeover` and `resume_control` retry once with the new epoch.
+
+Task name and action labels: `task_create` takes `name`, shown in the browser's
+bar. Click and type pass the element's accessible name (from the ref's snapshot
+entry) as `actionLabel`; a CSS selector gives no label rather than a guess.
+The label is never the typed text: a name that contains the field's snapshot
+value or any text this task typed (case and spacing ignored) is dropped, not
+trimmed, because a page can echo typed text into the field's own name
+(`aria-labelledby`, a span inside a wrapping label). The snapshot cuts long names
+and values, so for a long text any 24 characters of it in the name, or a name
+that ends in the start of it, count as the text (`echoes` in `session.ts`). Click positions are computed by the control
+plane (the worker's `targetResolved`, or the native browser's reported target),
+so the MCP sends none except the `x`/`y` of a coordinate click.
 
 ### Timeouts
 
@@ -75,7 +128,7 @@ waits at most 55 s. A hung endpoint gives `TOOL_TIMEOUT`, not a hang.
 
 ## Tools
 
-task_create, task_list, task_stop, page_open, page_list, page_close,
+task_create (optional `name`), task_list, task_stop, page_open, page_list, page_close,
 page_navigate, page_snapshot, click, type, select_option, press_key, wait_for,
 screenshot, page_errors, dialog, request_takeover, resume_control, control_status.
 
@@ -208,3 +261,29 @@ Checked by an independent reviewer; no source files changed.
   tests still pass, because the runtime's `expectedDocumentGeneration` and
   `diagnose()` already return `REF_STALE`. It is an extra safeguard with no test
   of its own.
+
+## Fixed on the way (found by the phase 4 end-to-end tests)
+
+- Against the real product gateway `page_open` failed: the gateway answers a command it
+  does not allow with a bare HTTP 400 (no message), and the "page.evaluate is not
+  allowed" detection looked for the message. A 400 on the product endpoint to the
+  helper script now means that.
+- The first `page_open` on a fresh browser returned while the page was still the
+  initial about:blank (the wait for `readyState` ran in the old document), so the
+  next snapshot was empty (flaky `mcp-executor-browse-issues` and
+  `mcp-dialogs-ownership-navigation` tests). The wait now also requires the document not
+  to be about:blank unless the URL is.
+
+## Phase 4 follow-up: tests
+
+| Test | What it proves |
+| --- | --- |
+| `packages/sdk/test/control-view.test.ts` | refusal parsing and exceptions, task name, action label on click/fill (never the value), `ControlViewClient` |
+| `apps/cli/test/mcp/control-view.test.ts` (fake plane running the real state machine) | the three refusals, the snapshot gate with the epoch, the first call being `page_snapshot`, repeated takeover/hand back cycles, no-page task, new task after hand back, operator fallback, status and takeover phase, MCP surface |
+| `tests/integration/mcp-control-view.test.ts` | stdio against the fake plane over HTTP; with `CLOUD_CHROME_TEST_CHROME_BINARY`: stdio MCP against the real product gateway and Chromium 160 (agent fills, person takes over and acts, hand back, `SNAPSHOT_REQUIRED`, snapshot, agent pays), real control view with task name and "Clicking Pay", the operator endpoint with real refs and typing, `presentation.targetName` equal to the accessible name and never the typed text |
+
+Limit found: the product gateway has no `page.evaluate`, so over `/product/commands` the
+MCP tools that need refs cannot run; the product-gateway end-to-end test therefore
+clicks at fixed coordinates and uses the plain outline. `bun run test:mcp` (root
+`package.json`, not edited here) does not list `tests/integration/mcp-control-view.test.ts`;
+run it directly.

@@ -1,4 +1,5 @@
-import type { CommandEnvelope } from "../../../../packages/contracts/src";
+import type { CommandEnvelope, ControlView } from "../../../../packages/contracts/src";
+import { ControlViewClient, HttpCommandTransportError } from "../../../../packages/sdk/src";
 import { McpToolError } from "./errors";
 
 export type AuthorizedFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
@@ -8,6 +9,8 @@ export interface SpaceInfo {
   epoch: number;
   runtimeGeneration: number;
   running: boolean;
+  /** Who holds the Space's lease right now ("agent" or "human"), when the listing says. */
+  leaseHolder?: string;
 }
 
 const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
@@ -23,12 +26,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export class ControlPlane {
   readonly product: boolean;
+  private readonly views: ControlViewClient;
 
   constructor(
     readonly commandUrl: URL,
     private readonly authorizedFetch: AuthorizedFetch
   ) {
     this.product = commandUrl.pathname === "/product/commands";
+    this.views = new ControlViewClient({
+      endpoint: commandUrl.href,
+      fetch: (url, init) => authorizedFetch(url, init)
+    });
+  }
+
+  /**
+   * The control view of a Space (who is in control, the lease epoch), or
+   * `undefined` when this endpoint has none: only the product gateway
+   * (/product/commands) offers it, the operator endpoint does not.
+   */
+  async controlView(spaceId: string, signal?: AbortSignal): Promise<ControlView | undefined> {
+    if (!this.views.supported) return undefined;
+    try {
+      return (await this.views.read(spaceId, signal === undefined ? {} : { signal })).controlView;
+    } catch (error) {
+      if (error instanceof HttpCommandTransportError && [404, 405, 501].includes(error.status)) return undefined;
+      throw error;
+    }
   }
 
   private url(path: string): URL {
@@ -67,7 +90,8 @@ export class ControlPlane {
     if (spaceId === undefined || epoch === undefined || runtimeGeneration === undefined) return undefined;
     const running = value.runtimeState === "running" ||
       (value.runtimeState === undefined && value.lifecycleState === "active");
-    return { spaceId, epoch, runtimeGeneration, running };
+    const holder = typeof lease?.holder === "string" ? lease.holder : undefined;
+    return { spaceId, epoch, runtimeGeneration, running, ...(holder === undefined ? {} : { leaseHolder: holder }) };
   }
 
   async listSpaces(signal?: AbortSignal): Promise<SpaceInfo[]> {

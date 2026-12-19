@@ -1,4 +1,5 @@
 export * from "./client";
+export * from "./control-view";
 export * from "./http-transport";
 export * from "./events";
 export * from "./page";

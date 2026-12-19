@@ -10,6 +10,8 @@ import {
 import {
   CloudChromeClient,
   createCommand,
+  presentationParams,
+  ReceiptFailureException,
   type CommandDispatchOptions,
   type CreateCommandOptions
 } from "./client";
@@ -72,11 +74,18 @@ export class PageHandle {
   }
 
   click(selector: SelectorInput, options?: CommandDispatchOptions): Promise<Receipt> {
-    return this.dispatch("page.click", { selector: parseSelector(selector) }, options);
+    return this.dispatch("page.click", {
+      selector: parseSelector(selector),
+      ...presentationParams(options?.actionLabel)
+    }, options);
   }
 
   fill(selector: SelectorInput, value: string, options?: CommandDispatchOptions): Promise<Receipt> {
-    return this.dispatch("page.fill", { selector: parseSelector(selector), value }, options);
+    return this.dispatch("page.fill", {
+      selector: parseSelector(selector),
+      value,
+      ...presentationParams(options?.actionLabel)
+    }, options);
   }
 
   keyPress(key: string, options?: CommandDispatchOptions): Promise<Receipt> {
@@ -183,12 +192,12 @@ export class PageHandle {
 
   clickFrameRef(ref: string, options?: CommandDispatchOptions): Promise<Receipt> {
     assertNonEmpty(ref, "ref");
-    return this.dispatch("page.frame_click", { ref }, options);
+    return this.dispatch("page.frame_click", { ref, ...presentationParams(options?.actionLabel) }, options);
   }
 
   fillFrameRef(ref: string, value: string, options?: CommandDispatchOptions): Promise<Receipt> {
     assertNonEmpty(ref, "ref");
-    return this.dispatch("page.frame_fill", { ref, value }, options);
+    return this.dispatch("page.frame_fill", { ref, value, ...presentationParams(options?.actionLabel) }, options);
   }
 
   saveDownload(
@@ -245,7 +254,7 @@ export class PageHandle {
 /** Decode an applied download receipt before saving it to a caller-selected path. */
 export function decodeInlineDownload(receipt: Receipt): { fileName: string; bytes: Uint8Array } {
   if (receipt.status !== "applied") {
-    throw new ContractErrorException(receipt.errorCode ?? "OUTCOME_UNKNOWN", "Download did not complete");
+    throw new ReceiptFailureException(receipt, "Download did not complete");
   }
   const result = receipt.result as InlineFileDownload | undefined;
   if (result === null || typeof result !== "object" ||

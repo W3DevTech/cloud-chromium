@@ -1,8 +1,10 @@
 import {
   CONTRACT_ERROR_CODES,
+  CONTROL_REFUSAL_REASONS,
   ContractErrorException,
   type CommandEnvelope,
   type ContractErrorCode,
+  type ControlRefusal,
   type Receipt,
   type ReceiptStatus
 } from "@cloud-chrome/contracts";
@@ -127,6 +129,7 @@ function parseReceipt(input: unknown, requestId: string): Receipt {
   if (value.eventCursor !== undefined && !isNonNegativeInteger(value.eventCursor)) {
     throw malformedReceipt("Receipt eventCursor is invalid");
   }
+  const refusal = parseRefusal(value.refusal);
 
   return {
     requestId,
@@ -134,7 +137,37 @@ function parseReceipt(input: unknown, requestId: string): Receipt {
     ...(value.errorCode === undefined ? {} : { errorCode: value.errorCode as ContractErrorCode }),
     ...(value.eventCursor === undefined ? {} : { eventCursor: value.eventCursor as number }),
     ...(value.result === undefined ? {} : { result: value.result }),
-    runtimeGeneration: value.runtimeGeneration as number
+    runtimeGeneration: value.runtimeGeneration as number,
+    ...(refusal === undefined ? {} : { refusal })
+  };
+}
+
+/**
+ * The optional `refusal` of a receipt (why the control view refused an agent
+ * action). A refusal that does not have the documented shape is dropped rather
+ * than failing the receipt: `errorCode` still says what happened.
+ */
+export function parseRefusal(input: unknown): ControlRefusal | undefined {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return undefined;
+  }
+  const value = input as Record<string, unknown>;
+  if (
+    typeof value.reason !== "string" ||
+    !(CONTROL_REFUSAL_REASONS as readonly string[]).includes(value.reason) ||
+    typeof value.message !== "string" ||
+    typeof value.retryable !== "boolean" ||
+    typeof value.nextStep !== "string" ||
+    (value.currentEpoch !== undefined && !isNonNegativeInteger(value.currentEpoch))
+  ) {
+    return undefined;
+  }
+  return {
+    reason: value.reason as ControlRefusal["reason"],
+    message: value.message,
+    retryable: value.retryable,
+    nextStep: value.nextStep,
+    ...(value.currentEpoch === undefined ? {} : { currentEpoch: value.currentEpoch as number })
   };
 }
 
