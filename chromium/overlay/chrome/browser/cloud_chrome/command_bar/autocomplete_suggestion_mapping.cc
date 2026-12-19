@@ -14,12 +14,10 @@
 namespace cloud_chrome::command_bar {
 
 int AllowedAutocompleteProviderTypes() {
-  return AutocompleteProvider::TYPE_HISTORY_QUICK |
-         AutocompleteProvider::TYPE_HISTORY_URL |
-         AutocompleteProvider::TYPE_BOOKMARK |
-         AutocompleteProvider::TYPE_SHORTCUTS |
-         AutocompleteProvider::TYPE_SEARCH |
-         AutocompleteProvider::TYPE_BUILTIN;
+  using Type = AutocompleteProvider::Type;
+  return static_cast<int>(Type::kHistoryQuick | Type::kHistoryUrl |
+                          Type::kBookmark | Type::kShortcuts | Type::kSearch |
+                          Type::kBuiltin);
 }
 
 CommandBarSuggestion SuggestionFromMatch(const AutocompleteMatch& match) {

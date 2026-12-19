@@ -61,6 +61,7 @@
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
 #include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
@@ -95,6 +96,7 @@
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/layout/proposed_layout.h"
@@ -211,7 +213,7 @@ DragSessionData MakeSingleTabDragSession(BrowserWindowInterface* window,
           ->tab_strip_view()
           ->GetDragContext();
   EXPECT_NE(context, nullptr);
-  TabSlotView* slot = context->GetTabForContents(contents);
+  ::views::View* slot = context->GetTabForContents(contents);
   EXPECT_NE(slot, nullptr);
   DragSessionData session;
   session.source_view_index_ = 0;
@@ -751,8 +753,15 @@ IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, PinnedTabsUseFourColumnGrid) {
   ASSERT_TRUE(pinned);
   PauseForRecording();
 
-  const ::views::ProposedLayout layout = pinned->CalculateProposedLayout(
-      ::views::SizeBounds(pinned->width(), {}));
+  // The pinned container's layout manager animates between layouts; the layout
+  // its target manager proposes for the scroll viewport's width (the width the
+  // container is given) is the settled result.
+  const ::views::ProposedLayout layout =
+      static_cast<TabCollectionAnimatingLayoutManager*>(
+          pinned->GetLayoutManager())
+          ->target_layout_manager()
+          ->GetProposedLayout(
+              gfx::Size(pinned->parent()->width(), pinned->height()));
   std::set<int> first_row_x;
   std::set<int> rows;
   int first_row_y = -1;

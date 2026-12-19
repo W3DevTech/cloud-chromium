@@ -16,15 +16,15 @@ stop_sccache_stats_monitor() {
 trap stop_sccache_stats_monitor EXIT
 cd "$source_root"
 test "$(sccache --version)" = "sccache 0.20.1"
-gn_args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"'
+# The GN arguments live in one file per platform (release without DCHECKs, H.264 and AAC on).
+gn_args="$(python3 "$repo/infra/ci/gn-args.py" macos)"
 if [[ -n "${CLOUD_CHROME_BUILD_CHECKPOINT_DIR:-}" ]]; then
   python3 "$repo/infra/ci/chromium-build-checkpoint.py" restore \
     --platform macos --source "$PWD" --output "$PWD/out/CloudChrome" \
     --gn-args "$gn_args" \
     --checkpoint "$CLOUD_CHROME_BUILD_CHECKPOINT_DIR"
 fi
-mkdir -p out/CloudChrome
-printf '%s\n' 'is_debug=false' 'is_component_build=false' 'symbol_level=0' 'blink_symbol_level=0' 'v8_symbol_level=0' 'use_clang_modules=false' 'cc_wrapper="sccache"' > out/CloudChrome/args.gn
+python3 "$repo/infra/ci/gn-args.py" macos --write out/CloudChrome
 gn gen out/CloudChrome
 if [[ -n "${CLOUD_CHROME_BUILD_CHECKPOINT_DIR:-}" ]]; then
   python3 "$repo/infra/ci/chromium-build-checkpoint.py" retime --source "$PWD" --output "$PWD/out/CloudChrome"

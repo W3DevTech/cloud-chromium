@@ -944,7 +944,7 @@ IN_PROC_BROWSER_TEST_F(SpaceSidebarBrowserTest,
     TabDragContext* source_context =
         source_view->tab_strip_view()->GetDragContext();
     ASSERT_NE(source_context, nullptr);
-    TabSlotView* source_slot =
+    ::views::View* source_slot =
         source_context->GetTabForContents(source_contents);
     ASSERT_NE(source_slot, nullptr);
     DragSessionData session;

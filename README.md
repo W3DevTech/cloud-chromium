@@ -90,7 +90,7 @@ Releases built from the `chromium/` folder record `Native source fingerprint` in
 The folder gives the same Chromium tree as the old patch for the same pin (the same git
 tree object id, modes and the binary icon included), proven by
 `bash scripts/chromium/prove-source-equality.sh`, which reads the old patch from commit
-`21bc619` of this repository's history. Build artifacts and checkpoints from the single
+`21bc619` and the 155 layout from commit `a92b45a` of this repository's history. Build artifacts and checkpoints from the single
 patch scheme are never matched with newer ones.
 
 The build workflows pin depot_tools to commit
@@ -223,8 +223,17 @@ repository.
 
 Update the fork pin, the `chromium/` folder (with its `FINGERPRINT`) and the
 dependency record together, so the published commit has a matching pin and
-source layout. Use `scripts/chromium/export-source.sh` to regenerate `chromium/`
-from the edited fork, then `scripts/chromium/source-fingerprint.sh --check`.
+source layout. The folder names its own base: `chromium/layout.json` holds a `base`
+record (commit, version, release tag, upstream URL), the tools default to it and
+refuse any other commit, and `python3 scripts/chromium/source-layout.py check --pin`
+fails while the `deps/chromium` gitlink is not that commit. Change the record to
+the new base in the same commit as the gitlink. Use `scripts/chromium/export-source.sh`
+to regenerate `chromium/` from the edited fork, then
+`scripts/chromium/source-fingerprint.sh --check`. The Chromium 160 upgrade is written
+up in [.agents/tasks/2026-12-19/03-chromium-160](.agents/tasks/2026-12-19/03-chromium-160/README.md).
+To check the previous layout, read it from git history, never from the working tree:
+`python3 scripts/chromium/source-layout.py --layout-rev REV check` (and `tree`, `equal`;
+`bash scripts/chromium/prove-source-equality.sh` does this for the 155 layout).
 
 ```sh
 new_fork_sha=FULL_40_CHARACTER_W3DEV_CHROMIUM_SHA

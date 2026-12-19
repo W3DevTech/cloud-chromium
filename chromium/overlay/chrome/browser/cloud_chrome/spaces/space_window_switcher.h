@@ -215,6 +215,10 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
     std::u16string name;
     gfx::ImageSkia thumbnail;
     uint64_t last_used = 0;
+    // Set when Adopt() hid this window to make another Space visible, cleared
+    // when the window is adopted again. A window activation reported while it
+    // is set belongs to the hidden window and is stale.
+    bool hidden_by_adopt = false;
     // Capture holds on the tabs of a hidden, kept-live Space.
     std::map<content::WebContents*, base::ScopedClosureRunner> live_holds;
     // Background thumbnail refresh bookkeeping (spaces layout spec §3).
@@ -230,7 +234,15 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   void Track(BrowserWindowInterface* window);
   // Makes `target` the only visible Space window.
   void Adopt(BrowserWindowInterface* target, bool match_frame);
-  void EnforceSingleVisibleSpace();
+  // `restore_finished` is set from the session restore callback, which runs
+  // while the restore object still exists.
+  void EnforceSingleVisibleSpace(bool restore_finished = false);
+  // True while session restore is still showing windows of a Space's profile.
+  bool IsRestoringSessions() const;
+  // Runs EnforceSingleVisibleSpace() once more shortly afterwards, because a
+  // window can be reported shown again after Adopt() hid it (a map that was
+  // requested before the hide is still in flight on X11).
+  void ScheduleSettleCheck();
   void MarkUsed(BrowserWindowInterface* window);
   void NotifyChanged();
 
@@ -256,6 +268,7 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   raw_ptr<BrowserWindowInterface> visible_space_ = nullptr;
   uint64_t use_counter_ = 0;
   bool switching_ = false;
+  bool settle_check_pending_ = false;
   EligibilityCallback eligibility_;
   WillHideCallback will_hide_callback_;
   base::RepeatingCallback<bool()> adoption_veto_;
@@ -273,6 +286,7 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   base::RepeatingClosureList change_callbacks_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       browser_collection_observation_{this};
+  base::CallbackListSubscription session_restored_subscription_;
   base::WeakPtrFactory<SpaceWindowSwitcher> weak_ptr_factory_{this};
 };
 

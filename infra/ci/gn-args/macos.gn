@@ -1,0 +1,25 @@
+# GN arguments of the macOS CloudChromium build (the app bundle).
+#
+# This file is the only place that lists them. CI, the checkpoint recipe, the cache warmer and the local
+# Makefile all read it through infra/ci/gn-args.py; do not copy the values into another script.
+# One `name=value` per line (the format of args.gn). Values are true, false, a number or a quoted
+# string without spaces. Changing a line changes the build recipe, so older build checkpoints stop
+# matching (on purpose).
+
+# Release build, no symbols.
+is_debug=false
+is_component_build=false
+symbol_level=0
+blink_symbol_level=0
+v8_symbol_level=0
+use_clang_modules=false
+
+# Release builds carry no DCHECKs. Chromium turns them on by default for every non-official build.
+dcheck_always_on=false
+
+# H.264 and AAC (and the rest of the Chrome build of FFmpeg).
+proprietary_codecs=true
+ffmpeg_branding="Chrome"
+
+# Compiler cache of CI.
+cc_wrapper="sccache"

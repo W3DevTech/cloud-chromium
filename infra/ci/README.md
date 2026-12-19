@@ -148,6 +148,26 @@ recipe fails verification. The reader allows the recorded legacy reader
 versions and the specific addition of the cross-Space drop test to the
 required Mac suite. GN and Siso then build the selected current targets.
 
+### GN arguments
+
+The GN arguments of a release build live in one file per platform, `infra/ci/gn-args/linux.gn` and
+`infra/ci/gn-args/macos.gn` (`name=value` lines in the format of `args.gn`). Nothing else spells them out.
+`infra/ci/gn-args.py PLATFORM` reads a file and prints the arguments on one line (`gn gen --args`,
+`chromium-build-checkpoint.py --gn-args`), as lines (`--lines`), or writes `OUTDIR/args.gn` (`--write`);
+`--omit NAME` leaves one out (the Makefile omits `cc_wrapper` where `sccache` is not installed).
+Readers: `build-linux-fork.sh`, `build-macos-fork.sh`, the checkpoint save steps of
+`macos-fork-build.yml` and `mac-linux-acceptance.yml`, the production graph of `macos-cache-warmer.yml`
+(and `scripts/chromium/run-macos-cache-warmer.py`, which compares `args.gn` with the file), and
+`make gen` for a local build. Release builds have `dcheck_always_on=false` (Chromium turns DCHECKs on for
+every non-official build otherwise) and H.264/AAC through `proprietary_codecs=true` and
+`ffmpeg_branding="Chrome"`.
+
+The file and its reader are part of each platform's build recipe (`recipe_files` in
+`chromium-build-checkpoint.py`), they are compared by `verify-build-inputs.sh`, and a change to one of
+them starts `macos-fork-build.yml` on `main`. Changing any argument therefore makes older checkpoints and
+packages of that platform unusable, which is right: every compiled object changes.
+`python3 infra/ci/test-gn-args.py` checks the files, the readers and that no other script repeats an argument.
+
 The archive contains only Chromium's `out/CloudWorker` or `out/CloudChrome`
 directory, is streamed to a compressed tar archive, and is capped at 8 GiB
 compressed and 50 GiB expanded. The manifest binds the archive SHA-256 and size

@@ -5,10 +5,10 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.cc b/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.cc
-index 2c3c6675fe0c37901f1dbde8917bd382abd1500c..22f019c7cb192e0c44e52d5b93cfcbab6cac498c 100644
+index 24aa1f3b2b6e220c644d31760335bfb2814e4661..2dd175493441419a0dadfb0865435afe16ef6cfb 100644
 --- a/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.cc
 +++ b/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.cc
-@@ -94,6 +94,14 @@ void BackgroundThumbnailVideoCapturer::Stop() {
+@@ -97,6 +97,14 @@ void BackgroundThumbnailVideoCapturer::Stop() {
    cur_capture_num_ = 0;
  }
  
@@ -24,12 +24,12 @@ index 2c3c6675fe0c37901f1dbde8917bd382abd1500c..22f019c7cb192e0c44e52d5b93cfcbab
      ::media::mojom::VideoBufferHandlePtr data,
      ::media::mojom::VideoFrameInfoPtr info,
 diff --git a/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h b/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h
-index fb115cc9524983917e770107db434e5a10450a33..090911d80322dadadbcfe1e1cf733be3ca3a022a 100644
+index e387247a344357e8fefa3c8f9021a0d890ac8021..39fad8f50f7bd97f7b59a0e7a6a1deff3d576542 100644
 --- a/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h
 +++ b/chrome/browser/ui/thumbnails/background_thumbnail_video_capturer.h
-@@ -38,6 +38,11 @@ class BackgroundThumbnailVideoCapturer
-   void Start(const ThumbnailCaptureInfo& capture_info) override;
-   void Stop() override;
+@@ -45,6 +45,11 @@ class BackgroundThumbnailVideoCapturer
+   // This must be called from the browser UI thread.
+   void Stop();
  
 +  // Asks viz to pull a fresh frame from the target even if the page has not
 +  // painted since capture started. Required for one-shot captures of idle
@@ -40,7 +40,7 @@ index fb115cc9524983917e770107db434e5a10450a33..090911d80322dadadbcfe1e1cf733be3
    // viz::mojom::FrameSinkVideoConsumer:
    void OnFrameCaptured(
 diff --git a/content/browser/devtools/devtools_video_consumer.cc b/content/browser/devtools/devtools_video_consumer.cc
-index 2b5f2f0c5e85e858a4dffb19eefa639147339115..c43c923d70fb0acae2adfe0dfe7209dd3eb5a31a 100644
+index 0344c0a991464a8c1ce92da90a173804c33763da..618f484fbf80c6dc7aff65a5cbd9057c0402bbe7 100644
 --- a/content/browser/devtools/devtools_video_consumer.cc
 +++ b/content/browser/devtools/devtools_video_consumer.cc
 @@ -78,6 +78,11 @@ void DevToolsVideoConsumer::StopCapture() {
@@ -71,38 +71,34 @@ index 549877b42f7f6dcc3a6e2f62ea575faec94578b2..bcc6c5be39e9e4d347d2616c606ff0f5
    // capturing, they call the corresponding |capturer_| functions.
    void SetFrameSinkId(const viz::FrameSinkId& frame_sink_id);
 diff --git a/content/browser/devtools/protocol/devtools_protocol_browsertest.cc b/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
-index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..7829a50c1d39e33df371e81345c473d6268ab650 100644
+index 96394ef7452b598f63764427d228216b388b2421..a3e4353e782f503ffcbcf8baf24484ab000ec257 100644
 --- a/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
 +++ b/content/browser/devtools/protocol/devtools_protocol_browsertest.cc
-@@ -22,15 +22,18 @@
- #include "base/json/json_writer.h"
- #include "base/logging.h"
- #include "base/memory/raw_ptr.h"
-+#include "base/run_loop.h"
- #include "base/strings/safe_sprintf.h"
- #include "base/strings/string_number_conversions.h"
- #include "base/strings/stringprintf.h"
+@@ -35,12 +35,14 @@
+ #include "base/synchronization/lock.h"
  #include "base/system/sys_info.h"
  #include "base/task/sequenced_task_runner.h"
 +#include "base/test/run_until.h"
  #include "base/test/bind.h"
+ #include "base/test/run_until.h"
  #include "base/test/scoped_feature_list.h"
  #include "base/test/test_future.h"
  #include "base/test/values_test_util.h"
+ #include "base/thread_annotations.h"
 +#include "base/time/time.h"
  #include "base/values.h"
  #include "build/build_config.h"
  #include "components/download/public/common/download_file_factory.h"
-@@ -47,6 +50,8 @@
- #include "content/browser/host_zoom_map_impl.h"
+@@ -61,6 +63,8 @@
  #include "content/browser/preloading/prerender/prerender_final_status.h"
+ #include "content/browser/renderer_host/navigation_controller_impl.h"
  #include "content/browser/renderer_host/navigator.h"
 +#include "content/browser/renderer_host/frame_tree_node.h"
 +#include "content/browser/renderer_host/render_frame_host_impl.h"
  #include "content/browser/renderer_host/render_process_host_impl.h"
  #include "content/browser/renderer_host/render_widget_host_view_base.h"
  #include "content/browser/screen_orientation/screen_orientation_provider.h"
-@@ -1329,6 +1334,25 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, TransparentScreenshotsFull) {
+@@ -1777,6 +1781,25 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, TransparentScreenshotsFull) {
  #endif  // !BUILDFLAG(IS_ANDROID)
  
  #if !BUILDFLAG(IS_ANDROID)
@@ -128,7 +124,7 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..7829a50c1d39e33df371e81345c473d6
  // Verifies that CaptureScreenshotsBeyondViewport supports emulation with the
  // use of setDeviceMetricsOverride and setDefaultBackgroundColorOverride
  IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest,
-@@ -1453,6 +1477,114 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, ScreencastSendsLastRepaint) {
+@@ -1906,6 +1929,114 @@ IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, ScreencastSendsLastRepaint) {
    SendCommandSync("Page.stopScreencast");
  }
  
@@ -243,7 +239,7 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..7829a50c1d39e33df371e81345c473d6
  #if BUILDFLAG(ENABLE_LIBAOM)
  IN_PROC_BROWSER_TEST_F(CaptureScreenshotTest, StartStopScreenRecording) {
    shell()->LoadURL(
-@@ -2468,6 +2600,145 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, BrowserCreateAndCloseTarget) {
+@@ -4216,6 +4347,145 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, BrowserCreateAndCloseTarget) {
    EXPECT_THAT(result()->FindBool("success"), testing::Optional(true));
  }
  
@@ -390,18 +386,18 @@ index 68fd8587bb36f87f5c75ffcc2f3e2622ff25a45b..7829a50c1d39e33df371e81345c473d6
    NavigateToURLBlockUntilNavigationsComplete(shell(), GURL("about:blank"), 1);
    Attach();
 diff --git a/content/browser/devtools/protocol/emulation_handler.cc b/content/browser/devtools/protocol/emulation_handler.cc
-index 57fe9199c9620297ad4c5a381ceb141038f09223..01779eaff373044dbde19cb87616b3b441a9c03d 100644
+index 6b8efe2dadebe43a879da41a7ce1cc5006d7023c..a049fc7d53539e3b487032842bedebb9bf13942f 100644
 --- a/content/browser/devtools/protocol/emulation_handler.cc
 +++ b/content/browser/devtools/protocol/emulation_handler.cc
-@@ -185,6 +185,7 @@ void EmulationHandler::Wire(UberDispatcher* dispatcher) {
+@@ -223,6 +223,7 @@ void EmulationHandler::ResetWebContentsEmulation() {
  }
  
  Response EmulationHandler::Disable() {
 +  ++device_metrics_revision_;
-   if (touch_emulation_enabled_) {
-     touch_emulation_enabled_ = false;
-     UpdateTouchEventEmulationState();
-@@ -852,6 +853,7 @@ Response EmulationHandler::SetDeviceMetricsOverride(
+   ResetWebContentsEmulation();
+   user_agent_ = std::string();
+   if (focus_emulation_enabled_)
+@@ -868,6 +869,7 @@ Response EmulationHandler::SetDeviceMetricsOverride(
      UpdateScreenOrientationEmulation(enable_orientation_lock);
    }
  
@@ -409,7 +405,7 @@ index 57fe9199c9620297ad4c5a381ceb141038f09223..01779eaff373044dbde19cb87616b3b4
    if (device_emulation_enabled_ && params == device_emulation_params_) {
      // Renderer should answer after size was changed, so that the response is
      // only sent to the client once updates were applied.
-@@ -877,6 +879,7 @@ Response EmulationHandler::ClearDeviceMetricsOverride() {
+@@ -893,6 +895,7 @@ Response EmulationHandler::ClearDeviceMetricsOverride() {
      return Response::ServerError("Can't find the associated web contents");
    if (host_->GetParentOrOuterDocument())
      return Response::ServerError(kCommandIsOnlyAvailableAtTopTarget);
@@ -418,7 +414,7 @@ index 57fe9199c9620297ad4c5a381ceb141038f09223..01779eaff373044dbde19cb87616b3b4
      return Response::Success();
  
 diff --git a/content/browser/devtools/protocol/emulation_handler.h b/content/browser/devtools/protocol/emulation_handler.h
-index b5e3e370dfbe19bca94105b96ddc10bd42e7e6d2..8e49b30a3094f6224ad3fcc78a324d9b16e02455 100644
+index 1d43f2427303f9c902b61107139402e40eda8a7e..27fb51e9454ff830890d41cb2932af5f160b8c74 100644
 --- a/content/browser/devtools/protocol/emulation_handler.h
 +++ b/content/browser/devtools/protocol/emulation_handler.h
 @@ -5,6 +5,8 @@
@@ -430,7 +426,7 @@ index b5e3e370dfbe19bca94105b96ddc10bd42e7e6d2..8e49b30a3094f6224ad3fcc78a324d9b
  #include <memory>
  #include <optional>
  
-@@ -131,6 +133,7 @@ class EmulationHandler : public DevToolsDomainHandler,
+@@ -135,6 +137,7 @@ class EmulationHandler : public DevToolsDomainHandler,
    blink::DeviceEmulationParams GetDeviceEmulationParams();
    void SetDeviceEmulationParams(const blink::DeviceEmulationParams& params);
  
@@ -438,7 +434,7 @@ index b5e3e370dfbe19bca94105b96ddc10bd42e7e6d2..8e49b30a3094f6224ad3fcc78a324d9b
    bool device_emulation_enabled() { return device_emulation_enabled_; }
  
    // Applies the network request header overrides on `headers`.  If the
-@@ -176,6 +179,8 @@ class EmulationHandler : public DevToolsDomainHandler,
+@@ -181,6 +184,8 @@ class EmulationHandler : public DevToolsDomainHandler,
  
    bool touch_emulation_enabled_;
    std::string touch_emulation_configuration_;
@@ -448,10 +444,10 @@ index b5e3e370dfbe19bca94105b96ddc10bd42e7e6d2..8e49b30a3094f6224ad3fcc78a324d9b
    bool focus_emulation_enabled_;
    blink::DeviceEmulationParams device_emulation_params_;
 diff --git a/content/browser/devtools/protocol/page_handler.cc b/content/browser/devtools/protocol/page_handler.cc
-index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e0caaf2ea 100644
+index 3a6b0926e2f7c4085a4b1e3ca5af65752545d9de..db29c13dbd93d0074ef76981cf604e5fe15f70d0 100644
 --- a/content/browser/devtools/protocol/page_handler.cc
 +++ b/content/browser/devtools/protocol/page_handler.cc
-@@ -96,6 +96,9 @@ namespace {
+@@ -100,6 +100,9 @@ namespace {
  
  constexpr const char* kMhtml = "mhtml";
  constexpr int kDefaultScreenshotQuality = 80;
@@ -461,7 +457,7 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
  constexpr char kCommandIsOnlyAvailableAtTopTarget[] =
      "Command can only be executed on top-level targets";
  constexpr char kErrorNotAttached[] = "Not attached to a page";
-@@ -490,6 +493,7 @@ struct PageHandler::PendingScreenshotRequest {
+@@ -525,6 +528,7 @@ struct PageHandler::PendingScreenshotRequest {
    base::ScopedClosureRunner capturer_handle;
    PageHandler::BitmapEncoder encoder;
    std::unique_ptr<CaptureScreenshotCallback> callback;
@@ -469,7 +465,7 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
    blink::DeviceEmulationParams original_emulation_params;
    std::optional<blink::web_pref::WebPreferences> original_web_prefs;
    gfx::Size original_view_size;
-@@ -1448,6 +1452,8 @@ void PageHandler::CaptureScreenshot(
+@@ -1559,6 +1563,8 @@ void PageHandler::CaptureScreenshot(
    // Welcome to the neural net of capturing screenshot while emulating device
    // metrics!
    bool emulation_enabled = emulation_handler_->device_emulation_enabled();
@@ -478,7 +474,7 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
    pending_request->original_emulation_params =
        emulation_handler_->GetDeviceEmulationParams();
    const blink::DeviceEmulationParams& original_params =
-@@ -1575,7 +1581,8 @@ Response PageHandler::StartScreencast(std::optional<std::string> format,
+@@ -1700,7 +1706,8 @@ Response PageHandler::StartScreencast(std::optional<std::string> format,
                                        std::optional<int> max_height,
                                        std::optional<int> every_nth_frame,
                                        std::optional<int> max_frames_in_flight,
@@ -488,7 +484,7 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
    if (screencast_encoder_ || media_recorder_) {
      return Response::ServerError("Screencast is already active");
    }
-@@ -1595,6 +1602,11 @@ Response PageHandler::StartScreencast(std::optional<std::string> format,
+@@ -1720,6 +1727,11 @@ Response PageHandler::StartScreencast(std::optional<std::string> format,
    if (every_nth_frame.has_value() && every_nth_frame.value() <= 0) {
      return Response::InvalidParams("everyNthFrame must be a positive integer");
    }
@@ -500,7 +496,7 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
  
    auto encoder =
        GetEncoder(format.value_or(Page::CaptureScreenshot::FormatEnum::Png),
-@@ -1633,7 +1645,19 @@ Response PageHandler::StartScreencast(std::optional<std::string> format,
+@@ -1758,7 +1770,19 @@ Response PageHandler::StartScreencast(std::optional<std::string> format,
      video_consumer_->SetMinAndMaxFrameSize(snapshot_size, snapshot_size);
    }
  
@@ -520,7 +516,7 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
  
    return Response::Success();
  }
-@@ -1704,6 +1728,7 @@ void PageHandler::OnMediaRecorderFlushed() {
+@@ -1968,6 +1992,7 @@ void PageHandler::OnMediaRecorderFlushed() {
  }
  
  Response PageHandler::StopScreencast() {
@@ -528,7 +524,7 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
    screencast_encoder_.Reset();
    last_frame_metadata_.reset();
    last_frame_ = SkBitmap();
-@@ -1822,6 +1847,13 @@ bool PageHandler::EnoughScreencastFramesInFlight() {
+@@ -2093,6 +2118,13 @@ bool PageHandler::EnoughScreencastFramesInFlight() {
    return frames_in_flight_ >= max_frames_in_flight_;
  }
  
@@ -542,7 +538,7 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
  void PageHandler::OnFrameFromVideoConsumer(
      scoped_refptr<media::VideoFrame> frame) {
    if (!host_) {
-@@ -1928,7 +1960,11 @@ void PageHandler::ScreencastFrameEncoded(
+@@ -2200,7 +2232,11 @@ void PageHandler::ScreencastFrameEncoded(
  void PageHandler::ScreenshotCaptured(
      std::unique_ptr<PendingScreenshotRequest> request,
      const gfx::Image& image) {
@@ -552,11 +548,11 @@ index 34f1a439cbe8b9c218c0165d08cd184b1dc30ba7..5889d21bd49058c09633b6eb2fd4696e
 +  if (request->original_view_size.width() &&
 +      request->original_device_metrics_revision ==
 +          emulation_handler_->device_metrics_revision()) {
-     RenderWidgetHostImpl* widget_host = host_->GetRenderWidgetHost();
-     widget_host->GetView()->SetSize(request->original_view_size);
-     emulation_handler_->SetDeviceEmulationParams(
+     // The view is gone if the renderer exited before the capture completed.
+     if (RenderWidgetHostViewBase* view =
+             host_->GetRenderWidgetHost()->GetView()) {
 diff --git a/content/browser/devtools/protocol/page_handler.h b/content/browser/devtools/protocol/page_handler.h
-index 50ce816f6c9492a5184acd3930368e8adbe9f739..453fd6f4f38c07b0b36f0cc88a0f22fc96449db3 100644
+index 1771d11140d558d677248fca8477fe55abf87da9..603c9cc974c7a6f9f4954a02d6a32882b6660ada 100644
 --- a/content/browser/devtools/protocol/page_handler.h
 +++ b/content/browser/devtools/protocol/page_handler.h
 @@ -16,6 +16,7 @@
@@ -564,24 +560,20 @@ index 50ce816f6c9492a5184acd3930368e8adbe9f739..453fd6f4f38c07b0b36f0cc88a0f22fc
  #include "base/memory/weak_ptr.h"
  #include "base/scoped_observation.h"
 +#include "base/timer/timer.h"
+ #include "base/types/expected.h"
  #include "build/build_config.h"
  #include "cc/trees/render_frame_metadata.h"
- #include "content/browser/back_forward_cache/back_forward_cache_impl.h"
-@@ -165,9 +166,10 @@ class PageHandler : public DevToolsDomainHandler,
-                            std::optional<int> quality,
-                            std::optional<int> max_width,
+@@ -170,7 +171,8 @@ class PageHandler : public DevToolsDomainHandler,
                             std::optional<int> max_height,
--                           std::optional<int> every_nth_frame,
--                           std::optional<int> max_frames_in_flight,
+                            std::optional<int> every_nth_frame,
+                            std::optional<int> max_frames_in_flight,
 -                           std::optional<bool> send_last_frame) override;
-+      std::optional<int> every_nth_frame,
-+      std::optional<int> max_frames_in_flight,
-+      std::optional<bool> send_last_frame,
-+      std::optional<int> frame_rate) override;
-   Response StartScreenRecording(std::optional<bool> audio,
-                                 std::optional<int> max_width,
-                                 std::optional<int> max_height,
-@@ -239,6 +241,7 @@ class PageHandler : public DevToolsDomainHandler,
++                           std::optional<bool> send_last_frame,
++                           std::optional<int> frame_rate) override;
+   void StartScreenRecording(
+       std::optional<bool> audio,
+       std::optional<int> max_width,
+@@ -266,6 +268,7 @@ class PageHandler : public DevToolsDomainHandler,
        std::unique_ptr<CaptureScreenshotCallback> callback,
        const gfx::Size& full_page_size);
    bool EnoughScreencastFramesInFlight();
@@ -589,7 +581,7 @@ index 50ce816f6c9492a5184acd3930368e8adbe9f739..453fd6f4f38c07b0b36f0cc88a0f22fc
    void NotifyScreencastVisibility(bool visible);
    void OnFrameFromVideoConsumer(scoped_refptr<media::VideoFrame> frame);
    void MaybeSendLastScreencastFrame();
-@@ -283,6 +286,7 @@ class PageHandler : public DevToolsDomainHandler,
+@@ -325,6 +328,7 @@ class PageHandler : public DevToolsDomainHandler,
    int session_id_ = 0;
    int frame_counter_ = 0;
    int frames_in_flight_ = 0;
@@ -598,10 +590,10 @@ index 50ce816f6c9492a5184acd3930368e8adbe9f739..453fd6f4f38c07b0b36f0cc88a0f22fc
    SkBitmap last_frame_;
  
 diff --git a/content/browser/devtools/protocol/target_handler.cc b/content/browser/devtools/protocol/target_handler.cc
-index e77c87427f88569d10830c31e665cf93f6e8dce3..347ebe36ff88b8e60ed9a3ab9e0e2c00498bfcc2 100644
+index 5e056f8dee043706d525830adcfaef91e62693b0..7ae1b13c0836f1dfcafdefa63507da0043d986b7 100644
 --- a/content/browser/devtools/protocol/target_handler.cc
 +++ b/content/browser/devtools/protocol/target_handler.cc
-@@ -1313,6 +1313,55 @@ Response TargetHandler::CloseTarget(const std::string& target_id,
+@@ -1404,6 +1404,55 @@ Response TargetHandler::CloseTarget(const std::string& target_id,
    return Response::Success();
  }
  
@@ -658,11 +650,11 @@ index e77c87427f88569d10830c31e665cf93f6e8dce3..347ebe36ff88b8e60ed9a3ab9e0e2c00
      const std::string& target_id,
      std::optional<std::string> binding_name,
 diff --git a/content/browser/devtools/protocol/target_handler.h b/content/browser/devtools/protocol/target_handler.h
-index b0ab17ba1035fe997c2206fa65bccc4823064b3d..eb90cbcaba86039a1b79a14e1b43b54c08294536 100644
+index c64765ef0beef4c2aeb1c901df475121ef8a2cd5..8cc570e07196cbe34bfd93b3747c165753afb4fb 100644
 --- a/content/browser/devtools/protocol/target_handler.h
 +++ b/content/browser/devtools/protocol/target_handler.h
-@@ -99,6 +99,13 @@ class TargetHandler : public DevToolsDomainHandler,
-   Response ActivateTarget(const std::string& target_id) override;
+@@ -100,6 +100,13 @@ class TargetHandler : public DevToolsDomainHandler,
+   Response LoadTarget(const std::string& target_id) override;
    Response CloseTarget(const std::string& target_id,
                         bool* out_success) override;
 +  Response GetDocumentIdentity(const std::string& target_id,
@@ -676,10 +668,10 @@ index b0ab17ba1035fe997c2206fa65bccc4823064b3d..eb90cbcaba86039a1b79a14e1b43b54c
        const std::string& target_id,
        std::optional<std::string> binding_name,
 diff --git a/content/browser/devtools/render_frame_devtools_agent_host.cc b/content/browser/devtools/render_frame_devtools_agent_host.cc
-index 5c8d36f273f800266a06accf8930e3d80b10e139..72cae457c3c3cc707eb9662744022638a0e77a29 100644
+index 8761b89c2da000ed532657f515c0a5e10b12fb02..73c27867450421bcefaeaabdc6522edf9303b207 100644
 --- a/content/browser/devtools/render_frame_devtools_agent_host.cc
 +++ b/content/browser/devtools/render_frame_devtools_agent_host.cc
-@@ -269,6 +269,26 @@ bool DevToolsAgentHost::IsDebuggerAttached(WebContents* web_contents) {
+@@ -288,6 +288,26 @@ bool DevToolsAgentHost::IsDebuggerAttached(WebContents* web_contents) {
           WebContentsDevToolsAgentHost::IsDebuggerAttached(web_contents);
  }
  
@@ -707,18 +699,18 @@ index 5c8d36f273f800266a06accf8930e3d80b10e139..72cae457c3c3cc707eb9662744022638
  bool RenderFrameDevToolsAgentHost::IsDebuggerAttached(
      WebContents* web_contents) {
 diff --git a/content/browser/devtools/web_contents_devtools_agent_host.cc b/content/browser/devtools/web_contents_devtools_agent_host.cc
-index e4d821f85fc7fee0fa653184d214953cf8e89c9a..0c322e795d957fdf93f37ff7f3abb4c9bd1f01a2 100644
+index 1f685d82f15d5047003d2e120853edc012456a0b..c21bbcc5df5c5ad547726293330afae756042eb3 100644
 --- a/content/browser/devtools/web_contents_devtools_agent_host.cc
 +++ b/content/browser/devtools/web_contents_devtools_agent_host.cc
-@@ -16,6 +16,7 @@
+@@ -17,6 +17,7 @@
  #include "content/browser/preloading/prerender/prerender_host_registry.h"
  #include "content/browser/renderer_host/frame_tree_node.h"
  #include "content/browser/renderer_host/navigation_request.h"
 +#include "content/browser/renderer_host/render_frame_host_impl.h"
  #include "content/browser/web_contents/web_contents_impl.h"
- #include "content/public/common/content_features.h"
- 
-@@ -157,6 +158,53 @@ bool WebContentsDevToolsAgentHost::IsDebuggerAttached(
+ #include "content/public/browser/devtools_manager_delegate.h"
+ #include "content/public/browser/favicon_status.h"
+@@ -201,6 +202,53 @@ bool WebContentsDevToolsAgentHost::IsDebuggerAttached(
    return host && host->IsAttached();
  }
  
@@ -773,7 +765,7 @@ index e4d821f85fc7fee0fa653184d214953cf8e89c9a..0c322e795d957fdf93f37ff7f3abb4c9
  void WebContentsDevToolsAgentHost::AddAllAgentHosts(
      DevToolsAgentHost::List* result) {
 diff --git a/content/browser/devtools/web_contents_devtools_agent_host.h b/content/browser/devtools/web_contents_devtools_agent_host.h
-index a90e817cc4c0feac04446fae1eac357d34ae5ec1..554a8f2b5892bd2578f95d58ac2d749f4a663016 100644
+index 0d23c53050538e06a5b196ed6500bdfa3deb22cc..ed47b69930e13c93d76b82d0b4ddeff2ea260ebb 100644
 --- a/content/browser/devtools/web_contents_devtools_agent_host.h
 +++ b/content/browser/devtools/web_contents_devtools_agent_host.h
 @@ -6,6 +6,7 @@
@@ -801,7 +793,7 @@ index a90e817cc4c0feac04446fae1eac357d34ae5ec1..554a8f2b5892bd2578f95d58ac2d749f
    WebContentsDevToolsAgentHost& operator=(const WebContentsDevToolsAgentHost&) =
        delete;
 diff --git a/content/public/browser/devtools_agent_host.h b/content/public/browser/devtools_agent_host.h
-index f4aa39408926dc23b7fa76abb42e1bf595924a61..0848b587b26c347c09b36bdfd3dcdd169c4a614e 100644
+index 5f390595bb3e2e4b456d8487594b91aafea09060..e44c571f355a3157487a01be8a1849d422a82873 100644
 --- a/content/public/browser/devtools_agent_host.h
 +++ b/content/public/browser/devtools_agent_host.h
 @@ -6,6 +6,7 @@
@@ -812,7 +804,7 @@ index f4aa39408926dc23b7fa76abb42e1bf595924a61..0848b587b26c347c09b36bdfd3dcdd16
  #include <string>
  #include <vector>
  
-@@ -127,6 +128,16 @@ class CONTENT_EXPORT DevToolsAgentHost
+@@ -128,6 +129,16 @@ class CONTENT_EXPORT DevToolsAgentHost
  
    static bool IsDebuggerAttached(WebContents* web_contents);
  
@@ -830,10 +822,10 @@ index f4aa39408926dc23b7fa76abb42e1bf595924a61..0848b587b26c347c09b36bdfd3dcdd16
  
    // Returns all DevToolsAgentHosts without forcing their creation.
 diff --git a/third_party/blink/public/devtools_protocol/domains/Page.pdl b/third_party/blink/public/devtools_protocol/domains/Page.pdl
-index a2d197c5bc6c698a20182d9175223dad2e4bd866..2206bec1016c9950d856c41d3436ec22e49ed8ab 100644
+index 0a25270e562cca0bada1a602d9a46a247e17a73a..0e0d78247395b72a9079f0dd86ddfdb58b2919c2 100644
 --- a/third_party/blink/public/devtools_protocol/domains/Page.pdl
 +++ b/third_party/blink/public/devtools_protocol/domains/Page.pdl
-@@ -1181,6 +1181,11 @@ domain Page
+@@ -1220,6 +1220,11 @@ domain Page
        # immediately sent upon screencastFrameAck. This way, overall performance is
        # traded for a better latency.
        optional boolean sendLastFrame
@@ -846,10 +838,10 @@ index a2d197c5bc6c698a20182d9175223dad2e4bd866..2206bec1016c9950d856c41d3436ec22
    # Starts screencast video recording.
    experimental command startScreenRecording
 diff --git a/third_party/blink/public/devtools_protocol/domains/Target.pdl b/third_party/blink/public/devtools_protocol/domains/Target.pdl
-index 222ac7602584eaab647ad3841b99ad9dfa735d2e..bf8e674221bacfb651135a72ace16becc3d4446c 100644
+index 32a8ca872e7a1714b51fa8dc2a24a19acbda322b..92a770f44b9fbfca591357990e97de6b8451abe1 100644
 --- a/third_party/blink/public/devtools_protocol/domains/Target.pdl
 +++ b/third_party/blink/public/devtools_protocol/domains/Target.pdl
-@@ -100,6 +100,28 @@ domain Target
+@@ -113,6 +113,28 @@ domain Target
        # Always set to true. If an error occurs, the response indicates protocol error.
        deprecated boolean success
  

@@ -345,7 +345,7 @@ class SpaceCommandBarEnvironment : public CommandBarEnvironment {
     }
     NavigateParams params(window, destination,
                           static_cast<ui::PageTransition>(transition));
-    params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
     Navigate(&params);
     return true;
   }

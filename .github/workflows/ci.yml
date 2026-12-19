@@ -85,6 +85,8 @@ jobs:
           python3 scripts/chromium/test-patch-check.py
       - name: Checkpoint restore across source layouts
         run: python3 infra/ci/test-chromium-build-checkpoint.py
+      - name: GN arguments files (one per platform, read by every build script)
+        run: python3 infra/ci/test-gn-args.py
       - name: Main macOS package lookup (real script, fake gh)
         run: bash infra/ci/test-find-main-macos-package.sh
       - name: Publish release platform script

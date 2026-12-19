@@ -26,12 +26,10 @@ namespace cloud_chrome::command_bar {
 // This pins the exact mask, so adding a type fails here and forces the reviewed
 // change the header asks for.
 TEST(AutocompleteSuggestionMappingTest, ProviderTypesAreExactlyTheAllowlist) {
-  const int expected = AutocompleteProvider::TYPE_HISTORY_QUICK |
-                       AutocompleteProvider::TYPE_HISTORY_URL |
-                       AutocompleteProvider::TYPE_BOOKMARK |
-                       AutocompleteProvider::TYPE_SHORTCUTS |
-                       AutocompleteProvider::TYPE_SEARCH |
-                       AutocompleteProvider::TYPE_BUILTIN;
+  using Type = AutocompleteProvider::Type;
+  const int expected = static_cast<int>(
+      Type::kHistoryQuick | Type::kHistoryUrl | Type::kBookmark |
+      Type::kShortcuts | Type::kSearch | Type::kBuiltin);
   EXPECT_EQ(AllowedAutocompleteProviderTypes(), expected);
 }
 
@@ -41,31 +39,31 @@ TEST(AutocompleteSuggestionMappingTest, NetworkClipboardAndCrossWindowProvidersA
     int type;
     const char* name;
   } kExcluded[] = {
-      {AutocompleteProvider::TYPE_CLIPBOARD, "CLIPBOARD"},
-      {AutocompleteProvider::TYPE_OPEN_TAB, "OPEN_TAB"},
-      {AutocompleteProvider::TYPE_KEYWORD, "KEYWORD"},
-      {AutocompleteProvider::TYPE_FEATURED_SEARCH, "FEATURED_SEARCH"},
-      {AutocompleteProvider::TYPE_CONTEXTUAL_SEARCH, "CONTEXTUAL_SEARCH"},
-      {AutocompleteProvider::TYPE_ZERO_SUGGEST, "ZERO_SUGGEST"},
-      {AutocompleteProvider::TYPE_ZERO_SUGGEST_LOCAL_HISTORY,
+      {static_cast<int>(AutocompleteProvider::Type::kClipboard), "CLIPBOARD"},
+      {static_cast<int>(AutocompleteProvider::Type::kOpenTab), "OPEN_TAB"},
+      {static_cast<int>(AutocompleteProvider::Type::kKeyword), "KEYWORD"},
+      {static_cast<int>(AutocompleteProvider::Type::kFeaturedSearch), "FEATURED_SEARCH"},
+      {static_cast<int>(AutocompleteProvider::Type::kContextualSearch), "CONTEXTUAL_SEARCH"},
+      {static_cast<int>(AutocompleteProvider::Type::kZeroSuggest), "ZERO_SUGGEST"},
+      {static_cast<int>(AutocompleteProvider::Type::kZeroSuggestLocalHistory),
        "ZERO_SUGGEST_LOCAL_HISTORY"},
-      {AutocompleteProvider::TYPE_DOCUMENT, "DOCUMENT"},
-      {AutocompleteProvider::TYPE_CROSS_DEVICE_TAB, "CROSS_DEVICE_TAB"},
-      {AutocompleteProvider::TYPE_HISTORY_CLUSTER_PROVIDER,
+      {static_cast<int>(AutocompleteProvider::Type::kDocument), "DOCUMENT"},
+      {static_cast<int>(AutocompleteProvider::Type::kCrossDeviceTab), "CROSS_DEVICE_TAB"},
+      {static_cast<int>(AutocompleteProvider::Type::kHistoryClusterProvider),
        "HISTORY_CLUSTER_PROVIDER"},
-      {AutocompleteProvider::TYPE_HISTORY_EMBEDDINGS, "HISTORY_EMBEDDINGS"},
-      {AutocompleteProvider::TYPE_ENTERPRISE_SEARCH_AGGREGATOR,
+      {static_cast<int>(AutocompleteProvider::Type::kHistoryEmbeddings), "HISTORY_EMBEDDINGS"},
+      {static_cast<int>(AutocompleteProvider::Type::kEnterpriseSearchAggregator),
        "ENTERPRISE_SEARCH_AGGREGATOR"},
-      {AutocompleteProvider::TYPE_VOICE_SUGGEST, "VOICE_SUGGEST"},
-      {AutocompleteProvider::TYPE_TAB_GROUP, "TAB_GROUP"},
-      {AutocompleteProvider::TYPE_ON_DEVICE_HEAD, "ON_DEVICE_HEAD"},
-      {AutocompleteProvider::TYPE_HISTORY_FUZZY, "HISTORY_FUZZY"},
-      {AutocompleteProvider::TYPE_CALCULATOR, "CALCULATOR"},
-      {AutocompleteProvider::TYPE_VERBATIM_MATCH, "VERBATIM_MATCH"},
-      {AutocompleteProvider::TYPE_QUERY_TILE, "QUERY_TILE"},
-      {AutocompleteProvider::TYPE_MOST_VISITED_SITES, "MOST_VISITED_SITES"},
-      {AutocompleteProvider::TYPE_UNSCOPED_EXTENSION, "UNSCOPED_EXTENSION"},
-      {AutocompleteProvider::TYPE_RECENTLY_CLOSED_TABS,
+      {static_cast<int>(AutocompleteProvider::Type::kVoiceSuggest), "VOICE_SUGGEST"},
+      {static_cast<int>(AutocompleteProvider::Type::kTabGroup), "TAB_GROUP"},
+      {static_cast<int>(AutocompleteProvider::Type::kOnDeviceHead), "ON_DEVICE_HEAD"},
+      {static_cast<int>(AutocompleteProvider::Type::kHistoryFuzzy), "HISTORY_FUZZY"},
+      {static_cast<int>(AutocompleteProvider::Type::kCalculator), "CALCULATOR"},
+      {static_cast<int>(AutocompleteProvider::Type::kVerbatimMatch), "VERBATIM_MATCH"},
+      {static_cast<int>(AutocompleteProvider::Type::kQueryTile), "QUERY_TILE"},
+      {static_cast<int>(AutocompleteProvider::Type::kMostVisitedSites), "MOST_VISITED_SITES"},
+      {static_cast<int>(AutocompleteProvider::Type::kUnscopedExtension), "UNSCOPED_EXTENSION"},
+      {static_cast<int>(AutocompleteProvider::Type::kRecentlyClosedTabs),
        "RECENTLY_CLOSED_TABS"},
   };
   for (const auto& excluded : kExcluded) {
@@ -75,7 +73,7 @@ TEST(AutocompleteSuggestionMappingTest, NetworkClipboardAndCrossWindowProvidersA
 
 TEST(AutocompleteSuggestionMappingTest, ANavigationMatchKeepsItsDestinationAndTransition) {
   AutocompleteMatch match;
-  match.type = AutocompleteMatchType::HISTORY_URL;
+  match.type = omnibox::AutocompleteMatchType::kHistoryUrl;
   match.destination_url = GURL("https://example.com/page");
   match.contents = u"example.com/page";
   match.description = u"Example Page";
@@ -94,7 +92,7 @@ TEST(AutocompleteSuggestionMappingTest, ANavigationMatchKeepsItsDestinationAndTr
 
 TEST(AutocompleteSuggestionMappingTest, ASearchMatchIsMarkedAsSearch) {
   AutocompleteMatch match;
-  match.type = AutocompleteMatchType::SEARCH_SUGGEST;
+  match.type = omnibox::AutocompleteMatchType::kSearchSuggest;
   match.destination_url = GURL("https://search.example/?q=kittens");
   match.contents = u"kittens";
   match.transition = ui::PAGE_TRANSITION_GENERATED;
@@ -108,13 +106,13 @@ TEST(AutocompleteSuggestionMappingTest, ASearchMatchIsMarkedAsSearch) {
 // The model drops POST and keyword matches; the mapping must say so for it to.
 TEST(AutocompleteSuggestionMappingTest, PostAndKeywordMarkersAreCarried) {
   AutocompleteMatch post;
-  post.type = AutocompleteMatchType::SEARCH_SUGGEST;
+  post.type = omnibox::AutocompleteMatchType::kSearchSuggest;
   post.destination_url = GURL("https://search.example/");
   post.post_content = std::make_unique<TemplateURLRef::PostContent>();
   EXPECT_TRUE(SuggestionFromMatch(post).has_post_content);
 
   AutocompleteMatch keyword;
-  keyword.type = AutocompleteMatchType::SEARCH_SUGGEST;
+  keyword.type = omnibox::AutocompleteMatchType::kSearchSuggest;
   keyword.destination_url = GURL("https://keyword.example/");
   keyword.from_keyword = true;
   EXPECT_TRUE(SuggestionFromMatch(keyword).from_keyword);
@@ -148,7 +146,7 @@ class CountingAction : public OmniboxAction {
 TEST(AutocompleteSuggestionMappingTest, ProviderActionsAreNeverRun) {
   int executed = 0;
   AutocompleteMatch plain;
-  plain.type = AutocompleteMatchType::HISTORY_URL;
+  plain.type = omnibox::AutocompleteMatchType::kHistoryUrl;
   plain.destination_url = GURL("https://example.com/");
   plain.contents = u"example.com";
 

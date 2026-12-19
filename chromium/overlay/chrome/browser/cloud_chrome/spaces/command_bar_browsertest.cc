@@ -868,6 +868,8 @@ IN_PROC_BROWSER_TEST_F(CommandBarBrowserTest,
   TabStripModel* tabs = window->GetTabStripModel();
   content::WebContents* active_before = tabs->GetActiveWebContents();
   ASSERT_NE(active_before, nullptr);
+  // The new tab page commits asynchronously; compare against its settled URL.
+  ASSERT_TRUE(content::WaitForLoadStop(active_before));
   const GURL url_before = active_before->GetLastCommittedURL();
   const int tab_count_before = tabs->count();
 

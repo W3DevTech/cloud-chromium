@@ -33,6 +33,7 @@ LAYOUT = "chromium"
 # The tool of the checkout this script runs from, which is the workflow checkout.
 LAYOUT_TOOL = Path(__file__).resolve().parents[2] / "scripts" / "chromium" / "source-layout.py"
 CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
+GN_ARGS_READER = "infra/ci/gn-args.py"
 SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
 KNOWN_OLD_READER_DIGESTS = {
     "8614222792fae794f82b4e303dac736384621a5c79504889e15d842230dc72cd",
@@ -92,6 +93,22 @@ def source_fingerprint(source: Path) -> tuple[str, str]:
     return hashlib.sha256(applied_diff.encode()).hexdigest(), untracked_hash.hexdigest()
 
 
+def recipe_files(platform: str) -> list[str]:
+    """The files (relative to the outer checkout) that make up the build recipe of a platform.
+
+    Save and restore must bind to precisely the same recipe on each platform. The platform's GN
+    arguments file and its reader are part of it: changing a build argument (DCHECKs, codecs, ...)
+    makes every older checkpoint of that platform unusable."""
+    recipe = ["infra/ci/chromium-build-checkpoint.py", "infra/ci/run-with-checkpoint-budget.py",
+              GN_ARGS_READER, f"infra/ci/gn-args/{platform}.gn"]
+    if platform == "macos":
+        recipe.extend([".github/workflows/macos-fork-build.yml", "infra/ci/build-macos-fork.sh",
+                       "infra/ci/verify-macos-fork.sh", "scripts/verify-sidebar-results.py"])
+    else:
+        recipe.extend(["infra/ci/build-linux-fork.sh", "infra/worker-image/stage-fork-browser.py"])
+    return recipe
+
+
 def identity(
     source: Path,
     output: Path,
@@ -142,12 +159,7 @@ def identity(
         toolchain["xcode"] = run("xcodebuild", "-version")
         toolchain["sdk"] = run("xcrun", "--sdk", "macosx", "--show-sdk-version")
     # Save and restore must bind to precisely the same recipe on each platform.
-    recipe = ["infra/ci/chromium-build-checkpoint.py", "infra/ci/run-with-checkpoint-budget.py"]
-    if platform == "macos":
-        recipe.extend([".github/workflows/macos-fork-build.yml", "infra/ci/build-macos-fork.sh",
-                       "infra/ci/verify-macos-fork.sh", "scripts/verify-sidebar-results.py"])
-    else:
-        recipe.extend(["infra/ci/build-linux-fork.sh", "infra/worker-image/stage-fork-browser.py"])
+    recipe = recipe_files(platform)
     recipe_hashes = {name: sha256_file(outer / name) for name in recipe}
     return {
         "fork_head": fork,
@@ -257,9 +269,11 @@ def patch_delta(source: Path, old_layout: Path, current_layout: Path, scratch: P
     env_base["GIT_OBJECT_DIRECTORY"] = str(private_objects)
     env_base["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(objects.resolve())
     tool = LAYOUT_TOOL
+    # The layout tool compares --base with the layout's own base record, so it must get the commit, not "HEAD".
+    base_commit = run("git", "rev-parse", "--verify", "HEAD^{commit}", cwd=source)
     trees = []
     for layout in (old_layout, current_layout):
-        trees.append(run(sys.executable, str(tool), "--layout", str(layout), "--fork", str(source), "--base", "HEAD",
+        trees.append(run(sys.executable, str(tool), "--layout", str(layout), "--fork", str(source), "--base", base_commit,
                          "--object-dir", str(private_objects), "tree", cwd=source).splitlines()[-1])
     delta = subprocess.check_output(["git", "diff", "--binary", *trees], cwd=source, env=env_base)
     return delta, trees[0], trees[1], env_base

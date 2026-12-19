@@ -187,7 +187,7 @@ content::WebContents* WaitForActiveWebContents(
   auto subscription = browser_window->RegisterActiveTabDidChange(
       active_tab_future.GetRepeatingCallback());
   browser_window->OpenGURL(GURL("about:blank"),
-                           WindowOpenDisposition::NEW_FOREGROUND_TAB);
+                           WindowOpenDisposition::kNewForegroundTab);
   if (!active_tab_future.Wait()) {
     return nullptr;
   }

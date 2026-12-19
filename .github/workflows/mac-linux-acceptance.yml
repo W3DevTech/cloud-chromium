@@ -241,7 +241,7 @@ jobs:
           python3 infra/ci/chromium-build-checkpoint.py create \
             --platform linux --source "$RUNNER_TEMP/worker-build/chromium" \
             --output "$RUNNER_TEMP/worker-build/chromium/out/CloudWorker" \
-            --gn-args 'is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"' \
+            --gn-args "$(python3 infra/ci/gn-args.py linux)" \
             --destination "$RUNNER_TEMP/checkpoint-artifact"
           echo 'created=true' >> "$GITHUB_OUTPUT"
       - name: Upload in-progress Linux build checkpoint

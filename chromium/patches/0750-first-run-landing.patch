@@ -5,10 +5,10 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
-index 8b593031e4160c7c8a26943abe46b7f442b6d263..ba5f1c0e4a6f9cf2726c3dfa9c14cf20c6ac28d8 100644
+index a3f355e8e394a4082f818fa8716d1c32211b19af..0780a27606c53244eb56be4dbccde227b5de4a79 100644
 --- a/chrome/browser/ui/startup/BUILD.gn
 +++ b/chrome/browser/ui/startup/BUILD.gn
-@@ -139,6 +139,7 @@ source_set("impl") {
+@@ -142,6 +142,7 @@ source_set("impl") {
      "//chrome/browser:browser_process",
      "//chrome/browser:defaults",
      "//chrome/browser/actor",
@@ -17,10 +17,10 @@ index 8b593031e4160c7c8a26943abe46b7f442b6d263..ba5f1c0e4a6f9cf2726c3dfa9c14cf20
      "//chrome/browser/first_run",
      "//chrome/browser/headless",
 diff --git a/chrome/browser/ui/startup/startup_tab_provider.cc b/chrome/browser/ui/startup/startup_tab_provider.cc
-index 0ce9c1210619b1cc1a6fca001c978ebf50519435..6e226bd13b1d890bba2d71dcdfe15fc5848790c6 100644
+index df5b77eccfcf7deb7f027a51e60d5ff3412bc3f5..55f50628ae230f6e38f887057dd1d643be68fedd 100644
 --- a/chrome/browser/ui/startup/startup_tab_provider.cc
 +++ b/chrome/browser/ui/startup/startup_tab_provider.cc
-@@ -16,6 +16,7 @@
+@@ -18,6 +18,7 @@
  #include "base/strings/string_util.h"
  #include "base/threading/thread_restrictions.h"
  #include "build/build_config.h"
@@ -28,7 +28,7 @@ index 0ce9c1210619b1cc1a6fca001c978ebf50519435..6e226bd13b1d890bba2d71dcdfe15fc5
  #include "chrome/browser/first_run/first_run.h"
  #include "chrome/browser/prefs/session_startup_pref.h"
  #include "chrome/browser/profile_resetter/triggered_profile_resetter.h"
-@@ -107,9 +108,15 @@ StartupTabs StartupTabProviderImpl::GetDistributionFirstRunTabs(
+@@ -110,9 +111,15 @@ StartupTabs StartupTabProviderImpl::GetDistributionFirstRunTabs(
    if (!browser_creator) {
      return StartupTabs();
    }

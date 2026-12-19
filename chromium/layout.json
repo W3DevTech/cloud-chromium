@@ -1,5 +1,11 @@
 {
   "format": 1,
+  "base": {
+    "commit": "c939902b6dafdbe4085a31c5703569f2efd56588",
+    "version": "160.0.8195.45",
+    "tag": "160.0.8195.45",
+    "upstream": "https://chromium.googlesource.com/chromium/src"
+  },
   "unsorted_patch": "9900-unsorted.patch",
   "ignore": [
     {
@@ -105,6 +111,8 @@
         "chrome/browser/ui/views/toolbar/",
         "chrome/browser/ui/tabs/vertical_tab_strip_state.h",
         "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.*",
+        "chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.*",
+        "chrome/browser/ui/tabs/mock_vertical_tab_strip_state_controller.h",
         "chrome/browser/ui/tabs/tab_strip_prefs.cc",
         "chrome/browser/sessions/session_restore.cc",
         "chrome/browser/ui/browser_live_tab_context.cc",
@@ -156,6 +164,7 @@
         "chrome/browser/ui/actions/",
         "chrome/browser/ui/browser_actions.cc",
         "chrome/browser/ui/browser_command_controller.cc",
+        "chrome/browser/ui/browser_command_controller_browsertest.cc",
         "chrome/browser/ui/browser_commands.*",
         "chrome/browser/ui/browser_window/",
         "chrome/browser/ui/tabs/BUILD.gn",

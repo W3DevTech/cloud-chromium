@@ -81,7 +81,7 @@ content::WebContents* WaitForActiveWebContents(
   auto subscription = browser_window->RegisterActiveTabDidChange(
       active_tab_future.GetRepeatingCallback());
   browser_window->OpenGURL(GURL("about:blank"),
-                           WindowOpenDisposition::NEW_FOREGROUND_TAB);
+                           WindowOpenDisposition::kNewForegroundTab);
   if (!active_tab_future.Wait()) {
     return nullptr;
   }
@@ -766,10 +766,15 @@ IN_PROC_BROWSER_TEST_F(SpaceInputEventHandlerBrowserTest,
   auto* host_view = static_cast<::cloud_chrome::views::SpaceSidebarHostView*>(
       region_view->product_sidebar_view_for_testing());
   ASSERT_NE(region_view->GetTabStripView(), nullptr);
+  // The sidebar and the tab strip share the region's content area.
+  ::views::View* content_area =
+      region_view->product_sidebar_view_for_testing()->parent();
+  ASSERT_NE(content_area, nullptr);
+  ASSERT_EQ(content_area, region_view->GetTabStripView()->parent());
   const std::optional<size_t> product_sidebar_index =
-      region_view->GetIndexOf(region_view->product_sidebar_view_for_testing());
+      content_area->GetIndexOf(region_view->product_sidebar_view_for_testing());
   const std::optional<size_t> tab_strip_index =
-      region_view->GetIndexOf(region_view->GetTabStripView());
+      content_area->GetIndexOf(region_view->GetTabStripView());
   ASSERT_TRUE(product_sidebar_index.has_value());
   ASSERT_TRUE(tab_strip_index.has_value());
   EXPECT_EQ(product_sidebar_index.value() + 1, tab_strip_index.value());

@@ -82,13 +82,13 @@ export function getHtml(this: SettingsCloudAccountPageElement) {
         </div>
       </div>
     </div>
-    ${this.getAccountProfiles_().map(profile => html`
+    ${this.getAccountProfiles_().map(item => html`
       <div class="cr-row account-profile">
         <div class="flex cr-padded-text">
-          <div class="account-profile-name">${profile.name}</div>
+          <div class="account-profile-name">${item.name}</div>
         </div>
         <cr-button class="add-profile"
-            data-profile-sync-id="${profile.profileSyncId}"
+            data-profile-sync-id="${item.profileSyncId}"
             @click="${this.onAddProfileClick_}">
           $i18n{cloudAccountAddProfile}
         </cr-button>

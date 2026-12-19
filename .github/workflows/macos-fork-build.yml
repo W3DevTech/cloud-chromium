@@ -38,6 +38,9 @@ on:
       # The apply tool generates the branding edits, so a change to it changes the built tree.
       - "scripts/chromium/source-layout.py"
       - "infra/ci/build-macos-fork.sh"
+      # The GN arguments (DCHECKs, codecs, ...) change every compiled object.
+      - "infra/ci/gn-args.py"
+      - "infra/ci/gn-args/macos.gn"
   schedule:
     - cron: "17 3 * * 1"
 
@@ -226,7 +229,7 @@ jobs:
           python3 infra/ci/chromium-build-checkpoint.py create \
             --platform macos --source "$RUNNER_TEMP/chromium-workspace/chromium" \
             --output "$RUNNER_TEMP/chromium-workspace/chromium/out/CloudChrome" \
-            --gn-args 'is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"' \
+            --gn-args "$(python3 infra/ci/gn-args.py macos)" \
             --destination "$RUNNER_TEMP/checkpoint-artifact"
           echo 'created=true' >> "$GITHUB_OUTPUT"
       - name: Upload in-progress macOS build checkpoint

@@ -144,9 +144,16 @@ class Env:
         if submodule:
             git(self.dev, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q")
         self.edit_dev(self.dev)
-        write(self.layout / "layout.json", json.dumps(CONF, indent=2) + "\n")
+        write(self.layout / "layout.json", json.dumps(self.conf(), indent=2) + "\n")
         write(self.layout / "branding/rules.json", json.dumps(RULES, indent=2) + "\n")
         write(self.layout / "patches/series", "")
+
+    def conf(self):
+        """layout.json for this fixture: CONF plus the base record that names the fixture's base commit."""
+        conf = json.loads(json.dumps(CONF))
+        conf["base"] = {"commit": self.base, "version": "1.2.3.4", "tag": "1.2.3.4",
+                        "upstream": "https://example.invalid/chromium/src"}
+        return conf
 
     @staticmethod
     def edit_dev(dev):
@@ -355,7 +362,7 @@ class ExportApplyTests(unittest.TestCase):
 
     def test_branded_file_with_extra_edit_gets_a_residual_hunk(self):
         # strings/app.grd has the rule changes plus <extra/>; only <extra/> may be a patch hunk.
-        conf = json.loads(json.dumps(CONF))
+        conf = self.e.conf()
         conf["patches"][0]["paths"].append("strings/")
         write(self.e.layout / "layout.json", json.dumps(conf, indent=2) + "\n")
         write(self.e.dev / "strings/app.grd", (self.e.dev / "strings/app.grd").read_text().replace("</grit>", "  <extra/>\n</grit>"))
@@ -463,7 +470,7 @@ class ExportApplyTests(unittest.TestCase):
         write(clean / "src/a.cc", "new top 1\nnew top 2\n" + numbered("a.cc"))
         git(clean, "commit", "-qam", "newer base")
         newer = git(clean, "rev-parse", "HEAD").strip()
-        rc, out = tool("apply", "--layout", self.e.layout, "--fork", clean, "--base", newer)
+        rc, out = tool("apply", "--layout", self.e.layout, "--fork", clean, "--base", newer, "--allow-other-base")
         self.assertEqual(rc, 1)
         self.assertIn("loosely", out)
         self.assertIn("offset", out)
@@ -475,7 +482,8 @@ class ExportApplyTests(unittest.TestCase):
         a = numbered("a.cc").replace("a.cc line 11\n", "a.cc line eleven\n")
         write(clean / "src/a.cc", a)
         git(clean, "commit", "-qam", "newer base")
-        rc, out = tool("apply", "--layout", self.e.layout, "--fork", clean, "--base", git(clean, "rev-parse", "HEAD").strip())
+        rc, out = tool("apply", "--layout", self.e.layout, "--fork", clean, "--base", git(clean, "rev-parse", "HEAD").strip(),
+                     "--allow-other-base")
         self.assertEqual(rc, 1)
         self.assertIn("0100-feature-a.patch does not apply", out)
 
@@ -484,7 +492,8 @@ class ExportApplyTests(unittest.TestCase):
         clean = self.e.clean_clone()
         write(clean / "strings/app.grd", BRANDING_TEXT.replace("Welcome to Chromium", "Welcome to the browser"))
         git(clean, "commit", "-qam", "upgrade")
-        rc, out = tool("tree", "--layout", self.e.layout, "--fork", clean, "--base", git(clean, "rev-parse", "HEAD").strip())
+        rc, out = tool("tree", "--layout", self.e.layout, "--fork", clean, "--base", git(clean, "rev-parse", "HEAD").strip(),
+                     "--allow-other-base")
         self.assertEqual(rc, 1)
         self.assertIn("branding rules no longer match", out)
         self.assertIn("strings/app.grd: rule 'product-name'", out)
@@ -493,7 +502,7 @@ class ExportApplyTests(unittest.TestCase):
     def test_overlay_file_that_exists_in_base_is_an_error(self):
         self.e.export()
         write(self.e.layout / "overlay/src/a.cc", "x\n")
-        conf = json.loads(json.dumps(CONF))
+        conf = self.e.conf()
         conf["overlay"].append("src/")
         write(self.e.layout / "layout.json", json.dumps(conf))
         rc, out = tool("tree", "--layout", self.e.layout, "--fork", self.e.fork, "--base", self.e.base)
@@ -516,7 +525,7 @@ class ExportApplyTests(unittest.TestCase):
     def test_ignore_list_is_the_only_way_to_skip_a_file(self):
         write(self.e.dev / "elsewhere/new_thing.cc", "// forgotten\n")
         self.assertEqual(self.e.run("export")[0], 1)
-        conf = json.loads(json.dumps(CONF))
+        conf = self.e.conf()
         conf["ignore"].append({"path": "elsewhere/", "reason": "scratch directory"})
         write(self.e.layout / "layout.json", json.dumps(conf))
         rc, out = self.e.run("export")
@@ -526,7 +535,7 @@ class ExportApplyTests(unittest.TestCase):
         self.assertEqual(self.e.run("tree")[1].strip(), tree_of(self.e.dev, exclude=["stray.txt", "elsewhere/new_thing.cc"]))
 
     def test_ignore_entries_need_a_reason(self):
-        conf = json.loads(json.dumps(CONF))
+        conf = self.e.conf()
         conf["ignore"][0]["reason"] = " "
         write(self.e.layout / "layout.json", json.dumps(conf))
         rc, out = self.e.run("export")
@@ -534,7 +543,7 @@ class ExportApplyTests(unittest.TestCase):
         self.assertIn("reason", out)
 
     def test_changed_file_without_a_patch_fails_unless_unsorted(self):
-        conf = json.loads(json.dumps(CONF))
+        conf = self.e.conf()
         conf["patches"][0]["paths"].remove("src/a.cc")
         write(self.e.layout / "layout.json", json.dumps(conf))
         rc, out = self.e.run("export")
@@ -745,7 +754,7 @@ class ExportApplyTests(unittest.TestCase):
     def test_reverted_branding_shows_as_an_edit(self):
         # The developer undoes the rule change in BRANDING: the patch must carry the revert.
         write(self.e.dev / "theme/BRANDING", "PRODUCT=Chromium\nOTHER=1\n")
-        conf = json.loads(json.dumps(CONF))
+        conf = self.e.conf()
         conf["patches"][0]["paths"].append("theme/")
         write(self.e.layout / "layout.json", json.dumps(conf))
         self.e.export()
@@ -945,9 +954,201 @@ class ReferenceTests(unittest.TestCase):
         rc, out = self.equal("--reference-rev", "0" * 40)
         self.assertEqual(rc, 1, out)
         self.assertIn("cannot read the reference patch", out)
-        rc, out = self.equal()      # the default names a commit this fixture repository does not have
+        rc, out = self.equal()      # a new base has no default reference at all
         self.assertEqual(rc, 1, out)
-        self.assertIn("--reference-patch FILE", out)
+        self.assertIn("no default reference for this base", out)
+
+
+class BaseRecordTests(unittest.TestCase):
+    """layout.json records the base commit; the tools default to it, refuse any other, and read old layouts from history."""
+
+    def setUp(self):
+        self.e = Env(self)
+        self.e.export()
+
+    def test_base_command_prints_the_record(self):
+        rc, out = tool("base", "--layout", self.e.layout)
+        self.assertEqual((rc, out.strip()), (0, self.e.base))
+        rc, out = tool("base", "--layout", self.e.layout, "--field", "version")
+        self.assertEqual((rc, out.strip()), (0, "1.2.3.4"))
+
+    def test_tools_default_to_the_recorded_base_and_refuse_another(self):
+        rc, out = tool("tree", "--layout", self.e.layout, "--fork", self.e.dev)     # no --base at all
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.strip().splitlines()[-1], self.e.run("tree")[1].strip().splitlines()[-1])
+        other = "1" * 40
+        rc, out = tool("tree", "--layout", self.e.layout, "--fork", self.e.dev, "--base", other)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("made for Chromium 1.2.3.4", out)
+        self.assertIn(self.e.base, out)
+        self.assertIn("--allow-other-base", out)
+
+    def test_a_symbolic_base_means_the_commit_it_names(self):
+        # infra/ci/chromium-build-checkpoint.py once passed "--base HEAD"; a spelling is not a different base.
+        rc, out = tool("tree", "--layout", self.e.layout, "--fork", self.e.dev, "--base", "HEAD")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.strip().splitlines()[-1], self.e.run("tree")[1].strip().splitlines()[-1])
+        # ... while a symbolic name for another commit is still refused, and an unknown name is an error.
+        clean = self.e.clean_clone()
+        write(clean / "src/zz.cc", "later upstream commit\n")
+        git(clean, "add", "-A")
+        git(clean, "commit", "-qm", "later")
+        rc, out = tool("tree", "--layout", self.e.layout, "--fork", clean, "--base", "HEAD")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("made for Chromium 1.2.3.4", out)
+        rc, out = tool("tree", "--layout", self.e.layout, "--fork", self.e.dev, "--base", "no-such-ref")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("does not name a commit", out)
+
+    def test_apply_refuses_a_checkout_at_another_commit(self):
+        clean = self.e.clean_clone()
+        write(clean / "src/zz.cc", "later upstream commit\n")
+        git(clean, "add", "-A")
+        git(clean, "commit", "-qm", "later")
+        rc, out = tool("apply", "--layout", self.e.layout, "--fork", clean)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("not at the pinned base", out)
+
+    def test_a_bad_record_is_rejected(self):
+        for bad in ({"commit": "abc", "version": "1", "tag": "1", "upstream": "u"},
+                    {"commit": self.e.base, "version": "", "tag": "1", "upstream": "u"},
+                    {"commit": self.e.base, "version": "1", "tag": "1"}):
+            conf = self.e.conf()
+            conf["base"] = bad
+            write(self.e.layout / "layout.json", json.dumps(conf))
+            rc, out = tool("check", "--layout", self.e.layout)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("base", out)
+
+    def test_check_requires_the_record_in_the_working_tree_layout(self):
+        conf = self.e.conf()
+        del conf["base"]
+        write(self.e.layout / "layout.json", json.dumps(conf))
+        rc, out = tool("check", "--layout", self.e.layout)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('no "base" record', out)
+        # ... but a layout without one still works when the base is given (old layouts from history)
+        rc, out = tool("tree", "--layout", self.e.layout, "--fork", self.e.dev, "--base", self.e.base)
+        self.assertEqual(rc, 0, out)
+
+    def test_equal_has_no_default_reference_for_a_new_base(self):
+        rc, out = self.e.run("equal")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("no default reference for this base", out)
+
+    def project_repo(self, gitlink):
+        """A project repository with a copy of the tool, chromium/ committed, and a deps/chromium gitlink."""
+        project = self.e.root / "project"
+        (project / "scripts/chromium").mkdir(parents=True)
+        shutil.copy(str(TOOL), str(project / "scripts/chromium/source-layout.py"))
+        shutil.copytree(str(self.e.layout), str(project / "chromium"))
+        git(project, "init", "-q", ".")
+        git(project, "add", "-A")
+        git(project, "update-index", "--add", "--cacheinfo", "160000,%s,deps/chromium" % gitlink)
+        git(project, "commit", "-qm", "layout")
+        return project
+
+    def run_in(self, project, *args):
+        proc = subprocess.run([sys.executable, str(project / "scripts/chromium/source-layout.py"), *map(str, args)],
+                              capture_output=True, text=True, env=GIT_ENV)
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def test_check_pin_compares_the_gitlink_with_the_base(self):
+        project = self.project_repo(self.e.base)
+        rc, out = self.run_in(project, "check", "--pin")
+        self.assertEqual(rc, 0, out)
+        git(project, "update-index", "--cacheinfo", "160000,%s,deps/chromium" % ("2" * 40))
+        git(project, "commit", "-qm", "gitlink elsewhere")
+        rc, out = self.run_in(project, "check", "--pin")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gitlink at HEAD is " + "2" * 40, out)
+        rc, out = self.run_in(project, "check")        # without --pin the gitlink does not matter
+        self.assertEqual(rc, 0, out)
+
+    def test_an_old_layout_is_read_from_git_history(self):
+        # An old layout (no base record) committed together with its gitlink; later replaced by a new one.
+        old = json.loads((self.e.layout / "layout.json").read_text())
+        del old["base"]
+        write(self.e.layout / "layout.json", json.dumps(old, indent=2) + "\n")
+        self.assertEqual(tool("fingerprint", "--write", "--layout", self.e.layout)[0], 0)
+        project = self.project_repo(self.e.base)
+        old_rev = git(project, "rev-parse", "HEAD").strip()
+        want = self.e.run("tree")[1].strip().splitlines()[-1]
+        # the working tree now holds a layout for another base
+        new = self.e.conf()
+        new["base"]["commit"] = "3" * 40
+        write(project / "chromium/layout.json", json.dumps(new, indent=2) + "\n")
+        self.assertEqual(tool("fingerprint", "--write", "--layout", project / "chromium")[0], 0)
+        git(project, "update-index", "--cacheinfo", "160000,%s,deps/chromium" % ("3" * 40))
+        git(project, "commit", "-qam", "new layout")
+        rc, out = self.run_in(project, "--layout-rev", old_rev, "--fork", self.e.dev, "tree")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.strip().splitlines()[-1], want)
+        rc, out = self.run_in(project, "--layout-rev", old_rev, "check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("legacy layout", out)
+        # the working-tree layout wants another base and says so
+        rc, out = self.run_in(project, "--fork", self.e.dev, "--base", self.e.base, "tree")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("only applies to its own base", out)
+        # reading history never writes the working tree, and export refuses it
+        rc, out = self.run_in(project, "--layout-rev", old_rev, "--fork", self.e.dev, "export")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("cannot write to a layout read with --layout-rev", out)
+        rc, out = self.run_in(project, "--layout-rev", "0" * 40, "check")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("cannot read chromium/", out)
+
+
+class PortTests(unittest.TestCase):
+    """port-layout.py carries the old layout onto a newer base by three-way merge."""
+
+    def test_old_layout_is_merged_onto_a_newer_base(self):
+        e = Env(self)
+        e.export()
+        project = e.root / "project"
+        (project / "scripts/chromium").mkdir(parents=True)
+        for name in ("source-layout.py", "port-layout.py"):
+            shutil.copy(str(HERE / name), str(project / "scripts/chromium" / name))
+        shutil.copytree(str(e.layout), str(project / "chromium"))
+        git(project, "init", "-q", ".")
+        git(project, "add", "-A")
+        git(project, "commit", "-qm", "old layout")
+        old_rev = git(project, "rev-parse", "HEAD").strip()
+        # upstream moved on: a harmless line at the top of a.cc, and a change right where b.cc was edited
+        new_fork = e.clean_clone("newer")
+        a = (new_fork / "src/a.cc").read_text()
+        write(new_fork / "src/a.cc", "// upstream header\n" + a)
+        b = numbered("b.cc").splitlines(keepends=True)
+        b[30] = "b.cc changed upstream\n"
+        write(new_fork / "src/b.cc", "".join(b))
+        git(new_fork, "commit", "-qam", "newer base")
+        newer = git(new_fork, "rev-parse", "HEAD").strip()
+        conf = json.loads((project / "chromium/layout.json").read_text())
+        conf["base"]["commit"] = newer
+        write(project / "chromium/layout.json", json.dumps(conf, indent=2) + "\n")
+        proc = subprocess.run([sys.executable, str(project / "scripts/chromium/port-layout.py"), "--old-layout-rev", old_rev,
+                               "--old-fork", str(e.fork), "--new-fork", str(new_fork)],
+                              capture_output=True, text=True, env=GIT_ENV)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 1, out)           # one conflict left for a human
+        self.assertIn("conflict: ('src/b.cc'", out)
+        merged = (new_fork / "src/a.cc").read_text()
+        self.assertTrue(merged.startswith("// upstream header\n"), merged[:80])
+        self.assertIn("a.cc CHANGED forty-five", merged)
+        self.assertIn("<<<<<<< NEW-BASE", (new_fork / "src/b.cc").read_text())
+        self.assertEqual((new_fork / "cloud/x.cc").read_bytes(), b"// ours\r\nint x;  \r\n")
+        self.assertIn("CloudChromium", (new_fork / "strings/app.grd").read_text())
+        # a dirty target or the wrong commit is refused
+        proc = subprocess.run([sys.executable, str(project / "scripts/chromium/port-layout.py"), "--old-layout-rev", old_rev,
+                               "--old-fork", str(e.fork), "--new-fork", str(new_fork)],
+                              capture_output=True, text=True, env=GIT_ENV)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("local changes", proc.stdout + proc.stderr)
+        proc = subprocess.run([sys.executable, str(project / "scripts/chromium/port-layout.py"), "--old-layout-rev", old_rev,
+                               "--old-fork", str(e.fork), "--new-fork", str(e.fork)],
+                              capture_output=True, text=True, env=GIT_ENV)
+        self.assertIn("not at the new base", proc.stdout + proc.stderr)
 
 
 class ConsumerTests(unittest.TestCase):
@@ -1072,55 +1273,68 @@ class RepoToolingTests(unittest.TestCase):
         self.assertNotIn("bun test chromium", ci)
 
 
-def real_base_available():
-    fork = REPO / "deps" / "chromium"
-    if not fork.is_dir():
+def layout_base():
+    """The base commit recorded in the working-tree layout.json (None if the folder is missing)."""
+    try:
+        return json.loads((REPO / "chromium" / "layout.json").read_text())["base"]["commit"]
+    except (IOError, KeyError, ValueError):
         return None
-    proc = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD:deps/chromium"], capture_output=True, text=True)
-    if proc.returncode:
+
+
+def fork_with(commit):
+    """A Chromium checkout whose object store holds COMMIT: $CC_FORK_DIR, else deps/chromium."""
+    if not commit:
         return None
-    base = proc.stdout.strip()
-    probe = subprocess.run(["git", "-C", str(fork), "cat-file", "-e", base + "^{tree}"], capture_output=True)
-    return base if probe.returncode == 0 else None
+    for candidate in (os.environ.get("CC_FORK_DIR"), str(REPO / "deps" / "chromium")):
+        if candidate and Path(candidate).is_dir() and subprocess.run(
+                ["git", "-C", candidate, "cat-file", "-e", commit + "^{tree}"], capture_output=True).returncode == 0:
+            return Path(candidate)
+    return None
+
+
+# --- LEGACY (Chromium 155.0.8052.0) ---------------------------------------------------------------
+# The previous layout lives in git history only. These tests read it from there, never from the
+# working tree, and compare it with the old single patch. They need the old base commit in some fork.
+LEGACY_LAYOUT_REV = sl["LEGACY_LAYOUT_REV"]
+# --- end of the legacy section ---------------------------------------------------------------------
 
 
 def legacy_reference_available():
     probe = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", sl["LEGACY_REFERENCE"]], capture_output=True)
-    return probe.returncode == 0
+    layout = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", LEGACY_LAYOUT_REV + ":chromium/layout.json"],
+                            capture_output=True)
+    return probe.returncode == 0 and layout.returncode == 0
 
 
-@unittest.skipUnless(real_base_available() and (REPO / "chromium" / "FINGERPRINT").exists()
-                     and legacy_reference_available(), "pinned Chromium base or the old patch's history not available")
+@unittest.skipUnless(fork_with(layout_base()) and (REPO / "chromium" / "FINGERPRINT").exists(),
+                     "the layout's base commit is not in $CC_FORK_DIR or deps/chromium")
 class RealBaseTests(unittest.TestCase):
-    """Against the real pinned Chromium base (read-only; uses temporary indexes and clones)."""
+    """Against the real Chromium base named by layout.json (read-only; uses temporary indexes and clones)."""
 
     def test_layout_is_consistent(self):
         rc, out = tool("check")
         self.assertEqual(rc, 0, out)
 
-    def test_same_tree_as_the_old_patch(self):
-        rc, out = tool("equal")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("EQUAL", out)
-
-    def test_apply_to_a_clean_checkout_gives_the_reference_tree(self):
-        base = real_base_available()
-        fork = REPO / "deps" / "chromium"
+    def test_apply_to_a_clean_checkout_gives_the_layout_tree(self):
+        base = layout_base()
+        fork = fork_with(base)
         tmp = Path(tempfile.mkdtemp(prefix="cc-real-"))
         self.addCleanup(shutil.rmtree, str(tmp), True)
         gitdir = subprocess.run(["git", "-C", str(fork), "rev-parse", "--absolute-git-dir"],
                                 capture_output=True, text=True).stdout.strip()
-        rc, out = tool("tree")
+        kept = tmp / "kept-objects"       # the generated tree objects, so the tree ids stay readable
+        rc, out = tool("tree", "--fork", fork, "--object-dir", kept)
         self.assertEqual(rc, 0, out)
         want = out.strip().splitlines()[-1]
-        reference = tool("equal")[1].split("reference: ")[1].split()[0]
-        self.assertEqual(want, reference)
         # A shared clone reads the fork's objects and writes nothing to them. Check out
         # only the files the layout touches (sparse), then apply.
         clone = tmp / "clone"
         git(tmp, "clone", "-q", "--shared", "--no-checkout", gitdir, str(clone))
+        read_env = {**GIT_ENV, "GIT_OBJECT_DIRECTORY": str(kept),
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(Path(gitdir) / "objects")}
         touched = subprocess.run(["git", "-C", str(clone), "diff-tree", "-r", "--name-only", "--diff-filter=MD", "-z",
-                                  base + "^{tree}", want], capture_output=True).stdout.decode().split("\0")
+                                  base + "^{tree}", want], capture_output=True, env=read_env).stdout.decode().split("\0")
+        self.assertGreater(len(touched), 100, "could not list the files the layout touches")
         git(clone, "sparse-checkout", "init", "--no-cone")
         write(clone / ".git/info/sparse-checkout", "\n".join("/" + p for p in touched if p) + "\n")
         git(clone, "checkout", "-q", "--detach", base)
@@ -1133,7 +1347,27 @@ class RealBaseTests(unittest.TestCase):
         shutil.copyfile(str(clone / ".git/index"), str(tmpidx))
         env = {**GIT_ENV, "GIT_INDEX_FILE": str(tmpidx)}
         git(clone, "add", "-A", "--sparse", env=env)
-        self.assertEqual(git(clone, "write-tree", env=env).strip(), reference)
+        self.assertEqual(git(clone, "write-tree", env=env).strip(), want)
+
+
+@unittest.skipUnless(fork_with(sl["LEGACY_BASE"]) and legacy_reference_available(),
+                     "the old base commit or the old layout's history is not available")
+class LegacyLayoutTests(unittest.TestCase):
+    """The 155 layout, read from git history, still gives the same tree as the old single patch."""
+
+    def test_old_layout_from_history_equals_the_old_patch(self):
+        fork = fork_with(sl["LEGACY_BASE"])
+        rc, out = tool("--layout-rev", LEGACY_LAYOUT_REV, "--fork", fork, "equal")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("EQUAL", out)
+        rc, out = tool("--fork", fork, "equal", "--legacy")       # the same, spelled by the tool
+        self.assertEqual(rc, 0, out)
+        self.assertIn("EQUAL", out)
+
+    def test_old_layout_is_checked_with_its_own_base(self):
+        rc, out = tool("--layout-rev", LEGACY_LAYOUT_REV, "check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("legacy layout", out)
 
 
 if __name__ == "__main__":

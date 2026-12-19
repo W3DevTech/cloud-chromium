@@ -155,8 +155,7 @@ jobs:
         run: |
           set -euxo pipefail
           cd "$RUNNER_TEMP/chromium-workspace/chromium"
-          mkdir -p out/CloudChrome
-          printf '%s\n' 'is_debug=false' 'is_component_build=false' 'symbol_level=0' 'blink_symbol_level=0' 'v8_symbol_level=0' 'use_clang_modules=false' 'cc_wrapper="sccache"' > out/CloudChrome/args.gn
+          python3 "$GITHUB_WORKSPACE/infra/ci/gn-args.py" macos --write out/CloudChrome
           gn gen out/CloudChrome
 
       - name: Compile this run's disjoint cache shard

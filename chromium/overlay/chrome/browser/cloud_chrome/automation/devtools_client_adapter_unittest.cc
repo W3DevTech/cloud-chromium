@@ -81,6 +81,7 @@ class FakeDevToolsAgentHost final : public content::DevToolsAgentHost {
   void Reload() override {}
   base::TimeTicks GetLastActivityTime() override { return {}; }
   content::RenderProcessHost* GetProcessHost() override { return nullptr; }
+  content::StoragePartition* GetStoragePartition() override { return nullptr; }
   void ForceDetachAllSessions() override {}
 
   const std::string& last_message() const { return last_message_; }

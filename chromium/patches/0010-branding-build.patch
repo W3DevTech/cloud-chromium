@@ -6,10 +6,10 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
-index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..f5ce7135517cd31ee6706069aa00b3615ccac439 100644
+index 6149578b26303588af89e5f9230b3f65fc727296..150507ce0bf7076ae7894758a34f9c113c9733ab 100644
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -40,6 +40,7 @@ if (is_android) {
+@@ -41,6 +41,7 @@ if (is_android) {
  } else if (is_linux || is_chromeos) {
    import("//build/linux/extract_symbols.gni")
    import("//build/linux/strip_binary.gni")
@@ -17,7 +17,7 @@ index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..f5ce7135517cd31ee6706069aa00b361
  } else if (is_mac) {
    import("//build/apple/compile_entitlements.gni")
    import("//build/apple/compile_plist.gni")
-@@ -136,9 +137,8 @@ if (!is_android && !is_mac) {
+@@ -142,9 +143,8 @@ if (!is_android && !is_mac) {
      data_deps = [ ":chrome_initial" ]
  
      # Do not add any more deps or data_deps to group("chrome").
@@ -29,7 +29,7 @@ index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..f5ce7135517cd31ee6706069aa00b361
      # Targets added here can only be built by explicitly using //chrome:chrome.
      # Windows-only deps are OK because chrome_initial uses initialexe/chrome as
      # the output name for that platform.
-@@ -152,7 +152,7 @@ if (!is_android && !is_mac) {
+@@ -158,7 +158,7 @@ if (!is_android && !is_mac) {
    if (is_win) {
      _chrome_output_name = "initialexe/chrome"
    } else {
@@ -38,7 +38,7 @@ index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..f5ce7135517cd31ee6706069aa00b361
    }
  
    executable("chrome_initial") {
-@@ -666,11 +666,6 @@ if (is_win) {
+@@ -710,11 +710,6 @@ if (is_win) {
      outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
    }
  
@@ -50,7 +50,7 @@ index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..f5ce7135517cd31ee6706069aa00b361
    bundle_data("chrome_resources") {
      sources = [
        "$root_out_dir/$chrome_mac_bundle_id.manifest",
-@@ -680,7 +675,6 @@ if (is_win) {
+@@ -724,7 +719,6 @@ if (is_win) {
      public_deps = [
        ":chrome_app_icon",
        ":chrome_app_strings",
@@ -58,7 +58,7 @@ index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..f5ce7135517cd31ee6706069aa00b361
        "//components/policy:chrome_manifest_bundle",
      ]
    }
-@@ -953,7 +947,6 @@ if (is_win) {
+@@ -959,7 +953,6 @@ if (is_win) {
      info_plist_target = ":chrome_helper_app_alerts_plist"
      deps = [
        ":chrome_app_icon",
@@ -66,15 +66,7 @@ index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..f5ce7135517cd31ee6706069aa00b361
        ":chrome_helper_app_alerts_resources",
      ]
    }
-@@ -965,7 +958,6 @@ if (is_win) {
-     is_aperitif_helper = true
-     deps = [
-       ":chrome_app_icon",
--      ":chrome_asset_catalog",
-       ":chrome_helper_app_alerts_resources",
-     ]
-   }
-@@ -1884,7 +1876,7 @@ if (is_linux || is_chromeos) {
+@@ -1857,7 +1850,7 @@ if (is_linux || is_chromeos) {
      }
  
      extract_symbols("chrome_symbols") {
@@ -83,7 +75,7 @@ index 8a60d7061bbfbeea1a15992ee0d9f2389b742f6e..f5ce7135517cd31ee6706069aa00b361
  
        if (current_cpu == "x86") {
          # GYP used "ia32" so keep that naming for back-compat.
-@@ -2034,7 +2026,7 @@ if (is_linux || is_chromeos) {
+@@ -2022,7 +2015,7 @@ if (is_linux || is_chromeos) {
  
  if (_cros_generate_embed_section_target) {
    embed_sections("section_embedded_chrome_binary") {
@@ -12175,10 +12167,10 @@ index 1a6b899b4bc3a35a53ca99d9b8b6d8cf25e7ea6a..adcaf359b82fe4fef6f2cd7a2b236397
  
  #if BUILDFLAG(IS_MAC)
 diff --git a/chrome/installer/linux/BUILD.gn b/chrome/installer/linux/BUILD.gn
-index 26c3bd1dd651042dd5e62ade7415c6d903f2f5eb..8500e59124489d63b9423b8a87f3842f176bd8f7 100644
+index 2af5f1ea4090028e0ef91526d993653fb2f6eb64..5e08e831ff79cc62add8e2225bb16cd1b793e2e1 100644
 --- a/chrome/installer/linux/BUILD.gn
 +++ b/chrome/installer/linux/BUILD.gn
-@@ -8,6 +8,7 @@ import("//build/config/sanitizers/sanitizers.gni")
+@@ -9,6 +9,7 @@ import("//build/config/sanitizers/sanitizers.gni")
  import("//build/config/sysroot.gni")
  import("//build/linux/strip_binary.gni")
  import("//build/timestamp.gni")
@@ -12186,7 +12178,7 @@ index 26c3bd1dd651042dd5e62ade7415c6d903f2f5eb..8500e59124489d63b9423b8a87f3842f
  import("//build/util/lastchange.gni")
  import("//build/util/process_version.gni")
  import("//chrome/installer/installers.gni")
-@@ -71,7 +72,7 @@ if (current_cpu == "x86") {
+@@ -79,7 +80,7 @@ if (current_cpu == "x86") {
  }
  
  packaging_files_executables = [
@@ -12195,7 +12187,7 @@ index 26c3bd1dd651042dd5e62ade7415c6d903f2f5eb..8500e59124489d63b9423b8a87f3842f
    "$root_out_dir/chrome_crashpad_handler",
    "$root_out_dir/chrome_management_service",
    "$root_out_dir/chrome_sandbox",
-@@ -210,7 +211,7 @@ action("merge_rpm_dependencies") {
+@@ -220,7 +221,7 @@ action("merge_rpm_dependencies") {
  }
  
  strip_binary("strip_chrome_binary") {

@@ -21,6 +21,8 @@
 #include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
+#include "chrome/browser/sessions/session_service_base.h"
+#include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -30,6 +32,8 @@
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -89,6 +93,35 @@ class SpaceRestoreBrowserTest : public InProcessBrowserTest {
   static void RestoreLastSessionOnRestart(Profile* profile) {
     SessionStartupPref::SetStartupPref(
         profile, SessionStartupPref(SessionStartupPref::LAST));
+  }
+
+  // Writes the pending session commands to disk. The browser process exits
+  // right after a PRE_ test, and the session service writes lazily, so a Space
+  // created late in the test could otherwise be missing from the saved session.
+  void FlushSession(Profile* profile) {
+    // A tab only enters the saved session once its first navigation has
+    // committed, so a Space whose new tab page is still loading would be
+    // dropped on restart.
+    EXPECT_TRUE(base::test::RunUntil([&] {
+      for (BrowserWindowInterface* space : switcher()->GetSpaces()) {
+        TabStripModel* tabs = space->GetTabStripModel();
+        for (int i = 0; i < tabs->count(); ++i) {
+          content::WebContents* contents = tabs->GetWebContentsAt(i);
+          if (contents->IsLoading() ||
+              contents->GetController().GetLastCommittedEntry()
+                  ->IsInitialEntry()) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }));
+    SessionServiceBase* service =
+        SessionServiceFactory::GetForProfile(profile);
+    ASSERT_TRUE(service);
+    base::test::TestFuture<void> saved;
+    service->SaveNow(saved.GetCallback());
+    ASSERT_TRUE(saved.Wait());
   }
 
   static void WaitUntilSettled(SpaceWindowSwitcher* switcher,
@@ -162,6 +195,7 @@ IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
     return switcher()->visible_space() == expanded && expanded->IsActive();
   }));
   ASSERT_EQ(2u, switcher()->GetSpaces().size());
+  FlushSession(browser()->GetProfile());
 }
 
 IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
@@ -223,6 +257,7 @@ IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] {
     return switcher()->visible_space() == last_active && last_active->IsActive();
   }));
+  FlushSession(browser()->GetProfile());
 }
 
 IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest, LastActiveSpaceRestoresVisible) {
@@ -280,6 +315,7 @@ IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] {
     return switcher()->visible_space() == first && first->IsActive();
   }));
+  FlushSession(browser()->GetProfile());
 }
 
 IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,

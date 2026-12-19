@@ -5,35 +5,37 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/browser/signin/account_consistency_mode_manager.cc b/chrome/browser/signin/account_consistency_mode_manager.cc
-index 7d4c893cbcd995c48a00631f9cbfd736fb188e63..27b3bedc635a7b288966b63cdfe838de94f157a0 100644
+index c41ff73f9e03ca5bb2d4b57c2e60fb28dc03ebad..c6799e8d186621f446d0f3ebb77376baf3768938 100644
 --- a/chrome/browser/signin/account_consistency_mode_manager.cc
 +++ b/chrome/browser/signin/account_consistency_mode_manager.cc
-@@ -146,7 +146,9 @@ AccountConsistencyModeManager::~AccountConsistencyModeManager() = default;
+@@ -240,8 +240,10 @@ void AccountConsistencyModeManager::Shutdown() {
  // static
  void AccountConsistencyModeManager::RegisterProfilePrefs(
      user_prefs::PrefRegistrySyncable* registry) {
 -  registry->RegisterBooleanPref(prefs::kSigninAllowedOnNextStartup, true);
+-  registry->RegisterBooleanPref(prefs::kSigninAllowedOnNextStartupCache, true);
 +  // Cloud Chromium: Google sign-in is not offered; the CloudChromium account
 +  // takes its place (design 04-account-sync, section B step 4).
 +  registry->RegisterBooleanPref(prefs::kSigninAllowedOnNextStartup, false);
++  registry->RegisterBooleanPref(prefs::kSigninAllowedOnNextStartupCache, false);
  }
  
  // static
 diff --git a/chrome/browser/sync/sync_service_factory.cc b/chrome/browser/sync/sync_service_factory.cc
-index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..8e3133966ea112bad7e93bd7cc24d3937b825c98 100644
+index 467e8e56491c059ef8bf37c266fb36cc5174587a..de3eaf0cf9b9d34511be4e0d556aa898337eac0f 100644
 --- a/chrome/browser/sync/sync_service_factory.cc
 +++ b/chrome/browser/sync/sync_service_factory.cc
-@@ -15,6 +15,9 @@
- #include "build/build_config.h"
+@@ -17,6 +17,9 @@
  #include "chrome/browser/account_settings/account_setting_service_factory.h"
  #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
+ #include "chrome/browser/autofill/personal_context_entity_metadata_manager_factory.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h"  // nogncheck
 +#endif
  #include "chrome/browser/autofill/personal_data_manager_factory.h"
  #include "chrome/browser/bookmarks/bookmark_model_factory.h"
  #include "chrome/browser/browser_process.h"
-@@ -406,6 +409,13 @@ std::unique_ptr<KeyedService> BuildSyncService(
+@@ -417,6 +420,13 @@ std::unique_ptr<KeyedService> BuildSyncService(
    CHECK(profiles::IsRegularUserProfile(profile));
  
    init_params.sync_client = BuildSyncClient(profile);
@@ -48,10 +50,10 @@ index 2080f42f88aa6f5d90ddb36691f82380ee767a7d..8e3133966ea112bad7e93bd7cc24d393
                                         ->GetURLLoaderFactoryForBrowserProcess();
    init_params.create_http_post_provider_factory =
 diff --git a/chrome/browser/ui/views/profiles/profile_menu_view.cc b/chrome/browser/ui/views/profiles/profile_menu_view.cc
-index 09df1bd71d6dcc65e1b316e7312793ecf45fbe4a..668561b3d1d8f9efdcf5c0b0e46d67da28ce69cc 100644
+index fe8ee0e09f1818c291bfc6ce31fd5ee77dd61719..20adb4a39c221937dc7d60002e392f5590939f3c 100644
 --- a/chrome/browser/ui/views/profiles/profile_menu_view.cc
 +++ b/chrome/browser/ui/views/profiles/profile_menu_view.cc
-@@ -758,6 +758,12 @@ ProfileMenuView::GetIdentitySectionParams(const ProfileAttributesEntry& entry) {
+@@ -753,6 +753,12 @@ ProfileMenuView::GetIdentitySectionParams(const ProfileAttributesEntry& entry) {
    switch (signin_util::GetSignedInState(identity_manager)) {
      case signin_util::SignedInState::kSignedOut:
      case signin_util::SignedInState::kWebOnlySignedIn: {
@@ -61,14 +63,14 @@ index 09df1bd71d6dcc65e1b316e7312793ecf45fbe4a..668561b3d1d8f9efdcf5c0b0e46d67da
 +      if (!profile().GetPrefs()->GetBoolean(prefs::kSigninAllowed)) {
 +        break;
 +      }
-       signin::AccountPreviewDataService* account_preview_data_service =
-           AccountPreviewDataServiceFactory::GetForProfile(&profile());
-       AccountInfo account_info_for_promos =
+       if (!signin::CanOfferSignInForPromos(profile())) {
+         break;
+       }
 diff --git a/chrome/browser/ui/webui/settings/people_handler.cc b/chrome/browser/ui/webui/settings/people_handler.cc
-index 1169a401e01a6140d010995d3da68db9ba772580..e18abd52bfcdc50116f7225bf78b52b18385f508 100644
+index 8254f013b72cbd6829f80d1b4f284129636d5237..537057b056ee1d1d445cb8baa4fe9bbcd2f69339 100644
 --- a/chrome/browser/ui/webui/settings/people_handler.cc
 +++ b/chrome/browser/ui/webui/settings/people_handler.cc
-@@ -34,6 +34,7 @@
+@@ -35,6 +35,7 @@
  #include "chrome/browser/signin/account_preview_data_service_factory.h"
  #include "chrome/browser/signin/chrome_signin_client_factory.h"
  #include "chrome/browser/signin/chrome_signin_pref_names.h"
@@ -76,7 +78,7 @@ index 1169a401e01a6140d010995d3da68db9ba772580..e18abd52bfcdc50116f7225bf78b52b1
  #include "chrome/browser/signin/identity_manager_factory.h"
  #include "chrome/browser/signin/signin_error_controller_factory.h"
  #include "chrome/browser/signin/signin_promo.h"
-@@ -1267,13 +1268,27 @@ base::DictValue PeopleHandler::GetSyncStatusDictionary() const {
+@@ -1253,13 +1254,27 @@ base::DictValue PeopleHandler::GetSyncStatusDictionary() const {
    // merging it with the `hasError` message.
    signin_util::SignedInState signed_in_state =
        signin_util::GetSignedInState(identity_manager);
@@ -105,7 +107,7 @@ index 1169a401e01a6140d010995d3da68db9ba772580..e18abd52bfcdc50116f7225bf78b52b1
    sync_status.Set("hasUnrecoverableError",
                    service && service->HasUnrecoverableError());
  #if BUILDFLAG(IS_CHROMEOS)
-@@ -1336,9 +1351,19 @@ void PeopleHandler::PushSyncPrefs() {
+@@ -1322,9 +1337,19 @@ void PeopleHandler::PushSyncPrefs() {
    // IsInitialSyncFeatureSetupComplete()==false is special-cased to avoid that
    // the user enters the custom passphrase before confirming they want to
    // complete the sync setup flow.
@@ -127,10 +129,10 @@ index 1169a401e01a6140d010995d3da68db9ba772580..e18abd52bfcdc50116f7225bf78b52b1
    // Same as above, we call IsTrustedVaultKeyRequired() here instead of.
    // IsTrustedVaultKeyRequiredForPreferredDataTypes().
 diff --git a/chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc
-index 4ca6ce4fbe76b26d316797aeba8d7cce78c58bdb..34a168bf038e768dc8f9641f9f4509bfc4a4a68c 100644
+index 731f355d12a66c7adf4fcbecdcfa94139dcb6a70..a59888ec3207805008a08ac6ff4b184eb8be9297 100644
 --- a/chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc
-@@ -210,62 +210,38 @@ void AddSharedSyncPageStrings(content::WebUIDataSource* html_source) {
+@@ -189,32 +189,38 @@ void AddSharedSyncPageStrings(content::WebUIDataSource* html_source) {
            g_browser_process->GetApplicationLocale())
            .spec();
  
@@ -146,33 +148,11 @@ index 4ca6ce4fbe76b26d316797aeba8d7cce78c58bdb..34a168bf038e768dc8f9641f9f4509bf
    html_source->AddString("syncDashboardUrl", sync_dashboard_url);
    html_source->AddString("syncErrorsHelpUrl", chrome::kSyncErrorsHelpURL);
  
--  const bool updateAccountSettingsStrings =
--      syncer::IsReplaceSyncPromosWithSignInPromosEnabled();
--
--  html_source->AddLocalizedString(
 +  html_source->AddString(
-       "encryptWithGoogleCredentialsLabel",
--      updateAccountSettingsStrings
--          ? IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_GOOGLE_CREDENTIALS_LABEL
--          : IDS_SETTINGS_ENCRYPT_WITH_GOOGLE_CREDENTIALS_LABEL);
--  html_source->AddLocalizedString(
++      "encryptWithGoogleCredentialsLabel",
 +      "Encrypt synced data with your CloudChromium account");
 +  html_source->AddString(
-       "existingPassphraseLabelWithDate",
--      updateAccountSettingsStrings
--          ? IDS_SYNC_FULL_ACCOUNT_DATA_ENCRYPTION_BODY_CUSTOM_WITH_DATE
--          : IDS_SYNC_FULL_ENCRYPTION_BODY_CUSTOM_WITH_DATE);
--  html_source->AddLocalizedString(
--      "existingPassphraseLabel",
--      updateAccountSettingsStrings
--          ? IDS_SYNC_FULL_ACCOUNT_DATA_ENCRYPTION_BODY_CUSTOM
--          : IDS_SYNC_FULL_ENCRYPTION_BODY_CUSTOM);
--  html_source->AddLocalizedString(
--      "manageSyncedDataTitle",
--      updateAccountSettingsStrings
--          ? IDS_SETTINGS_ACCOUNT_DATA_DASHBOARD
--          : IDS_SETTINGS_NEW_MANAGE_SYNCED_DATA_TITLE_UNIFIED_CONSENT);
--
++      "existingPassphraseLabelWithDate",
 +      "Synced data is encrypted with your own passphrase as of $1");
 +  html_source->AddString("existingPassphraseLabel",
 +                         "Synced data is encrypted with your own passphrase");
@@ -180,18 +160,14 @@ index 4ca6ce4fbe76b26d316797aeba8d7cce78c58bdb..34a168bf038e768dc8f9641f9f4509bf
    html_source->AddString(
        "passphraseResetHintEncryption",
 -      l10n_util::GetStringFUTF8(
--          updateAccountSettingsStrings
--              ? IDS_SETTINGS_PASSPHRASE_RESET_HINT_ACCOUNT_DATA_ENCRYPTION
--              : IDS_SETTINGS_PASSPHRASE_RESET_HINT_ENCRYPTION,
+-          IDS_SETTINGS_PASSPHRASE_RESET_HINT_ACCOUNT_DATA_ENCRYPTION,
 -          base::ASCIIToUTF16(sync_dashboard_url)));
 +      "This cannot be changed. Your passphrase is not stored by "
 +      "CloudChromium, so it cannot be reset.");
    html_source->AddString(
        "passphraseExplanationText",
 -      l10n_util::GetStringFUTF8(
--          updateAccountSettingsStrings
--              ? IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_EXPLANATION_TEXT
--              : IDS_SETTINGS_PASSPHRASE_EXPLANATION_TEXT,
+-          IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_EXPLANATION_TEXT,
 -          base::ASCIIToUTF16(sync_dashboard_url)));
 +      "Only someone with your passphrase can read your encrypted data. The "
 +      "passphrase is not sent to or stored by CloudChromium. If you forget "
@@ -200,9 +176,7 @@ index 4ca6ce4fbe76b26d316797aeba8d7cce78c58bdb..34a168bf038e768dc8f9641f9f4509bf
    html_source->AddString(
        "encryptWithSyncPassphraseLabel",
 -      l10n_util::GetStringFUTF8(
--          updateAccountSettingsStrings
--              ? IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_LABEL
--              : IDS_SETTINGS_ENCRYPT_WITH_SYNC_PASSPHRASE_LABEL,
+-          IDS_SETTINGS_ENCRYPT_ACCOUNT_DATA_WITH_PASSPHRASE_LABEL,
 -#if BUILDFLAG(IS_CHROMEOS)
 -          GetHelpUrlWithBoard(chrome::kSyncEncryptionHelpURL)));
 -#else
@@ -242,7 +216,7 @@ index 28eb41eb967654cd1bd86089c373b0a098d363a6..0dc2c00b565aed33fb93df192d94590a
    // policy).
    ASSERT_TRUE(SyncUtils::IsHistorySyncEnabled(&sync_service));
 diff --git a/components/sync/base/sync_util.cc b/components/sync/base/sync_util.cc
-index 89ffbb65f908dc0bdf93dcb91c67a735942bd03c..b47a6efd13d94f3bced70025be792ea3536bfc4a 100644
+index 434a261f12b2714a0cc7aba58952d70951439ccd..392c8a81d2901ab8cdf40c3a83dc08367280e945 100644
 --- a/components/sync/base/sync_util.cc
 +++ b/components/sync/base/sync_util.cc
 @@ -19,6 +19,34 @@
@@ -311,10 +285,10 @@ index 89ffbb65f908dc0bdf93dcb91c67a735942bd03c..b47a6efd13d94f3bced70025be792ea3
    // sync servers. Users with officially-branded Chrome stable and beta builds
    // will go to the standard sync servers.
 diff --git a/components/sync/base/sync_util.h b/components/sync/base/sync_util.h
-index 7fadea3345059b62b2d9f67b2fc62ac841c29468..1ca36f9e63196cc2d82306a007a7cfd380afaa60 100644
+index 7569658db8cf32404fc9cdddb7b3bb3cee06a168..40dea7ee165be17b773fe795b7912b2554b1d318 100644
 --- a/components/sync/base/sync_util.h
 +++ b/components/sync/base/sync_util.h
-@@ -26,6 +26,10 @@ inline constexpr char kSyncServerUrl[] =
+@@ -27,6 +27,10 @@ inline constexpr char kSyncServerUrl[] =
  inline constexpr char kSyncDevServerUrl[] =
      "https://clients4.google.com/chrome-sync/dev";
  
@@ -325,7 +299,7 @@ index 7fadea3345059b62b2d9f67b2fc62ac841c29468..1ca36f9e63196cc2d82306a007a7cfd3
  // Formats user agent string from system string and channel. Visible for
  // testing.
  std::string FormatUserAgentForSync(const std::string& system,
-@@ -33,8 +37,13 @@ std::string FormatUserAgentForSync(const std::string& system,
+@@ -34,8 +38,13 @@ std::string FormatUserAgentForSync(const std::string& system,
  
  }  // namespace internal
  
@@ -341,7 +315,7 @@ index 7fadea3345059b62b2d9f67b2fc62ac841c29468..1ca36f9e63196cc2d82306a007a7cfd3
  // Helper to construct a user agent string (ASCII) suitable for use by
  // the syncapi for any HTTP communication. This string is used by the sync
 diff --git a/components/sync/base/sync_util_unittest.cc b/components/sync/base/sync_util_unittest.cc
-index 3897f23e4a3dceddfbfc236bd5a7d68b18c945e2..25d5af2e11dce84b805427669407fed2e246d819 100644
+index 1ed2892144466fb619ccc3f6b6db64efc52b0a70..59eff2fa275a6e7d746096aba5f6515b1434427b 100644
 --- a/components/sync/base/sync_util_unittest.cc
 +++ b/components/sync/base/sync_util_unittest.cc
 @@ -46,6 +46,65 @@ TEST(SyncUtilTest, GetSyncServiceURLWithBadCommandLineSwitch) {
@@ -411,7 +385,7 @@ index 3897f23e4a3dceddfbfc236bd5a7d68b18c945e2..25d5af2e11dce84b805427669407fed2
    std::string user_agent =
        internal::FormatUserAgentForSync("TEST", version_info::Channel::UNKNOWN);
 diff --git a/components/sync/service/BUILD.gn b/components/sync/service/BUILD.gn
-index 60d8dc0f7d68a33f78fe9b4045a083021c485eec..7595df66d23335d7958bc4e25ec63a8722d3f601 100644
+index ea7b0dddbe1629d008b3a5d6755b025726985c98..e311382609d93a06d705161ab748c92e89c1bef9 100644
 --- a/components/sync/service/BUILD.gn
 +++ b/components/sync/service/BUILD.gn
 @@ -55,6 +55,7 @@ static_library("service") {
@@ -423,7 +397,7 @@ index 60d8dc0f7d68a33f78fe9b4045a083021c485eec..7595df66d23335d7958bc4e25ec63a87
      "sync_error.cc",
      "sync_error.h",
 diff --git a/components/sync/service/sync_auth_manager.cc b/components/sync/service/sync_auth_manager.cc
-index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64d15cd576 100644
+index 801ac90d770bb2331fd9522be8f036054ec70a9b..e89e7a1788bc797e52c1ac9ae3b0c9bf6c64ed0f 100644
 --- a/components/sync/service/sync_auth_manager.cc
 +++ b/components/sync/service/sync_auth_manager.cc
 @@ -4,6 +4,8 @@
@@ -525,7 +499,7 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
    // The result of DetermineAccountToUse() is influenced by refresh tokens being
    // loaded due to how IdentityManager::ComputeUnconsentedPrimaryAccountInfo()
    // is implemented, which requires a refresh token.
-@@ -270,7 +322,7 @@ void SyncAuthManager::ConnectionOpened() {
+@@ -273,7 +325,7 @@ void SyncAuthManager::ConnectionOpened() {
    // At this point, we must not already have an access token or an attempt to
    // get one.
    DCHECK(access_token_info_.token.empty());
@@ -533,8 +507,8 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
 +  DCHECK(!IsFetchingAccessToken());
    DCHECK(!request_access_token_retry_timer_.IsRunning());
  
-   RequestAccessToken();
-@@ -303,7 +355,7 @@ void SyncAuthManager::ConnectionStatusChanged(ConnectionStatus status) {
+   RequestAccessTokenNow();
+@@ -306,7 +358,7 @@ void SyncAuthManager::ConnectionStatusChanged(ConnectionStatus status) {
        // error until GAIA succeeds at sending a new token, and we won't request
        // a new token unless sync reports a token failure. But to be safe, don't
        // schedule request if this happens.
@@ -543,7 +517,7 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
          // A request is already in flight; nothing further needs to be done at
          // this point.
          DCHECK(access_token_info_.token.empty());
-@@ -347,9 +399,11 @@ void SyncAuthManager::InvalidateAccessToken() {
+@@ -350,9 +402,11 @@ void SyncAuthManager::InvalidateAccessToken() {
      return;
    }
  
@@ -558,7 +532,7 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
  
    access_token_info_ = signin::AccessTokenInfo();
    delegate_->SyncAuthCredentialsChanged();
-@@ -359,13 +413,14 @@ void SyncAuthManager::ClearAccessTokenAndRequest() {
+@@ -362,13 +416,14 @@ void SyncAuthManager::ClearAccessTokenAndRequest() {
    access_token_info_ = signin::AccessTokenInfo();
    request_access_token_retry_timer_.Stop();
    ongoing_access_token_fetch_.reset();
@@ -574,16 +548,16 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
    DCHECK(!request_access_token_retry_timer_.IsRunning());
  
    request_access_token_retry_timer_.Start(
-@@ -443,7 +498,7 @@ void SyncAuthManager::OnRefreshTokenUpdatedForAccount(
+@@ -446,7 +501,7 @@ void SyncAuthManager::OnRefreshTokenUpdatedForAccount(
      // If we already have an access token or previously failed to retrieve one
      // (and hence the retry timer is running), then request a fresh access token
      // now. This will also drop the current access token.
 -    DCHECK(!ongoing_access_token_fetch_);
 +    DCHECK(!IsFetchingAccessToken());
-     RequestAccessToken();
+     RequestAccessTokenNow();
    }
  }
-@@ -505,7 +560,7 @@ void SyncAuthManager::ResetRequestAccessTokenBackoffForTest() {
+@@ -508,7 +563,7 @@ void SyncAuthManager::ResetRequestAccessTokenBackoffForTest() {
  bool SyncAuthManager::UpdateSyncAccountIfNecessary() {
    DCHECK(registered_for_auth_notifications_);
  
@@ -592,7 +566,7 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
  
    if (sync_account_.Get().account_info.account_id !=
        new_account.account_info.account_id) {
-@@ -556,7 +611,7 @@ void SyncAuthManager::RequestAccessToken() {
+@@ -559,7 +614,7 @@ void SyncAuthManager::RequestAccessTokenNow() {
    DCHECK(connection_open_);
  
    // Only one active request at a time.
@@ -601,7 +575,7 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
      DCHECK(access_token_info_.token.empty());
      DCHECK(!request_access_token_retry_timer_.IsRunning());
      return;
-@@ -575,6 +630,13 @@ void SyncAuthManager::RequestAccessToken() {
+@@ -578,6 +633,13 @@ void SyncAuthManager::RequestAccessTokenNow() {
    // Finally, kick off a new access token fetch.
    partial_token_status_.token_request_time = base::Time::Now();
    partial_token_status_.token_response_time = base::Time();
@@ -615,7 +589,7 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
    ongoing_access_token_fetch_ =
        identity_manager_->CreateAccessTokenFetcherForAccount(
            sync_account_.Get().account_info.account_id,
-@@ -589,8 +651,9 @@ void SyncAuthManager::AccessTokenFetched(
+@@ -592,8 +654,9 @@ void SyncAuthManager::AccessTokenFetched(
      signin::AccessTokenInfo access_token_info) {
    DCHECK(registered_for_auth_notifications_);
  
@@ -627,7 +601,7 @@ index 931356eac5f6a76018ba64277c060d3af2b4c960..e25ffcfd3a9baa11a0f16b6e95c53e64
  
    // Retry without backoff when the request is canceled for the first time. For
 diff --git a/components/sync/service/sync_auth_manager.h b/components/sync/service/sync_auth_manager.h
-index 7233e047cff63645c1e02b5574a041f51cbf66dd..2b7406f7e7c027ba6f878358a4e66eda79629043 100644
+index 5cef411ee2b3327f5e61b075561a0f5e29fed4d3..1c98c50b65447bad4696ff62d06b84e49cef0c76 100644
 --- a/components/sync/service/sync_auth_manager.h
 +++ b/components/sync/service/sync_auth_manager.h
 @@ -20,6 +20,7 @@
@@ -695,10 +669,10 @@ index 7233e047cff63645c1e02b5574a041f51cbf66dd..2b7406f7e7c027ba6f878358a4e66eda
 +  // CloudChromium: the same, for a request to `custom_account_source_`.
 +  bool ongoing_custom_access_token_fetch_ = false;
  
-   // If RequestAccessToken fails with transient error then retry requesting
-   // access token with exponential backoff.
+   // If `RequestAccessTokenNow()` fails with transient error then retry
+   // requesting access token with exponential backoff.
 diff --git a/components/sync/service/sync_auth_manager_unittest.cc b/components/sync/service/sync_auth_manager_unittest.cc
-index a63b3de92c2568feb0d89f2355962409d578e7c9..9ea7fff8355fe51974f1ef85f80320fb6e37c4cb 100644
+index 24c2b3c1294b291bfea274379ce0723152a04987..36b8ae4bdf314f5a069c5872c3d3624c91346e39 100644
 --- a/components/sync/service/sync_auth_manager_unittest.cc
 +++ b/components/sync/service/sync_auth_manager_unittest.cc
 @@ -4,6 +4,9 @@
@@ -720,8 +694,8 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..9ea7fff8355fe51974f1ef85f80320fb
  #include "net/base/net_errors.h"
  #include "services/network/test/test_url_loader_factory.h"
  #include "testing/gmock/include/gmock/gmock.h"
-@@ -1283,6 +1288,226 @@ TEST_P(SyncAuthManagerTest, FetchAccessTokenReturnsEmptyTokenOnPermanentError) {
-               CREDENTIALS_REJECTED_BY_SERVER));
+@@ -1319,6 +1324,226 @@ TEST_P(SyncAuthManagerTest, FetchAccessTokenRespectsRetryBackoffTimer) {
+   EXPECT_FALSE(auth_manager->IsRetryingAccessTokenFetchForTest());
  }
  
 +// CloudChromium: a custom account source replaces the Google primary account
@@ -948,10 +922,10 @@ index a63b3de92c2568feb0d89f2355962409d578e7c9..9ea7fff8355fe51974f1ef85f80320fb
  
  }  // namespace syncer
 diff --git a/components/sync/service/sync_prefs.cc b/components/sync/service/sync_prefs.cc
-index 65364ad3498625cc346af879228d2b88d6d6fb24..6a86d74394c79c9bdf2935eb674d720fb8e8c4ed 100644
+index fe5041c96482a705086080bacb6759eb0c03a810..6eb2b2e8624aa18a0b9df1cbee840d4bc19dcb5d 100644
 --- a/components/sync/service/sync_prefs.cc
 +++ b/components/sync/service/sync_prefs.cc
-@@ -273,11 +273,36 @@ bool SyncPrefs::HasKeepEverythingSynced() const {
+@@ -265,11 +265,36 @@ bool SyncPrefs::HasKeepEverythingSynced() const {
    return pref_service_->GetBoolean(prefs::internal::kSyncKeepEverythingSynced);
  }
  
@@ -988,7 +962,7 @@ index 65364ad3498625cc346af879228d2b88d6d6fb24..6a86d74394c79c9bdf2935eb674d720f
  
    for (UserSelectableType type : UserSelectableTypeSet::All()) {
      if (!IsTypeSupportedInTransportMode(type)) {
-@@ -288,6 +313,8 @@ UserSelectableTypeSet SyncPrefs::GetSelectedTypesForAccount(
+@@ -280,6 +305,8 @@ UserSelectableTypeSet SyncPrefs::GetSelectedTypesForAccount(
      bool type_enabled = false;
      if (IsTypeManagedByPolicy(type) || IsTypeManagedByCustodian(type)) {
        type_enabled = pref_service_->GetBoolean(pref_name);
@@ -997,7 +971,7 @@ index 65364ad3498625cc346af879228d2b88d6d6fb24..6a86d74394c79c9bdf2935eb674d720f
      } else {
        const base::Value* pref_value = GetAccountKeyedPrefDictEntry(
            pref_service_, prefs::internal::kSelectedTypesPerAccount,
-@@ -1095,6 +1122,10 @@ void SyncPrefs::MarkPartialSyncToSigninMigrationFullyDone() {
+@@ -1036,6 +1063,10 @@ void SyncPrefs::MarkPartialSyncToSigninMigrationFullyDone() {
  bool SyncPrefs::IsTypeSelectedByDefaultInTransportMode(
      UserSelectableType type,
      const GaiaId& gaia_id) const {
@@ -1009,7 +983,7 @@ index 65364ad3498625cc346af879228d2b88d6d6fb24..6a86d74394c79c9bdf2935eb674d720f
      case UserSelectableType::kPayments:
      case UserSelectableType::kPasswords:
 diff --git a/components/sync/service/sync_prefs.h b/components/sync/service/sync_prefs.h
-index 24528e21300651e525a7053cd636e2632901055e..9cd491796868f87691c9d41d30e0d8557fdeef5c 100644
+index 5c5dc310dbdcc7af73faf24664e44b8aa737a604..4ddd6577a1efc8f65945cc2dc311cc770e419a81 100644
 --- a/components/sync/service/sync_prefs.h
 +++ b/components/sync/service/sync_prefs.h
 @@ -92,6 +92,22 @@ class SyncPrefs {
@@ -1035,7 +1009,7 @@ index 24528e21300651e525a7053cd636e2632901055e..9cd491796868f87691c9d41d30e0d855
    // Returns the set of types that the user has selected to be synced.
    // This is only used for syncing users and takes HasKeepEverythingSynced()
    // into account (i.e. returns "all types").
-@@ -310,6 +326,9 @@ class SyncPrefs {
+@@ -303,6 +319,9 @@ class SyncPrefs {
  
    bool batch_updating_selected_types_ = false;
  
@@ -1046,10 +1020,10 @@ index 24528e21300651e525a7053cd636e2632901055e..9cd491796868f87691c9d41d30e0d855
    // during the lifetime of the service.
    const bool local_sync_enabled_;
 diff --git a/components/sync/service/sync_prefs_unittest.cc b/components/sync/service/sync_prefs_unittest.cc
-index 404f1d2ea454a1361f895e16669b12b7b75216aa..c2f1e96ac08c1725b3265985308f273865df7dba 100644
+index ec83db7d01f14ed4c307aaa152d220e10f960dff..48b3b051df4e2c958aa3525e0b7b49898a54be84 100644
 --- a/components/sync/service/sync_prefs_unittest.cc
 +++ b/components/sync/service/sync_prefs_unittest.cc
-@@ -70,6 +70,41 @@ class SyncPrefsTest : public testing::Test {
+@@ -67,6 +67,41 @@ class SyncPrefsTest : public testing::Test {
    GaiaId gaia_id_;
  };
  
@@ -1107,10 +1081,10 @@ index 20f88ed604fc753b8745ff1914403fcf63c68438..a16cfa69f774a8fa31f7e8a1f7abc0ca
    // Stats on the last Sync cycle are only available in internal "for debugging"
    // information. Better to access that here than making clients do it.
 diff --git a/components/sync/service/sync_service.h b/components/sync/service/sync_service.h
-index 4b6a81215bfd9ba4269728063e43c45f24faaa90..7a6d969c9e679577d5653628631d97002e0263c0 100644
+index 63dd5378d47959836524c019ac6487b789ff4cc6..bca9ae1a9265aa26059cb05cd79e4b9ab5602d7e 100644
 --- a/components/sync/service/sync_service.h
 +++ b/components/sync/service/sync_service.h
-@@ -330,6 +330,13 @@ class SyncService : public KeyedService {
+@@ -334,6 +334,13 @@ class SyncService : public KeyedService {
    // etc. is considered not granted.
    virtual bool IsLocalSyncEnabled() const = 0;
  
@@ -1125,10 +1099,10 @@ index 4b6a81215bfd9ba4269728063e43c45f24faaa90..7a6d969c9e679577d5653628631d9700
    // necessarily have Sync consent (in that case, only Sync-the-transport may be
    // running).
 diff --git a/components/sync/service/sync_service_impl.cc b/components/sync/service/sync_service_impl.cc
-index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a64e5a22a3 100644
+index 4db1910e955e9223ee739151a22d1300e6eac716..5c3eeda5289f454a9d5419a12a6aac50a538398a 100644
 --- a/components/sync/service/sync_service_impl.cc
 +++ b/components/sync/service/sync_service_impl.cc
-@@ -89,6 +89,31 @@ namespace syncer {
+@@ -92,6 +92,30 @@ namespace syncer {
  
  namespace {
  
@@ -1138,7 +1112,6 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
 +  switch (type) {
 +    case AUTOFILL_WALLET_DATA:
 +    case AUTOFILL_WALLET_METADATA:
-+    case AUTOFILL_WALLET_OFFER:
 +    case AUTOFILL_WALLET_USAGE:
 +    case AUTOFILL_WALLET_CREDENTIAL:
 +    case AUTOFILL_VALUABLE:
@@ -1157,10 +1130,26 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
 +  }
 +}
 +
- BASE_FEATURE(kSyncUnsubscribeFromTypesWithPermanentErrors,
-              base::FEATURE_ENABLED_BY_DEFAULT);
+ #if BUILDFLAG(IS_ANDROID)
+ constexpr int kMinGmsVersionCodeWithCustomPassphraseApi = 235204000;
  
-@@ -233,7 +258,8 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
+@@ -202,9 +226,13 @@ base::TimeDelta GetDeferredInitDelay() {
+ void MaybeClearAccountKeyedPreferences(
+     signin::IdentityManager* identity_manager,
+     const signin::AccountsInCookieJarInfo& accounts_in_cookie_jar_info,
+-    SyncUserSettingsImpl& user_settings) {
++    SyncUserSettingsImpl& user_settings,
++    bool has_custom_account_source) {
+ #if !BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_ANDROID)
+-  if (accounts_in_cookie_jar_info.AreAccountsFresh()) {
++  // CloudChromium: the account lives with the custom account source and is in
++  // no cookie jar, so its settings would be cleared as a removed account.
++  if (!has_custom_account_source &&
++      accounts_in_cookie_jar_info.AreAccountsFresh()) {
+     // Clear settings for accounts no longer in the cookie jar. On Android
+     // and iOS this is done when the account is removed from the OS instead.
+     std::vector<GaiaId> gaia_ids =
+@@ -233,7 +261,8 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
        auth_manager_(std::make_unique<SyncAuthManager>(
            identity_manager_,
            /*delegate=*/this,
@@ -1170,7 +1159,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
        channel_(init_params.channel),
        debug_identifier_(std::move(init_params.debug_identifier)),
        sync_service_url_(
-@@ -251,6 +277,12 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
+@@ -251,6 +280,12 @@ SyncServiceImpl::SyncServiceImpl(InitParams init_params)
    // shouldn't be instantiated.
    DCHECK(IsSyncAllowedByFlag());
  
@@ -1183,7 +1172,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
    sync_stopped_reporter_ = std::make_unique<SyncStoppedReporter>(
        sync_service_url_, MakeUserAgentForSync(channel_), url_loader_factory_);
  
-@@ -308,6 +340,14 @@ SyncServiceImpl::~SyncServiceImpl() {
+@@ -308,6 +343,14 @@ SyncServiceImpl::~SyncServiceImpl() {
  void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
  
@@ -1198,7 +1187,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
    data_type_manager_ = std::make_unique<DataTypeManagerImpl>(
        std::move(controllers), &crypto_, this);
  
-@@ -323,14 +363,17 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
+@@ -323,14 +366,17 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
      // Trigger a refresh when additional data types get enabled for
      // invalidations. This is needed to get the latest data after subscribing
      // for the updates.
@@ -1221,7 +1210,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
        // Start receiving invalidations as soon as possible since GCMDriver drops
        // incoming FCM messages otherwise. The messages will be collected by
        // SyncInvalidationsService until sync engine is initialized and ready to
-@@ -436,6 +479,28 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
+@@ -434,6 +480,28 @@ void SyncServiceImpl::Initialize(DataTypeController::TypeVector controllers) {
        sync_client_->GetIdentityManager(), sync_service_url_);
  }
  
@@ -1250,15 +1239,15 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
  void SyncServiceImpl::StartSyncingWithServer() {
    if (engine_) {
      engine_->StartSyncingWithServer();
-@@ -636,6 +701,7 @@ void SyncServiceImpl::TryStartImpl(
+@@ -617,6 +685,7 @@ void SyncServiceImpl::TryStartImpl(
    params.encryption_observer_proxy = crypto_.GetEncryptionObserverProxy();
  
    params.extensions_activity = sync_client_->GetExtensionsActivity();
 +  RefreshSyncServiceUrl(/*create_id=*/true);
-   params.service_url = sync_service_url_;
-   params.http_factory_getter = base::BindOnce(
-       create_http_post_provider_factory_override_for_test_.value_or(
-@@ -662,7 +728,9 @@ void SyncServiceImpl::TryStartImpl(
+   params.authenticated_account_info = authenticated_account_info;
+ 
+   params.sync_manager_factory =
+@@ -644,7 +713,9 @@ void SyncServiceImpl::TryStartImpl(
      // Ensures that invalidations are enabled, e.g. when the sync was just
      // enabled or after the engine was stopped with clearing data. Note that
      // invalidations are not supported for local sync.
@@ -1269,7 +1258,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
    }
  
    engine_->Initialize(std::move(params));
-@@ -741,12 +809,16 @@ std::unique_ptr<SyncEngine> SyncServiceImpl::ResetEngine(
+@@ -725,12 +796,16 @@ std::unique_ptr<SyncEngine> SyncServiceImpl::ResetEngine(
        RemoveClientFromServer();
        break;
      case ShutdownReason::DISABLE_SYNC_AND_CLEAR_DATA: {
@@ -1288,7 +1277,7 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
        break;
    }
  
-@@ -1585,6 +1657,12 @@ SyncServiceImpl::GetSetupInProgressHandle() {
+@@ -1647,6 +1722,12 @@ SyncServiceImpl::GetSetupInProgressHandle() {
                            weak_factory_.GetWeakPtr()));
  }
  
@@ -1301,8 +1290,37 @@ index 1726d1bce505b6afb500c2176182e9f2d7ced568..d7024f54f9872b5965c62c08f19818a6
  bool SyncServiceImpl::IsLocalSyncEnabled() const {
    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
    return sync_prefs_.IsLocalSyncEnabled();
+@@ -2023,7 +2104,8 @@ void SyncServiceImpl::OnInitialSyncFeatureSetupCompleted() {
+ void SyncServiceImpl::OnAccountsCookieDeletedByUserAction() {
+   // Pass an empty `signin::AccountsInCookieJarInfo` to simulate empty cookies.
+   MaybeClearAccountKeyedPreferences(
+-      identity_manager_, signin::AccountsInCookieJarInfo(), *user_settings_);
++      identity_manager_, signin::AccountsInCookieJarInfo(), *user_settings_,
++      !!auth_manager_->custom_account_source());
+ }
+ 
+ void SyncServiceImpl::OnAccountsInCookieUpdated(
+@@ -2063,7 +2145,7 @@ void SyncServiceImpl::OnPrimaryAccountChanged(
+       signin::PrimaryAccountChangeEvent::Type::kCleared) {
+     MaybeClearAccountKeyedPreferences(
+         identity_manager_, identity_manager_->GetAccountsInCookieJar(),
+-        *user_settings_);
++        *user_settings_, !!auth_manager_->custom_account_source());
+   }
+ }
+ 
+@@ -2101,7 +2183,8 @@ void SyncServiceImpl::OnAccountsInCookieUpdatedWithCallback(
+     base::OnceClosure callback) {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+   MaybeClearAccountKeyedPreferences(
+-      identity_manager_, accounts_in_cookie_jar_info, *user_settings_);
++      identity_manager_, accounts_in_cookie_jar_info, *user_settings_,
++      !!auth_manager_->custom_account_source());
+ 
+   if (!engine_ || !engine_->IsInitialized()) {
+     return;
 diff --git a/components/sync/service/sync_service_impl.h b/components/sync/service/sync_service_impl.h
-index b963a2639297fdb169017709b1ef6193ad20af76..2d52d0321caa841a8c2729b8a9964eadaba882bd 100644
+index 6dceb3b320a2e37f06c15bb73f21ad2d533b1cf3..1da0a6417d36c9f2685e20d74f08ada3c3018556 100644
 --- a/components/sync/service/sync_service_impl.h
 +++ b/components/sync/service/sync_service_impl.h
 @@ -41,6 +41,7 @@
@@ -1331,7 +1349,7 @@ index b963a2639297fdb169017709b1ef6193ad20af76..2d52d0321caa841a8c2729b8a9964ead
    CoreAccountInfo GetAccountInfo() const override;
    bool HasSyncConsent() const override;
    GoogleServiceAuthError GetAuthError() const override;
-@@ -369,6 +374,15 @@ class SyncServiceImpl : public SyncService,
+@@ -375,6 +380,15 @@ class SyncServiceImpl : public SyncService,
    // Called when configuration is complete.
    void StartSyncingWithServer();
  
@@ -1347,7 +1365,7 @@ index b963a2639297fdb169017709b1ef6193ad20af76..2d52d0321caa841a8c2729b8a9964ead
    // Notify all observers that a change has occurred.
    void NotifyObservers();
  
-@@ -471,7 +485,8 @@ class SyncServiceImpl : public SyncService,
+@@ -479,7 +493,8 @@ class SyncServiceImpl : public SyncService,
    const std::string debug_identifier_;
  
    // This specifies where to find the sync server.
@@ -1358,18 +1376,18 @@ index b963a2639297fdb169017709b1ef6193ad20af76..2d52d0321caa841a8c2729b8a9964ead
    // A utility object containing logic and state relating to encryption.
    SyncServiceCrypto crypto_;
 diff --git a/components/sync/service/sync_service_impl_unittest.cc b/components/sync/service/sync_service_impl_unittest.cc
-index 78d104372f08485d1a57af21149f11d21c90cd65..02159c700da310e493bb4a067e8329db8ac93c87 100644
+index 0bc0a515ac9c22624914f4ab88eb0c75fbdcf3fe..da6c6f87f4e518e00b0943054c5969ed8dccfa27 100644
 --- a/components/sync/service/sync_service_impl_unittest.cc
 +++ b/components/sync/service/sync_service_impl_unittest.cc
-@@ -6,6 +6,7 @@
- 
+@@ -7,6 +7,7 @@
+ #include <cstdint>
  #include <map>
  #include <memory>
 +#include <optional>
  #include <string>
  #include <utility>
- 
-@@ -56,7 +57,10 @@
+ #include <vector>
+@@ -60,7 +61,10 @@
  #include "components/sync/test/sync_service_impl_bundle.h"
  #include "components/sync_preferences/testing_pref_service_syncable.h"
  #include "components/trusted_vault/test/fake_trusted_vault_client.h"
@@ -1380,7 +1398,7 @@ index 78d104372f08485d1a57af21149f11d21c90cd65..02159c700da310e493bb4a067e8329db
  #include "testing/gmock/include/gmock/gmock.h"
  #include "testing/gtest/include/gtest/gtest.h"
  
-@@ -87,6 +91,42 @@ namespace {
+@@ -91,6 +95,42 @@ namespace {
  
  constexpr char kTestUser[] = "test_user@gmail.com";
  
@@ -1423,7 +1441,7 @@ index 78d104372f08485d1a57af21149f11d21c90cd65..02159c700da310e493bb4a067e8329db
  // Construction parameters for FakeDataTypeController.
  struct FakeControllerInitParams {
    DataType data_type;
-@@ -208,6 +248,26 @@ class SyncServiceImplTest : public ::testing::Test {
+@@ -212,6 +252,26 @@ class SyncServiceImplTest : public ::testing::Test {
          std::move(registered_types_controller_params)));
    }
  
@@ -1504,10 +1522,10 @@ index 78d104372f08485d1a57af21149f11d21c90cd65..02159c700da310e493bb4a067e8329db
         ShouldNotStopListeningPermanentlyOnShutdownBrowserAndKeepData) {
    SignInWithSyncConsent();
 diff --git a/components/sync/service/sync_service_utils.cc b/components/sync/service/sync_service_utils.cc
-index 57a480752f319808e5b7e6c75027603ebcd00343..a6e1e99035db8b1cf69fa2da4e2a0591947ad1db 100644
+index 009c5c5387408476dba3ce60675d7a2d386134ae..6308feeb0fee3d310cde5195726de51bcd792007 100644
 --- a/components/sync/service/sync_service_utils.cc
 +++ b/components/sync/service/sync_service_utils.cc
-@@ -15,8 +15,10 @@ namespace syncer {
+@@ -16,8 +16,10 @@ namespace syncer {
  
  UploadState GetUploadToGoogleState(const SyncService* sync_service,
                                     DataType type) {
@@ -1521,10 +1539,10 @@ index 57a480752f319808e5b7e6c75027603ebcd00343..a6e1e99035db8b1cf69fa2da4e2a0591
    }
  
 diff --git a/components/sync/service/sync_service_utils_unittest.cc b/components/sync/service/sync_service_utils_unittest.cc
-index 95129f7f488bec436e5ec9dec8e553c4c1ad0962..e198c1704119ed236f7948c5d76b927f94e5cb7e 100644
+index 3154b8a303082689643137475116d90829146cc2..3c8cc91a90916e2a3c4e13d08a1d27393bf8fc37 100644
 --- a/components/sync/service/sync_service_utils_unittest.cc
 +++ b/components/sync/service/sync_service_utils_unittest.cc
-@@ -124,6 +124,25 @@ TEST(SyncServiceUtilsTest, UploadToGoogleDisabledIfLocalSyncEnabled) {
+@@ -125,6 +125,25 @@ TEST(SyncServiceUtilsTest, UploadToGoogleDisabledIfLocalSyncEnabled) {
              GetUploadToGoogleState(&service, syncer::BOOKMARKS));
  }
  
@@ -1551,7 +1569,7 @@ index 95129f7f488bec436e5ec9dec8e553c4c1ad0962..e198c1704119ed236f7948c5d76b927f
    TestSyncService service;
    service.GetUserSettings()->SetSelectedTypes(
 diff --git a/components/sync/service/sync_user_settings_impl.cc b/components/sync/service/sync_user_settings_impl.cc
-index 2cc72205ef6538f2c183cb215a5fbb4113ba6eed..a5311ce85e8dc526243f45855f21e44f31591556 100644
+index 9751d6122d107d61cd1b94bb2e35765688e751aa..98ff50b130b06103e413fdafaf400a17dc87a0ce 100644
 --- a/components/sync/service/sync_user_settings_impl.cc
 +++ b/components/sync/service/sync_user_settings_impl.cc
 @@ -88,6 +88,14 @@ void SyncUserSettingsImpl::SetInitialSyncFeatureSetupComplete() {
@@ -1599,10 +1617,10 @@ index 2cc72205ef6538f2c183cb215a5fbb4113ba6eed..a5311ce85e8dc526243f45855f21e44f
            type, is_type_on, delegate_->GetSyncAccountInfoForPrefs().gaia);
  #if BUILDFLAG(IS_CHROMEOS)
 diff --git a/components/sync/test/test_sync_service.cc b/components/sync/test/test_sync_service.cc
-index 60d4da95d4326e0c24c209d7c47dd0a3ee915a63..a6364c55cb7f913913afe30f78331cd0581f8bbe 100644
+index d5385742054bd0258d10e3a259fe384fa81fcc87..d7eb8095ef4fa3e0526be9de518addb94c3e1884 100644
 --- a/components/sync/test/test_sync_service.cc
 +++ b/components/sync/test/test_sync_service.cc
-@@ -294,6 +294,10 @@ SyncService::UserActionableError TestSyncService::GetUserActionableError()
+@@ -301,6 +301,10 @@ SyncService::UserActionableError TestSyncService::GetUserActionableError()
    return UserActionableError::kNone;
  }
  
@@ -1614,7 +1632,7 @@ index 60d4da95d4326e0c24c209d7c47dd0a3ee915a63..a6364c55cb7f913913afe30f78331cd0
    return local_sync_enabled_;
  }
 diff --git a/components/sync/test/test_sync_service.h b/components/sync/test/test_sync_service.h
-index 6d335271c1fe7ddd8697dda4616eac361a2476ad..2f0b1a0c52fef4fbf935e18f7e4ee1c2000e7c92 100644
+index 392ecc27abfec5b521043e2713e813a59235bd8c..4b8f573b052c30b4db91a31e07425b7c4cfd568b 100644
 --- a/components/sync/test/test_sync_service.h
 +++ b/components/sync/test/test_sync_service.h
 @@ -76,6 +76,11 @@ class TestSyncService : public SyncService {
@@ -1629,7 +1647,7 @@ index 6d335271c1fe7ddd8697dda4616eac361a2476ad..2f0b1a0c52fef4fbf935e18f7e4ee1c2
    // Setters to mimic common auth error scenarios. Note that these functions
    // may change the transport state, as returned by GetTransportState().
    // SetSignedOut() resets the auth error.
-@@ -133,6 +138,7 @@ class TestSyncService : public SyncService {
+@@ -134,6 +139,7 @@ class TestSyncService : public SyncService {
    TransportState GetTransportState() const override;
    UserActionableError GetUserActionableError() const override;
    bool IsLocalSyncEnabled() const override;
@@ -1637,7 +1655,7 @@ index 6d335271c1fe7ddd8697dda4616eac361a2476ad..2f0b1a0c52fef4fbf935e18f7e4ee1c2
    CoreAccountInfo GetAccountInfo() const override;
    bool HasSyncConsent() const override;
    GoogleServiceAuthError GetAuthError() const override;
-@@ -209,6 +215,7 @@ class TestSyncService : public SyncService {
+@@ -212,6 +218,7 @@ class TestSyncService : public SyncService {
    TransportState max_transport_state_ = TransportState::ACTIVE;
    bool has_persistent_auth_error_ = false;
    bool local_sync_enabled_ = false;

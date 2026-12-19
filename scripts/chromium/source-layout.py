@@ -7,29 +7,40 @@ The project's changes to Chromium live in the repository folder chromium/:
   chromium/patches/series            patch order, one name per line
   chromium/patches/NNNN-*.patch      edits to Chromium files, one patch per feature
   chromium/branding/rules.json       product-name changes generated from rules
-  chromium/layout.json               which patch a changed Chromium file belongs to,
+  chromium/layout.json               the base Chromium commit this folder is made for,
+                                     which patch a changed Chromium file belongs to,
                                      where new files may live, the ignore list
   chromium/FINGERPRINT               one hash for the whole folder
 
-Result = pinned Chromium base, then the branding rules, then the patches in
+Result = the layout's Chromium base commit (layout.json "base"), then the branding rules, then the patches in
 series order (strict: no offsets, no reduced context), then the overlay files.
 
-Commands (all accept --layout, --fork and --base):
+Commands (all accept --layout or --layout-rev, --fork and --base):
   fingerprint [--write|--check|--rev REV]
                                   hash of paths, modes, contents and order
-  check                           static consistency of the folder (no Chromium needed)
+  check [--pin]                   static consistency of the folder (no Chromium needed);
+                                  --pin also requires the deps/chromium gitlink at HEAD to be the base
+  base [--field F]                print the base commit (or its version, tag, upstream)
   tree                            git tree id the folder produces on the base
   apply [--dry-run]               turn a clean pinned checkout into the full tree
   export [--check] [--unsorted]   regenerate the folder from a working tree
-  equal [--reference-patch F | --reference-rev REV[:PATH] | --reference-tree T]
+  equal [--legacy | --reference-patch F | --reference-rev REV[:PATH] | --reference-tree T]
                                   prove the folder gives the same git tree as a
-                                  reference (default: the old single patch at commit 21bc619)
+                                  reference (a default exists only for the legacy 155 base)
+
+The base commit is recorded in layout.json, so one checkout of the right commit is all that
+is needed; --base is only accepted when it is that commit (--allow-other-base lifts this for an
+upgrade trial on a newer Chromium). To check an OLDER layout (for
+example the one for the previous Chromium), read it from git history instead of the working
+tree: --layout-rev REV materialises chromium/ as committed at REV (its own base commit, or the
+deps/chromium gitlink at REV for layouts that predate the "base" record).
 
 Nothing here ever modifies the fork's index, refs or objects: every git command
 runs with a temporary index and a temporary object directory. Only `apply` writes
 files in the fork's working tree. Needs git and python3 (3.7+); no GNU tools.
 """
 import argparse
+import atexit
 import fnmatch
 import hashlib
 import json
@@ -58,8 +69,15 @@ GIT_CONFIG = ["-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "core.quote
 # (--exclude-per-directory also reads uncommitted .gitignore files; Repo.stray_gitignores reports those.)
 PER_DIR_IGNORE = "--exclude-per-directory=.gitignore"
 # The single 78,000-line patch this layout replaced, kept in history: the default reference.
+# --- LEGACY (Chromium 155.0.8052.0) -----------------------------------------------------------
+# Everything below that names the old pin is kept only so the 155 layout and the old single
+# patch can still be compared from git history (`--layout-rev`, `equal`). Nothing else may use it.
+LEGACY_BASE = "f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1"
+LEGACY_LAYOUT_REV = "a92b45a15b74fce990ca08fc6ad3c60c099f2e85"   # last commit with the 155 chromium/ folder
 LEGACY_PATCH_PATH = "scripts/chromium/macos-source.patch"
 LEGACY_REFERENCE = "21bc6193264f621caf75c6d51fbcaced48a6441b:" + LEGACY_PATCH_PATH
+# --- end of the legacy section -------------------------------------------------------------------
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 PATCH_NAME = re.compile(r"^[0-9]{4}-[a-z0-9][a-z0-9-]*\.patch$")
 
 
@@ -170,8 +188,9 @@ def list_files(top):
 
 
 class Layout:
-    def __init__(self, root):
+    def __init__(self, root, from_rev=None):
         self.root = os.path.abspath(root)
+        self.from_rev = from_rev       # set when materialised from git history (--layout-rev)
         self.overlay_dir = os.path.join(self.root, "overlay")
         self.patches_dir = os.path.join(self.root, "patches")
         self.series_file = os.path.join(self.patches_dir, "series")
@@ -186,6 +205,10 @@ class Layout:
         if self._conf is None:
             self._conf = load_conf(self.conf_file)
         return self._conf
+
+    def base(self):
+        """The recorded base record, or None for a layout that predates it."""
+        return self.conf().get("base")
 
     def rules(self):
         if self._rules is None:
@@ -283,8 +306,18 @@ def expect_keys(obj, allowed, required, what):
 
 def load_conf(path):
     conf = load_json(path, "layout.json")
-    expect_keys(conf, ["format", "unsorted_patch", "ignore", "overlay", "patches"],
+    expect_keys(conf, ["format", "base", "unsorted_patch", "ignore", "overlay", "patches"],
                 ["format", "unsorted_patch", "ignore", "overlay", "patches"], "layout.json")
+    if "base" in conf:
+        # Layouts committed before the base record existed (format 1 without "base") still load, so
+        # they can be checked from git history; the working-tree layout always has it (check requires it).
+        expect_keys(conf["base"], ["commit", "version", "tag", "upstream"],
+                    ["commit", "version", "tag", "upstream"], "layout.json base")
+        if not COMMIT_RE.match(str(conf["base"]["commit"])):
+            raise LayoutError("layout.json base.commit must be a full 40-character commit id")
+        for key in ("version", "tag", "upstream"):
+            if not isinstance(conf["base"][key], str) or not conf["base"][key].strip():
+                raise LayoutError("layout.json base.%s must be a non-empty string" % key)
     if conf["format"] != FORMAT:
         raise LayoutError("layout.json: unsupported format %r" % (conf["format"],))
     if not PATCH_NAME.match(str(conf["unsorted_patch"])):
@@ -772,9 +805,82 @@ def clean_stderr(raw):
 # Resolving the arguments
 # ---------------------------------------------------------------------------
 
+_TEMP_LAYOUTS = []
+
+
+def _cleanup_temp_layouts():
+    while _TEMP_LAYOUTS:
+        shutil.rmtree(_TEMP_LAYOUTS.pop(), ignore_errors=True)
+
+
+atexit.register(_cleanup_temp_layouts)
+
+
+def layout_from_revision(project, rev):
+    """Materialise chromium/ as committed at REV in a temporary folder (deleted at exit)."""
+    tmp = tempfile.mkdtemp(prefix="cc-layout-rev-")
+    _TEMP_LAYOUTS.append(tmp)
+    arch = subprocess.run(["git", "-C", project] + GIT_CONFIG + ["archive", "--format=tar", rev, "chromium"],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if arch.returncode or not arch.stdout:
+        raise LayoutError("cannot read chromium/ at %s from the project history (%s)"
+                          % (rev, clean_stderr(arch.stderr) or "no such folder"))
+    proc = subprocess.run(["tar", "-x", "-C", tmp], input=arch.stdout, stderr=subprocess.PIPE)
+    if proc.returncode:
+        raise LayoutError("cannot unpack chromium/ at %s: %s" % (rev, clean_stderr(proc.stderr)))
+    return Layout(os.path.join(tmp, "chromium"), from_rev=rev)
+
+
+def open_layout(args):
+    """The layout folder named by --layout / --layout-rev, else the working tree's chromium/."""
+    rev = getattr(args, "layout_rev", None)
+    if rev and getattr(args, "layout", None):
+        raise LayoutError("use either --layout or --layout-rev, not both")
+    if rev:
+        return layout_from_revision(script_repo_root(), rev)
+    return Layout(args.layout or os.path.join(script_repo_root(), "chromium"))
+
+
+def gitlink_at(project, rev):
+    out = subprocess.run(["git", "-C", project] + GIT_CONFIG + ["rev-parse", "%s:deps/chromium" % rev],
+                         capture_output=True, text=True)
+    if out.returncode or not COMMIT_RE.match(out.stdout.strip()):
+        return None
+    return out.stdout.strip()
+
+
+def resolve_base(layout, args):
+    """The base commit: the layout's own record. --base may only restate it."""
+    given = getattr(args, "base", None)
+    rec = layout.base()
+    if rec:
+        if given and given != rec["commit"]:
+            if not getattr(args, "allow_other_base", False):
+                raise LayoutError("this layout is made for Chromium %s (%s) but --base is %s; a layout only applies "
+                                  "to its own base. To look at an older layout use --layout-rev REV (its base comes "
+                                  "from git history); to try the layout on a newer Chromium (an upgrade trial) add "
+                                  "--allow-other-base." % (rec["version"], rec["commit"], given))
+            warn("warning: trial on %s, not on the layout's own base %s (%s)" % (given, rec["commit"], rec["version"]))
+            return given
+        return rec["commit"]
+    # A layout that predates the base record (only possible from git history): its base is the
+    # deps/chromium gitlink of the revision it was committed at, unless --base says otherwise.
+    if given:
+        return given
+    project = None
+    try:
+        project = script_repo_root()
+    except LayoutError:
+        pass
+    rev = layout.from_rev or "HEAD"
+    base = gitlink_at(project or ".", rev) if project else None
+    if not base:
+        raise LayoutError("this layout has no base record and %s:deps/chromium cannot be read; pass --base REV" % rev)
+    return base
+
+
 def resolve_context(args, need_repo):
-    root = args.layout or os.path.join(script_repo_root(), "chromium")
-    layout = Layout(root)
+    layout = open_layout(args)
     if not need_repo:
         return layout, None
     project = None
@@ -785,13 +891,16 @@ def resolve_context(args, need_repo):
     fork = args.fork or os.environ.get("CC_FORK_DIR") or (os.path.join(project, "deps", "chromium") if project else None)
     if not fork:
         raise LayoutError("no Chromium checkout: pass --fork DIR")
-    base = args.base
-    if not base:
-        out = subprocess.run(["git", "-C", project or ".", "rev-parse", "HEAD:deps/chromium"],
-                             capture_output=True, text=True)
-        if out.returncode or not re.match(r"^[0-9a-f]{40}$", out.stdout.strip()):
-            raise LayoutError("cannot read the pinned Chromium revision (HEAD:deps/chromium); pass --base REV")
-        base = out.stdout.strip()
+    given = getattr(args, "base", None)
+    if given and not COMMIT_RE.match(given):
+        # A symbolic --base (HEAD, a tag, a branch) means the commit it names in the checkout; the layout's
+        # base record is compared with that commit, never with the spelling.
+        resolved = subprocess.run(["git", "rev-parse", "--verify", "--quiet", given + "^{commit}"], cwd=fork,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        if resolved.returncode != 0 or not resolved.stdout.strip():
+            raise LayoutError("--base %s does not name a commit in %s" % (given, fork))
+        args.base = resolved.stdout.strip()
+    base = resolve_base(layout, args)
     return layout, Repo(fork, base, getattr(args, "object_dir", None))
 
 
@@ -1063,6 +1172,8 @@ def current_files(layout):
 
 
 def cmd_export(args):
+    if getattr(args, "layout_rev", None):
+        raise LayoutError("export writes the layout folder; it cannot write to a layout read with --layout-rev")
     layout, repo = resolve_context(args, True)
     with repo:
         plan = plan_export(repo, layout, args.unsorted)
@@ -1245,6 +1356,10 @@ def cmd_apply(args):
 # ---------------------------------------------------------------------------
 
 def cmd_equal(args):
+    if args.legacy:
+        if args.layout_rev or args.layout:
+            raise LayoutError("--legacy already means the 155 layout at %s" % LEGACY_LAYOUT_REV[:12])
+        args.layout_rev = LEGACY_LAYOUT_REV
     layout, repo = resolve_context(args, True)
     with repo:
         if args.reference_tree:
@@ -1254,6 +1369,10 @@ def cmd_equal(args):
             if args.reference_patch:
                 patch, ref_label = args.reference_patch, "patch %s" % args.reference_patch
             else:
+                if not args.reference_rev and repo.base_commit != LEGACY_BASE:
+                    raise LayoutError("there is no default reference for this base (%s); the old single patch only "
+                                      "exists for the legacy 155 base. Pass --reference-patch, --reference-rev or "
+                                      "--reference-tree." % (repo.base_commit or "tree")[:12])
                 spec = args.reference_rev or LEGACY_REFERENCE
                 patch = os.path.join(repo.tmp, "reference.patch")
                 rev, _, rel = spec.partition(":")
@@ -1289,7 +1408,7 @@ def cmd_tree(args):
 
 
 def cmd_fingerprint(args):
-    layout = Layout(args.layout or os.path.join(script_repo_root(), "chromium"))
+    layout = open_layout(args)
     if args.rev:
         top = subprocess.run(["git", "-C", layout.root, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
         if top.returncode:
@@ -1315,14 +1434,36 @@ def cmd_fingerprint(args):
     return 0
 
 
+def cmd_base(args):
+    layout = open_layout(args)
+    rec = layout.base()
+    if not rec:
+        raise LayoutError("this layout has no base record (it predates it); see --layout-rev and `check`")
+    say(rec[args.field])
+    return 0
+
+
 def cmd_check(args):
-    layout = Layout(args.layout or os.path.join(script_repo_root(), "chromium"))
+    layout = open_layout(args)
     problems = check_layout(layout)
+    if layout.base() is None and not layout.from_rev:
+        problems.append("layout.json has no \"base\" record (commit, version, tag, upstream)")
+    if args.pin:
+        rec = layout.base()
+        pinned = gitlink_at(script_repo_root(), "HEAD")
+        if not rec:
+            problems.append("--pin: the layout has no base record to compare with")
+        elif pinned != rec["commit"]:
+            problems.append("--pin: the deps/chromium gitlink at HEAD is %s but the layout is made for %s (%s). "
+                            "Push that commit to the fork and move the gitlink to it (see the task README)."
+                            % (pinned or "unreadable", rec["commit"], rec["version"]))
     if problems:
         warn("layout problems:\n  " + "\n  ".join(problems))
         return 1
-    say("Layout OK (%d patch(es), %d overlay file(s), fingerprint %s)"
-        % (len(layout.series()), len(layout.overlay_files()), layout.fingerprint()))
+    rec = layout.base()
+    say("Layout OK (%d patch(es), %d overlay file(s), fingerprint %s, base %s)"
+        % (len(layout.series()), len(layout.overlay_files()), layout.fingerprint(),
+           ("%s %s" % (rec["version"], rec["commit"][:12])) if rec else "unrecorded (legacy layout)"))
     return 0
 
 
@@ -1330,8 +1471,13 @@ def build_parser():
     def common_options(**kw):
         common = argparse.ArgumentParser(add_help=False, **kw)
         common.add_argument("--layout", help="the layout folder (default: <repo>/chromium)")
+        common.add_argument("--layout-rev", metavar="REV", help="use chromium/ as committed at this git revision "
+                            "(to check an older layout, such as the one for the previous Chromium, from history)")
         common.add_argument("--fork", help="Chromium checkout (default: $CC_FORK_DIR or <repo>/deps/chromium)")
-        common.add_argument("--base", help="base revision (default: the commit pinned by deps/chromium at HEAD)")
+        common.add_argument("--base", help="base revision (default and only allowed value: the base recorded in "
+                            "layout.json; for a layout from history without one, the gitlink at that revision)")
+        common.add_argument("--allow-other-base", action="store_true", help="let --base name a commit other than the "
+                            "layout's base (an upgrade trial: what fails on a newer Chromium); never for a result to ship")
         common.add_argument("--object-dir", help="keep the generated git objects in this directory, so the tree "
                             "ids stay resolvable afterwards (default: a temporary directory that is deleted)")
         return common
@@ -1344,7 +1490,10 @@ def build_parser():
     p.add_argument("--write", action="store_true", help="record it in chromium/FINGERPRINT")
     p.add_argument("--check", action="store_true", help="fail if it differs from chromium/FINGERPRINT")
     p.add_argument("--rev", help="fingerprint the folder as committed at this git revision instead of the files on disk")
-    sub.add_parser("check", parents=[common], help="static consistency of the folder")
+    p = sub.add_parser("check", parents=[common], help="static consistency of the folder")
+    p.add_argument("--pin", action="store_true", help="also require the deps/chromium gitlink at HEAD to be the layout's base")
+    p = sub.add_parser("base", parents=[common], help="print the layout's base commit")
+    p.add_argument("--field", choices=["commit", "version", "tag", "upstream"], default="commit")
     sub.add_parser("tree", parents=[common], help="print the git tree id the folder produces")
     p = sub.add_parser("apply", parents=[common], help="apply the folder to a clean pinned checkout")
     p.add_argument("--dry-run", action="store_true")
@@ -1352,10 +1501,13 @@ def build_parser():
     p.add_argument("--check", action="store_true", help="only report whether the folder is up to date")
     p.add_argument("--unsorted", action="store_true", help="put unassigned changed Chromium files in the unsorted patch")
     p = sub.add_parser("equal", parents=[common], help="prove tree equality against a reference")
+    p.add_argument("--legacy", action="store_true", help="compare the legacy 155 layout, read from git history "
+                   "(%s), with the old single patch; needs a checkout holding the 155 base %s"
+                   % (LEGACY_LAYOUT_REV[:12], LEGACY_BASE[:12]))
     p.add_argument("--reference-patch", help="patch file applied to the base")
     p.add_argument("--reference-rev", metavar="REV[:PATH]",
                    help="patch read from the project's git history, PATH defaulting to scripts/chromium/"
-                        "macos-source.patch (default: the single-patch layout at %s)" % LEGACY_REFERENCE[:12])
+                        "macos-source.patch (only the legacy 155 base has a default: the single-patch layout at %s)" % LEGACY_REFERENCE[:12])
     p.add_argument("--reference-tree", help="any tree-ish in the fork to compare with instead of a patch")
     return parser
 
@@ -1363,7 +1515,7 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     handlers = {"fingerprint": cmd_fingerprint, "check": cmd_check, "tree": cmd_tree, "apply": cmd_apply,
-                "export": cmd_export, "equal": cmd_equal}
+                "export": cmd_export, "equal": cmd_equal, "base": cmd_base}
     try:
         return handlers[args.command](args)
     except LayoutError as exc:

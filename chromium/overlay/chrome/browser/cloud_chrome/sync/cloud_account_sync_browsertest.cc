@@ -482,7 +482,7 @@ IN_PROC_BROWSER_TEST_F(CloudAccountSyncBrowserTest,
           ->GetRegisteredDataTypesForTest();
   for (syncer::DataType google_only :
        {syncer::AUTOFILL_WALLET_DATA, syncer::AUTOFILL_WALLET_METADATA,
-        syncer::AUTOFILL_WALLET_OFFER, syncer::AUTOFILL_WALLET_USAGE,
+        syncer::AUTOFILL_WALLET_USAGE,
         syncer::AUTOFILL_WALLET_CREDENTIAL, syncer::SHARED_TAB_GROUP_DATA,
         syncer::SEND_TAB_TO_SELF}) {
     EXPECT_FALSE(registered.Has(google_only))

@@ -54,15 +54,20 @@ def edit_patch(source: Path, base: str, relative: str, text: str) -> bytes:
     return patch
 
 
-def write_layout(outer: Path, patch: bytes, overlay: dict[str, str]) -> None:
-    """Replace outer/chromium/ with a one-patch layout: the patch edits tracked files, overlay adds new ones."""
+def write_layout(outer: Path, patch: bytes, overlay: dict[str, str], base: str) -> None:
+    """Replace outer/chromium/ with a one-patch layout: the patch edits tracked files, overlay adds new ones.
+
+    Like the real layout it carries a base record (the fork commit it is made for); the layout tool
+    refuses any other --base, so the fixture must exercise that check too."""
     folder = outer / MODULE.LAYOUT
     if folder.exists():
         shutil.rmtree(folder)
     (folder / "patches").mkdir(parents=True)
     (folder / "branding").mkdir()
     (folder / "layout.json").write_text(json.dumps({
-        "format": 1, "unsorted_patch": "9900-unsorted.patch", "ignore": [], "overlay": ["*.txt"],
+        "format": 1,
+        "base": {"commit": base, "version": "1.0.0.0", "tag": "1.0.0.0", "upstream": "https://example.invalid/chromium/src"},
+        "unsorted_patch": "9900-unsorted.patch", "ignore": [], "overlay": ["*.txt"],
         "patches": [{"name": "0100-fixture.patch", "description": "Fixture edit.", "paths": ["header.h", "base.txt"]}]}))
     (folder / "branding" / "rules.json").write_text(json.dumps({"format": 1, "files": []}))
     (folder / "patches" / "series").write_text("0100-fixture.patch\n")
@@ -165,14 +170,15 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
 
             init_repo(outer)
             (outer / "deps").mkdir()
-            write_layout(outer, old_patch, {})
-            recipe_files = [MODULE.CHECKPOINT_READER, "infra/ci/run-with-checkpoint-budget.py",
-                            "infra/ci/build-linux-fork.sh", "infra/worker-image/stage-fork-browser.py"]
-            for relative in recipe_files:
+            write_layout(outer, old_patch, {}, fork)
+            # The real recipe list of the platform (the GN arguments file and its reader included).
+            for relative in MODULE.recipe_files("linux"):
                 target = outer / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if relative == MODULE.CHECKPOINT_READER:
                     target.write_bytes((HERE / "chromium-build-checkpoint.py").read_bytes())
+                elif relative.startswith("infra/ci/gn-args"):
+                    target.write_bytes((REPO / relative).read_bytes())
                 else:
                     target.write_text("fixed recipe fixture\n")
             old_head = commit(outer, "previous main", fork)
@@ -247,7 +253,7 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             self.assertEqual(create.returncode, 0, create.stdout)
             shutil.rmtree(output)
 
-            write_layout(outer, current_patch, {})
+            write_layout(outer, current_patch, {}, fork)
             current_head = commit(outer, "current main with header change", fork)
             subprocess.run(["git", "apply", "--binary", "--reverse"], cwd=source,
                            input=old_patch, check=True)
@@ -311,7 +317,7 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             buildflag_generator.write_bytes(original_generator)
             with tempfile.TemporaryDirectory(prefix="checkpoint-generator-delta-") as scratch:
                 for label, patch in (("current", current_patch), ("changed", changed_generator_patch)):
-                    write_layout(Path(scratch) / label, patch, {})
+                    write_layout(Path(scratch) / label, patch, {}, fork)
                 (Path(scratch) / "private").mkdir()
                 _, old_tree, changed_tree, git_env = MODULE.patch_delta(
                     source, Path(scratch) / "current" / MODULE.LAYOUT, Path(scratch) / "changed" / MODULE.LAYOUT,
@@ -436,9 +442,9 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             current_patch = edit_patch(source, fork, "base.txt", "value=2\n")
 
             init_repo(outer)
-            write_layout(outer, old_patch, {"old.txt": "old\n"})
+            write_layout(outer, old_patch, {"old.txt": "old\n"}, fork)
             old_head = commit(outer, "previous main", fork)
-            write_layout(outer, current_patch, {"new.txt": "new\n"})
+            write_layout(outer, current_patch, {"new.txt": "new\n"}, fork)
             current_head = commit(outer, "current main", fork)
             apply_layout(outer, source, fork)
             self.assertEqual((source / "base.txt").read_text(), "value=2\n")
@@ -500,7 +506,7 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             (outer / "scripts/chromium").mkdir(parents=True)
             (outer / "scripts/chromium/macos-source.patch").write_text("the old single patch\n")
             old_head = commit(outer, "single patch scheme", fork)
-            write_layout(outer, edit_patch(source, fork, "base.txt", "value=1\n"), {})
+            write_layout(outer, edit_patch(source, fork, "base.txt", "value=1\n"), {}, fork)
             current_head = commit(outer, "source layout folder", fork)
             apply_layout(outer, source, fork)
             with self.assertRaisesRegex(RuntimeError, "single-patch scheme has no such folder"):
@@ -584,6 +590,42 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                 MODULE.compatible_transition_identity(
                     expected, {"build_recipe_sha256": old_recipes}, outer=outer,
                     old_head=old_head, current_head=bad_recipe_head)
+
+    def test_recipe_includes_the_gn_arguments_file_of_each_platform(self) -> None:
+        for platform in ("linux", "macos"):
+            recipe = MODULE.recipe_files(platform)
+            self.assertIn(f"infra/ci/gn-args/{platform}.gn", recipe)
+            self.assertIn("infra/ci/gn-args.py", recipe)
+            self.assertNotIn(f"infra/ci/gn-args/{'macos' if platform == 'linux' else 'linux'}.gn", recipe)
+            for relative in recipe:
+                self.assertTrue((REPO / relative).is_file(), relative)
+
+    def test_a_changed_build_argument_makes_older_checkpoints_unusable(self) -> None:
+        """DCHECKs and codecs change every compiled object, so a checkpoint must not survive them."""
+        name = "infra/ci/gn-args/linux.gn"
+        with tempfile.TemporaryDirectory(prefix="gn-args-recipe-test-") as temp:
+            outer = Path(temp)
+            init_repo(outer)
+            (outer / name).parent.mkdir(parents=True)
+            (outer / name).write_text("is_debug=false\nsome_argument=true\n")
+            old_head = commit(outer, "argument on")
+            old_recipes = {name: hashlib.sha256((outer / name).read_bytes()).hexdigest()}
+            (outer / name).write_text("is_debug=false\nsome_argument=false\n")
+            current_head = commit(outer, "argument off")
+            expected = {"build_recipe_sha256": {name: hashlib.sha256((outer / name).read_bytes()).hexdigest()}}
+            with self.assertRaisesRegex(RuntimeError, f"checkpoint recipe changed incompatibly: {name}"):
+                MODULE.compatible_transition_identity(
+                    expected, {"build_recipe_sha256": old_recipes}, outer=outer,
+                    old_head=old_head, current_head=current_head)
+            # A checkpoint from before the arguments file existed has another recipe file set.
+            with self.assertRaisesRegex(RuntimeError, "checkpoint build recipe file set changed"):
+                MODULE.compatible_transition_identity(
+                    expected, {"build_recipe_sha256": {"infra/ci/build-linux-fork.sh": "0" * 64}}, outer=outer,
+                    old_head=old_head, current_head=current_head)
+            # Unchanged arguments stay compatible.
+            self.assertEqual(MODULE.compatible_transition_identity(
+                expected, {"build_recipe_sha256": expected["build_recipe_sha256"]}, outer=outer,
+                old_head=current_head, current_head=current_head)["build_recipe_sha256"], expected["build_recipe_sha256"])
 
     def test_recorded_smoke_recipe_digests_are_the_commit_that_made_the_change(self) -> None:
         """MACOS_SMOKE_PYTHONPATH_RECIPE names the exact old and new build-macos-fork.sh of one commit.

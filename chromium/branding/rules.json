@@ -15,7 +15,7 @@
             "Chromium\\ Authors",
             "as\\ Chromium,\\ with"
           ],
-          "count": 605,
+          "count": 582,
           "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\" and as Chromium, with."
         }
       ]
@@ -49,7 +49,7 @@
             "<!\\-\\-",
             "Chromium\\ Authors"
           ],
-          "count": 124,
+          "count": 123,
           "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
         }
       ]
@@ -124,7 +124,7 @@
             "Chromium\\ Authors",
             "use\\ by\\ Chromium\\ developers"
           ],
-          "count": 19,
+          "count": 22,
           "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\" and use by Chromium developers."
         }
       ]

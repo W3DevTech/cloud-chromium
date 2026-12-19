@@ -54,12 +54,14 @@ if [[ "$platform" == mac ]]; then
   git diff --exit-code --quiet "$revision" HEAD -- \
     .github/workflows/macos-fork-build.yml \
     infra/ci/build-macos-fork.sh infra/ci/verify-macos-fork.sh \
+    infra/ci/gn-args.py infra/ci/gn-args/macos.gn \
     infra/ci/run-with-checkpoint-budget.py \
     scripts/verify-sidebar-results.py \
     scripts/chromium/source-layout.py
 else
   git diff --exit-code --quiet "$revision" HEAD -- \
     infra/ci/run-with-checkpoint-budget.py \
+    infra/ci/gn-args.py infra/ci/gn-args/linux.gn \
     infra/worker-image/stage-fork-browser.py \
     scripts/chromium/source-layout.py
 

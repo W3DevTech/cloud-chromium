@@ -34,10 +34,10 @@ index 5582ae1d0febd9ad2d9ecc9d62c64390b89fb992..267f3b6c410c489d0bffb2445f956f6f
  // LINT.ThenChange(/tools/metrics/histograms/metadata/profile/enums.xml)
  
 diff --git a/chrome/browser/profiles/profiles_state.cc b/chrome/browser/profiles/profiles_state.cc
-index d1fcd93ded73cd102f7a2e257860eea701fed453..66439b6164996141770dcd5d54dc34a8c3bf70ca 100644
+index a8a67b1dc64d835e6acdaf94470db18c56387dac..6cf1e3191ed35efe78e527afb52f03bbd5c41f11 100644
 --- a/chrome/browser/profiles/profiles_state.cc
 +++ b/chrome/browser/profiles/profiles_state.cc
-@@ -83,8 +83,11 @@ void RegisterPrefs(PrefRegistrySimple* registry) {
+@@ -159,8 +159,11 @@ void RegisterPrefs(PrefRegistrySimple* registry) {
    registry->RegisterBooleanPref(prefs::kBrowserGuestModeEnforced, false);
    registry->RegisterBooleanPref(prefs::kBrowserAddPersonEnabled, true);
    registry->RegisterBooleanPref(prefs::kForceBrowserSignin, false);
@@ -51,12 +51,12 @@ index d1fcd93ded73cd102f7a2e257860eea701fed453..66439b6164996141770dcd5d54dc34a8
        prefs::kBrowserProfilePickerAvailabilityOnStartup,
        static_cast<int>(ProfilePicker::AvailabilityOnStartup::kEnabled));
 diff --git a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
-index b6cf0bffe2c5e05270dff10c6586a765c0a73134..6d04016e6e1850759564e23ace7ac69efd514142 100644
+index 8755288ddf66e32d7a1a79db3ea58db376627a14..7ae01a10186ab7dd0cb5163569b4bfba19b847cf 100644
 --- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
-@@ -83,7 +83,12 @@ export function getHtml(this: SettingsAppearancePageElement) {
-     <div class="hr" ?hidden="${!this.showHr_(
-         this.pageVisibility_.setTheme, this.pageVisibility_.homeButton)}">
+@@ -82,7 +82,12 @@ export function getHtml(this: SettingsAppearancePageElement) {
+         ?hidden="${!this.showHr_(
+             this.pageVisibility_.setTheme, this.pageVisibility_.homeButton)}">
      </div>
 -    <settings-toggle-button elide-label
 +    <settings-toggle-button id="spacesToggle"
@@ -66,13 +66,13 @@ index b6cf0bffe2c5e05270dff10c6586a765c0a73134..6d04016e6e1850759564e23ace7ac69e
 +    </settings-toggle-button>
 +    <settings-toggle-button elide-label class="hr"
          ?hidden="${!this.pageVisibility_.homeButton}"
-         pref-key="browser.show_home_button"
-         label="$i18n{showHomeButton}"
+         pref-key="browser.show_home_button" label="$i18n{showHomeButton}"
+         sub-label="${this.getShowHomeSubLabel_()}">
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
-index 684340e2ae22a97ffcbb010bc31c9f7c9433492e..7677636182912cf35c214942e5980af00ba91116 100644
+index dc66f4031d827e3f3b53fa38bd73bc37ab9f9a00..52e1f84eb8643fdf285f34761aa293af99cc9048 100644
 --- a/chrome/browser/sessions/session_restore.cc
 +++ b/chrome/browser/sessions/session_restore.cc
-@@ -1324,6 +1324,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1413,6 +1413,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
        }
      }
  
@@ -88,21 +88,22 @@ index 684340e2ae22a97ffcbb010bc31c9f7c9433492e..7677636182912cf35c214942e5980af0
        auto it = extra_data.find(
            tabs::TabStripModelSelectionState::kFocusedTabGroupIdKey);
 diff --git a/chrome/browser/ui/browser_live_tab_context.cc b/chrome/browser/ui/browser_live_tab_context.cc
-index b220ba6c8f4390cd0d770d6c4ff8175403825014..9c69573b3db525ebdcb9749c9c7973a00c8c7b1c 100644
+index 96d3d1acef115abea2b47408494c4e17cb82f1f2..d14c31dece73b188102ca44b8fb3439300c31ebe 100644
 --- a/chrome/browser/ui/browser_live_tab_context.cc
 +++ b/chrome/browser/ui/browser_live_tab_context.cc
-@@ -16,7 +16,10 @@
+@@ -17,8 +17,11 @@
  #include "base/uuid.h"
  #include "base/values.h"
  #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
  #include "chrome/browser/glic/glic_tab_restore_helper.h"
 +#include "chrome/browser/global_features.h"
  #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/sessions/session_service_utils.h"
-@@ -189,6 +192,19 @@ BrowserLiveTabContext::GetExtraDataForWindow() const {
+@@ -225,6 +228,19 @@ BrowserLiveTabContext::GetExtraDataForWindow() const {
          base::NumberToString(controller->GetUncollapsedWidth());
    }
  
@@ -121,8 +122,8 @@ index b220ba6c8f4390cd0d770d6c4ff8175403825014..9c69573b3db525ebdcb9749c9c7973a0
 +
    if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {
      if (std::optional<tab_groups::TabGroupId> focused_group =
-             tab_strip_model_->GetFocusedGroup()) {
-@@ -515,6 +531,13 @@ sessions::LiveTabContext* BrowserLiveTabContext::Create(
+             session_tab_group_utils::GetPersistableFocusedGroup(
+@@ -574,6 +590,13 @@ sessions::LiveTabContext* BrowserLiveTabContext::Create(
      }
    }
  
@@ -137,10 +138,10 @@ index b220ba6c8f4390cd0d770d6c4ff8175403825014..9c69573b3db525ebdcb9749c9c7973a0
      auto it = extra_data.find(
          tabs::TabStripModelSelectionState::kFocusedTabGroupIdKey);
 diff --git a/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc b/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc
-index 3b394efe9f13108a1e259f693b0385dbacaa8492..7666bbf0279c81c6ce1ecdd0559058d32ccd1216 100644
+index cdb36260f4d5cf60ddbe996538bfe63e8db5e17b..9568bf134aa4ea70888922f7863fd512e91d3687 100644
 --- a/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc
 +++ b/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc
-@@ -42,6 +42,7 @@ BrowserWindowCreateParams BrowserWindowCreateParams::Clone() const {
+@@ -43,6 +43,7 @@ BrowserWindowCreateParams BrowserWindowCreateParams::Clone() const {
    clone.vertical_tab_strip_collapsed = vertical_tab_strip_collapsed;
    clone.vertical_tab_strip_uncollapsed_width =
        vertical_tab_strip_uncollapsed_width;
@@ -149,7 +150,7 @@ index 3b394efe9f13108a1e259f693b0385dbacaa8492..7666bbf0279c81c6ce1ecdd0559058d3
  #if BUILDFLAG(IS_CHROMEOS)
    clone.display_id = display_id;
 diff --git a/chrome/browser/ui/browser_window/public/create_browser_window.h b/chrome/browser/ui/browser_window/public/create_browser_window.h
-index 6ecba965f89fdfb9d1ebacc318d8b7470e6ffaa3..9916d408d9823601014a7b5c61eb1d4e2b8bf198 100644
+index 0bf187196b16b542d99d7b26b4cdec9d554fca2c..e84be7500cac2b47d2b4b622159948114e4d77e7 100644
 --- a/chrome/browser/ui/browser_window/public/create_browser_window.h
 +++ b/chrome/browser/ui/browser_window/public/create_browser_window.h
 @@ -28,6 +28,14 @@ class WebContents;
@@ -167,7 +168,7 @@ index 6ecba965f89fdfb9d1ebacc318d8b7470e6ffaa3..9916d408d9823601014a7b5c61eb1d4e
  #if !BUILDFLAG(IS_ANDROID)
  class BrowserWindow;
  #endif
-@@ -170,6 +178,12 @@ struct BrowserWindowCreateParams {
+@@ -175,6 +183,12 @@ struct BrowserWindowCreateParams {
    // Specifies the width for the uncollapsed Vertical Tab Strip.
    std::optional<int> vertical_tab_strip_uncollapsed_width;
  
@@ -180,8 +181,21 @@ index 6ecba965f89fdfb9d1ebacc318d8b7470e6ffaa3..9916d408d9823601014a7b5c61eb1d4e
    // Specifies the focused tab group ID, if the window should be created in a
    // focused state.
    std::optional<tab_groups::TabGroupId> focused_tab_group_id;
+diff --git a/chrome/browser/ui/tabs/mock_vertical_tab_strip_state_controller.h b/chrome/browser/ui/tabs/mock_vertical_tab_strip_state_controller.h
+index 3b850011bf7b3621d0a2bcfbf3e86d0120a6d6d2..a1ffe3f2c5a74b950ef849839085d11bcc7d9a92 100644
+--- a/chrome/browser/ui/tabs/mock_vertical_tab_strip_state_controller.h
++++ b/chrome/browser/ui/tabs/mock_vertical_tab_strip_state_controller.h
+@@ -19,6 +19,8 @@ class MockVerticalTabStripStateController
+   MOCK_METHOD(void, SetDelegate, (Delegate*), (override));
+   MOCK_METHOD(bool, ShouldDisplayVerticalTabs, (), (const, override));
+   MOCK_METHOD(void, SetVerticalTabsEnabled, (bool), (override));
++  MOCK_METHOD(void, ForceVerticalTabsForSpaceLayout, (), (override));
++  MOCK_METHOD(bool, IsSpaceLayout, (), (const, override));
+   MOCK_METHOD(std::unique_ptr<ScopedEnableStateLock>,
+               GetEnableStateLock,
+               (),
 diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
-index 51202a38e94f2f5809e3cee97185602306d89499..af020407bc9a560004a39b872f24e05ea9e269dd 100644
+index 7dcdbcfdbf5f09b13c1060cbf78e78e2a1f5a82d..f9ab9df71fbcf0a2be41b38422557cc8a9abc402 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
 +++ b/chrome/browser/ui/tabs/tab_menu_model.cc
 @@ -16,6 +16,7 @@
@@ -192,7 +206,7 @@ index 51202a38e94f2f5809e3cee97185602306d89499..af020407bc9a560004a39b872f24e05e
  #include "chrome/browser/glic/browser_ui/glic_vector_icon_manager.h"
  #include "chrome/browser/glic/public/glic_enabling.h"
  #include "chrome/browser/glic/public/glic_keyed_service.h"
-@@ -480,6 +481,15 @@ void TabMenuModel::Build(int index) {
+@@ -510,6 +511,15 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
      }
    }
  
@@ -200,7 +214,7 @@ index 51202a38e94f2f5809e3cee97185602306d89499..af020407bc9a560004a39b872f24e05e
 +  if (num_tabs == 1 &&
 +      cloud_chrome::IsCloudBrowsingEnabled(tab_strip_->profile()) &&
 +      tab_strip_->IsContextMenuCommandEnabled(
-+          index, TabStripModel::CommandMoveToCloudSpace)) {
++          context_tab, TabStripModel::CommandMoveToCloudSpace)) {
 +    AddItemWithStringId(TabStripModel::CommandMoveToCloudSpace,
 +                        IDS_TAB_CXMENU_MOVE_TO_CLOUD_SPACE);
 +  }
@@ -209,10 +223,10 @@ index 51202a38e94f2f5809e3cee97185602306d89499..af020407bc9a560004a39b872f24e05e
    AddItemWithStringId(TabStripModel::CommandReload, IDS_TAB_CXMENU_RELOAD);
  
 diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
-index ca0afc6fd02f5124a956e145bdfec3f2bea12c81..e431bfc36615b6b6a4bd0e713838e3ca73a9da80 100644
+index 9a855747c23c7f62e34b71004df2cb68850cd7d0..ff2e5fb1d40a7193906625108c5bff34c474a38b 100644
 --- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
-@@ -24,6 +24,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+@@ -25,6 +25,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
    registry->RegisterBooleanPref(prefs::kOrganizerPanelPinnedToTabstrip, true);
    registry->RegisterBooleanPref(prefs::kEverythingMenuPinnedToTabstrip, true);
    registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
@@ -221,15 +235,15 @@ index ca0afc6fd02f5124a956e145bdfec3f2bea12c81..e431bfc36615b6b6a4bd0e713838e3ca
 +  // VerticalTabStripStateController::ForceVerticalTabsForSpaceLayout), so a
 +  // browser with Spaces off keeps the stock horizontal tab strip.
    registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, false);
-   registry->RegisterBooleanPref(
-       prefs::kVerticalTabsExpandOnHoverEnabled,
+   registry->RegisterBooleanPref(prefs::kVerticalTabsExpandOnHoverEnabled, true);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabledFirstTime, false);
 diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state.h b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
-index b46ad7ecdfff7f3cf106d6bdfe72230245f4aba1..cc825ae6472a298a78d60f64861e295d4e78fcdd 100644
+index 1cc98a4df8a6f3c2c5b394cfac44d826eb85bc9c..1bf23fd6531ea44eef1d1f75ab577b8a61e29993 100644
 --- a/chrome/browser/ui/tabs/vertical_tab_strip_state.h
 +++ b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
-@@ -9,6 +9,12 @@ namespace tabs {
- 
- inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 240;
+@@ -20,6 +20,12 @@ inline constexpr int kVerticalTabStripCollapseSnapWidth =
+     (kVerticalTabStripUncollapsedMinWidth + kVerticalTabStripCollapsedWidth) /
+     2;
  
 +// The Cloud Chromium Space layout sidebar drags between these widths
 +// (spaces layout spec §1). They also clamp a width restored for the window
@@ -240,23 +254,48 @@ index b46ad7ecdfff7f3cf106d6bdfe72230245f4aba1..cc825ae6472a298a78d60f64861e295d
  // Per-window state for the vertical tab strip.
  struct VerticalTabStripState {
    // Whether the vertical tab strip is collapsed.
-diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
-index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..518f9dc90a0a1a69bfc4e4e66ef257d53f2670f3 100644
---- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
-+++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
+index 4fcb26f9e68181c6ead71d8cb06283715632e06d..eaecfb40143ce15611346303e8eff6f2fdee5069 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
+@@ -61,6 +61,12 @@ class VerticalTabStripStateController {
+   virtual bool ShouldDisplayVerticalTabs() const = 0;
+   virtual void SetVerticalTabsEnabled(bool enabled) = 0;
+ 
++  // Cloud Chromium Space layout: keeps vertical tabs on for this window
++  // regardless of the profile's tab-strip preference, ignores mode switches,
++  // and disables expand-on-hover (a collapsed Space sidebar is fully hidden).
++  virtual void ForceVerticalTabsForSpaceLayout() = 0;
++  virtual bool IsSpaceLayout() const = 0;
++
+   virtual std::unique_ptr<ScopedEnableStateLock> GetEnableStateLock() = 0;
+ 
+   virtual bool IsCollapsed() const = 0;
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.cc b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.cc
+index 4eb92203f69338bab1a918655d530660cc3117f3..11cacca594baa39ab3549ab23d186904d9e8e1b2 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.cc
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.cc
 @@ -4,6 +4,7 @@
  
- #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.h"
  
 +#include <algorithm>
  #include <optional>
  
  #include "base/i18n/rtl.h"
-@@ -182,7 +183,28 @@ bool VerticalTabStripStateController::ShouldDisplayVerticalTabs() const {
+@@ -160,11 +161,36 @@ void VerticalTabStripStateControllerImpl::SetDelegate(Delegate* delegate) {
+   }
+ }
+ 
++bool VerticalTabStripStateControllerImpl::IsSpaceLayout() const {
++  return space_layout_;
++}
++
+ bool VerticalTabStripStateControllerImpl::ShouldDisplayVerticalTabs() const {
    return is_vertical_tabs_enabled_;
  }
  
-+void VerticalTabStripStateController::ForceVerticalTabsForSpaceLayout() {
++void VerticalTabStripStateControllerImpl::ForceVerticalTabsForSpaceLayout() {
 +  space_layout_ = true;
 +  is_vertical_tabs_enabled_ = true;
 +  is_expand_on_hover_enabled_ = false;
@@ -274,33 +313,33 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..518f9dc90a0a1a69bfc4e4e66ef257d5
 +  UpdateCollapseActionItem();
 +}
 +
- void VerticalTabStripStateController::SetVerticalTabsEnabled(bool enabled) {
+ void VerticalTabStripStateControllerImpl::SetVerticalTabsEnabled(bool enabled) {
 +  if (space_layout_) {
 +    return;
 +  }
    // If the user already has a pending mode switch, but tries to change tab
    // strip mode again, ensure the toast is displayed.
    if (enable_state_lock_count_ > 0 && enabled != is_vertical_tabs_enabled_ &&
-@@ -243,7 +265,7 @@ void VerticalTabStripStateController::SetUncollapsedWidth(int width) {
+@@ -225,7 +251,7 @@ void VerticalTabStripStateControllerImpl::SetUncollapsedWidth(int width) {
  }
  
- bool VerticalTabStripStateController::IsExpandOnHoverEnabled() const {
+ bool VerticalTabStripStateControllerImpl::IsExpandOnHoverEnabled() const {
 -  return is_expand_on_hover_enabled_;
 +  return is_expand_on_hover_enabled_ && !space_layout_;
  }
  
- void VerticalTabStripStateController::SetExpandOnHoverEnabled(bool enabled) {
-@@ -310,6 +332,9 @@ void VerticalTabStripStateController::NotifyModeChanged() {
+ void VerticalTabStripStateControllerImpl::SetExpandOnHoverEnabled(
+@@ -258,6 +284,9 @@ void VerticalTabStripStateControllerImpl::NotifyCollapseChanged() {
  }
  
- void VerticalTabStripStateController::OnModeChanged() {
+ void VerticalTabStripStateControllerImpl::OnModeChanged() {
 +  if (space_layout_) {
 +    return;
 +  }
    const bool new_enabled =
        pref_service_->GetBoolean(prefs::kVerticalTabsEnabled);
    if (new_enabled &&
-@@ -397,7 +422,10 @@ void VerticalTabStripStateController::UpdateCollapseActionItem() {
+@@ -346,7 +375,10 @@ void VerticalTabStripStateControllerImpl::UpdateCollapseActionItem() {
    const bool is_collapsed =
        GetCollapseState() != VerticalTabStripCollapseState::kExpanded;
  
@@ -312,24 +351,24 @@ index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..518f9dc90a0a1a69bfc4e4e66ef257d5
                                      ? features::IsRoundedIconsEnabled()
                                            ? views::kMenuOpenIcon
                                            : views::kMenuOpenOldIcon
-diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
-index f6ed0cbec397c92379a7ec9669226d99ab5f70e1..0f6c0c466188ab161f124851ab1c62ef861fcd39 100644
---- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
-+++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h
-@@ -88,6 +88,12 @@ class VerticalTabStripStateController : public SessionServiceBaseObserver,
-   bool ShouldDisplayVerticalTabs() const;
-   void SetVerticalTabsEnabled(bool enabled);
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.h b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.h
+index 97e7fef48cea16c35417f630281a552beeb80ae0..0bdb8d13338e4888cc5a41a8690598b90c359c84 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.h
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.h
+@@ -48,6 +48,12 @@ class VerticalTabStripStateControllerImpl
+   bool ShouldDisplayVerticalTabs() const override;
+   void SetVerticalTabsEnabled(bool enabled) override;
  
 +  // Cloud Chromium Space layout: keeps vertical tabs on for this window
 +  // regardless of the profile's tab-strip preference, ignores mode switches,
 +  // and disables expand-on-hover (a collapsed Space sidebar is fully hidden).
-+  void ForceVerticalTabsForSpaceLayout();
-+  bool IsSpaceLayout() const { return space_layout_; }
++  void ForceVerticalTabsForSpaceLayout() override;
++  bool IsSpaceLayout() const override;
 +
-   std::unique_ptr<ScopedEnableStateLock> GetEnableStateLock();
+   std::unique_ptr<ScopedEnableStateLock> GetEnableStateLock() override;
  
-   bool IsCollapsed() const;
-@@ -202,6 +208,7 @@ class VerticalTabStripStateController : public SessionServiceBaseObserver,
+   bool IsCollapsed() const override;
+@@ -126,6 +132,7 @@ class VerticalTabStripStateControllerImpl
    base::CallbackListSubscription did_become_active_subscription_;
  
    bool is_vertical_tabs_enabled_ = false;
@@ -337,11 +376,35 @@ index f6ed0cbec397c92379a7ec9669226d99ab5f70e1..0f6c0c466188ab161f124851ab1c62ef
    int enable_state_lock_count_ = 0;
  
    bool is_expand_on_hover_enabled_ = false;
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index c5d86ed07676b4a91959662c14c6c4ce0cf7cc82..a204be83d33573f128e481b8dfecdc9977bba7b0 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -552,6 +552,7 @@ source_set("vertical_tab_strip_region_view") {
+     "//ui/views",
+   ]
+   deps = [
++    "//chrome/browser/cloud_chrome:cloud_browsing",
+     ":browser_view_header",
+     ":custom_corners_background",
+     ":frame",
+@@ -759,6 +760,11 @@ source_set("browser_view") {
+   sources = [ "browser_view.cc" ]
+   public_deps = [ ":browser_view_header" ]
+   deps = [
++    "//chrome/browser/cloud_chrome:spaces",
++    "//chrome/browser/cloud_chrome:cloud_browsing",
++    "//chrome/browser/ui/views/cloud_chrome:cloud_chrome",
++    "//chrome/browser/ui:simple_message_box_headers",
++    "//chrome/browser/ui/views:message_box_dialog",
+     ":app_menu_button",
+     ":browser_frame_view",
+     ":browser_native_widget",
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd73f3bace 100644
+index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f0286a8f89e1 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -34,6 +34,7 @@
+@@ -33,6 +33,7 @@
  #include "base/scoped_observation.h"
  #include "base/strings/string_number_conversions.h"
  #include "base/strings/stringprintf.h"
@@ -349,10 +412,11 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
  #include "base/task/sequenced_task_runner.h"
  #include "base/task/single_thread_task_runner.h"
  #include "base/trace_event/trace_event.h"
-@@ -42,6 +43,11 @@
+@@ -40,6 +41,12 @@
+ #include "chrome/app/chrome_command_ids.h"
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
  #include "chrome/browser/app_mode/app_mode_utils.h"
- #include "chrome/browser/browser_process.h"
++#include "chrome/browser/browser_process.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/cloud_browsing.h"
@@ -361,7 +425,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
  #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
  #include "chrome/browser/desktop_to_mobile_promos/promos_utils.h"
  #include "chrome/browser/devtools/devtools_ui_controller.h"
-@@ -52,6 +58,9 @@
+@@ -51,6 +58,9 @@
  #include "chrome/browser/extensions/browser_extension_window_controller.h"
  #include "chrome/browser/extensions/extension_util.h"
  #include "chrome/browser/feature_engagement/tracker_factory.h"
@@ -370,8 +434,8 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
 +#endif
  #include "chrome/browser/glic/public/features.h"
  #include "chrome/browser/headless/headless_mode_util.h"
- #include "chrome/browser/optimization_guide/optimization_guide_keyed_service.h"
-@@ -67,6 +76,7 @@
+ #include "chrome/browser/history/history_service_factory.h"
+@@ -64,6 +74,7 @@
  #include "chrome/browser/sharing_hub/sharing_hub_features.h"
  #include "chrome/browser/signin/chrome_signin_helper.h"
  #include "chrome/browser/sync/sync_service_factory.h"
@@ -379,15 +443,15 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
  #include "chrome/browser/themes/theme_properties.h"
  #include "chrome/browser/themes/theme_service.h"
  #include "chrome/browser/themes/theme_service_factory.h"
-@@ -120,6 +130,7 @@
+@@ -121,6 +132,7 @@
  #include "chrome/browser/ui/side_panel/side_panel_enums.h"
  #include "chrome/browser/ui/side_panel/side_panel_registry.h"
  #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 +#include "chrome/browser/ui/simple_message_box.h"
  #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
  #include "chrome/browser/ui/tabs/features.h"
- #include "chrome/browser/ui/tabs/organizer/organizer_panel_state_controller.h"
-@@ -149,6 +160,15 @@
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
+@@ -149,6 +161,15 @@
  #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
  #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
  #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
@@ -402,16 +466,16 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
 +#endif
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
- #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
-@@ -330,6 +350,7 @@
- #include "ui/base/window_open_disposition.h"
+ #include "chrome/browser/ui/views/extensions/extension_keybinding_registry_views.h"
+@@ -327,6 +348,7 @@
+ #include "ui/base/ui_base_features.h"
  #include "ui/base/window_open_disposition_utils.h"
  #include "ui/color/color_id.h"
 +#include "ui/compositor/compositor.h"
  #include "ui/compositor/debug_utils.h"
  #include "ui/compositor/layer.h"
  #include "ui/compositor/paint_recorder.h"
-@@ -428,6 +449,16 @@ namespace {
+@@ -428,6 +450,16 @@ namespace {
  // treated as clicks to the frame, rather than clicks to the tab.
  const int kTabShadowSize = 2;
  
@@ -428,7 +492,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
  #if BUILDFLAG(IS_CHROMEOS)
  // UMA histograms that record animation smoothness for tab loading animation.
  constexpr char kTabLoadingSmoothnessHistogramName[] =
-@@ -654,6 +685,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+@@ -638,6 +670,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
    return dst->HitTestPoint(*point);
  }
  
@@ -464,8 +528,8 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
 +
  }  // namespace
  
- // Implements the exclusive access context and bubble context.
-@@ -987,6 +1048,104 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+ #if BUILDFLAG(IS_WIN)
+@@ -777,6 +839,104 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -570,7 +634,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -1137,6 +1296,11 @@ BrowserView::~BrowserView() {
+@@ -935,6 +1095,11 @@ BrowserView::~BrowserView() {
    window_scrim_view_ = nullptr;
    side_panel_content_transition_scrim_view_ = nullptr;
    vertical_tab_strip_region_view_ = nullptr;
@@ -582,7 +646,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
    vertical_tab_strip_background_blur_backdrop_ = nullptr;
    vertical_tab_strip_top_corner_ = nullptr;
    vertical_tab_strip_bottom_corner_ = nullptr;
-@@ -2454,6 +2618,12 @@ void BrowserView::ToolbarSizeChanged(bool is_animating) {
+@@ -2349,6 +2514,12 @@ void BrowserView::ToolbarSizeChanged(bool is_animating) {
  }
  
  void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
@@ -595,7 +659,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
  #if !BUILDFLAG(IS_LINUX)
    UpdateFastResizeForContentViews(is_dragging);
  
-@@ -2471,6 +2641,18 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
+@@ -2366,6 +2537,18 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
  
  TabDragTarget* BrowserView::GetTabDragTarget(
      const gfx::Point& point_in_screen) {
@@ -614,7 +678,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
    if (ShouldDrawVerticalTabStrip()) {
      if (vertical_tab_strip_region_view_) {
        if (auto* target = vertical_tab_strip_region_view_->GetTabDragTarget(
-@@ -2495,6 +2677,83 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2390,6 +2573,83 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -698,7 +762,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -3245,6 +3504,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3147,6 +3407,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
    }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -712,7 +776,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
    content::KeyboardEventProcessingResult result =
        browser_widget_->PreHandleKeyboardEvent(event);
    if (result != content::KeyboardEventProcessingResult::NOT_HANDLED) {
-@@ -4148,6 +4414,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4106,6 +4373,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -724,7 +788,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4832,6 +5103,19 @@ void BrowserView::Layout(PassKey) {
+@@ -4817,6 +5089,19 @@ void BrowserView::Layout(PassKey) {
    }
  
    LayoutSuperclass<views::View>(this);
@@ -744,7 +808,7 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
  
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
-@@ -5191,6 +5475,11 @@ const views::View* BrowserView::GetViewByElementId(
+@@ -5169,6 +5454,11 @@ const views::View* BrowserView::GetViewByElementId(
  // BrowserView, ui::AcceleratorTarget overrides:
  
  bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
@@ -753,10 +817,10 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
 +    return true;
 +  }
 +#endif
-   NativeWebKeyboardEvent native_event(accelerator.ToKeyEvent());
-   if (ExclusiveAccessManager::From(browser_)->HandleUserKeyEvent(
-           native_event)) {
-@@ -5624,6 +5913,28 @@ void BrowserView::LoadAccelerators() {
+ #if BUILDFLAG(IS_MAC)
+   // Forward accelerators to ExclusiveAccessManager to handle Esc press-and-hold
+   // fullscreen exit when native UI has focus on macOS (crbug.com/460745767).
+@@ -5715,6 +6005,28 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
  
@@ -782,11 +846,11 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
 +  }
 +#endif
 +
+ #if BUILDFLAG(IS_MAC)
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
-   ui::Accelerator escape_pressed(ui::VKEY_ESCAPE, ui::EF_NONE,
-@@ -5641,6 +5952,203 @@ void BrowserView::LoadAccelerators() {
-   }
+@@ -5741,6 +6053,204 @@ void BrowserView::LoadAccelerators() {
+ #endif
  }
  
 +#if !BUILDFLAG(IS_ANDROID)
@@ -833,8 +897,9 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
 +                       }
 +                     },
 +                     weak_ptr_factory_.GetWeakPtr(), overview));
-+  if (contents_web_view() && GetWidget() && GetWidget()->IsActive()) {
-+    contents_web_view()->RequestFocus();
++  if (views::View* contents = GetContentsView();
++      contents && GetWidget() && GetWidget()->IsActive()) {
++    contents->RequestFocus();
 +  }
 +}
 +
@@ -990,10 +1055,10 @@ index b0638c8e9df147e651c7e335a151834fcb652782..27cd5cf69e5ed147cb067c98281f81dd
  #if BUILDFLAG(IS_WIN)
    switch (app_command_id) {
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 9bee7422f6811cd80a6c70c469704b8e5061feb3..158fe80c7184c2d3a838c9e700c920be240e5996 100644
+index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..edeadc7d5e544ca638460bbcf2469148114ea077 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
-@@ -107,6 +107,15 @@ namespace tabs {
+@@ -112,6 +112,15 @@ namespace tabs {
  class VerticalTabStripStateController;
  }  // namespace tabs
  
@@ -1009,18 +1074,18 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..158fe80c7184c2d3a838c9e700c920be
  namespace ui {
  class NativeTheme;
  }  // namespace ui
-@@ -117,6 +126,7 @@ enum class Channel;
- 
+@@ -123,6 +132,7 @@ enum class Channel;
  namespace views {
  class LabelButton;
+ class NativeViewHost;
 +class View;
  class WebView;
  }  // namespace views
  
-@@ -724,6 +734,36 @@ class BrowserView : public BrowserWindow,
-   // ui::AcceleratorTarget:
-   bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
+@@ -749,6 +759,35 @@ class BrowserView : public BrowserWindow,
  
+   // GlobalErrorObserver:
+   void OnGlobalErrorsChanged() override;
 +#if !BUILDFLAG(IS_ANDROID)
 +  // Cloud Chromium Space layout (Labs -> Cloud browsing).
 +  bool IsSpaceLayout() const;
@@ -1050,11 +1115,10 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..158fe80c7184c2d3a838c9e700c920be
 +    return space_sidebar_peek_strip_.get();
 +  }
 +#endif
-+
+ 
    // ImmersiveModeController::Observer:
    void OnImmersiveFullscreenEntered() override;
-   void OnImmersiveFullscreenExited() override;
-@@ -796,6 +836,14 @@ class BrowserView : public BrowserWindow,
+@@ -822,6 +861,14 @@ class BrowserView : public BrowserWindow,
  
    // Returns a `TabDragHandler`, if any available, to handle a tab drag.
    TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
@@ -1068,8 +1132,8 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..158fe80c7184c2d3a838c9e700c920be
 +  bool IsRegisteredLocalSpaceWindow() const;
  
  #if BUILDFLAG(IS_CHROMEOS)
-   // This is used only for SWA/PWA scenario.
-@@ -1208,6 +1256,22 @@ class BrowserView : public BrowserWindow,
+   // This is used only for SWA/PWA scenario. Not used when
+@@ -1228,6 +1275,22 @@ class BrowserView : public BrowserWindow,
  
    // The view responsible for housing the contents of the vertical tab strip.
    raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
@@ -1093,10 +1157,10 @@ index 9bee7422f6811cd80a6c70c469704b8e5061feb3..158fe80c7184c2d3a838c9e700c920be
        vertical_tab_strip_background_blur_backdrop_ = nullptr;
  
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index 61f74ef8d014086a4f36c05a60eb9807479773fb..4abc690d1d21c44cdd10cb31d9a0909aed41165c 100644
+index 9a3cbaabc1fc2dc165101dd58b86b833459377e5..4a87b445b95476de2e62eaecac1e448c49e1a357 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-@@ -80,6 +80,11 @@ constexpr double kVerticalTabStripOutlineFadeOnHover = 0.5;
+@@ -87,6 +87,11 @@ constexpr double kVerticalTabStripOutlineFadeOnHover = 0.5;
  // enabled and expand-on-hover is active.
  constexpr double kGlassExpandOnHoverOpacity = 0.95;
  
@@ -1108,17 +1172,19 @@ index 61f74ef8d014086a4f36c05a60eb9807479773fb..4abc690d1d21c44cdd10cb31d9a0909a
  // Increases the leading or trailing exclusion padding to `minimum`.
  void IncreasePaddingToMinimum(BrowserLayoutParams& params, int minimum) {
    // Default to increasing the trailing exclusion padding. On ChromeOS, the
-@@ -829,7 +834,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
-             vertical_tab_strip_animation.current_motion ==
-                 TabStripAnimations::kCollapse;
-         unclipped_contents_region.Inset(gfx::Insets::TLBR(
--            0, VerticalTabStripRegionView::kCollapsedWidth, 0, 0));
+@@ -977,8 +982,9 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+       if (vertical_tab_strip_animation.current_motion) {
+         clip_content_for_animation =
+             vertical_tab_strip_animation.is_expanding_or_collapsing();
+-        unclipped_contents_region.Inset(
+-            gfx::Insets::TLBR(0, tabs::kVerticalTabStripCollapsedWidth, 0, 0));
++        unclipped_contents_region.Inset(gfx::Insets::TLBR(
 +            0, views().vertical_tab_strip_region_view->GetCollapsedWidth(), 0,
 +            0));
        } else {
          unclipped_contents_region.Inset(gfx::Insets::TLBR(
              0, horizontal_layout.vertical_tab_strip_width, 0, 0));
-@@ -1160,11 +1166,32 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -1286,11 +1292,32 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
      content_right =
          std::min(content_right, browser_params.visual_client_area.right());
    }
@@ -1154,11 +1220,11 @@ index 61f74ef8d014086a4f36c05a60eb9807479773fb..4abc690d1d21c44cdd10cb31d9a0909a
 +      layout.AddChild(views().multi_contents_view, contents_bounds);
  
    // Maybe expand and clip the web contents to avoid issues during animation.
-   if (features::UseSidePanelFlyoverAnimation()) {
-@@ -1207,23 +1234,39 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
-     }
-   }
+   if (browser_animations::GetPanelAnimationType() ==
+@@ -1586,23 +1613,44 @@ void BrowserViewTabbedLayoutImpl::DoPreLayoutComputations(
  
+ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+     const BrowserLayoutParams& params) {
 -  // If the window goes out of glass mode, these changes won't hurt anything.
 -  if (in_glass_mode()) {
 -    gfx::RoundedCornersF content_corners;
@@ -1177,6 +1243,11 @@ index 61f74ef8d014086a4f36c05a60eb9807479773fb..4abc690d1d21c44cdd10cb31d9a0909a
 +  // radii cascade through the existing rounded-contents machinery
 +  // (MultiContentsView -> ContentsContainerView), so docked devtools and side
 +  // panels inside the contents container follow the card shape.
++  const bool space_content_card =
++      layout_data_->tab_strip_type == TabStripType::kVertical &&
++      views().vertical_tab_strip_region_view &&
++      views().vertical_tab_strip_region_view->space_layout() &&
++      !is_fullscreen(layout_data_->window_state);
 +  if (space_content_card) {
 +    views().multi_contents_view->SetBackgroundRadii(
 +        gfx::RoundedCornersF(kSpaceContentCardCornerRadius));
@@ -1209,12 +1280,12 @@ index 61f74ef8d014086a4f36c05a60eb9807479773fb..4abc690d1d21c44cdd10cb31d9a0909a
 -    views().multi_contents_view->SetBackgroundRadii(content_corners);
    }
  
-   // Make final visual adjustments required for child views to paint.
+   // Want to cut the vertical tabstrip and its decorations out of the top
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
-index ded9e96d52bd97343cd1070def3b87da088ea2c7..ddc79afee546e645e62b4b6c5253757b328a8885 100644
+index 462a89218b72ff56237a4cdddfdad9b080bc64aa..e3cb12dba8c00ea75389a9959b474e5bc541f909 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
-@@ -96,6 +96,11 @@ class BrowserViewTabbedLayoutImpl : public BrowserViewLayoutImpl {
+@@ -98,6 +98,11 @@ class BrowserViewTabbedLayoutImpl : public BrowserViewLayoutImpl {
  
    // Ensure that the tab strip width changes monotonically when expanding.
    mutable int last_vertical_tab_strip_width_ = 0;
@@ -1227,18 +1298,20 @@ index ded9e96d52bd97343cd1070def3b87da088ea2c7..ddc79afee546e645e62b4b6c5253757b
  
  #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_LAYOUT_BROWSER_VIEW_TABBED_LAYOUT_IMPL_H_
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66c5bf4344 100644
+index 26693c7a06986cd45fac06a51a15de1d3d23ee4c..c9d6b90807ef3186f0b9d2a687a9758a3a9204ab 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -11,10 +11,15 @@
+@@ -12,12 +12,17 @@
  #include "base/functional/bind.h"
  #include "base/i18n/number_formatting.h"
  #include "base/i18n/rtl.h"
 +#include "base/memory/raw_ptr.h"
+ #include "base/memory/raw_ref.h"
 +#include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
  #include "base/metrics/histogram_functions.h"
  #include "base/metrics/user_metrics.h"
  #include "base/metrics/user_metrics_action.h"
+ #include "base/numerics/safe_conversions.h"
  #include "base/time/time.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/cloud_browsing.h"
@@ -1246,7 +1319,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
  #include "chrome/browser/ui/actions/chrome_action_id.h"
  #include "chrome/browser/ui/animation/browser_animation_controller.h"
  #include "chrome/browser/ui/animation/browser_animation_types.h"
-@@ -53,13 +58,16 @@
+@@ -60,23 +65,28 @@
  #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h"
  #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
@@ -1263,19 +1336,19 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
  #include "ui/compositor/layer.h"
  #include "ui/display/screen.h"
  #include "ui/events/event.h"
-@@ -67,16 +75,19 @@
- #include "ui/views/background.h"
+ #include "ui/gfx/geometry/point.h"
  #include "ui/views/controls/button/label_button.h"
  #include "ui/views/controls/focus_ring.h"
 +#include "ui/views/controls/label.h"
  #include "ui/views/controls/resize_area.h"
- #include "ui/views/controls/separator.h"
  #include "ui/views/focus/focus_manager.h"
+ #include "ui/views/focus/focus_search.h"
  #include "ui/views/interaction/element_tracker_views.h"
 +#include "ui/views/layout/box_layout_view.h"
+ #include "ui/views/layout/delegating_layout_manager.h"
  #include "ui/views/layout/flex_layout.h"
  #include "ui/views/layout/flex_layout_types.h"
- #include "ui/views/layout/layout_types.h"
+@@ -86,6 +96,7 @@
  #include "ui/views/view.h"
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
@@ -1283,7 +1356,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
  
  namespace {
  constexpr int kResizeAreaWidth = 5;
-@@ -84,6 +95,10 @@ constexpr int kCollapsedResizeAreaWidth = 2;
+@@ -93,6 +104,10 @@ constexpr int kCollapsedResizeAreaWidth = 2;
  constexpr int kKeyboardResizeWidth = 50;
  constexpr int kSnapDistance = 15;
  
@@ -1294,11 +1367,10 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
  // Shadow is used in expand-on-hover mode. Shadow radius and opacity are dynamic
  // and set by the layout.
  constexpr int kExpandOnHoverShadowElevation = 4;
-@@ -92,6 +107,32 @@ constexpr ShadowFrameView::ShadowAlpha kExpandOnHoverShadowAlpha(
-      .light_ambient = 0.0,
-      .dark_key = 0.6,
-      .dark_ambient = 0.0});
-+
+@@ -119,6 +134,31 @@ constexpr double kVerticalTabsExpandOnHoverVelocityHeuristicThreshold = 0.25;
+ constexpr base::TimeDelta kVerticalTabsExpandOnHoverVelocityHeuristicEdgeDelay =
+     base::Milliseconds(200);
+ 
 +// The resize area is the focused accessibility slider, so keyboard events are
 +// dispatched to it rather than to its parent region. Forward only its resize
 +// keys to the region; other keys keep the normal Views focus/event behavior.
@@ -1326,10 +1398,10 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
 +END_METADATA
  }  // namespace
  
- DEFINE_CLASS_CUSTOM_ELEMENT_EVENT_TYPE(VerticalTabStripRegionView,
-@@ -160,7 +201,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
- 
-   gemini_button_ = AddChildView(std::make_unique<views::View>());
+ // Focus traversable used while the organizer panel is embedded so Tab /
+@@ -273,7 +313,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   // Views that go into the content area above
+   // --------------
  
 -  resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
 +  resize_area_ = AddChildView(
@@ -1337,7 +1409,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
    resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
    resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(resize_area_);
-@@ -351,6 +393,190 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
+@@ -475,6 +516,195 @@ bool VerticalTabStripRegionView::WillWrapDueToOverflow(
    return top_button_container_->WillWrapDueToOverflow(available_width);
  }
  
@@ -1446,7 +1518,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
 +  dismiss->GetViewAccessibility().SetName(u"Dismiss Spaces hint");
 +  cloud_status_hint_dismiss_ = hint->AddChildView(std::move(dismiss));
 +  hint->SetVisible(!hint_dismissed);
-+  cloud_status_hint_ = AddChildView(std::move(hint));
++  cloud_status_hint_ = content_area_view_->AddChildView(std::move(hint));
 +
 +  // A small state badge at the bottom of the sidebar that opens the status
 +  // page in this window. The status page belongs to the experimental cloud
@@ -1466,7 +1538,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
 +      views::kMarginsKey,
 +      gfx::Insets::VH(0, GetLayoutConstant(
 +                             LayoutConstant::kVerticalTabStripHorizontalPadding)));
-+  cloud_status_badge_ = AddChildView(std::move(badge));
++  cloud_status_badge_ = content_area_view_->AddChildView(std::move(badge));
 +}
 +
 +void VerticalTabStripRegionView::OpenCloudStatusPage() {
@@ -1477,7 +1549,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
 +  // Keep the URL in one place with the WebUI config string. This frame view
 +  // cannot depend on the WebUI target, so the literal is duplicated here.
 +  browser->OpenGURL(GURL("chrome://cloud-chrome-status/"),
-+                    WindowOpenDisposition::NEW_FOREGROUND_TAB);
++                    WindowOpenDisposition::kNewForegroundTab);
 +}
 +
 +void VerticalTabStripRegionView::DismissCloudStatusHint() {
@@ -1501,14 +1573,16 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
 +  if (product_sidebar_view_) {
 +    views::View* old_product_sidebar_view = product_sidebar_view_;
 +    product_sidebar_view_ = nullptr;
-+    RemoveChildViewT(old_product_sidebar_view);
++    old_product_sidebar_view->parent()->RemoveChildViewT(
++        old_product_sidebar_view);
 +  }
 +  if (!view) {
 +    InvalidateLayout();
 +    return;
 +  }
 +
-+  product_sidebar_view_ = AddChildView(std::move(view));
++  // The sidebar lives with the tab strip in the content area.
++  product_sidebar_view_ = content_area_view_->AddChildView(std::move(view));
 +  product_sidebar_view_->SetProperty(
 +      views::kMarginsKey,
 +      gfx::Insets::VH(
@@ -1516,11 +1590,14 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
 +              LayoutConstant::kVerticalTabStripCollapsedVerticalPadding),
 +          0));
 +
-+  std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
++  std::optional<size_t> separator_index =
++      content_area_view_->GetIndexOf(top_button_separator_);
 +  CHECK(separator_index.has_value());
-+  ReorderChildView(product_sidebar_view_, separator_index.value() + 1);
++  content_area_view_->ReorderChildView(product_sidebar_view_,
++                                       separator_index.value() + 1);
 +  if (tab_strip_view()) {
-+    ReorderChildView(tab_strip_view(), separator_index.value() + 2);
++    content_area_view_->ReorderChildView(tab_strip_view(),
++                                         separator_index.value() + 2);
 +  }
 +  InvalidateLayout();
 +}
@@ -1528,34 +1605,34 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
  void VerticalTabStripRegionView::AddedToWidget() {
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
-@@ -401,8 +627,9 @@ views::View* VerticalTabStripRegionView::GetDefaultFocusableChild() {
+@@ -602,8 +832,10 @@ void VerticalTabStripRegionView::Layout(PassKey) {
  gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
    auto min_size = BaseTabStripRegionView::GetMinimumSize();
    min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
--                         ? kCollapsedWidth
--                         : kUncollapsedMinWidth);
+-                         ? tabs::kVerticalTabStripCollapsedWidth
+-                         : tabs::kVerticalTabStripUncollapsedMinWidth);
 +                         ? GetCollapsedWidth()
-+                         : (space_layout_ ? tabs::kSpaceSidebarMinWidth
-+                                          : kUncollapsedMinWidth));
++                         : (space_layout_
++                                ? tabs::kSpaceSidebarMinWidth
++                                : tabs::kVerticalTabStripUncollapsedMinWidth));
    return min_size;
  }
  
-@@ -414,11 +641,12 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
-   const auto motion =
+@@ -616,11 +848,11 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
        controller->GetCurrentMotion(TabStripAnimations::kVerticalTabStrip);
    const int expand_amount =
--      std::max(0, target_collapse_state_.uncollapsed_width - kCollapsedWidth);
-+      std::max(0, target_collapse_state_.uncollapsed_width -
+       std::max(0, target_collapse_state_.uncollapsed_width -
+-                      tabs::kVerticalTabStripCollapsedWidth);
 +                      GetCollapsedWidth());
    const double expand_percent =
        *controller->GetCurrentValue(TabStripAnimations::kVerticalTabStrip,
                                     TabStripAnimations::kTabStripWidth);
--  size.set_width(kCollapsedWidth +
+-  size.set_width(tabs::kVerticalTabStripCollapsedWidth +
 +  size.set_width(GetCollapsedWidth() +
                   (motion == TabStripAnimations::kExpand
                        ? std::floor<double>
                        : std::ceil<double>)(expand_amount * expand_percent));
-@@ -438,10 +666,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -640,10 +872,19 @@ bool VerticalTabStripRegionView::OnKeyPressed(const ui::KeyEvent& event) {
      }
  
      if (resize_amount != 0) {
@@ -1579,7 +1656,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
  
        int tab_strip_percentage = (tab_strip_width / total_width) * 100;
        int content_percentage = 100 - tab_strip_percentage;
-@@ -474,6 +711,11 @@ void VerticalTabStripRegionView::OnMouseMoved(const ui::MouseEvent& event) {
+@@ -676,6 +917,11 @@ void VerticalTabStripRegionView::OnMouseMoved(const ui::MouseEvent& event) {
  }
  
  void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
@@ -1591,39 +1668,44 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
    HandleMouseExited();
  }
  
-@@ -599,12 +841,22 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
+@@ -862,14 +1108,25 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
      state_controller_->SetIsResizing(false);
    }
  
 +  // The Space layout sidebar drags only within 200-360 px (spaces layout spec
 +  // §1); the stock vertical tab strip keeps the upstream 126-400 px range.
 +  const int uncollapsed_min_width =
-+      space_layout_ ? tabs::kSpaceSidebarMinWidth : kUncollapsedMinWidth;
++      space_layout_ ? tabs::kSpaceSidebarMinWidth
++                    : tabs::kVerticalTabStripUncollapsedMinWidth;
 +  const int uncollapsed_max_width =
-+      space_layout_ ? tabs::kSpaceSidebarMaxWidth : kUncollapsedMaxWidth;
++      space_layout_ ? tabs::kSpaceSidebarMaxWidth
++                    : tabs::kVerticalTabStripUncollapsedMaxWidth;
 +  const int collapse_snap_width =
-+      space_layout_ ? kSpaceCollapseSnapWidth : kCollapseSnapWidth;
++      space_layout_ ? kSpaceCollapseSnapWidth
++                    : tabs::kVerticalTabStripCollapseSnapWidth;
 +
    tabs::VerticalTabStripState new_state;
--  new_state.collapsed = proposed_width <= kCollapseSnapWidth;
+-  new_state.collapsed =
+-      proposed_width <= tabs::kVerticalTabStripCollapseSnapWidth;
 +  new_state.collapsed = proposed_width <= collapse_snap_width;
    new_state.uncollapsed_width = target_collapse_state_.uncollapsed_width;
    if (!new_state.collapsed) {
      new_state.uncollapsed_width =
--        std::clamp(proposed_width, kUncollapsedMinWidth, kUncollapsedMaxWidth);
+-        std::clamp(proposed_width, tabs::kVerticalTabStripUncollapsedMinWidth,
+-                   tabs::kVerticalTabStripUncollapsedMaxWidth);
 +        std::clamp(proposed_width, uncollapsed_min_width,
 +                   uncollapsed_max_width);
      if (std::abs(new_state.uncollapsed_width -
                   tabs::kVerticalTabStripDefaultUncollapsedWidth) <
          kSnapDistance) {
-@@ -742,7 +994,15 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
- 
-   std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
+@@ -993,7 +1250,15 @@ void VerticalTabStripRegionView::AddTabStripView(
+   std::optional<size_t> separator_index =
+       content_parent->GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
--  ReorderChildView(tab_strip_view(), separator_index.value() + 1);
-+  const size_t tab_strip_index =
-+      separator_index.value() + (product_sidebar_view_ ? 2 : 1);
-+  ReorderChildView(tab_strip_view(), tab_strip_index);
+-  content_parent->AddChildViewAt(std::move(view), separator_index.value() + 1);
++  content_parent->AddChildViewAt(
++      std::move(view),
++      separator_index.value() + (product_sidebar_view_ ? 2 : 1));
 +
 +  // SetSpaceLayout can run before the tab strip exists (the region is created
 +  // before InitializeTabStrip); apply it to the freshly attached strip.
@@ -1631,9 +1713,9 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
 +    tab_strip_view()->SetSpaceLayout(true);
 +  }
  
-   OnCollapseStateChanged(state_controller_->GetCollapseState());
- }
-@@ -761,6 +1021,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
+   // Pre-set the animation values to the appropriate state.
+   auto* const animation_controller =
+@@ -1032,6 +1297,11 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
    // Apply padding immediately at the start of the animation by including
    // the collapsing state.
    bool collapsed = state != tabs::VerticalTabStripCollapseState::kExpanded;
@@ -1643,21 +1725,13 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..fa2f6059ce93106c07cfd5f649803b66
 +        state != tabs::VerticalTabStripCollapseState::kCollapsed);
 +  }
  
-   resize_area_->SetVisible(!collapsed ||
-                            !state_controller_->IsExpandOnHoverEnabled() ||
+   resize_area_->SetVisible(ShouldShowResizeArea());
+ 
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-index 76f8e997d61b2d606024eb72e6bcaf538265d290..7dfc5e4fee74b1e136735fcbfc309306ad8b29fd 100644
+index b59c97547753d133e0392b613034b009ebadcab1..86cd65ab8ecb43910894e1e5849e057d1be2703e 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-@@ -5,6 +5,7 @@
- #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_VERTICAL_TAB_STRIP_REGION_VIEW_H_
- #define CHROME_BROWSER_UI_VIEWS_FRAME_VERTICAL_TAB_STRIP_REGION_VIEW_H_
- 
-+#include <memory>
- #include <optional>
- 
- #include "base/callback_list.h"
-@@ -88,6 +89,46 @@ class VerticalTabStripRegionView final
+@@ -81,6 +81,48 @@ class VerticalTabStripRegionView final
      return bottom_button_container_;
    }
  
@@ -1671,7 +1745,9 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..7dfc5e4fee74b1e136735fcbfc309306
 +  // (zero width, no icon rail) and pinned tabs form a 4-column tile grid.
 +  void SetSpaceLayout(bool space_layout);
 +  bool space_layout() const { return space_layout_; }
-+  int GetCollapsedWidth() const { return space_layout_ ? 0 : kCollapsedWidth; }
++  int GetCollapsedWidth() const {
++    return space_layout_ ? 0 : tabs::kVerticalTabStripCollapsedWidth;
++  }
 +
 +  // Cloud Chromium Space layout: hovering the window's left edge while the
 +  // sidebar is collapsed peeks it as an overlay above the contents. The
@@ -1704,10 +1780,10 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..7dfc5e4fee74b1e136735fcbfc309306
    bool IsPositionInWindowCaption(const gfx::Point& point) override;
  
    // These methods provide the toolbar height and exclusion width, before the
-@@ -238,10 +279,23 @@ class VerticalTabStripRegionView final
+@@ -236,10 +278,23 @@ class VerticalTabStripRegionView final
+   double organizer_panel_show_percent_ = 0.0;
  
-   void OnActiveTabChanged(const tabs::TabInterface* active_tab) override;
- 
+   raw_ptr<views::View> content_area_view_ = nullptr;
 +  // Cloud Chromium Space layout helpers: badge click and hint dismissal.
 +  void EnsureCloudStatusViews();
 +  void OpenCloudStatusPage();
@@ -1729,20 +1805,20 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..7dfc5e4fee74b1e136735fcbfc309306
    raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
    int resize_area_width_;
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
-index 4c53686233f550e3ced7fdf4a75c85301fea17a9..e12798585e607603ec2a1a0dd011279df9f0733b 100644
+index 0764524dec3ad55cc43e4597d24f3a67022f74e2..ff24abbaab9728d86e78d62599a337c59fb68aff 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
-@@ -26,6 +26,8 @@
+@@ -24,6 +24,8 @@
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
  
 +DEFINE_UI_CLASS_PROPERTY_KEY(bool, kPinnedTabsFourColumnGridKey, false)
 +
  namespace {
- constexpr int kTabPadding = 4;
- }  // namespace
-@@ -371,6 +373,15 @@ views::ProposedLayout PinnedTabContainerView::CalculateHorizontalLayout(
-   return layouts;
+ 
+ std::unique_ptr<PinnedTabContainerView::LayoutManager>
+@@ -282,5 +284,14 @@ const TabCollectionNode* PinnedTabContainerView::GetCollectionNodeFromView(
+   return nullptr;
  }
  
 +bool PinnedTabContainerView::UsesFourColumnGrid() const {
@@ -1754,10 +1830,45 @@ index 4c53686233f550e3ced7fdf4a75c85301fea17a9..e12798585e607603ec2a1a0dd011279d
 +  return false;
 +}
 +
- views::ProposedLayout PinnedTabContainerView::CalculateVerticalLayout(
-     const views::SizeBounds& size_bounds) const {
-   views::ProposedLayout layouts;
-@@ -430,11 +441,30 @@ views::ProposedLayout PinnedTabContainerView::CalculateVerticalLayout(
+ BEGIN_METADATA(PinnedTabContainerView)
+ END_METADATA
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+index c88dbc6ffb5f837ff74a126a0f645a060a982349..701aea2aa925095bcf7b5c2e74c14b4a4f3c1275 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+@@ -10,11 +10,17 @@
+ #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_z_order_manager.h"
++#include "ui/base/class_property.h"
+ #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/views/layout/layout_manager_base.h"
+ #include "ui/views/view.h"
+ 
++// Cloud Chromium Space layout: set on an ancestor (the vertical tab strip
++// region) to lay vertical pinned tabs out as a fixed four-column grid of
++// favicon tiles instead of the stock width-fitted rows.
++extern const ui::ClassProperty<bool>* const kPinnedTabsFourColumnGridKey;
++
+ class TabCollectionNode;
+ 
+ // The view class that represents the pinned tab region for the
+@@ -65,6 +71,9 @@ class PinnedTabContainerView
+   const TabCollectionNode* GetCollectionNodeFromView(
+       const views::View& view) const override;
+ 
++  // Whether an ancestor requested the Cloud Chromium four-column tile grid.
++  bool UsesFourColumnGrid() const;
++
+   // While in horizontal orientation, the x-coordinate of the single row is
+   // used to determine the drop index.
+   std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForHorizontal(
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+index b026f1a7665e855b8b97137e9c427e435b6a9d14..22acaa48d5e66de687d1e361ec8a614e006c83fe 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+@@ -107,11 +107,32 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
      child_width += std::floor(available_width / children_on_row);
    }
  
@@ -1765,7 +1876,7 @@ index 4c53686233f550e3ced7fdf4a75c85301fea17a9..e12798585e607603ec2a1a0dd011279d
 +  // regardless of how many pinned tabs there are.
 +  constexpr int kGridColumns = 4;
 +  constexpr int kGridTileHeight = 42;
-+  const bool four_column_grid = UsesFourColumnGrid() &&
++  const bool four_column_grid = PinnedTabContainerView().UsesFourColumnGrid() &&
 +                                size_bounds.width().is_bounded() &&
 +                                size_bounds.width().value() > 0;
 +  if (four_column_grid) {
@@ -1774,7 +1885,9 @@ index 4c53686233f550e3ced7fdf4a75c85301fea17a9..e12798585e607603ec2a1a0dd011279d
 +        GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
 +    children_on_row = kGridColumns;
 +    child_width = std::max(
-+        1, (available_width - kTabPadding * (kGridColumns - 1)) / kGridColumns);
++        1, (available_width - PinnedTabContainerView::kTabPadding *
++                                  (kGridColumns - 1)) /
++               kGridColumns);
 +  }
 +
    int row_index = 0;
@@ -1786,44 +1899,13 @@ index 4c53686233f550e3ced7fdf4a75c85301fea17a9..e12798585e607603ec2a1a0dd011279d
 +      bounds.set_height(kGridTileHeight);
 +    }
  
-     auto drag_data = GetVisualDataForDraggedView(*child);
-     const bool should_show_child = !(drag_data && drag_data->should_hide);
-diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
-index 0c0aa68e467c01b5ae4aeaa3f56a5ffff8c5644a..4bdc80f1c0f30f93198aff8c9d8a1e10141a2ba5 100644
---- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
-+++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
-@@ -10,10 +10,16 @@
- #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
- #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
- #include "chrome/browser/ui/views/tabs/common/tab_collection_z_order_manager.h"
-+#include "ui/base/class_property.h"
- #include "ui/base/metadata/metadata_header_macros.h"
- #include "ui/views/layout/delegating_layout_manager.h"
- #include "ui/views/view.h"
- 
-+// Cloud Chromium Space layout: set on an ancestor (the vertical tab strip
-+// region) to lay vertical pinned tabs out as a fixed four-column grid of
-+// favicon tiles instead of the stock width-fitted rows.
-+extern const ui::ClassProperty<bool>* const kPinnedTabsFourColumnGridKey;
-+
- class TabCollectionNode;
- 
- // The view class that represents the pinned tab region for the
-@@ -58,6 +64,9 @@ class PinnedTabContainerView
-   const TabCollectionNode* GetCollectionNodeFromView(
-       const views::View& view) const override;
- 
-+  // Whether an ancestor requested the Cloud Chromium four-column tile grid.
-+  bool UsesFourColumnGrid() const;
-+
-   views::ProposedLayout CalculateHorizontalLayout(
-       const views::SizeBounds& size_bounds) const;
-   views::ProposedLayout CalculateVerticalLayout(
+     auto drag_data =
+         PinnedTabContainerView().GetVisualDataForDraggedView(*child);
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-index 8335082023ecec902bf3f8182ba192e59ac5ef08..4d9ee6e6226a4f9aaf02644324b46380ebf588dd 100644
+index 2a6bbf6fe41f18b5b6c99ed584108459827b4bb0..04d207da3d289cd3a5435fe0fcb0e52145a0a59d 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-@@ -10,6 +10,7 @@
+@@ -14,6 +14,7 @@
  #include "base/metrics/histogram_macros.h"
  #include "base/scoped_multi_source_observation.h"
  #include "chrome/browser/profiles/profile.h"
@@ -1831,7 +1913,7 @@ index 8335082023ecec902bf3f8182ba192e59ac5ef08..4d9ee6e6226a4f9aaf02644324b46380
  #include "chrome/browser/ui/browser_element_identifiers.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/color/chrome_color_id.h"
-@@ -29,6 +30,7 @@
+@@ -38,6 +39,7 @@
  #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_strip_overflow_indicator_view.h"
  #include "chrome/browser/ui/views/tabs/horizontal/tab_scroll_button_container.h"
  #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
@@ -1839,7 +1921,7 @@ index 8335082023ecec902bf3f8182ba192e59ac5ef08..4d9ee6e6226a4f9aaf02644324b46380
  #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_scroll_bar.h"
  #include "chrome/common/pref_names.h"
  #include "components/prefs/pref_service.h"
-@@ -485,6 +487,44 @@ void TabStripView::SetCollapsedState(bool is_collapsed) {
+@@ -700,6 +702,44 @@ void TabStripView::SetCollapsedState(bool is_collapsed) {
    }
  }
  
@@ -1857,7 +1939,7 @@ index 8335082023ecec902bf3f8182ba192e59ac5ef08..4d9ee6e6226a4f9aaf02644324b46380
 +  }
 +
 +  BrowserWindowInterface* browser =
-+      collection_node_ && collection_node_->GetController()
++      collection_node_->GetController()
 +          ? collection_node_->GetController()->GetBrowserView()->browser()
 +          : nullptr;
 +  if (!browser) {
@@ -1885,10 +1967,10 @@ index 8335082023ecec902bf3f8182ba192e59ac5ef08..4d9ee6e6226a4f9aaf02644324b46380
    for (views::ScrollView* scroll_view :
         {pinned_tabs_scroll_view_, unpinned_tabs_scroll_view_}) {
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.h b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
-index 1767160a0d32fdba151e89109dcd1cff01c9d322..4e66f41959397b09a5d77222a4f365b3bfa9bc21 100644
+index ca88b27e8aea719f5d761f538358d116a0d19f05..ccb09b64a13aca2d9fd048e4f94f40493794965b 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
-@@ -60,6 +60,16 @@ class TabStripView final : public views::View,
+@@ -76,6 +76,16 @@ class TabStripView final : public views::View,
    void SetCollapsedState(bool is_collapsed);
    void SetIsAnimatingSize(bool is_animating);
  
@@ -1905,21 +1987,21 @@ index 1767160a0d32fdba151e89109dcd1cff01c9d322..4e66f41959397b09a5d77222a4f365b3
    bool IsPositionInWindowCaption(const gfx::Point& point);
  
    // views::View:
-@@ -148,6 +158,9 @@ class TabStripView final : public views::View,
-   raw_ptr<views::ScrollView> pinned_tabs_scroll_view_ = nullptr;
-   raw_ptr<PinnedTabContainerView> pinned_tabs_container_view_ = nullptr;
+@@ -194,6 +204,9 @@ class TabStripView final : public views::View,
+   raw_ptr<HorizontalTabStripOverflowIndicatorView>
+       pinned_right_overflow_indicator_ = nullptr;
    raw_ptr<views::Separator> tabs_separator_ = nullptr;
 +  // Cloud Chromium Space layout only: the "New tab" button shown between the
 +  // pinned grid and the unpinned tab list. Null outside the Space layout.
 +  raw_ptr<views::View> space_new_tab_button_ = nullptr;
    raw_ptr<views::ScrollView> unpinned_tabs_scroll_view_ = nullptr;
    raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ = nullptr;
-   raw_ptr<TabScrollButtonContainer> tab_scroll_button_container_ = nullptr;
+   raw_ptr<HorizontalTabStripOverflowIndicatorView>
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
-index e9c17f8f0b72f520a693e563f9c7bb055b7e5c56..4613f727a53e36eb25f3928bbd84cc7f898ae1e5 100644
+index 61e2adcfeeee3f1af56c4be149c4fefd41d70926..147cd7033878d5669d8e2490b2d987dcb1af1f67 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
-@@ -283,6 +283,26 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -333,6 +333,26 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
    layouts.child_layouts.emplace_back(tabs_separator, should_show_separator,
                                       separator_bounds);
  
@@ -1947,10 +2029,18 @@ index e9c17f8f0b72f520a693e563f9c7bb055b7e5c56..4613f727a53e36eb25f3928bbd84cc7f
    // inset the x value by `region_horizontal_padding` here because, when the tab
    // strip is collapsed, tab groups need to draw the group colored line in this
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index cc16ff231e9376213c81a219a2e9e790b8c26f23..070953825d0aaff7b69a9bbe14532752bc509601 100644
+index 4ca301b87ed4379bc33ae5e06814dee826df6b95..64316f8fd5081aad688bbfb40ff7a2a7b0500515 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -778,6 +778,23 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
+@@ -35,6 +35,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/event_utils.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view.h"
++#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/frame/themed_background.h"
+ #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+@@ -856,6 +857,23 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
    View::PaintChildren(info);
  }
  
@@ -1974,7 +2064,7 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..070953825d0aaff7b69a9bbe14532752
  void TabView::OnPaint(gfx::Canvas* canvas) {
    // Split pinned tabs have a merged background that is rendered in
    // `SplitTabView`.
-@@ -1112,10 +1129,6 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
+@@ -1220,10 +1238,6 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
  }
  
  void TabView::SetSelection(bool selected) {
@@ -1986,10 +2076,10 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..070953825d0aaff7b69a9bbe14532752
    GetViewAccessibility().SetIsSelected(selected_);
  }
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.h b/chrome/browser/ui/views/tabs/common/tab_view.h
-index 70443037e2b8d5f68982a9de5e9f230d440211f2..014335309bb6b8ffdd38748bb9ecd87eb8e205a2 100644
+index 1e607a6ca17ee99bbd3de05406e1195ac03f1b37..e4232fbf6921532da3d3c1b28cbbe0be01011682 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.h
-@@ -131,6 +131,7 @@ class TabView : public views::View,
+@@ -138,6 +138,7 @@ class TabView : public views::View,
    // views::View
    gfx::Size GetMinimumSize() const override;
    void Layout(PassKey) override;
@@ -1998,10 +2088,10 @@ index 70443037e2b8d5f68982a9de5e9f230d440211f2..014335309bb6b8ffdd38748bb9ecd87e
    bool OnKeyReleased(const ui::KeyEvent& event) override;
    bool OnMousePressed(const ui::MouseEvent& event) override;
 diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
-index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..0a9107f4771744c5455cd2da13e04d9d6ba2d50a 100644
+index 4872bf793f25b7d303ec4978b5b87bce9427dc7d..a7c7691f9a0bfeb625a5d53685536b6057d6ee07 100644
 --- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
 +++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
-@@ -110,6 +110,10 @@
+@@ -119,6 +119,10 @@
  using content::OpenURLParams;
  using content::WebContents;
  
@@ -2012,7 +2102,7 @@ index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..0a9107f4771744c5455cd2da13e04d9d
  // If non-null there is a drag underway.
  static TabDragController* g_tab_drag_controller = nullptr;
  
-@@ -744,7 +748,21 @@ TabDragController::Liveness TabDragController::Drag(
+@@ -842,7 +846,21 @@ TabDragController::Liveness TabDragController::Drag(
          model->GetFocusedGroup().has_value() &&
          drag_data_.group_header_id() == model->GetFocusedGroup();
  
@@ -2035,7 +2125,7 @@ index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..0a9107f4771744c5455cd2da13e04d9d
        if (ShouldDragWindowUsingSystemDnD()) {
          return StartSystemDnDSessionIfNecessary(attached_context_,
                                                  point_in_screen);
-@@ -1055,7 +1073,9 @@ TabDragController::Liveness TabDragController::ContinueDragging(
+@@ -1162,7 +1180,9 @@ TabDragController::Liveness TabDragController::ContinueDragging(
    }
  
    if (current_state_ == DragState::kDraggingTabs &&
@@ -2046,7 +2136,7 @@ index 0776c86a6cfad7fb32e9fc44ddd0fe40d6569d6b..0a9107f4771744c5455cd2da13e04d9d
      dragging_tabs_session_->MoveAttached(point_in_screen);
    }
    return Liveness::kAlive;
-@@ -1355,6 +1375,77 @@ TabDragController::GetDragTargetForPoint(gfx::Point point_in_screen) {
+@@ -1487,6 +1507,77 @@ TabDragController::GetDragTargetForPoint(gfx::Point point_in_screen) {
      }
    }
  
@@ -2141,7 +2231,7 @@ index 3bd8c25ee8f32b95c2c61324c64d8e32d272f079..722ee33fcb2e8cc74251a11a7f6519cf
    // This is only invoked if `CanDropTab` returned `true`.
    virtual void HandleTabDrop(DragController& controller) = 0;
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index 59bce8b57571ef054cb1237bb25f59de8f3603db..b25ccfdf7d746655c808286037c43b976bb3aaa4 100644
+index 6c8c3d3fb1d2fe0a93961042fe65b1f1e6a941ec..c98dc03a0c29b46f3368c7d006753b7df0bc9ffe 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -12,6 +12,7 @@
@@ -2152,15 +2242,15 @@ index 59bce8b57571ef054cb1237bb25f59de8f3603db..b25ccfdf7d746655c808286037c43b97
  #include "base/i18n/number_formatting.h"
  #include "base/i18n/rtl.h"
  #include "base/metrics/histogram_functions.h"
-@@ -76,6 +77,7 @@
+@@ -77,6 +78,7 @@
  #include "chrome/browser/ui/views/extensions/extensions_toolbar_coordinator.h"
  #include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
 +#include "chrome/app/vector_icons/vector_icons.h"
  #include "chrome/browser/ui/views/frame/custom_corners_background.h"
  #include "chrome/browser/ui/views/frame/top_container_view.h"
- #include "chrome/browser/ui/views/glic/glic_button_interface.h"
-@@ -411,6 +413,24 @@ void ToolbarView::Init() {
+ #include "chrome/browser/ui/views/global_media_controls/media_toolbar_button.h"
+@@ -431,6 +433,24 @@ void ToolbarView::Init() {
  #endif
  
    // Always add children in order from left to right, for accessibility.
@@ -2185,7 +2275,7 @@ index 59bce8b57571ef054cb1237bb25f59de8f3603db..b25ccfdf7d746655c808286037c43b97
    if (!features::IsWebUIBackForwardButtonEnabled()) {
      back_ = AddChildView(std::make_unique<BackForwardButton>(
          BackForwardButton::Direction::kBack,
-@@ -606,6 +626,16 @@ void ToolbarView::Init() {
+@@ -630,6 +650,16 @@ void ToolbarView::Init() {
      app_menu_button_ = AddChildView(std::move(app_menu_button));
    }
  
@@ -2202,7 +2292,7 @@ index 59bce8b57571ef054cb1237bb25f59de8f3603db..b25ccfdf7d746655c808286037c43b97
    if (base::FeatureList::IsEnabled(contextual_tasks::kContextualTasks) &&
        contextual_tasks::GetExpandButtonOption() ==
            contextual_tasks::ExpandButtonOption::kToolbarCloseButton) {
-@@ -643,6 +673,15 @@ void ToolbarView::Init() {
+@@ -667,6 +697,15 @@ void ToolbarView::Init() {
  
    auto* vertical_tab_strip_state_controller =
        tabs::VerticalTabStripStateController::From(browser_view_->browser());
@@ -2218,8 +2308,8 @@ index 59bce8b57571ef054cb1237bb25f59de8f3603db..b25ccfdf7d746655c808286037c43b97
    if (vertical_tab_strip_state_controller) {
      vertical_tab_subscription_ =
          vertical_tab_strip_state_controller->RegisterOnModeChanged(
-@@ -1492,6 +1531,14 @@ views::View* ToolbarView::GetDefaultFocusableChild() {
-   return location_bar_view_;
+@@ -1636,6 +1675,14 @@ void ToolbarView::RequestFocus() {
+   }
  }
  
 +void ToolbarView::UpdateSpaceSidebarToggleVisibility() {
@@ -2234,10 +2324,10 @@ index 59bce8b57571ef054cb1237bb25f59de8f3603db..b25ccfdf7d746655c808286037c43b97
    const int default_margin =
        GetLayoutConstant(LayoutConstant::kToolbarIconDefaultMargin);
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.h b/chrome/browser/ui/views/toolbar/toolbar_view.h
-index 13b07c101e40aa20419fa561437d8451648510e8..591e6e442763ce4e5b5616d468678f52b8741bea 100644
+index 53351cbd5da88f7d188564bb9f929c36744c7658..00f9973e137c6d894eb8ea58993f934a003a6e1b 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.h
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
-@@ -469,6 +469,23 @@ class ToolbarView : public views::AccessiblePaneView,
+@@ -493,6 +493,23 @@ class ToolbarView : public views::AccessiblePaneView,
    // Subscription for when tab strip mode changes
    base::CallbackListSubscription vertical_tab_subscription_;
  
@@ -2260,15 +2350,15 @@ index 13b07c101e40aa20419fa561437d8451648510e8..591e6e442763ce4e5b5616d468678f52
 +
    bool should_display_vertical_tabs_ = false;
    bool should_show_glic_button_ = false;
-   bool should_show_glic_actor_ = false;
+   bool should_show_glic_secondary_button_ = false;
 diff --git a/components/tabs/public/tab_context_menu_command.h b/components/tabs/public/tab_context_menu_command.h
-index 125d83fd5d378d40a3249a6b10596ac94874715e..6814d4608835fda8c0e6163738098a91b231b425 100644
+index 4a998a355e06426a0a89a49997346134aba8f065..84d6cc9c65aac95102a917ec1467578fd9ff39ad 100644
 --- a/components/tabs/public/tab_context_menu_command.h
 +++ b/components/tabs/public/tab_context_menu_command.h
-@@ -38,6 +38,9 @@ enum TabContextMenuCommand {
-   CommandGlicCreateNewChat,
-   CommandGlicSwitchToRecentConversation,
-   CommandGlicUnshare,
+@@ -43,6 +43,9 @@ enum TabContextMenuCommand {
+   CommandAiModeUnshare,
+   CommandToggleFocusGroup,
+   CommandCopyLinks,
 +  // CloudChromium: open chrome://cloud-chrome-remote to move this tab into a
 +  // Cloud Space.
 +  CommandMoveToCloudSpace,

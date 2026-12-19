@@ -173,7 +173,7 @@ void CloudAccountHandler::HandleSignIn(const base::ListValue& args) {
               web_contents->OpenURL(
                   content::OpenURLParams(
                       authorization, content::Referrer(),
-                      WindowOpenDisposition::NEW_FOREGROUND_TAB,
+                      WindowOpenDisposition::kNewForegroundTab,
                       ui::PAGE_TRANSITION_LINK, false),
                   /*navigation_handle_callback=*/{});
             }

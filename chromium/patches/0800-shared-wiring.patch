@@ -5,31 +5,31 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
-index d9bc634c50302631422d32cadfa469c3648ddcb6..03d4054f5ed8f2031e9b7e36f443217a9d83ef60 100644
+index c0914fd561e7de9bef0771d87d9562128eead200..f002030431032c807b4b28986a1c36384b7ae35d 100644
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -292,6 +292,8 @@
- #define IDC_SHOW_READING_MODE_KEYBOARD 40303
- #define IDC_SHOW_TABS_FROM_OTHER_DEVICES_SIDE_PANEL 40304
+@@ -286,6 +286,8 @@
  #define IDC_CHROME_ENTERPRISE_RELEASE_NOTES 40305
+ #define IDC_SHOW_TTC_MENU 40306
+ #define IDC_OPEN_OTHER_DEVICE_TAB 40307
 +// CloudChromium: open the release page of an available update.
-+#define IDC_CLOUDCHROMIUM_UPDATE        40306
++#define IDC_CLOUDCHROMIUM_UPDATE        40308
  
  // Spell-check
  #define IDC_SPELLCHECK_SUGGESTION_0     41000
-@@ -548,6 +550,7 @@
- #define IDC_OMNIBOX_CONTEXT_SET_MODEL_PRO_NO_GEN_UI           54018
- #define IDC_OMNIBOX_CONTEXT_SHARED_TABS_SUBMENU               54019
- #define IDC_OMNIBOX_CONTEXT_SMART_TAB_SHARING                 54020
-+#define IDC_CREATE_LOCAL_SPACE                                54021
+@@ -551,6 +553,7 @@
+ // Skills commands
+ #define IDC_MANAGE_SKILLS                                     54021
+ #define IDC_BROWSE_SKILLS                                     54022
++#define IDC_CREATE_LOCAL_SPACE                                54024
  
  // Omnibox Everywhere status tray icon menu
  #define IDC_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE                      54030
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
-index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..49336478d27708c09467463c402a42b824cb662d 100644
+index abee8d241a993c49deb55c27054ccdf465261a44..3086bc5c7570c25ba88199ecbcc0b07d48e028b5 100644
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -677,6 +677,18 @@ are declared in tools/grit/grit_args.gni.
+@@ -651,6 +651,18 @@ are declared in tools/grit/grit_args.gni.
            &amp;New window
          </message>
  
@@ -48,7 +48,7 @@ index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..49336478d27708c09467463c402a42b8
          <message name="IDS_NEW_INCOGNITO_WINDOW" desc="The text label of a menu item for opening a new Incognito window">
            New &amp;Incognito window
          </message>
-@@ -12229,6 +12241,9 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -11467,6 +11479,9 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            =1 {Move tab to new window}
            other {Move tabs to new window}}
          </message>
@@ -58,7 +58,7 @@ index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..49336478d27708c09467463c402a42b8
          <message name="IDS_TAB_CXMENU_MOVETOANOTHERWINDOW" desc="The label of the 'Move tabs to another window' Tab context menu item. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
            {NUM_TABS, plural,
            =1 {Move tab to another window}
-@@ -12345,6 +12360,9 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -11589,6 +11604,9 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            =1 {Move Tab to New Window}
            other {Move Tabs to New Window}}
          </message>
@@ -69,10 +69,28 @@ index 0ac63026138cbff1825b9518e5bc2a4eb80b22d8..49336478d27708c09467463c402a42b8
            {NUM_TABS, plural,
            =1 {Move Tab to Another Window}
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..346cffb4673d9845871d37a19319802cb759214d 100644
+index 24b6bb06717957bece5a2cb75d2d82106de43b9f..38b980ddbf32fd0cbab30721d7f6a57292137f9e 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -947,6 +947,11 @@ source_set("core") {
+@@ -510,6 +510,8 @@ if (!is_android) {
+   source_set("chrome_browser_interface_binders_webui_parts_desktop") {
+     sources = [ "chrome_browser_interface_binders_webui_parts_desktop.cc" ]
+     deps = [
++      "//chrome/browser/ui/webui/cloud_chrome_command_bar:cloud_chrome_command_bar",
++      "//chrome/browser/ui/webui/cloud_chrome_command_bar:mojo_bindings",
+       ":chrome_browser_interface_binders_webui_parts",
+       "//base",
+       "//chrome/browser/actor/ui:actor_overlay",
+@@ -1048,6 +1050,8 @@ source_set("core") {
+   }
+ 
+   deps = [
++    "//chrome/browser/ui/webui/cloud_chrome_status:cloud_chrome_status",
++    "//chrome/browser/ui/webui/cloud_chrome_status:mojo_bindings",
+     ":active_use_util",
+     ":after_startup_task_utils",
+     ":bad_message",
+@@ -1108,6 +1112,11 @@ source_set("core") {
      "//chrome/browser/browsing_data:constants",
      "//chrome/browser/btm",
      "//chrome/browser/component_updater",
@@ -84,9 +102,9 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..346cffb4673d9845871d37a19319802c
      "//chrome/browser/content_settings",
      "//chrome/browser/content_settings:content_settings_factory",
      "//chrome/browser/context_hub",
-@@ -1272,6 +1277,13 @@ source_set("core") {
-     "//ui/webui/tracked_element",
-   ]
+@@ -1478,6 +1487,13 @@ source_set("core") {
+     ]
+   }
  
 +  if (is_linux || is_mac) {
 +    deps += [
@@ -95,10 +113,10 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..346cffb4673d9845871d37a19319802c
 +    ]
 +  }
 +
-   if (!is_android) {
-     public_deps = [
-       "//chrome/browser/ui/omnibox/omnibox_everywhere:impl",
-@@ -2090,6 +2102,7 @@ source_set("browser") {
+   if (is_android) {
+     sources += [
+       "after_startup_task_utils_android.cc",
+@@ -2349,6 +2365,7 @@ source_set("browser") {
      "//chrome/browser/btm",
      "//chrome/browser/btm:impl",
      "//chrome/browser/client_hints",
@@ -106,19 +124,19 @@ index 940cda1f5f0bcfb49144d0fffa0b0c1eda51f735..346cffb4673d9845871d37a19319802c
      "//chrome/browser/collaboration:impl",
      "//chrome/browser/collaboration/comments:impl",
      "//chrome/browser/collaboration/messaging:impl",
-@@ -2617,6 +2630,7 @@ source_set("browser") {
-       "//chrome/browser/ui/tabs/saved_tab_groups:impl",
-       "//chrome/browser/ui/tabs/tab_strip_api/tab_strip_model_impl",
+@@ -3181,6 +3198,7 @@ source_set("browser") {
+       "//chrome/browser/ui/views:tab_modal_confirm_dialog_views",
+       "//chrome/browser/ui/views/app_menu",
        "//chrome/browser/ui/views/app_menu:impl",
 +      "//chrome/browser/ui/views/cloud_chrome",
-       "//chrome/browser/ui/views/infobars",
-       "//chrome/browser/ui/views/infobars:impl",
-       "//chrome/browser/ui/views/location_bar",
+       "//chrome/browser/ui/views/contextual_tasks",
+       "//chrome/browser/ui/views/contextual_tasks:impl",
+       "//chrome/browser/ui/views/data_sharing",
 diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-index e41b8472d0f90206424dccf7a76281196ff93be3..66efefe105c8ce4f38d53837b88e46d7279da82b 100644
+index 728f1ed50165c4ef399ac0ff1ffbc46c13ecdf68..0a376ff310add1d56f049c80deefdd305e059d7a 100644
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
-@@ -304,6 +304,17 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
+@@ -296,6 +296,17 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
        settings_api::PrefType::kBoolean;
  #endif
    (*s_allowlist)[::prefs::kShowHomeButton] = settings_api::PrefType::kBoolean;
@@ -137,7 +155,7 @@ index e41b8472d0f90206424dccf7a76281196ff93be3..66efefe105c8ce4f38d53837b88e46d7
        settings_api::PrefType::kNumber;
    (*s_allowlist)[::prefs::kShowForwardButton] =
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
-index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..21a80242333c9052e058c4e699de39c51b402ac4 100644
+index aad03374f70a72672bcc39762a919c305c78acc5..3d5855b2782e2be82e70794d25303281f59aa367 100644
 --- a/chrome/browser/global_features.cc
 +++ b/chrome/browser/global_features.cc
 @@ -14,6 +14,13 @@
@@ -151,10 +169,10 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..21a80242333c9052e058c4e699de39c5
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
 +#endif
- #include "chrome/browser/glic/glic_profile_manager.h"               // nogncheck
- #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"  // nogncheck
- #include "chrome/browser/glic/public/glic_enabling.h"               // nogncheck
-@@ -269,9 +276,27 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
+ #include "chrome/browser/enterprise/reporting/browser_histogram/browser_histogram_reporting_coordinator.h"
+ #include "chrome/browser/glic/glic_profile_manager.h"
+ #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"
+@@ -280,10 +287,26 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
  
  void GlobalFeatures::Init() {
    global_browser_collection_ = CreateGlobalBrowserCollection();
@@ -173,19 +191,26 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..21a80242333c9052e058c4e699de39c5
  }
  
  void GlobalFeatures::PreMainMessageLoopRun() {
-+#if !BUILDFLAG(IS_ANDROID)
+ #if !BUILDFLAG(IS_ANDROID)
 +  space_browser_service_->InitializeProfiles();
 +  cloud_update_service_->Start();
 +  cloud_account_service_->Start();
 +  cloud_tab_sync_service_->Start();
-+#endif
+   // Custom form control scripts are only supported on desktop. Component
+   // Updater populates the index once ready;
+   // `--autofill-custom-form-control-scripts-dir` can also initialize it from a
+@@ -307,7 +330,6 @@ void GlobalFeatures::PreMainMessageLoopRun() {
+         *g_browser_process->local_state());
+   }
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+-
  #if BUILDFLAG(IS_MAC)
    if (features::IsGlassFrameEnabled()) {
      glass_frame_service_ =
-@@ -282,6 +307,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
- }
- 
+@@ -328,6 +350,13 @@ void GlobalFeatures::PreMainMessageLoopRun() {
  void GlobalFeatures::PostMainMessageLoopRun() {
+   browser_histogram_reporting_coordinator_.reset();
+ 
 +#if !BUILDFLAG(IS_ANDROID)
 +  // BrowserViews hold window-local sidebar controllers backed by this
 +  // service. Tear down the shared registry before ProfileManager destruction
@@ -197,10 +222,10 @@ index f7ee1df01cdf3e0dd30cc825fe0868dfb5615a7b..21a80242333c9052e058c4e699de39c5
    smart_restart_manager_.reset();
    smart_restart_metrics_observer_.reset();
 diff --git a/chrome/browser/global_features.h b/chrome/browser/global_features.h
-index f55babb07908892bb9cdc5c16f304a49be59bf4f..d743c2acc295b08c2547e66d1b303f2df8dc19fe 100644
+index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..a2a6fd9a2b8df4aa52e40e5a6c9435c489f81b66 100644
 --- a/chrome/browser/global_features.h
 +++ b/chrome/browser/global_features.h
-@@ -43,6 +43,25 @@ class GlicProfileManager;
+@@ -49,6 +49,25 @@ class GlicProfileManager;
  class GlicSyntheticTrialManager;
  }  // namespace glic
  
@@ -226,11 +251,10 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..d743c2acc295b08c2547e66d1b303f2d
  namespace omnibox_everywhere {
  class OmniboxEverywhereController;
  }
-@@ -222,6 +241,24 @@ class GlobalFeatures {
-     return global_browser_collection_.get();
+@@ -240,6 +259,21 @@ class GlobalFeatures {
    }
  
-+#if !BUILDFLAG(IS_ANDROID)
+ #if !BUILDFLAG(IS_ANDROID)
 +  cloud_chrome::spaces::SpaceBrowserService* space_browser_service() {
 +    return space_browser_service_.get();
 +  }
@@ -246,16 +270,13 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..d743c2acc295b08c2547e66d1b303f2d
 +  cloud_chrome::launcher::CloudLauncherClient* cloud_launcher_client() {
 +    return cloud_launcher_client_.get();
 +  }
-+#endif
-+
-   static ui::UserDataFactoryWithOwner<BrowserProcess>&
-   GetUserDataFactoryForTesting();
- 
-@@ -285,6 +322,20 @@ class GlobalFeatures {
- 
+   // Null unless `autofill::features::kAutofillCustomFormControlScripts` is
+   // enabled. Desktop only.
+   autofill::CustomFormControlScriptIndex* custom_form_control_script_index() {
+@@ -330,6 +364,17 @@ class GlobalFeatures {
    std::unique_ptr<GlobalBrowserCollection> global_browser_collection_;
  
-+#if !BUILDFLAG(IS_ANDROID)
+ #if !BUILDFLAG(IS_ANDROID)
 +  std::unique_ptr<cloud_chrome::spaces::SpaceBrowserService>
 +      space_browser_service_;
 +  std::unique_ptr<cloud_chrome::update::CloudUpdateService>
@@ -267,16 +288,19 @@ index f55babb07908892bb9cdc5c16f304a49be59bf4f..d743c2acc295b08c2547e66d1b303f2d
 +  // After the account service: it observes it and is destroyed first.
 +  std::unique_ptr<cloud_chrome::tab_sync::CloudTabSyncService>
 +      cloud_tab_sync_service_;
-+#endif
-+
-   std::unique_ptr<system_permission_settings::PlatformHandle>
-       system_permissions_platform_handle_;
- #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+   std::unique_ptr<autofill::CustomFormControlScriptIndex>
+       custom_form_control_script_index_;
+ #endif  // !BUILDFLAG(IS_ANDROID)
 diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
-index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..4002fc7e3a5ca3a0040b7fa8bd9b11c50c99954a 100644
+index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..72e1cab73f69e9e103e8444c4c9a6c29bd50e641 100644
 --- a/chrome/browser/prefs/BUILD.gn
 +++ b/chrome/browser/prefs/BUILD.gn
-@@ -62,6 +62,8 @@ source_set("impl") {
+@@ -57,10 +57,13 @@ source_set("impl") {
+   ]
+ 
+   deps = [
++    "//chrome/browser/cloud_chrome:tab_sync",
+     ":prefs",
      ":util",
      "//chrome/browser:browser_process",
      "//chrome/browser:browser_process_impl",
@@ -286,10 +310,10 @@ index 4b3db50efeda853de0c28fcffd1cca0cf1bbfaa3..4002fc7e3a5ca3a0040b7fa8bd9b11c5
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..66bc53fb0de69ffa2eebf83b657a016cb6ceb229 100644
+index 9a3e612b5203b112d7aa874489940a4b32c2bce7..655a00ef6089e664713b188848602f8cccc8cd19 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -24,6 +24,13 @@
+@@ -26,6 +26,13 @@
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/accessibility/prefers_default_scrollbar_styles_prefs.h"
  #include "chrome/browser/browser_process_impl.h"
@@ -303,7 +327,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..66bc53fb0de69ffa2eebf83b657a016c
  #include "chrome/browser/chrome_content_browser_client.h"
  #include "chrome/browser/component_updater/component_updater_prefs.h"
  #include "chrome/browser/context_hub/prefs.h"
-@@ -1418,6 +1425,16 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1835,6 +1842,16 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    autofill::prefs::RegisterLocalStatePrefs(registry);
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
@@ -320,7 +344,7 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..66bc53fb0de69ffa2eebf83b657a016c
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -1740,6 +1757,17 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -2151,6 +2168,17 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -339,61 +363,53 @@ index 4fa8c22e89a6a3437d77bd1b11bac2e4925be5c2..66bc53fb0de69ffa2eebf83b657a016c
    AccessibilityLabelsService::RegisterProfilePrefs(registry);
    registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 52453ff7a02df0ecf31be23bc36c3485c45d12f6..cf2040a2e4e05d4a87e30c213540a4131794ebb1 100644
+index 3dacee3a721f7ea5be4066512a77c91a52cdec2b..122967d2ef1fa4c41669ba857b4452c3def659b4 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -186,6 +186,8 @@ if (!is_android) {
-       "//chrome/app:command_ids",
+@@ -298,6 +298,8 @@ if (!is_android) {
        "//chrome/app/vector_icons",
+       "//chrome/browser/ai",
        "//chrome/browser/browsing_data",
 +      "//chrome/browser/cloud_chrome:command_bar_spaces",
 +      "//chrome/browser/cloud_chrome:update",
        "//chrome/browser/contextual_cueing",
        "//chrome/browser/contextual_tasks:ui",
        "//chrome/browser/devtools",
-@@ -673,6 +675,10 @@ static_library("ui") {
-     "//chrome/app/theme:chrome_unscaled_resources",
-     "//chrome/browser:chained_back_navigation_tracker",
-     "//chrome/browser:chrome_content_browser_client",
-+    "//chrome/browser/cloud_chrome:cloud_browsing",
-+    "//chrome/browser/cloud_chrome:command_bar_spaces",
-+    "//chrome/browser/cloud_chrome:spaces",
-+    "//chrome/browser/cloud_chrome:update",
-     "//chrome/browser:font_pref",
-     "//chrome/browser:renderer_preferences_util",
-     "//chrome/browser:resources_util",
-@@ -974,12 +980,14 @@ static_library("ui") {
-       ":ui_controller_factory",
-       "//chrome/browser/ui/browser_active_state_manager",
-       "//chrome/browser/ui/infobars",
-+      "//chrome/browser/ui/views/cloud_chrome",
-       "//chrome/browser/ui/views/frame:glass_frame_service",
-       "//chrome/browser/ui/views/relaunch_notification",
-       "//chrome/browser/ui/views/relaunch_notification:impl",
-       "//chrome/browser/ui/views/search_engines",
-       "//chrome/browser/ui/views/search_engines:impl",
-       "//chrome/browser/ui/webui:chrome_web_contents_handler",
-+      "//chrome/browser/ui/webui/cloud_chrome_command_bar",
-     ]
-   }
- 
+@@ -536,6 +538,8 @@ if (!is_android) {
+     sources = [ "browser_live_tab_context.cc" ]
+     public_deps = [ ":browser_live_tab_context" ]
+     deps = [
++      "//chrome/browser/cloud_chrome:spaces",
++      "//chrome/browser:global_features",
+       ":browser_commands",
+       ":browser_init_state",
+       ":browser_tab_strip",
+@@ -776,6 +780,8 @@ if (!is_android) {
+     sources = [ "browser_commands.cc" ]
+     public_deps = [ ":browser_commands" ]
+     deps = [
++      "//chrome/browser/cloud_chrome:cloud_browsing",
++      "//chrome/browser/cloud_chrome:spaces",
+       ":accelerator_utils_headers",
+       ":browser_command_controller",
+       ":browser_element_identifiers",
 diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
-index 46bee4bf6d06af338ba22e7344264e59279630fe..a2eac806832d61b70025289c1f96509a4639ee3a 100644
+index 9598e87ed0caa94e1673059f5c99ffc66c56de0b..aaba0550b7b7b90a775952f6ea3ab773dd3811e9 100644
 --- a/chrome/browser/ui/actions/chrome_action_id.h
 +++ b/chrome/browser/ui/actions/chrome_action_id.h
-@@ -171,6 +171,7 @@
-     IDC_CHROME_ENTERPRISE_RELEASE_NOTES) \
-   E(kActionDevToolsInspect, IDC_DEV_TOOLS_INSPECT) \
+@@ -178,6 +178,7 @@
    E(kActionUpgradeDialog, IDC_UPGRADE_DIALOG) \
+   E(kActionScheduledRestartDialog, IDC_SCHEDULED_RESTART_DIALOG) \
+   E(kActionGlobalError) \
 +  E(kActionCloudChromiumUpdate, IDC_CLOUDCHROMIUM_UPDATE) \
    E(kActionSetBrowserAsDefault, IDC_SET_BROWSER_AS_DEFAULT) \
    E(kActionProfilingEnabled, IDC_PROFILING_ENABLED) \
    E(kActionExtensionErrors, IDC_EXTENSION_ERRORS) \
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
-index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..7191c074e214881f8c69f6ee41ca51a9bfc76e3a 100644
+index 120fdf2b9c85c0dceb938f00f4ef53b73d668fe4..8169746d5e82092f8c3a78cad8803d1ff7c61174 100644
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
-@@ -22,6 +22,8 @@
+@@ -26,6 +26,8 @@
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/app/vector_icons/vector_icons.h"
  #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
@@ -402,7 +418,7 @@ index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..7191c074e214881f8c69f6ee41ca51a9
  #include "chrome/browser/contextual_cueing/contextual_cueing_controller.h"
  #include "chrome/browser/contextual_cueing/features.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
-@@ -1198,6 +1200,11 @@ void BrowserActions::InitializeChromeMenuActions() {
+@@ -1405,6 +1407,11 @@ void BrowserActions::InitializeChromeMenuActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -411,10 +427,10 @@ index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..7191c074e214881f8c69f6ee41ca51a9
 +                if (cloud_chrome::command_bar::MaybeShowCommandBar(bwi)) {
 +                  return;
 +                }
-                 chrome::NewTab(bwi, NewTabTypes::kNewTabCommand);
-               },
-               bwi))
-@@ -2729,6 +2736,12 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+                 const NewTabTypes new_tab_type =
+                     context.GetProperty(chrome::kActionInvocationSourceKey) ==
+                             chrome::ActionInvocationSource::kViewButton
+@@ -3060,6 +3067,12 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
                  base::RecordAction(base::UserMetricsAction("CloseWindowByKey"));
@@ -427,8 +443,8 @@ index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..7191c074e214881f8c69f6ee41ca51a9
                  chrome::CloseWindow(bwi);
                },
                bwi))
-@@ -4525,6 +4538,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
-           .SetActionId(kActionUpgradeDialog)
+@@ -5186,6 +5199,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           .SetVisible(false)
            .Build());
  
 +  // CloudChromium: open the release page of an available update.
@@ -451,37 +467,10 @@ index e13f6ca9b5a5e163adcb5a4e8ee543428e5ce1ca..7191c074e214881f8c69f6ee41ca51a9
        actions::ActionItem::Builder(
            base::BindRepeating(
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 6851f19ff8d0779cad56daada15c9124a3650a96..5137c6514a0ae0a931e48846f4e360b648ffa575 100644
+index d9c2776a57968cffbb0c73a3412f603fe8dab504..5904599581ed29bf7cc1e12cf426def1b3d4baa2 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -28,6 +28,7 @@
- #include "chrome/browser/bookmarks/bookmark_model_factory.h"
- #include "chrome/browser/browser_process.h"
- #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
-+#include "chrome/browser/cloud_chrome/command_bar/command_bar_entry.h"
- #include "chrome/browser/defaults.h"
- #include "chrome/browser/devtools/devtools_window.h"
- #include "chrome/browser/devtools/features.h"
-@@ -752,9 +753,18 @@ void BrowserCommandController::HandleCommandWithDisposition(
-       break;
-     case IDC_CLOSE_WINDOW:
-       base::RecordAction(base::UserMetricsAction("CloseWindowByKey"));
-+      if (chrome::MaybeRequestCloseSpaceWindow(browser_)) {
-+        break;
-+      }
-       CloseWindow(browser_);
-       break;
-     case IDC_NEW_TAB: {
-+      // Cloud Chromium: the user new-tab command opens the Space command bar
-+      // when it is available; otherwise (flag off, incognito, non-normal
-+      // window, ...) it creates a tab as usual.
-+      if (cloud_chrome::command_bar::MaybeShowCommandBar(browser_)) {
-+        break;
-+      }
-       NewTab(browser_, NewTabTypes::kNewTabCommand);
-       break;
-     }
-@@ -1901,6 +1911,7 @@ void BrowserCommandController::InitCommandState() {
+@@ -850,6 +850,7 @@ void BrowserCommandController::InitCommandState() {
    command_updater_->UpdateCommandEnabled(
        IDC_BOOKMARKS_MENU, (!guest_session && !profile()->IsSystemProfile()));
    command_updater_->UpdateCommandEnabled(IDC_SAVED_TAB_GROUPS_MENU, true);
@@ -489,11 +478,39 @@ index 6851f19ff8d0779cad56daada15c9124a3650a96..5137c6514a0ae0a931e48846f4e360b6
    command_updater_->UpdateCommandEnabled(
        IDC_RECENT_TABS_MENU,
        (!guest_session && !profile()->IsSystemProfile() &&
+diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
+index 56f0ad63d1cb9903eee72f75fefd8ca4cc570d41..43cb7be1c72bb4a1b0075a6f1c3861e1777ec713 100644
+--- a/chrome/browser/ui/browser_command_controller_browsertest.cc
++++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
+@@ -1480,8 +1480,10 @@ IN_PROC_BROWSER_TEST_P(BrowserCommandControllerCustomizeChromeBrowserTest,
+   content::WebContents* web_contents =
+       browser()->tab_strip_model()->GetActiveWebContents();
+   content::WaitForLoadStop(web_contents);
++  // Cloud Chromium hides the Google people section, so the settings router has
++  // no profile page and opens the settings root instead.
+   EXPECT_EQ(web_contents->GetVisibleURL().possibly_invalid_spec(),
+-            "chrome://settings/manageProfile");
++            "chrome://settings/");
+ }
+ 
+ INSTANTIATE_TEST_SUITE_P(,
+@@ -1518,8 +1520,10 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTestRefreshOnly,
+   content::WebContents* web_contents =
+       browser()->tab_strip_model()->GetActiveWebContents();
+   content::WaitForLoadStop(web_contents);
++  // Cloud Chromium hides the Google people section, so the settings router has
++  // no sync page and opens the settings root instead.
+   EXPECT_EQ(web_contents->GetURL().possibly_invalid_spec(),
+-            "chrome://settings/syncSetup");
++            "chrome://settings/");
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTestRefreshOnly,
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index bd8bbbcd744bc5e307e1e48783cace3e0b1b913a..f090342190fb075ba416d3304c5733a3a61b36dc 100644
+index 9d29638d02116480699362140d96b3a911f6401a..c2468249fec41d4a69444a06b31d91811232022f 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
-@@ -34,10 +34,14 @@
+@@ -37,6 +37,9 @@
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/browsing_data/chrome_browsing_data_remover_delegate.h"
  #include "chrome/browser/chained_back_navigation_tracker.h"
@@ -503,12 +520,15 @@ index bd8bbbcd744bc5e307e1e48783cace3e0b1b913a..f090342190fb075ba416d3304c5733a3
  #include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
  #include "chrome/browser/devtools/devtools_window.h"
+@@ -44,6 +47,7 @@
+ #include "chrome/browser/dino/dino_bookmark_iph_controller.h"
+ #endif
  #include "chrome/browser/download/download_prefs.h"
 +#include "chrome/browser/global_features.h"
  #include "chrome/browser/favicon/favicon_utils.h"
  #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
  #include "chrome/browser/feedback/show_feedback_page.h"
-@@ -1343,6 +1347,25 @@ void CloseWindow(BrowserWindowInterface* browser) {
+@@ -1400,6 +1404,25 @@ void CloseWindow(BrowserWindowInterface* browser) {
    browser->GetWindow()->Close();
  }
  
@@ -534,7 +554,7 @@ index bd8bbbcd744bc5e307e1e48783cace3e0b1b913a..f090342190fb075ba416d3304c5733a3
  #if BUILDFLAG(IS_WIN)
  void OpenMoveWindow(BrowserWindowInterface* browser) {
    HWND hwnd = BrowserView::GetBrowserViewForBrowser(browser)
-@@ -1386,16 +1409,28 @@ content::WebContents& NewTab(BrowserWindowInterface* browser,
+@@ -1443,16 +1466,28 @@ content::WebContents& NewTab(BrowserWindowInterface* browser,
            ? NavigateParams::WindowAction::kNoAction
            : NavigateParams::WindowAction::kShowWindow;
  
@@ -567,12 +587,12 @@ index bd8bbbcd744bc5e307e1e48783cace3e0b1b913a..f090342190fb075ba416d3304c5733a3
                                       /*pinned=*/false, window_action);
    displayer_browser->GetWindow()->Show();
 diff --git a/chrome/browser/ui/browser_commands.h b/chrome/browser/ui/browser_commands.h
-index d7ac9e380f01bd60db0b4674a701c43dd88aedd5..3cb059efaeb480e7ecf88d2ea1825ff64a672184 100644
+index f2b0eab4ce48d39cc560247eb74cf8d2f1e20485..a76823689487e5ab7e3a8cfaa0680089d08a6c02 100644
 --- a/chrome/browser/ui/browser_commands.h
 +++ b/chrome/browser/ui/browser_commands.h
-@@ -126,6 +126,12 @@ void Stop(BrowserWindowInterface* browser);
- void NewWindow(BrowserWindowInterface* browser);
- void NewIncognitoWindow(Profile* profile);
+@@ -146,6 +146,12 @@ void NewWindow(BrowserWindowInterface* browser,
+ void NewIncognitoWindow(Profile* profile,
+                         base::TimeTicks trigger_time = base::TimeTicks());
  void CloseWindow(BrowserWindowInterface* browser);
 +// Cloud Chromium Space layout (Labs -> Cloud browsing): before the Close
 +// Window command closes a Space window with more than one tab, asks for
@@ -584,10 +604,10 @@ index d7ac9e380f01bd60db0b4674a701c43dd88aedd5..3cb059efaeb480e7ecf88d2ea1825ff6
                               NewTabTypes context);
  void NewTabToRight(BrowserWindowInterface* browser);
 diff --git a/chrome/browser/ui/browser_window/internal/BUILD.gn b/chrome/browser/ui/browser_window/internal/BUILD.gn
-index d7e13688cae63ebb6a60ff18b3949d87b2747882..268fa052669a08ef8e85c15e595369a554dcd637 100644
+index 1168a108e283a53a2894c4203a71629fd01b75ee..c691a548b73ceac6548845acabe0df43c340d44a 100644
 --- a/chrome/browser/ui/browser_window/internal/BUILD.gn
 +++ b/chrome/browser/ui/browser_window/internal/BUILD.gn
-@@ -15,6 +15,7 @@ source_set("internal") {
+@@ -17,6 +17,7 @@ source_set("internal") {
    deps = [
      "//base",
      "//chrome/browser:browser_process",
@@ -595,9 +615,9 @@ index d7e13688cae63ebb6a60ff18b3949d87b2747882..268fa052669a08ef8e85c15e595369a5
      "//chrome/browser:global_features",
      "//chrome/browser/profiles:profile",
      "//chrome/browser/ui/browser_window",
-@@ -66,6 +67,8 @@ source_set("internal") {
+@@ -74,6 +75,8 @@ source_set("internal") {
+       "//chrome/browser:global_features",
        "//chrome/browser/actor/ui",
-       "//chrome/browser/actor/ui/task_list_bubble:controller",
        "//chrome/browser/autocomplete:aim_eligibility_service",
 +      "//chrome/browser/cloud_chrome:command_bar_spaces",
 +      "//chrome/browser/ui/views/cloud_chrome",
@@ -605,18 +625,18 @@ index d7e13688cae63ebb6a60ff18b3949d87b2747882..268fa052669a08ef8e85c15e595369a5
        "//chrome/browser/contextual_tasks:ui",
        "//chrome/browser/devtools",
 diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
-index b56c825a6506e996134bde36b3356adb9f08e078..1e7119175cbbab60353702d262bd8c2bd6302bf6 100644
+index b6230cf12dd581e2a540fa191ce4297f97009595..8a516300de4505011259539c5be87aff5669282a 100644
 --- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
 +++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
-@@ -108,6 +108,7 @@
- #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
- #include "chrome/browser/ui/tabs/vertical_tab_iph_controller.h"
- #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
 +#include "chrome/browser/cloud_chrome/cloud_browsing.h"
- #include "chrome/browser/ui/toasts/toast_features.h"
- #include "chrome/browser/ui/toasts/toast_service.h"
- #include "chrome/browser/ui/toolbar/chrome_labs/chrome_labs_utils.h"
-@@ -649,6 +650,12 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ 
+ #include <memory>
+@@ -663,6 +664,12 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
                  SessionServiceFactory::GetForProfile(browser_->GetProfile()),
                  browser_->GetSessionID(), restored_state_collapsed,
                  restored_state_uncollapsed_width);
@@ -626,9 +646,9 @@ index b56c825a6506e996134bde36b3356adb9f08e078..1e7119175cbbab60353702d262bd8c2b
 +        cloud_chrome::IsSpaceLayoutEnabled(profile)) {
 +      vertical_tab_strip_state_controller_->ForceVerticalTabsForSpaceLayout();
 +    }
-   }
  
-   // Constructed last, out of alphabetical order:
+     // This relies on the vertical tab strip state controller.
+     if (organizer_panel::IsOrganizerPanelFeatureEnabled()) {
 diff --git a/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc b/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
 index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..946d1d212a7223114452371705569fea9a2f6918 100644
 --- a/chrome/browser/ui/browser_window/internal/embedder_browser_window_features.cc
@@ -761,22 +781,22 @@ index 67af5a42c04eec3fec5364b13d7715fac7bf5e68..660204597c7859b9721888a3bb65f204
  
  #endif  // CHROME_BROWSER_UI_BROWSER_WINDOW_PUBLIC_EMBEDDER_BROWSER_WINDOW_FEATURES_H_
 diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
-index 5d712c2608214461f3d57469fe7d20d852e2e647..1f21ff95a388c6b369b7c4e439c6ee9898c1f5a3 100644
+index 858b0716678bf3e46546f8f4163c5b456ab32879..ee3eb09b26199b74a2f03a68c5ceb46578014a45 100644
 --- a/chrome/browser/ui/tabs/BUILD.gn
 +++ b/chrome/browser/ui/tabs/BUILD.gn
-@@ -162,6 +162,7 @@ if (!is_android) {
+@@ -179,6 +179,7 @@ if (!is_android) {
        ":tab_strip",
        ":tabs",
        "//chrome/app/vector_icons",
 +      "//chrome/browser/cloud_chrome:cloud_browsing",
        "//chrome/browser/commerce",
+       "//chrome/browser/contextual_tasks",
        "//chrome/browser/extensions",
-       "//chrome/browser/glic",
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
-index 4c885cba778e7d8823127d36b1afe355a4cee346..8ad75ba9cc63db062c520d292cba5d2fe5a2c923 100644
+index c8c2b057b154e7c31cb04b627750198084647c0c..9d0239c50881aa9963cd4308ff6ce70a5dd3ace4 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
-@@ -35,6 +35,8 @@
+@@ -36,6 +36,8 @@
  #include "base/notimplemented.h"
  #include "base/notreached.h"
  #include "base/observer_list.h"
@@ -785,7 +805,7 @@ index 4c885cba778e7d8823127d36b1afe355a4cee346..8ad75ba9cc63db062c520d292cba5d2f
  #include "base/trace_event/common/trace_event_common.h"
  #include "base/trace_event/trace_event.h"
  #include "base/types/pass_key.h"
-@@ -124,6 +126,19 @@ using content::WebContents;
+@@ -136,6 +138,19 @@ using content::WebContents;
  namespace {
  
  TabGroupModelFactory* factory_instance = nullptr;
@@ -805,7 +825,15 @@ index 4c885cba778e7d8823127d36b1afe355a4cee346..8ad75ba9cc63db062c520d292cba5d2f
  
  // Works similarly to base::AutoReset but checks for access from the wrong
  // thread as well as ensuring that the previous value of the re-entrancy guard
-@@ -1432,6 +1447,38 @@ void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
+@@ -273,6 +288,7 @@ bool ShouldActivateWindowForContextMenuCommand(
+     case TabStripModel::CommandAiModeUnshare:
+     case TabStripModel::CommandToggleFocusGroup:
+     case TabStripModel::CommandCopyLinks:
++    case TabStripModel::CommandMoveToCloudSpace:
+       return true;
+   }
+ }
+@@ -1608,6 +1624,38 @@ void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
    CloseWebContents(GetWebContentsAt(index), close_types);
  }
  
@@ -844,28 +872,29 @@ index 4c885cba778e7d8823127d36b1afe355a4cee346..8ad75ba9cc63db062c520d292cba5d2f
  bool TabStripModel::TabsNeedLoadingUI() const {
    for (const tabs::TabInterface* tab : *this) {
      if (tab->GetContents()->ShouldShowLoadingUI()) {
-@@ -2685,6 +2732,12 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+@@ -3413,6 +3461,13 @@ bool TabStripModel::IsContextMenuCommandEnabled(
  
      case CommandToggleVertical:
        return true;
 +
 +    case CommandMoveToCloudSpace: {
-+      content::WebContents* contents = GetWebContentsAt(context_index);
-+      return contents &&
-+             contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS();
++      return context_tab_ptr &&
++             context_tab_ptr->GetContents()
++                 ->GetLastCommittedURL()
++                 .SchemeIsHTTPOrHTTPS();
 +    }
    }
    SCOPED_CRASH_KEY_NUMBER("TabStripModel", "command_id", command_id);
    NOTREACHED() << "Unsupported command: " << command_id;
-@@ -3006,6 +3059,20 @@ void TabStripModel::ExecuteContextMenuCommand(int context_index,
-     case CommandGlicSwitchToRecentConversation:
-       // These are handled by GlicTabSubMenuModel.
+@@ -3834,6 +3889,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+       controller->UnshareTabs(GetTabsForCommand(context_tab));
        break;
+     }
 +
 +    case CommandMoveToCloudSpace: {
 +      // The cloud page lists this Space's website tabs and preselects the one
 +      // whose URL matches; the move itself stays on that page.
-+      const GURL tab_url = GetWebContentsAt(context_index)->GetLastCommittedURL();
++      const GURL tab_url = context_tab_ptr->GetContents()->GetLastCommittedURL();
 +      if (!tab_url.SchemeIsHTTPOrHTTPS()) {
 +        break;
 +      }
@@ -876,10 +905,10 @@ index 4c885cba778e7d8823127d36b1afe355a4cee346..8ad75ba9cc63db062c520d292cba5d2f
 +      break;
 +    }
      case CommandGlicUnshare: {
-       std::vector<int> indices = GetIndicesForCommand(context_index);
+       std::vector<tabs::TabHandle> tabs = GetTabsForCommand(context_tab);
        base::UmaHistogramCounts100("Glic.TabContextMenu.UnpinnedTabs",
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.h b/chrome/browser/ui/tabs/tab_strip_model.h
-index b51d7b38feb71bc80d249eb006272c0c42011676..a89751a49d6c6e086478a83a97679aa8557c8089 100644
+index 1cc76e0201b5c90bfe98b4fba7f539810922d44e..c20ea370061305e4ccdb1f2b44a36d7523f093df 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.h
 +++ b/chrome/browser/ui/tabs/tab_strip_model.h
 @@ -18,6 +18,7 @@
@@ -887,10 +916,10 @@ index b51d7b38feb71bc80d249eb006272c0c42011676..a89751a49d6c6e086478a83a97679aa8
  #include "base/containers/span.h"
  #include "base/feature_list.h"
 +#include "base/functional/callback.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/functional/function_ref.h"
  #include "base/gtest_prod_util.h"
- #include "base/memory/raw_ptr.h"
- #include "base/memory/weak_ptr.h"
-@@ -334,6 +335,15 @@ class TabStripModel {
+@@ -343,6 +344,15 @@ class TabStripModel {
    // `close_types` is a bitmask of CloseTypes.
    void CloseWebContentsAt(int index, uint32_t close_types);
  
@@ -907,10 +936,10 @@ index b51d7b38feb71bc80d249eb006272c0c42011676..a89751a49d6c6e086478a83a97679aa8
    // The WebContents that was discarded is returned and its ownership returns
    // to the caller.
 diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
-index db347f77e3a81db72be78c8ac4ce7323825343eb..690b39b54c509d01b48954433ae6fc878d84f2e6 100644
+index be10612ca8e33880899a1b673ee9cd22a6de5a6f..f3839141375c0e51273e96ea8376a1c2369aeb11 100644
 --- a/chrome/browser/ui/toolbar/BUILD.gn
 +++ b/chrome/browser/ui/toolbar/BUILD.gn
-@@ -57,6 +57,7 @@ source_set("toolbar") {
+@@ -58,6 +58,7 @@ source_set("toolbar") {
      public_deps += [
        "//base",
        "//chrome/app:command_ids",
@@ -918,7 +947,7 @@ index db347f77e3a81db72be78c8ac4ce7323825343eb..690b39b54c509d01b48954433ae6fc87
        "//chrome/browser/ui/global_error",
        "//chrome/browser/ui/safety_hub",
        "//chrome/browser/upgrade_detector",
-@@ -126,6 +127,7 @@ source_set("impl") {
+@@ -134,6 +135,7 @@ source_set("impl") {
        "//chrome/browser:browser_process",
        "//chrome/browser:defaults",
        "//chrome/browser:global_features",
@@ -927,7 +956,7 @@ index db347f77e3a81db72be78c8ac4ce7323825343eb..690b39b54c509d01b48954433ae6fc87
        "//chrome/browser/feedback",
        "//chrome/browser/feedback:feedback_impl",
 diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
-index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..044c6e15f553e8cef97ec565f418da9eceeced41 100644
+index de96cb29ea772d444279c32c7a903e73274677a7..dd3f8dfaffd98cfcc4f734be6e820795a188ad0d 100644
 --- a/chrome/browser/ui/toolbar/app_menu_model.cc
 +++ b/chrome/browser/ui/toolbar/app_menu_model.cc
 @@ -25,6 +25,11 @@
@@ -939,10 +968,10 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..044c6e15f553e8cef97ec565f418da9e
 +#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
 +#include "chrome/browser/global_features.h"
 +#endif
+ #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
  #include "chrome/browser/defaults.h"
  #include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
- #include "chrome/browser/enterprise/util/managed_browser_utils.h"
-@@ -302,6 +307,11 @@ struct SigninSectionInfo {
+@@ -316,6 +321,11 @@ struct SigninSectionInfo {
  
  SigninSectionInfo ComputeSigninSectionInfo(Profile* profile) {
    SigninSectionInfo info;
@@ -951,10 +980,10 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..044c6e15f553e8cef97ec565f418da9e
 +  if (!profile->GetPrefs()->GetBoolean(prefs::kSigninAllowed)) {
 +    return info;
 +  }
-   // TODO(crbug.com/440342282): Support personalized signin button.
    if (!CanOfferSignin(profile, GaiaId(), /*email=*/std::string(),
                        /*allow_account_from_other_profile=*/true)
-@@ -1258,6 +1268,17 @@ void AppMenuModel::ExecuteCommand(int command_id, int event_flags) {
+            .IsOk()) {
+@@ -1333,6 +1343,17 @@ void AppMenuModel::ExecuteCommand(int command_id, int event_flags) {
    LogMenuMetrics(command_id);
  
    switch (command_id) {
@@ -971,8 +1000,8 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..044c6e15f553e8cef97ec565f418da9e
 +      break;
      case IDC_SHOW_BOOKMARK_SIDE_PANEL:
      case IDC_SHOW_HISTORY_CLUSTERS_SIDE_PANEL:
-     case IDC_SHOW_READING_MODE_SIDE_PANEL:
-@@ -1992,6 +2013,14 @@ bool AppMenuModel::IsCommandIdEnabled(int command_id) const {
+     case IDC_SHOW_READING_MODE:
+@@ -2108,6 +2129,14 @@ bool AppMenuModel::IsCommandIdEnabled(int command_id) const {
    }
  
    switch (command_id) {
@@ -985,9 +1014,9 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..044c6e15f553e8cef97ec565f418da9e
 +      return false;
 +#endif
      case IDC_NEW_INCOGNITO_WINDOW:
-       return IncognitoModePrefs::IsIncognitoAllowed(browser_->GetProfile());
-     default:
-@@ -2063,7 +2092,18 @@ void AppMenuModel::Build() {
+       return IncognitoModePrefs::IsIncognitoTypeAllowed(
+           browser_->GetProfile(),
+@@ -2187,7 +2216,18 @@ void AppMenuModel::Build() {
              ? kRocketLaunchIcon
              : kBrowserToolsUpdateChromeRefreshOldIcon,
          ui::kColorMenuIconOnEmphasizedBackground, kDefaultIconSize);
@@ -1007,7 +1036,7 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..044c6e15f553e8cef97ec565f418da9e
        AddItemWithIcon(IDC_UPGRADE_DIALOG, GetUpgradeDialogTitleText(),
                        update_icon);
        AddSeparator(ui::SPACING_SEPARATOR);
-@@ -2090,6 +2130,12 @@ void AppMenuModel::Build() {
+@@ -2215,6 +2255,12 @@ void AppMenuModel::Build() {
        this, IDC_NEW_WINDOW, IDS_NEW_WINDOW,
        features::IsRoundedIconsEnabled() ? kNewWindowIcon : kNewWindowOldIcon);
  
@@ -1021,33 +1050,42 @@ index f8f6a64f35600ba2a3805ca0fef1291dff8871cf..044c6e15f553e8cef97ec565f418da9e
    // available, it will be shown in disabled state. (crbug.com/40703208)
    if (!browser_->GetProfile()->IsGuestSession()) {
 diff --git a/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc b/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
-index 01a5fb2c0f51a0ba6a660a7ee98cd77d02909750..cd3e977292afed0f6800d82da0c578e15fc546ba 100644
+index 655183106baa73cf6d118ea02cf3f5939ab50ed5..c952d81fa65f78a04c9d446de432795bf23ae61f 100644
 --- a/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
 +++ b/chrome/browser/ui/toolbar/app_menu_model_browsertest.cc
-@@ -48,6 +48,7 @@
- #include "components/prefs/pref_service.h"
- #include "components/prefs/scoped_user_pref_update.h"
- #include "components/search/ntp_features.h"
-+#include "components/signin/public/base/signin_pref_names.h"
- #include "components/send_tab_to_self/features.h"
- #include "components/send_tab_to_self/stub_send_tab_to_self_sync_service.h"
+@@ -73,6 +73,7 @@
  #include "components/signin/public/base/consent_level.h"
-@@ -663,6 +664,10 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelSigninPromoTest, SignedIn) {
- }
+ #include "components/signin/public/base/signin_buildflags.h"
+ #include "components/signin/public/base/signin_metrics.h"
++#include "components/signin/public/base/signin_pref_names.h"
+ #include "components/signin/public/identity_manager/identity_test_utils.h"
+ #include "components/skills/features.h"
+ #include "components/sync/base/features.h"
+@@ -153,6 +154,19 @@ class AppMenuModelTest : public InProcessBrowserTest,
+         browser()->GetProfile());
+   }
  
- IN_PROC_BROWSER_TEST_F(AppMenuModelSigninPromoTest, SignedOut) {
-+  // Cloud Chromium: Google sign-in is off by default (see
-+  // GoogleSigninIsNotOffered in cloud_account_settings_browsertest.cc). This
-+  // test covers the promo when it is allowed, so turn sign-in on.
-+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kSigninAllowed, true);
-   base::HistogramTester histogram_tester;
-   AppMenuModel model(this, browser());
-   model.Init();
++  // Cloud Chromium: Google sign-in is off by default, which removes the
++  // sign-in and sync entries from the profile submenu. These tests cover them.
++  // The account consistency method is computed once when the profile's
++  // services are created and is CHECKed against `kSigninAllowed` afterwards,
++  // so the setting has to be on before the services exist and cannot be
++  // flipped inside a test.
++  void SetUpBrowserContextKeyedServices(
++      content::BrowserContext* context) override {
++    InProcessBrowserTest::SetUpBrowserContextKeyedServices(context);
++    Profile::FromBrowserContext(context)->GetPrefs()->SetBoolean(
++        prefs::kSigninAllowedOnNextStartup, true);
++  }
++
+   AppMenuModelTest(const AppMenuModelTest&) = delete;
+   AppMenuModelTest& operator=(const AppMenuModelTest&) = delete;
+ 
 diff --git a/chrome/browser/ui/unload_controller.cc b/chrome/browser/ui/unload_controller.cc
-index 201af07cf7cbe30e3032783cee1f6f7f9bfbc432..41909b8dce4f69bf0c0357b7a47fde8dcabb2c1e 100644
+index e359e9cc62b7ed934bb44b4c7fe7aeec0b799e12..f25d8dfeb486a0b2bc52c784b937883a411b20b6 100644
 --- a/chrome/browser/ui/unload_controller.cc
 +++ b/chrome/browser/ui/unload_controller.cc
-@@ -353,6 +353,7 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
+@@ -435,6 +435,7 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
  
  bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
                                           bool proceed) {
@@ -1056,10 +1094,10 @@ index 201af07cf7cbe30e3032783cee1f6f7f9bfbc432..41909b8dce4f69bf0c0357b7a47fde8d
      DevToolsWindow::OnPageCloseCanceled(contents);
  
 diff --git a/chrome/common/chrome_switches.h b/chrome/common/chrome_switches.h
-index 58a7df2b46a1479924464c847d7879d02baa9694..11e4b9337fb6ac134b5a524122c1d3d701fe4b00 100644
+index ecd7c6bc70e4944ecc15b65627273436b4b8e93d..66192ccb1da8175bfc6bad3935d5973c44c632db 100644
 --- a/chrome/common/chrome_switches.h
 +++ b/chrome/common/chrome_switches.h
-@@ -181,6 +181,11 @@ inline constexpr char kCheckForUpdateIntervalSec[] =
+@@ -187,6 +187,11 @@ inline constexpr char kChroMenuSearchScoring[] = "chro-menu-search-scoring";
  // Comma-separated list of SSL cipher suites to disable.
  inline constexpr char kCipherSuiteBlacklist[] = "cipher-suite-blacklist";
  
@@ -1071,7 +1109,7 @@ index 58a7df2b46a1479924464c847d7879d02baa9694..11e4b9337fb6ac134b5a524122c1d3d7
  // Prints licensing information (same content as found in about:credits) and
  // quits.
  inline constexpr char kCredits[] = "credits";
-@@ -309,6 +314,23 @@ inline constexpr char kEnableAudioDebugRecordingsFromExtension[] =
+@@ -315,6 +320,23 @@ inline constexpr char kEnableAudioDebugRecordingsFromExtension[] =
  // Enable auto-reload of pages on top-level error.
  inline constexpr char kEnableAutoReload[] = "enable-auto-reload";
  
@@ -1096,10 +1134,10 @@ index 58a7df2b46a1479924464c847d7879d02baa9694..11e4b9337fb6ac134b5a524122c1d3d7
  inline constexpr char kEnableBookmarkUndo[] = "enable-bookmark-undo";
  
 diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
-index a4b175a64f5a58eec344df0b38c49df459f16ba7..8e47553ff00c1efd464ba5bf9725f2314a74051c 100644
+index 86920468b63b618e4ae7383424047f1a9cfd46a7..e30fe271215d169ad90d18eecdb779280197bee1 100644
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
-@@ -3296,6 +3296,59 @@ inline constexpr char kCpuPerformanceTierOverride[] =
+@@ -3166,6 +3166,59 @@ inline constexpr char kCpuPerformanceTierOverride[] =
  // Value indicating that the CPU performance tier has not been overridden.
  inline constexpr int kCpuPerformanceTierOverrideNone = -1;
  
@@ -1160,17 +1198,17 @@ index a4b175a64f5a58eec344df0b38c49df459f16ba7..8e47553ff00c1efd464ba5bf9725f231
  
  #endif  // CHROME_COMMON_PREF_NAMES_H_
 diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
-index 4f9ed431dc6ad746c70f532a43044318fe35d1d2..c289d0e45c5412edba7305e98d0e87d3cc2df0a9 100644
+index 2da67fa5be5674483c79853ae531d1f75e9463ac..af8bcaa54ab2920be9aab9820cccc37742b4173f 100644
 --- a/chrome/test/BUILD.gn
 +++ b/chrome/test/BUILD.gn
-@@ -1659,6 +1659,7 @@ if (!is_android) {
-       "//chrome/browser:chained_back_navigation_tracker",
-       "//chrome/browser:chrome_browser_main",
-       "//chrome/browser:chrome_content_browser_client",
+@@ -1239,6 +1239,7 @@ if (!is_android) {
+       ":platform_browser_tests",
+       "//chrome:packed_resources",
+       "//chrome/app:browser_tests",
 +      "//chrome/browser/cloud_chrome:browser_tests",
        "//chrome/browser:core_browser_tests",
-       "//chrome/browser:global_features",
-       "//chrome/browser:icon_loader",
+       "//chrome/browser/accessibility:browser_tests",
+       "//chrome/browser/accessibility/phrase_segmentation:browser_tests",
 diff --git a/chrome/test/base/test_launcher_utils.cc b/chrome/test/base/test_launcher_utils.cc
 index 68e3a20254518a83defbae94fc3326fdca236f2c..5a63bcd47df853de2d42c1094c83a41b1d1b5b17 100644
 --- a/chrome/test/base/test_launcher_utils.cc

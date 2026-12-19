@@ -5,22 +5,28 @@ from __future__ import annotations
 
 import argparse
 import csv
+import importlib.util
 import json
 import os
 import re
 import subprocess
 from pathlib import Path
 
+# LEGACY (Chromium 155.0.8052.0): the cache-warm shard lists in infra/ci/macos-cache-warm-shard-*.tsv were
+# generated for this fork commit, so the warmer only accepts it. For the 160 base the shard lists must be
+# regenerated first (later step of the Chromium 160 upgrade); until then the warmer refuses a newer fork.
 EXPECTED_FORK = "f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1"
-EXPECTED_GN_ARGS = [
-    'is_debug=false',
-    'is_component_build=false',
-    'symbol_level=0',
-    'blink_symbol_level=0',
-    'v8_symbol_level=0',
-    'use_clang_modules=false',
-    'cc_wrapper="sccache"',
-]
+
+
+def expected_gn_args() -> list[str]:
+    """The production graph's args.gn: the lines of infra/ci/gn-args/macos.gn (the single source)."""
+    spec = importlib.util.spec_from_file_location("gn_args", Path(__file__).resolve().parents[2] / "infra/ci/gn-args.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.lines("macos")
+
+
+EXPECTED_GN_ARGS = expected_gn_args()
 
 
 def fail(message: str) -> None:

@@ -31,7 +31,8 @@ gclient runhooks
 cd chromium
 output="$PWD/out/CloudWorker"
 test "$(sccache --version)" = "sccache 0.20.1"
-gn_args='is_debug=false is_component_build=false symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 use_clang_modules=false cc_wrapper="sccache"'
+# The GN arguments live in one file per platform (release without DCHECKs, H.264 and AAC on).
+gn_args="$(python3 "$repo/infra/ci/gn-args.py" linux)"
 if [[ -n "${CLOUD_CHROME_BUILD_CHECKPOINT_DIR:-}" ]]; then
   python3 "$repo/infra/ci/chromium-build-checkpoint.py" restore \
     --platform linux --source "$PWD" --output "$output" \

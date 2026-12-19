@@ -15,6 +15,7 @@
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -38,6 +39,7 @@ namespace cloud_chrome::spaces {
 namespace {
 
 constexpr char16_t kDefaultSpaceName[] = u"Space";
+constexpr base::TimeDelta kSettleCheckDelay = base::Milliseconds(300);
 constexpr base::TimeDelta kKeepLiveRefresh = base::Seconds(2);
 // Background thumbnail refresh target size (spaces layout spec §3).
 constexpr int kMaxThumbnailWidthPx = 960;
@@ -156,6 +158,20 @@ SpaceWindowSwitcher::SpaceWindowSwitcher()
     : eligibility_(base::BindRepeating(&SpaceWindowSwitcher::IsEligibleWindow)) {
   browser_collection_observation_.Observe(
       GlobalBrowserCollection::GetInstance());
+  // Session restore shows and activates the restored windows one after the
+  // other, so the Space to keep is only known once it has finished.
+  session_restored_subscription_ =
+      SessionRestore::RegisterOnSessionRestoredCallback(base::BindRepeating(
+          [](base::WeakPtr<SpaceWindowSwitcher> self, Profile*, int) {
+            if (self) {
+              // Settle right away, in the task that finished the restore:
+              // focus events for the restored windows can still arrive
+              // afterwards and must find the other Spaces already hidden.
+              self->EnforceSingleVisibleSpace(/*restore_finished=*/true);
+              self->ScheduleSettleCheck();
+            }
+          },
+          weak_ptr_factory_.GetWeakPtr()));
   GlobalBrowserCollection::GetInstance()->ForEach(
       [this](BrowserWindowInterface* window) {
         if (IsEligible(window)) {
@@ -368,21 +384,60 @@ void SpaceWindowSwitcher::Adopt(BrowserWindowInterface* target,
 
   visible_space_ = target;
   MarkUsed(target);
+  state_[target].hidden_by_adopt = false;
 
   // Hide every other on-screen Space window so only one is presented.
   for (BrowserWindowInterface* window : GetSpaces()) {
-    if (window != target && IsOnScreen(window)) {
+    // A minimized window still counts as shown until it is hidden, so it is
+    // hidden as well (session restore brings back a minimized Space window).
+    if (window != target && window->GetWindow() &&
+        window->GetWindow()->IsVisible()) {
       window->GetWindow()->Hide();
+      state_[window].hidden_by_adopt = true;
     }
   }
   UpdateKeepLive();
   NotifyChanged();
+  ScheduleSettleCheck();
 }
 
-void SpaceWindowSwitcher::EnforceSingleVisibleSpace() {
+void SpaceWindowSwitcher::ScheduleSettleCheck() {
+  if (settle_check_pending_) {
+    return;
+  }
+  settle_check_pending_ = true;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<SpaceWindowSwitcher> self) {
+            if (self) {
+              self->settle_check_pending_ = false;
+              self->EnforceSingleVisibleSpace();
+            }
+          },
+          weak_ptr_factory_.GetWeakPtr()),
+      kSettleCheckDelay);
+}
+
+bool SpaceWindowSwitcher::IsRestoringSessions() const {
+  for (BrowserWindowInterface* window : order_) {
+    if (window->GetProfile() &&
+        SessionRestore::IsRestoring(window->GetProfile())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void SpaceWindowSwitcher::EnforceSingleVisibleSpace(bool restore_finished) {
   if (browser_shutdown::IsTryingToQuit() ||
       browser_shutdown::HasShutdownStarted() ||
       (adoption_veto_ && adoption_veto_.Run())) {
+    return;
+  }
+  if (!restore_finished && IsRestoringSessions()) {
+    // Checked again once the restore has finished.
+    ScheduleSettleCheck();
     return;
   }
   BrowserWindowInterface* keep = visible_space_;
@@ -400,7 +455,8 @@ void SpaceWindowSwitcher::EnforceSingleVisibleSpace() {
   }
   bool others_visible = false;
   for (BrowserWindowInterface* window : GetSpaces()) {
-    others_visible |= window != keep && IsOnScreen(window);
+    others_visible |= window != keep && window->GetWindow() &&
+                      window->GetWindow()->IsVisible();
   }
   if (others_visible || keep != visible_space_) {
     Adopt(keep, /*match_frame=*/false);
@@ -563,12 +619,37 @@ void SpaceWindowSwitcher::OnBrowserCreated(BrowserWindowInterface* browser) {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&SpaceWindowSwitcher::EnforceSingleVisibleSpace,
-                     weak_ptr_factory_.GetWeakPtr()));
+                     weak_ptr_factory_.GetWeakPtr(),
+                     /*restore_finished=*/false));
+  ScheduleSettleCheck();
 }
 
 void SpaceWindowSwitcher::OnBrowserActivated(BrowserWindowInterface* browser) {
   if (switching_ || !IsSpace(browser) || browser->IsDeleteScheduled() ||
       (adoption_veto_ && adoption_veto_.Run())) {
+    return;
+  }
+  if (!browser->IsActive()) {
+    return;
+  }
+  if (SessionRestore::IsRestoring(browser->GetProfile())) {
+    // Session restore shows every restored window and activates the session's
+    // last active one at the end. Hiding windows in between would hide that
+    // window before it is activated (activating a hidden window does nothing
+    // on X11), so only remember the most recently activated Space; the settle
+    // check after the restore hides the others.
+    visible_space_ = browser;
+    MarkUsed(browser);
+    return;
+  }
+  // Activation notifications are delivered after the activation happened, so
+  // one can arrive for a window that Adopt() has hidden in the meantime to
+  // make another Space visible. That one is stale: adopting the hidden window
+  // would hide the visible Space and queue a stale notification for it in
+  // turn, swapping the two back and forth without end. A hidden Space only
+  // becomes the visible Space through SwitchTo(), CreateSpace() or by being
+  // shown.
+  if (state_.at(browser).hidden_by_adopt && !IsOnScreen(browser)) {
     return;
   }
   if (browser == visible_space_) {
@@ -611,6 +692,7 @@ void SpaceWindowSwitcher::OnBrowserClosed(BrowserWindowInterface* browser) {
     }
     window->GetWindow()->Show();
     window->GetWindow()->Activate();
+    state_[window].hidden_by_adopt = false;
     visible_space_ = window;
     MarkUsed(window);
     UpdateKeepLive();

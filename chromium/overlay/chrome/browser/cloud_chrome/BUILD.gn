@@ -109,6 +109,7 @@ source_set("tab_sync") {
     "//url",
   ]
   deps = [
+    "//chrome/browser/profiles:profile_util",
     ":launcher",
     ":spaces",
     "//chrome/browser:browser_process",
@@ -475,7 +476,6 @@ if (!is_android) {
       # :spaces and :automation call into the browser (TabStripModel,
       # ProfileManager, SessionService, ...) without linking it themselves.
       "//chrome/browser",
-      "//chrome/browser/ui",
       "//components/omnibox/browser",
       "//components/search_engines",
       "//testing/gtest",
@@ -583,6 +583,12 @@ if (!is_android) {
       "automation/snapshot_refs_browsertest.cc",
     ]
     deps = [
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/sync:sync",
+      "//chrome/browser/ui:browser_live_tab_context",
+      "//chrome/browser/ui:accelerator_utils_headers",
+      "//components/safe_browsing/core/browser/sync:sync",
+      "//chrome/test/base:profile_lifecycle_test_utils",
       ":account",
       ":automation",
       ":cloud_browsing",
@@ -601,7 +607,6 @@ if (!is_android) {
       "//chrome/browser:browser_process",
       "//chrome/browser/first_run",
       "//chrome/browser/profiles",
-      "//chrome/browser/ui",
       "//chrome/browser/ui:browser_actions",
       "//chrome/browser/ui/startup:startup",
       "//chrome/browser/ui/tabs:tabs",

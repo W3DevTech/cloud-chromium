@@ -5,7 +5,7 @@ name: Chromium patch trial
 # per feature patch, together with the branding rules (product-name changes) that no
 # longer match their expected count. Edits and rules that fail are the answer, not a
 # failure; this run is red only when a version lookup, a fetch or the counting itself
-# breaks (the pinned fork is trialled as a control and must show zero failures).
+# breaks (the layout's base commit is trialled as a control and must show zero failures).
 on:
   schedule:
     - cron: "23 5 * * 3"

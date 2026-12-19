@@ -62,8 +62,22 @@ hooks: ## Download/configure the pinned Chromium toolchain and generated inputs
 	@cd "$$REPO_ROOT/deps"
 	gclient runhooks
 
-gen: ## Generate build files using the output directory's existing GN arguments
+gen: ## Generate build files with the product GN arguments (infra/ci/gn-args/linux.gn); FORCE=1 replaces other arguments
 	@cd "$$REPO_ROOT/deps/chromium"
+	# The same arguments file as the CI build. Without sccache on PATH the compiler wrapper is left out.
+	omit=()
+	command -v sccache >/dev/null || omit=(--omit cc_wrapper)
+	wanted=$$(python3 "$$REPO_ROOT/infra/ci/gn-args.py" linux --lines "$${omit[@]}")
+	norm() { sed -e 's/[[:space:]]//g' -e '/^#/d' -e '/^$$/d' | sort; }
+	# An existing args.gn that holds only comments means Chromium's defaults (debug, component, DCHECKs on), which differ
+	# from the product arguments too; an empty normalised content therefore counts as different.
+	if [[ -e "$$CHROMIUM_OUT/args.gn" && "$${FORCE:-0}" != 1 ]] \
+	    && [[ "$$(norm < "$$CHROMIUM_OUT/args.gn")" != "$$(norm <<< "$$wanted")" ]]; then
+	  printf '%s has other GN arguments than infra/ci/gn-args/linux.gn (or only the default comment, meaning Chromium defaults). Run make gen FORCE=1 to replace them.\n' "$$CHROMIUM_OUT" >&2
+	  exit 1
+	fi
+	mkdir -p "$$CHROMIUM_OUT"
+	printf '%s\n' "$$wanted" > "$$CHROMIUM_OUT/args.gn"
 	gn gen "$$CHROMIUM_OUT"
 
 args: ## Edit GN build arguments (uses your configured editor)
