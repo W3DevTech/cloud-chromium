@@ -7,7 +7,12 @@ import {
   type InlineFileDownload,
   type Receipt
 } from "@cloud-chrome/contracts";
-import { CloudChromeClient, createCommand, type CommandDispatchOptions } from "./client";
+import {
+  CloudChromeClient,
+  createCommand,
+  type CommandDispatchOptions,
+  type CreateCommandOptions
+} from "./client";
 import { parseFramePath, parseSelector, type SelectorInput } from "./selectors";
 
 export type ScreenshotFormat = "png" | "jpeg";
@@ -221,7 +226,8 @@ export class PageHandle {
         expectedDocumentGeneration: this.documentGeneration
       },
       method,
-      params
+      params,
+      commandTimeout(options)
     );
     // Modal dialog callbacks may unblock the action that opened the dialog.
     if (!serial) {
@@ -283,6 +289,10 @@ function normalizeFileGrants(
     );
   }
   return values;
+}
+
+function commandTimeout(options?: CommandDispatchOptions): CreateCommandOptions {
+  return options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
 }
 
 function assertNonEmpty(value: string, field: string): void {

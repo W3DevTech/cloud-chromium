@@ -16,6 +16,11 @@ export interface CommandTransport {
 
 export interface CommandDispatchOptions {
   signal?: AbortSignal;
+  /**
+   * Command deadline in milliseconds from now. Defaults to
+   * DEFAULT_COMMAND_TIMEOUT_MS and cannot exceed the contract maximum.
+   */
+  timeoutMs?: number;
 }
 
 export interface CommandScope {

@@ -84,7 +84,8 @@ export class TaskHandle {
           expectedRuntimeGeneration: this.runtimeGeneration
         },
         method,
-        params
+        params,
+        options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }
       ),
       options
     );

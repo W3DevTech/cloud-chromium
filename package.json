@@ -4,17 +4,20 @@
   "workspaces": [
     "packages/*",
     "services/*",
+    "apps/cli",
     "apps/site"
   ],
   "scripts": {
     "test": "bun test",
     "test:integration": "bun test ./tests/integration",
+    "test:mcp": "CLOUD_CHROME_TEST_CHROME_BINARY=${CLOUD_CHROME_TEST_CHROME_BINARY:-deps/chromium/out/WP07-R1-Coherent/CloudChromium} bun test ./apps/cli/test/mcp ./tests/integration/mcp-stdio.test.ts ./tests/integration/mcp-executor-browse-issues.test.ts ./tests/integration/mcp-dialogs-ownership-navigation.test.ts",
     "typecheck": "tsc -p tsconfig.json",
     "generate:contracts": "bun packages/contracts/scripts/generate-schema.ts",
     "control-plane:serve": "bun services/control-plane/src/serve-entry.ts",
     "test:sync-e2e": "bun tests/integration/sync-e2e.ts"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/bun": "1.4.2",
     "typescript": "^5.9.2"
   }

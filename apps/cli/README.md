@@ -154,3 +154,19 @@ there remains a small check-to-close race; this is not a distributed atomic
 transaction. The fork's conditional source close compares browser document
 identity atomically when its native extension is available. On an unpatched
 browser the source is preserved and the transfer reports partial completion.
+
+# MCP server
+
+`bun apps/cli/src/entry.ts mcp` serves the CloudChromium browser tools to MCP
+clients (Claude Code, Codex, Cursor) over stdio. It uses the same endpoint and
+sign-in variables as above. Example for Claude Code:
+
+```sh
+claude mcp add cloudchromium \
+  --env CLOUD_CHROME_COMMAND_URL=http://127.0.0.1:8787/product/commands \
+  --env CLOUD_CHROME_PRODUCT_SESSION_PATH=/private/path/product-session.json \
+  -- bun /absolute/path/to/cloud-chromium/apps/cli/src/entry.ts mcp
+```
+
+See [docs/mcp.md](docs/mcp.md) for Codex and Cursor configuration, the tool
+list, takeover behaviour, error codes and limits.

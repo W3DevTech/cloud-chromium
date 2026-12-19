@@ -1,0 +1,144 @@
+import type { AccessibilitySnapshotNode } from "../../../../packages/contracts/src";
+import type { EnumeratedElement } from "./page-agent";
+
+/** The accessibility roles that can carry a reference. */
+const REF_ROLES = new Set([
+  "button", "link", "textbox", "searchbox", "checkbox", "radio", "switch", "combobox", "listbox",
+  "option", "menuitem", "tab", "slider", "spinbutton"
+]);
+/** Roles that only repeat what their parent already says or add nothing for an agent. */
+const SKIPPED_ROLES = new Set(["inlinetextbox", "labeltext", "none", "presentation", "linebreak", "listmarker"]);
+
+export interface SnapshotElement extends EnumeratedElement {
+  ref: string;
+}
+
+export interface FormattedSnapshot {
+  text: string;
+  elements: SnapshotElement[];
+  /** Interactive nodes that could not be tied to exactly one element. */
+  withoutRef: number;
+}
+
+function roleKey(role: string, name: string | undefined): string {
+  return role.toLowerCase() + "\u0000" + (name ?? "");
+}
+
+/**
+ * Tie the browser's accessibility nodes to the elements the page agent
+ * registered. A group is matched only when both lists agree on how many
+ * nodes it has, because a wrong guess would aim an action at another element.
+ */
+export function assignReferences(
+  nodes: readonly AccessibilitySnapshotNode[],
+  elements: readonly EnumeratedElement[]
+): { refs: Map<number, EnumeratedElement>; withoutRef: number } {
+  const byKey = new Map<string, EnumeratedElement[]>();
+  for (const element of elements) {
+    const key = roleKey(element.role, element.name);
+    byKey.set(key, [...(byKey.get(key) ?? []), element]);
+  }
+  const nodesByKey = new Map<string, number[]>();
+  nodes.forEach((node, index) => {
+    if (!REF_ROLES.has(node.role.toLowerCase())) return;
+    const key = roleKey(node.role, node.name);
+    nodesByKey.set(key, [...(nodesByKey.get(key) ?? []), index]);
+  });
+  const refs = new Map<number, EnumeratedElement>();
+  let withoutRef = 0;
+  for (const [key, indexes] of nodesByKey) {
+    const candidates = byKey.get(key);
+    if (candidates === undefined || candidates.length !== indexes.length) {
+      withoutRef += indexes.length;
+      continue;
+    }
+    indexes.forEach((nodeIndex, position) => refs.set(nodeIndex, candidates[position]!));
+  }
+  return { refs, withoutRef };
+}
+
+function quote(value: string, max = 160): string {
+  const text = value.length > max ? value.slice(0, max) + "..." : value;
+  return JSON.stringify(text);
+}
+
+function attributes(element: EnumeratedElement): string {
+  const out: string[] = [];
+  if (element.type !== undefined && !["text", "submit"].includes(element.type) && element.tag === "input") {
+    out.push("type=" + element.type);
+  }
+  if (element.checked !== undefined) out.push(element.checked === "mixed" ? "checked=mixed" : element.checked ? "checked" : "unchecked");
+  if (element.value !== undefined && element.value !== "") out.push("value=" + quote(element.value, 120));
+  if (element.placeholder !== undefined && element.placeholder !== element.name) out.push("placeholder=" + quote(element.placeholder, 60));
+  if (element.disabled) out.push("disabled");
+  if (element.required) out.push("required");
+  if (element.readonly) out.push("readonly");
+  if (element.expanded !== undefined) out.push(element.expanded ? "expanded" : "collapsed");
+  if (element.href !== undefined) out.push("href=" + quote(element.href, 100));
+  if (element.options !== undefined) {
+    const items = element.options.map((option) => {
+      const label = option.label.length > 0 ? option.label : option.value;
+      const shown = option.value !== label && option.value.length > 0 ? label + "=" + option.value : label;
+      return (option.selected ? "*" : "") + quote(shown, 60);
+    });
+    out.push("options=[" + items.join(", ") + "]");
+  }
+  return out.length === 0 ? "" : " " + out.join(" ");
+}
+
+/** An outline of the page: structure from the browser, references from the page agent. */
+export function formatSnapshot(
+  nodes: readonly AccessibilitySnapshotNode[],
+  elements: readonly EnumeratedElement[],
+  options: { truncated: boolean; maxLines?: number }
+): FormattedSnapshot {
+  const { refs, withoutRef } = assignReferences(nodes, elements);
+  const lines: string[] = [];
+  const used: SnapshotElement[] = [];
+  const stack: Array<{ depth: number; name: string; printed: boolean }> = [];
+  const maxLines = options.maxLines ?? 400;
+  const nameOfRef = (index: number) => (refs.has(index) ? nodes[index]!.name ?? "" : undefined);
+  let previousRefName: string | undefined;
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index]!;
+    const role = node.role;
+    const lower = role.toLowerCase();
+    const depth = node.depth ?? 0;
+    while (stack.length > 0 && stack[stack.length - 1]!.depth >= depth) stack.pop();
+    const name = node.name ?? "";
+    const parent = stack.length > 0 ? stack[stack.length - 1]! : undefined;
+    let print = !SKIPPED_ROLES.has(lower);
+    if (print && lower === "statictext") {
+      // Text that only repeats its parent's name, or the label of the field right before or after it.
+      let next: number | undefined;
+      for (let ahead = index + 1; ahead < nodes.length && ahead <= index + 3; ahead += 1) {
+        if (!SKIPPED_ROLES.has(nodes[ahead]!.role.toLowerCase()) && nodes[ahead]!.role.toLowerCase() !== "statictext") { next = ahead; break; }
+      }
+      const nextName = next === undefined ? undefined : nameOfRef(next);
+      if (name.length === 0 || (parent !== undefined && parent.name.length > 0 && parent.name.includes(name)) ||
+        nextName === name || previousRefName === name) print = false;
+    }
+    if (print && (lower === "generic" || lower === "group") && name.length === 0 && !refs.has(index)) print = false;
+    const element = refs.get(index);
+    if (print) {
+      const indent = "  ".repeat(Math.min(stack.filter((entry) => entry.printed).length, 8));
+      const label = lower === "statictext" ? "text" : lower === "rootwebarea" ? "page" : role;
+      let line = indent + "- " + label + (name.length > 0 ? " " + quote(name) : "");
+      if (element !== undefined) {
+        line += " [ref=" + element.id + "]" + attributes(element);
+        used.push({ ...element, ref: element.id });
+      }
+      if (lines.length < maxLines) lines.push(line);
+    }
+    if (lower !== "statictext") previousRefName = element === undefined ? undefined : name;
+    stack.push({ depth, name, printed: print });
+  }
+  const notes: string[] = [];
+  if (lines.length >= maxLines) notes.push("Outline cut at " + maxLines + " lines.");
+  if (options.truncated) notes.push("The browser cut this snapshot (limit of 200 nodes or a deep tree); scroll or use a narrower page.");
+  if (withoutRef > 0) {
+    notes.push(withoutRef + " interactive node(s) have no ref (hidden, inside a closed widget or ambiguous). " +
+      "Use a CSS selector for them.");
+  }
+  return { text: lines.join("\n") + (notes.length > 0 ? "\n\nNotes: " + notes.join(" ") : ""), elements: used, withoutRef };
+}

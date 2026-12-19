@@ -117,7 +117,7 @@ export class SpaceHandle {
         ...(taskId === undefined ? {} : { taskId }),
         expectedEpoch: this.epoch,
         expectedRuntimeGeneration: this.runtimeGeneration
-      }, method, params),
+      }, method, params, options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
       options
     );
   }
