@@ -1,0 +1,183 @@
+---
+import Base from "../layouts/Base.astro";
+import { REPO_URL } from "../data/capabilities";
+import { BROWSER_ANALYTICS_LIVE as live } from "../data/analytics-status";
+import { limitsSentence, renderEventsTable, renderNeverList, renderPropertiesTable } from "../data/analytics-table";
+
+const eventsTable = renderEventsTable();
+const propertiesTable = renderPropertiesTable();
+const neverList = renderNeverList();
+---
+
+<Base
+  title="Privacy and usage statistics"
+  description={live
+    ? "CloudChromium sends nothing about how you use it unless you agree. This page lists every statistic it can send, what it never collects, and how to turn it off."
+    : "CloudChromium does not collect usage statistics today. This page lists every statistic it could ever send, what it never collects, and the rules that will apply."}
+>
+  <section class="page-head">
+    <div class="wrap">
+      <p class="eyebrow">Privacy</p>
+      <h1>{live ? "Usage statistics are off until you say yes" : "No usage statistics today, and opt-in only if they come"}</h1>
+      <p class="lede">
+        A browser sees everything you do online, so CloudChromium counts almost nothing and
+        asks first. {live
+          ? "If you agree, it sends a short list of anonymous counts that help us see what is used and what breaks. This page is the complete list."
+          : "If a release ever adds statistics, they will be a short list of anonymous counts, sent only if you agree. This page is the complete list and the rules."}
+      </p>
+    </div>
+  </section>
+
+  {!live && (
+    <section class="section" data-status="not-live">
+      <div class="wrap">
+        <div class="honesty">
+          <p class="eyebrow" style="margin: 0;">Not collecting yet</p>
+          <p>
+            No CloudChromium release asks about, collects or sends usage statistics today. The
+            question you would be asked, the Settings switch and the code that sends anything are
+            not in any release yet, so nothing leaves your browser for this purpose. Everything
+            below describes what we commit to before they ship, and the list of events is the most
+            that could ever be sent. This notice goes away in the release that adds them.
+          </p>
+        </div>
+      </div>
+    </section>
+  )}
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Your say</p>
+        <h2>Ask first, and off by default</h2>
+      </div>
+      {live ? (
+        <ul class="checklist">
+          <li><span><b>Nothing is sent until you agree.</b> CloudChromium shows one clear question, once, with a link to this page. Nothing is pre-ticked.</span></li>
+          <li><span><b>Off for everyone to start with.</b> That includes profiles that already exist: they stay off until you answer.</span></li>
+          <li><span><b>You can turn it off at any time</b> with the usage statistics switch in Settings. Turning it off stops sending at once.</span></li>
+          <li><span><b>The website itself has no analytics.</b> These pages are static HTML and load no analytics or tracking scripts.</span></li>
+        </ul>
+      ) : (
+        <ul class="checklist">
+          <li><span><b>Nothing is sent today, and nothing will be until you agree.</b> When statistics ship, CloudChromium will show one clear question, once, with a link to this page. Nothing will be pre-ticked.</span></li>
+          <li><span><b>Off for everyone to start with.</b> That will include profiles that already exist: they will stay off until you answer.</span></li>
+          <li><span><b>You will be able to turn it off at any time</b> with a usage statistics switch in Settings.</span></li>
+          <li><span><b>The website itself has no analytics.</b> These pages are static HTML and load no analytics or tracking scripts.</span></li>
+        </ul>
+      )}
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">What we send</p>
+        <h2>{live ? "Every event, and nothing else" : "Every event that could ever be sent, and nothing else"}</h2>
+        <p class="lede">
+          The server accepts exactly these events with exactly these properties. Anything
+          else is refused, not stored. This table is generated from the same list the server
+          checks.
+        </p>
+      </div>
+      <div class="table-wrap" set:html={eventsTable} />
+      <div class="section-head" style="margin-top: 2rem;">
+        <h2>What each property can hold</h2>
+        <p class="lede">
+          Every value is a short fixed word or a four-part version number. There is no field for free
+          text, so a message you wrote cannot be sent.
+        </p>
+      </div>
+      <div class="table-wrap" set:html={propertiesTable} />
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">What we never collect</p>
+        <h2>Not sent, not stored, not asked for</h2>
+      </div>
+      <Fragment set:html={neverList} />
+      <p class="prose" style="margin-top: 1rem;">
+        There is no session recording, no automatic capture of clicks or page views, and no
+        cookies or fingerprinting {live ? "in the browser for this" : "planned for this"}.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">How the data travels</p>
+        <h2>Through our server, without your address</h2>
+      </div>
+      <ul class="checklist">
+        {live ? (
+          <li><span><b>Only to us.</b> The browser sends statistics to this website's launcher and to no one else. It contains no analytics code and no analytics key.</span></li>
+        ) : (
+          <li><span><b>Only to us.</b> The browser will send statistics to this website's launcher and to no one else. It will contain no analytics code from our provider and no analytics key.</span></li>
+        )}
+        <li><span><b>We check, then forward.</b> The launcher keeps only the events and properties above and refuses the rest. It forwards what is left to <a href="https://posthog.com" rel="noopener">PostHog</a>, our analytics provider, as anonymous events with no person profile.</span></li>
+        <li><span><b>Your IP address is not passed on.</b> The launcher does not read it for this route, does not store, log or forward it, and asks PostHog not to record an address or location. The network connection itself is handled by our host, Vercel. Like any web host, it can see the connecting address while a request is served and may keep its own request logs under its own policy; this project's code does not use them for statistics.</span></li>
+        <li><span><b>Limits.</b> {limitsSentence()}</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Your random id</p>
+        <h2>{live ? "One random number, made when you agree" : "One random number, made only if you agree"}</h2>
+      </div>
+      {live ? (
+        <ul class="checklist">
+          <li><span><b>Random, and only for this.</b> When you agree, CloudChromium makes a new random id. It is not your System ID, not your account and not your device name, and it is never linked to them. It is sent with every event, as the identifier PostHog groups the events by.</span></li>
+          <li><span><b>Stored on your computer.</b> It lives in the browser's local state.</span></li>
+          <li><span><b>Deleted when you turn statistics off.</b> The copy on your computer is erased. Events already sent keep the old id at our analytics provider (PostHog), where it is not linked to anything about you. If you agree again later you get a new, unrelated id.</span></li>
+        </ul>
+      ) : (
+        <ul class="checklist">
+          <li><span><b>Random, and only for this.</b> When you agree, CloudChromium will make a new random id. It will not be your System ID, your account or your device name, and it will never be linked to them. It will be sent with every event, as the identifier PostHog groups the events by.</span></li>
+          <li><span><b>Stored on your computer.</b> It will live in the browser's local state.</span></li>
+          <li><span><b>Deleted when you turn statistics off.</b> The copy on your computer will be erased. Events already sent keep the old id at our analytics provider (PostHog), where it is not linked to anything about you. If you agree again later you will get a new, unrelated id.</span></li>
+        </ul>
+      )}
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Where nothing is sent</p>
+        <h2>Cloud sandboxes and test runs</h2>
+      </div>
+      {live ? (
+        <p class="prose">
+          Browsers that run inside cloud sandboxes, and any run started for automation or
+          testing, never send statistics, whatever the setting says. The browser enforces this
+          itself, and the server drops anything marked as coming from a sandbox or an
+          automated run.
+        </p>
+      ) : (
+        <p class="prose">
+          Browsers that run inside cloud sandboxes, and any run started for automation or
+          testing, will never send statistics, whatever the setting says. The browser will
+          enforce this itself, and the server already drops anything marked as coming from a
+          sandbox or an automated run.
+        </p>
+      )}
+      <div class="honesty" style="margin-top: 1.6rem;">
+        <p class="eyebrow" style="margin: 0;">Check it yourself</p>
+        <p>
+          {live
+            ? "The list, the server checks and the browser code are open source in the "
+            : "The list and the server checks are open source in the "}
+          <a href={REPO_URL} rel="noopener">repository</a>{live ? "" : ", and the browser code will be too once it ships"}. Questions or concerns go to
+          <a href={`${REPO_URL}/issues`} rel="noopener">GitHub issues</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+</Base>

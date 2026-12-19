@@ -1,4 +1,5 @@
 import { productAuthFromEnvironment } from "@cloud-chrome/auth";
+import { createAnalyticsIngest, posthogFromEnvironment } from "./analytics";
 import { BoatHttpClient } from "./boat";
 import { createLauncherHandler, type LauncherHandler } from "./handler";
 import { DrizzleInstallRegistry } from "./installs";
@@ -26,6 +27,8 @@ export interface LauncherService {
  * - Chromium sync protocol: `CLOUD_CHROME_SYNC_KEYSTORE_SECRET` (32 or more
  *   characters; seals the per-profile keystore keys). Without it the sync
  *   route answers 503; a secret that is set but too short stops the launcher.
+ * - usage statistics: `POSTHOG_PROJECT_KEY` and `POSTHOG_HOST` (both needed).
+ *   When either is unset the ingest route accepts events and drops them.
  */
 export function launcherFromEnvironment(
   environment: Record<string, string | undefined>,
@@ -55,6 +58,7 @@ export function launcherFromEnvironment(
     sandboxType: type,
     ...(options.fetch ? { fetch: options.fetch } : {})
   });
+  const posthog = posthogFromEnvironment(environment);
   const keystoreSecret = environment.CLOUD_CHROME_SYNC_KEYSTORE_SECRET;
   const syncProtocol = keystoreSecret === undefined || keystoreSecret === ""
     ? undefined
@@ -68,6 +72,10 @@ export function launcherFromEnvironment(
       installs: new DrizzleInstallRegistry(accounts.database),
       sync: new DrizzleSyncStore(accounts.database),
       ...(syncProtocol === undefined ? {} : { syncProtocol }),
+      analytics: createAnalyticsIngest({
+        ...(posthog === undefined ? {} : { posthog }),
+        ...(options.fetch ? { fetch: options.fetch } : {})
+      }),
       installDailyCap: positiveInteger(environment.CLOUD_CHROME_INSTALL_DAILY_CAP, 50),
       cronSecret: environment.CRON_SECRET!
     }),

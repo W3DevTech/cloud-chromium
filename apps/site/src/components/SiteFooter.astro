@@ -1,5 +1,6 @@
 ---
 import { REPO_URL, STATUS_MD_URL } from "../data/capabilities";
+import { footerStatisticsText } from "../data/analytics-status";
 ---
 
 <footer class="site-footer">
@@ -29,6 +30,7 @@ import { REPO_URL, STATUS_MD_URL } from "../data/capabilities";
       </div>
       <div class="footer-col">
         <h2>Legal</h2>
+        <a href="/privacy/">Privacy &amp; usage statistics</a>
         <a href={`${REPO_URL}/blob/main/LICENSE`} rel="noopener">BSD-3-Clause license</a>
         <span class="mono" style="font-size: 0.78rem; color: var(--ink-faint);">
           Not affiliated with Google.
@@ -37,7 +39,10 @@ import { REPO_URL, STATUS_MD_URL } from "../data/capabilities";
     </div>
     <div class="footer-base">
       <span>CloudChromium &middot; development builds, unsigned</span>
-      <span>Static site &middot; no analytics &middot; no trackers</span>
+      <span>
+        {footerStatisticsText()} &middot;
+        <a href="/privacy/">Privacy</a>
+      </span>
     </div>
   </div>
 </footer>

@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./analytics-allowlist": "./src/analytics-allowlist.ts"
   },
   "scripts": {
     "approve": "bun src/approve.ts"

@@ -1,5 +1,6 @@
 import { IdentityProviderError } from "@cloud-chrome/identity";
 import type { BetterAuthLoginProvider, ProductAuthRoutes } from "@cloud-chrome/auth";
+import { createAnalyticsIngest, type AnalyticsIngest } from "./analytics";
 import { BoatApiError } from "./boat";
 import { installKey, type InstallRegistry } from "./installs";
 import { errorCodeOf, Launcher, LauncherError } from "./launcher";
@@ -33,6 +34,11 @@ export interface LauncherHandlerOptions {
    * `CLOUD_CHROME_SYNC_KEYSTORE_SECRET` does.
    */
   syncProtocol?: SyncProtocolServer;
+  /**
+   * Usage statistics ingest (`/api/analytics/events/`). Without it the route
+   * still validates and answers, but drops every event.
+   */
+  analytics?: AnalyticsIngest;
   /** Bearer the scheduler sends to `/api/cron/reap` (Vercel sends `CRON_SECRET`). */
   cronSecret: string;
 }
@@ -43,6 +49,7 @@ const MAX_BODY_BYTES = 16 * 1024;
 /** Sync protocol requests: under Vercel's 4.5 MB body limit, and the same after decompression. */
 const SYNC_COMMAND_MAX_BYTES = 4_500_000;
 const SYNC_COMMAND_PATH = /^\/api\/sync\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/command\/?$/;
+const ANALYTICS_PATH = /^\/api\/analytics\/events\/*$/;
 const INTROSPECT_CACHE_HINT_SECONDS = 30;
 const DEFAULT_INSTALL_DAILY_CAP = 50;
 /** Install tokens do not expire; a worker re-checks them after this long. */
@@ -66,6 +73,7 @@ const INSTALL_TOKEN_CHECK_MS = 3600_000;
  * - `POST /api/sandbox`               start that sandbox; poll until `running`
  * - `POST /api/sessions/introspect`   a worker checks a product session or install token
  * - `POST /api/sandboxes/heartbeat`   a worker reports idle time
+ * - `POST /api/analytics/events/`     opt-in usage statistics (see analytics.ts); anonymous, no bearer
  * - `GET|POST /api/cron/reap`         stop quiet or stuck sandboxes
  */
 export function createLauncherHandler(options: LauncherHandlerOptions): LauncherHandler {
@@ -86,6 +94,7 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
     return session === undefined || userId === undefined ? undefined : { key: userId, subjectId: session.subjectId };
   }
   const sync = options.sync;
+  const analytics = options.analytics ?? createAnalyticsIngest();
 
   /**
    * The account behind a sync request: a linked install's token, or a product
@@ -287,6 +296,9 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
         await sync?.deleteSnapshot(previousUserId, installId);
         await launcher.unlinkInstall(installId);
         return json({ status: "unlinked", installId, subjectId: provider.subjectFor(installKey(installId)) });
+      }
+      if (ANALYTICS_PATH.test(path)) {
+        return await analytics.handle(request);
       }
       const command = SYNC_COMMAND_PATH.exec(path);
       if (command !== null) {

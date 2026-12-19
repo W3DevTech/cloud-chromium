@@ -1,4 +1,4 @@
-import { launcherFromEnvironment, type LauncherService } from "@cloud-chrome/launcher";
+import { ANALYTICS_PATH, launcherFromEnvironment, type LauncherService } from "@cloud-chrome/launcher";
 
 let service: LauncherService | undefined;
 let failure: string | undefined;
@@ -17,7 +17,13 @@ function launcher(): LauncherService | undefined {
 }
 
 export async function handleLauncherRequest(request: Request): Promise<Response> {
-  const current = launcher();
+  return await serveLauncherRequest(launcher(), request);
+}
+
+/** `handleLauncherRequest` with the launcher given, so tests can run the real wrapper against a stand-in. */
+export async function serveLauncherRequest(
+  current: Pick<LauncherService, "handle"> | undefined, request: Request
+): Promise<Response> {
   if (current === undefined) {
     return Response.json({ errorCode: "LAUNCHER_UNAVAILABLE", message: "The launcher is not configured yet" },
       { status: 503, headers: { "cache-control": "no-store" } });
@@ -25,14 +31,24 @@ export async function handleLauncherRequest(request: Request): Promise<Response>
   return await current.handle(await withoutTrailingSlash(request)) ?? new Response("Not found", { status: 404 });
 }
 
+/** The statistics route with any number of final slashes (`/api/analytics/events`, `/events/`, `/events//`). */
+function isAnalyticsPath(pathname: string): boolean {
+  return pathname.replace(/\/+$/, "") === ANALYTICS_PATH.replace(/\/+$/, "");
+}
+
 /**
  * The site uses `trailingSlash: "always"`, so Vercel answers `/api/x` with a
  * 308 to `/api/x/` (method and body kept). The launcher routes are exact
  * paths without the slash.
+ *
+ * Rewriting a request means reading its whole body (`arrayBuffer()`, no size
+ * limit), so the usage statistics route is never rewritten: its canonical path
+ * ends in a slash, the launcher accepts it as it is, and the route checks its
+ * marking headers and its size cap on the untouched, unread request.
  */
-async function withoutTrailingSlash(request: Request): Promise<Request> {
+export async function withoutTrailingSlash(request: Request): Promise<Request> {
   const url = new URL(request.url);
-  if (url.pathname.length <= 1 || !url.pathname.endsWith("/")) {
+  if (url.pathname.length <= 1 || !url.pathname.endsWith("/") || isAnalyticsPath(url.pathname)) {
     return request;
   }
   url.pathname = url.pathname.replace(/\/+$/, "");

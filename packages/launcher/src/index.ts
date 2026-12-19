@@ -1,3 +1,5 @@
+export * from "./analytics";
+export * from "./analytics-allowlist";
 export * from "./boat";
 export * from "./config";
 export * from "./handler";

@@ -15,3 +15,11 @@ bun packages/launcher/src/cli.ts login && bun packages/launcher/src/cli.ts sandb
 
 Secrets stay on the launcher: the boat key and database URL never reach a
 sandbox. Workers receive only a per-sandbox HMAC secret.
+
+## Usage statistics (opt-in)
+
+`POST /api/analytics/events/` is the only place the browser sends usage statistics. `src/analytics-allowlist.ts` is the
+one list of events and properties; the route (`src/analytics.ts`) refuses anything else and forwards the rest to PostHog
+without an address or person profile. Set `POSTHOG_PROJECT_KEY` and `POSTHOG_HOST` to forward; unset, events are
+validated and dropped. The privacy page at `/privacy/` is generated from the same list. Design and tests:
+`.agents/tasks/2026-12-19/06-analytics/README.md`.

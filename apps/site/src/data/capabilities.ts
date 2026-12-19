@@ -1,3 +1,5 @@
+import { faqStatisticsText } from "./analytics-status";
+
 export type Status = "works" | "experimental" | "planned";
 
 export interface Capability {
@@ -177,7 +179,7 @@ export const faq: FaqEntry[] = [
     q: "Who is behind this, and what's the license?",
     a: [
       "CloudChromium is an independent open-source prototype. Project-authored code in the outer repository is BSD-3-Clause licensed. It is not affiliated with Google; Chromium is a trademark of Google LLC.",
-      "This website is static HTML with no analytics and no trackers.",
+      faqStatisticsText(),
     ],
   },
 ];
