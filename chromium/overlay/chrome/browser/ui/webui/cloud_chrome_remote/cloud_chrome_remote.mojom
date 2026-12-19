@@ -1,0 +1,87 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module cloud_chrome.remote.mojom;
+
+struct ProductSession {
+  string subject_id;
+  double expires_at_ms;
+  string credential_type;
+  // The worker's https origin when the launcher chose it (no launch
+  // switches); empty when --cloud-chrome-remote-worker-origin pins it.
+  string worker_origin;
+};
+
+// The browser-wide CloudChromium account, when signed in.
+struct AccountInfo {
+  string email;
+  // The email, or the account subject when the service did not name the email.
+  string display_name;
+  bool linked;
+};
+
+struct ProductSpaceOption {
+  string id;
+  string name;
+  string runtime_generation;
+  string epoch;
+  double expires_at_ms;
+};
+
+struct NativePairingResult {
+  bool success;
+  string status;
+  string local_space_id;
+  string product_space_id;
+  string runtime_generation;
+  bool control_ready;
+};
+
+struct NativeMoveSource {
+  string opaque_handle;
+  string title;
+  string url;
+};
+
+struct NativeMoveResult {
+  bool success;
+  int32 status;
+  string transfer_id;
+  string response_body;
+};
+
+enum ViewerOperation {
+  kOpenViewer,
+  kViewerCommand,
+  kListSpaces,
+  kMoveTab,
+  kReadMove,
+};
+
+interface PageHandler {
+  // URLs, credentials and HTTP headers are chosen by the browser process.
+  ViewerRequest(uint32 request_id, ViewerOperation operation, string transfer_id,
+                string body) => (int32 status, string response_body);
+  CancelViewerRequest(uint32 request_id);
+  SignIn() => (ProductSession? session);
+  // Why the last SignIn() returned no session (for example, waiting for
+  // approval), and this install's system ID when the launcher is in use.
+  LastSignInMessage() => (string message, string system_id);
+  CancelSignIn();
+  // The CloudChromium account this browser is signed in to, if any.
+  GetAccount() => (AccountInfo? account);
+  SignOut() => (bool success);
+  CreateAndPairNativeSpace() => (NativePairingResult result);
+  ListNativeSpaces() => (array<ProductSpaceOption> spaces);
+  PairNativeSpace(string product_space_id) => (NativePairingResult result);
+  ListLocalMoveSources() => (array<NativeMoveSource> sources, bool truncated);
+  BeginLocalMove(string source_handle, string destination_space_id) =>
+      (bool success, string transfer_id);
+  RunLocalMove(string transfer_id, string action) =>
+      (NativeMoveResult result);
+};
+
+interface PageHandlerFactory {
+  CreatePageHandler(pending_receiver<PageHandler> receiver);
+};

@@ -1,0 +1,304 @@
+{
+  "format": 1,
+  "description": "Product-name changes generated from rules. Each rule must replace exactly `count` strings in the pinned Chromium file or the build tools fail and show the lines, so a Chromium upgrade surfaces every change. Rules run per line; `skip` lines are left alone. Anything that does not follow a rule belongs in the branding patch.",
+  "files": [
+    {
+      "path": "chrome/app/chromium_strings.grd",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors",
+            "as\\ Chromium,\\ with"
+          ],
+          "count": 605,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\" and as Chromium, with."
+        }
+      ]
+    },
+    {
+      "path": "chrome/app/password_manager_ui_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 9,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "chrome/app/settings_chromium_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 124,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "chrome/app/theme/chromium/BRANDING",
+      "rules": [
+        {
+          "id": "product-fullname",
+          "find": "^PRODUCT_FULLNAME=Chromium$",
+          "replace": "PRODUCT_FULLNAME=CloudChromium",
+          "count": 1
+        },
+        {
+          "id": "product-shortname",
+          "find": "^PRODUCT_SHORTNAME=Chromium$",
+          "replace": "PRODUCT_SHORTNAME=CloudChromium",
+          "count": 1
+        },
+        {
+          "id": "mac-bundle-id",
+          "find": "^MAC_BUNDLE_ID=org.chromium.Chromium$",
+          "replace": "MAC_BUNDLE_ID=dev.cloudchromium.CloudChromium",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "path": "components/autofill_payments_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 6,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "components/autofill_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 6,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "components/components_chromium_strings.grd",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "(?<!</ph>)\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors",
+            "use\\ by\\ Chromium\\ developers"
+          ],
+          "count": 19,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\" and use by Chromium developers."
+        }
+      ]
+    },
+    {
+      "path": "components/management_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 2,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "components/new_or_sad_tab_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 2,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "components/page_info_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors",
+            "<ex>Chromium</ex>"
+          ],
+          "count": 6,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\" and <ex>Chromium</ex>."
+        }
+      ]
+    },
+    {
+      "path": "components/password_manager_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 4,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "components/privacy_sandbox_strings.grd",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 2,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "components/reset_password_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 2,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "components/search_engine_choice_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 8,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "components/security_interstitials_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 6,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "components/ssl_errors_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 3,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    },
+    {
+      "path": "extensions/strings/extensions_chromium_strings.grdp",
+      "rules": [
+        {
+          "id": "product-name-in-text",
+          "find": "\\bChromium\\b",
+          "replace": "CloudChromium",
+          "skip": [
+            "desc=\"",
+            "<!\\-\\-",
+            "Chromium\\ Authors"
+          ],
+          "count": 5,
+          "note": "Product name in message text. Kept as Chromium: desc attributes, comments, \"The Chromium Authors\"."
+        }
+      ]
+    }
+  ]
+}

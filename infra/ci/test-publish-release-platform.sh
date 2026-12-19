@@ -59,6 +59,9 @@ assert manifest["sha256"] == hashlib.sha256(open(asset, "rb").read()).hexdigest(
 PY
 grep -qx 'Linux glibc required: 2.25 or newer (committed limit; the release fails if a package needs more)' "$a/BUILD-INFO.txt"
 grep -qx 'Linux glibc needed by this package: 2.25' "$a/BUILD-INFO.txt"
+# Provenance: the fingerprint of the whole chromium/ folder, not a patch digest.
+grep -qx "Native source fingerprint: $(bash scripts/chromium/source-fingerprint.sh)" "$a/BUILD-INFO.txt"
+! grep -qi 'patch SHA-256' "$a/BUILD-INFO.txt"
 base64 -d "$a/update-linux-x86_64.json.sig" > "$t/sig"
 openssl pkeyutl -verify -rawin -pubin -inkey "$t/key.pub" -in "$a/update-linux-x86_64.json" -sigfile "$t/sig" >/dev/null
 echo "publish-release-platform: OK"

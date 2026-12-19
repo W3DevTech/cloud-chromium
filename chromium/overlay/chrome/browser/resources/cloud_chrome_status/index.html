@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Copyright 2026 The Cloud Chromium Authors
+     Use of this source code is governed by a BSD-style license that can be
+     found in the LICENSE file. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Cloud browsing status</title>
+  <link rel="stylesheet" href="status.css">
+  <script type="module" src="status.js"></script>
+</head>
+<body>
+  <main class="page">
+    <header class="header">
+      <div>
+        <h1>Cloud browsing status</h1>
+        <p class="subtitle">What works in this window right now. Every row
+          reports a pass, a fail or unknown, with the reason.</p>
+      </div>
+      <button id="refresh" type="button">Refresh</button>
+    </header>
+    <p id="summary" class="summary" role="status" aria-live="polite"></p>
+    <ul id="checks" class="checks" aria-label="Cloud browsing checks"></ul>
+  </main>
+</body>
+</html>

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Fetch only the files macos-source.patch touches from a Chromium repository.
+# Fetch only the Chromium files the chromium/ layout reads or writes (patch targets,
+# branding-rule files, overlay paths) from a Chromium repository.
 #
-# usage: fetch-sparse.sh REPO_URL REF DEST PATCH
+# usage: fetch-sparse.sh REPO_URL REF DEST LAYOUT_DIR
 #
 # REF is a commit id or a ref such as refs/tags/159.0.8154.112. The fetch is
 # shallow (depth 1) and blobless, so it downloads trees but no file contents;
@@ -9,18 +10,18 @@
 # A full Chromium checkout needs tens of gigabytes and well over an hour.
 set -euo pipefail
 if [[ $# -ne 4 ]]; then
-  echo "usage: $0 REPO_URL REF DEST PATCH" >&2
+  echo "usage: $0 REPO_URL REF DEST LAYOUT_DIR" >&2
   exit 2
 fi
-url="$1" ref="$2" dest="$3" patch="$4"
+url="$1" ref="$2" dest="$3" layout="$4"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[[ -f "$patch" ]] || { echo "patch not found: $patch" >&2; exit 2; }
+[[ -f "$layout/layout.json" ]] || { echo "layout folder not found: $layout" >&2; exit 2; }
 if [[ -e "$dest" ]] && [[ -n "$(ls -A "$dest" 2>/dev/null)" ]]; then
   echo "destination must be empty: $dest" >&2
   exit 2
 fi
 mkdir -p "$dest"
-python3 "$here/patch-check.py" sparse "$patch" >"$dest.patterns"
+python3 "$here/patch-check.py" sparse "$layout" >"$dest.patterns"
 test -s "$dest.patterns"
 git init -q "$dest"
 git -C "$dest" remote add origin "$url"

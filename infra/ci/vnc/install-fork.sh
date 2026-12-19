@@ -4,14 +4,14 @@
 #   GH_TOKEN=... bash install-fork.sh ARTIFACT_DIR LINUX_BUILD_RUN_ID
 #
 # ARTIFACT_DIR holds the downloaded `linux-fork-worker` artifact
-# (linux-worker.tar.gz and linux-worker-source.sha256). Run it after
+# (linux-worker.tar.gz and linux-worker-source.fingerprint). Run it after
 # infra/ci/verify-build-inputs.sh, which fetches the producing commit this
 # script compares against. The package is installed at /opt/cloud-chromium so
 # the existing hosted-worker AppArmor profile (path-bound) applies to it, the
 # same way mac-linux-acceptance.yml installs it.
 #
 # Exports for later steps (through GITHUB_ENV when set):
-#   CLOUD_CHROME_TEST_CHROME_BINARY, VNC_FORK_SHA, VNC_SOURCE_PATCH_SHA
+#   CLOUD_CHROME_TEST_CHROME_BINARY, VNC_FORK_SHA, VNC_SOURCE_FINGERPRINT
 set -euo pipefail
 
 artifact="${1:?usage: install-fork.sh ARTIFACT_DIR LINUX_BUILD_RUN_ID}"
@@ -20,14 +20,16 @@ run_id="${2:?usage: install-fork.sh ARTIFACT_DIR LINUX_BUILD_RUN_ID}"
 repo_root="$(git rev-parse --show-toplevel)"
 
 tarball="$artifact/linux-worker.tar.gz"
-patch_file="$artifact/linux-worker-source.sha256"
+fingerprint_file="$artifact/linux-worker-source.fingerprint"
 test -s "$tarball"
-test -s "$patch_file"
+test -s "$fingerprint_file"
 
 prior_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .head_sha)"
-expected_patch="$(git -C "$repo_root" show "$prior_sha:scripts/chromium/macos-source.patch" | sha256sum | cut -d' ' -f1)"
+# Fails for a producer commit from before the chromium/ folder (the single-patch scheme).
+expected_fingerprint="$(bash "$repo_root/scripts/chromium/source-fingerprint.sh" --rev "$prior_sha")"
 expected_gitlink="$(git -C "$repo_root" rev-parse "$prior_sha:deps/chromium")"
-test "$(cat "$patch_file")" = "$expected_patch"
+[[ "$expected_fingerprint" =~ ^[0-9a-f]{64}$ ]]
+test "$(cat "$fingerprint_file")" = "$expected_fingerprint"
 provenance="$(tar -xOf "$tarball" ./build-provenance.json)"
 jq -e --arg outer "$prior_sha" --arg fork "$expected_gitlink" \
   '.outer.head == $outer and .fork.head == $fork' <<<"$provenance" >/dev/null
@@ -40,12 +42,12 @@ if command -v apparmor_parser >/dev/null && [[ -e /sys/module/apparmor ]]; then
 fi
 
 fork_sha="$expected_gitlink"
-source_patch="$(cat "$patch_file")"
+source_fingerprint="$(cat "$fingerprint_file")"
 echo "Installed Linux fork package from run $run_id (producer commit $prior_sha, fork $fork_sha)"
 if [[ -n "${GITHUB_ENV:-}" ]]; then
   {
     echo "CLOUD_CHROME_TEST_CHROME_BINARY=/opt/cloud-chromium/chrome"
     echo "VNC_FORK_SHA=$fork_sha"
-    echo "VNC_SOURCE_PATCH_SHA=$source_patch"
+    echo "VNC_SOURCE_FINGERPRINT=$source_fingerprint"
   } >>"$GITHUB_ENV"
 fi

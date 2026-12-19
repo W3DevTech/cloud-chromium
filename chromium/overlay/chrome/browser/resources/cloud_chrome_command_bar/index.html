@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- Copyright 2026 The Cloud Chromium Authors
+     Use of this source code is governed by a BSD-style license that can be
+     found in the LICENSE file. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Command bar</title>
+  <link rel="stylesheet" href="command_bar.css">
+  <script type="module" src="command_bar.js"></script>
+</head>
+<body>
+  <!-- Blank until the browser reports the current show: the input is
+       disabled and no row is rendered. The page never trusts DOM state from a
+       previous show; a new show gets a new page. -->
+  <main id="bar" class="bar">
+    <div class="search">
+      <input id="query" type="text" role="combobox" autocomplete="off"
+          spellcheck="false" autocapitalize="off" disabled
+          aria-label="Search tabs, Spaces, or enter a URL"
+          aria-autocomplete="list" aria-expanded="false"
+          aria-controls="results" aria-activedescendant=""
+          placeholder="Search tabs, Spaces, or enter a URL">
+      <!-- Explicit, per-open scope control. Unchecked and inert until the
+           browser announces a show, unchecked again on every reset, and never
+           remembered: the browser owns scope and starts every show with it
+           off. -->
+      <label class="scope" for="all-spaces">
+        <input id="all-spaces" type="checkbox" disabled
+            aria-keyshortcuts="Control+Alt+A"
+            aria-describedby="all-spaces-hint">
+        <span>All Spaces</span>
+      </label>
+      <span id="all-spaces-hint" class="visually-hidden">Also search the open
+        tabs of your other Spaces. Off each time the bar opens.</span>
+    </div>
+    <ul id="results" class="results" role="listbox"
+        aria-label="Results"></ul>
+    <p id="empty" class="empty" hidden>No matches</p>
+    <p id="status" class="visually-hidden" role="status"
+        aria-live="polite"></p>
+  </main>
+</body>
+</html>

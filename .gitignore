@@ -11,3 +11,5 @@ deps/chromium/out/
 
 # Local test credentials; never commit them (the repository is public).
 .agents/testing/*.local.md
+.vercel
+.env*

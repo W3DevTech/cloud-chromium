@@ -1,0 +1,199 @@
+// Copyright 2026 The Cloud Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_SERVICE_H_
+#define CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_SERVICE_H_
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/values.h"
+#include "chrome/browser/cloud_chrome/spaces/space_browser_controller.h"
+#include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
+
+class PrefRegistrySimple;
+
+namespace os_crypt_async {
+class Encryptor;
+}  // namespace os_crypt_async
+
+namespace content {
+class WebContents;
+}
+
+namespace cloud_chrome::spaces {
+
+class SpaceSidebarController;
+class SpaceWindowSwitcher;
+class SpaceProfileManager;
+
+// Browser-process-owned Space state shared by all BrowserViews. Runtime
+// bindings and authoritative leases are process-scoped; each BrowserView gets
+// its own sidebar controller so selection and focus remain window-scoped.
+class SpaceBrowserService {
+ public:
+  SpaceBrowserService();
+  SpaceBrowserService(const SpaceBrowserService&) = delete;
+  SpaceBrowserService& operator=(const SpaceBrowserService&) = delete;
+  ~SpaceBrowserService();
+
+  // Restore persisted profiles after browser thread registration and before
+  // the first browser window opens.
+  void InitializeProfiles();
+
+  base::WeakPtr<SpaceBrowserService> GetWeakPtr();
+
+  SpaceControlLeaseRegistry* control_leases() { return &control_leases_; }
+  SpaceRegistry* registry() { return &registry_; }
+  SpaceBrowserController* browser_controller() { return &browser_controller_; }
+
+  // Space layout (Labs -> Cloud browsing): one visible window per Space and
+  // frame-matched swaps between Spaces of any profile. Created on first use.
+  SpaceWindowSwitcher* window_switcher();
+
+  // Whether `window`'s Space keeps rendering while hidden: it is paired with a
+  // cloud Space, or an agent currently holds its control lease. Resolved from
+  // the window's own Space (SP-05), never from its profile.
+  bool ShouldKeepSpaceLive(BrowserWindowInterface* window) const;
+
+  // Creates a controller whose registry and lease state are shared with the
+  // browser process, while selection state is local to the caller/window.
+  std::unique_ptr<SpaceSidebarController> CreateSidebarController();
+
+  // Activates the already-bound browser window for a Space. This is a
+  // presentation hook; it does not create, move, or rebind a Space.
+  void ActivateSpace(std::string_view space_id);
+
+  // Removes a persisted local Space and releases its profile lifetime hold.
+  void RemoveLocalSpace(std::string_view space_id);
+
+  // Creates a user-owned local Space, persists its stable identity, and opens
+  // its isolated profile in a focused normal browser window.
+  void CreateLocalSpace();
+
+  struct NativeSpaceBinding {
+    std::string local_space_id;
+    std::string product_space_id;
+    std::string profile_ref;
+    std::string channel_token;
+    std::string native_instance_id;
+    uint64_t runtime_generation = 0;
+  };
+
+  // Pairs the browser window's already-registered local Space with an
+  // account-authorized product Space. The local Space identity comes from the
+  // browser-owned registry, never from renderer input.
+  bool BindProductSpaceForWindow(BrowserWindowInterface* browser_window,
+                                 std::string product_space_id,
+                                 std::string channel_token,
+                                 uint64_t runtime_generation);
+  // Profile-level pairing: binds the first Space owned by `profile`. Prefer
+  // BindProductSpaceForWindow when a window is at hand (SP-05: several Spaces
+  // can share one profile).
+  bool BindProductSpaceForProfile(Profile* profile,
+                                  std::string product_space_id,
+                                  std::string channel_token,
+                                  uint64_t runtime_generation);
+  SpaceControlLeaseRegistry::ApplyResult ApplyProductControlLease(
+      Profile* profile,
+      std::string_view product_space_id,
+      std::string_view holder,
+      std::string principal_id,
+      uint64_t epoch,
+      base::Time expires_at,
+      uint64_t runtime_generation);
+  // Clears the lease of the profile's paired Space. Kept for profile-level
+  // callers; the Space-scoped ClearProductControlLeaseForLocalSpace is what
+  // per-window pairing uses.
+  void ClearProductControlLease(Profile* profile);
+  // Clears the control lease of exactly one local Space (SP-05: another Space
+  // window of the same profile keeps its own lease).
+  void ClearProductControlLeaseForLocalSpace(std::string_view local_space_id);
+  std::optional<std::string> GetLocalSpaceForProfile(Profile* profile) const;
+  // The Space that `window` owns, whatever its kind (SP-05: per window). This
+  // is the Space identity the command bar, the status page and keep-live use.
+  std::optional<std::string> GetSpaceForWindow(
+      BrowserWindowInterface* browser_window) const;
+  // The Space that `browser_window` owns when it is a persisted local Space
+  // (an isolated `local-` profile with a catalog entry). Window-scoped Spaces
+  // do not qualify.
+  std::optional<std::string> GetLocalSpaceForWindow(
+      BrowserWindowInterface* browser_window) const;
+  // Window resolution for WebUI callers (the chrome://cloud-chrome-remote
+  // pairing page), which only hold a WebContents.
+  BrowserWindowInterface* GetWindowForWebContents(
+      content::WebContents* contents) const;
+  // The Space that owns the window hosting `contents`, whatever its kind
+  // (`local-` or window-scoped). The remote pairing page uses this so a
+  // window-scoped Space (SP-05) can pair and reattach from the UI, not only the
+  // profile's durable local Space.
+  std::optional<std::string> GetSpaceForWebContents(
+      content::WebContents* contents) const;
+  std::optional<NativeSpaceBinding> GetNativeSpaceBinding(
+      std::string_view local_space_id) const;
+  const std::string& native_instance_id() const { return native_instance_id_; }
+  bool ClaimNativeCommandConsumer(std::string_view local_space_id,
+                                  std::string consumer_id);
+  void ReleaseNativeCommandConsumer(std::string_view local_space_id,
+                                    std::string_view consumer_id);
+
+  // Registers the durable local catalog before BrowserViews are constructed.
+  static void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
+
+ private:
+  SpaceControlLeaseRegistry control_leases_;
+  SpaceRegistry registry_;
+  SpaceBrowserController browser_controller_;
+  const std::string native_instance_id_;
+  std::unique_ptr<SpaceProfileManager> profile_manager_;
+  std::unique_ptr<SpaceWindowSwitcher> window_switcher_;
+  std::map<std::string, std::string, std::less<>> native_command_consumers_;
+  std::map<std::string, std::unique_ptr<ScopedProfileKeepAlive>, std::less<>>
+      local_space_keep_alives_;
+  std::vector<std::pair<std::string, std::string>> local_spaces_;
+  std::map<std::string, NativeSpaceBinding, std::less<>> native_bindings_;
+  // Channel tokens are stored OSCrypt-encrypted in Local State. Entries read
+  // before OSCrypt was ready wait here.
+  scoped_refptr<os_crypt_async::Encryptor> encryptor_;
+  std::vector<base::DictValue> pending_encrypted_bindings_;
+  size_t next_local_space_number_ = 1;
+  // SP-05: ids the registry knew at the last change notification. A
+  // window-scoped Space that leaves the registry (its window closed) is pruned
+  // from native_bindings_/native_command_consumers_ here so a dead window's
+  // cloud binding is neither kept nor persisted.
+  std::vector<std::string> registry_space_snapshot_;
+  base::CallbackListSubscription registry_changed_subscription_;
+  // Declared last so it is released before `control_leases_`.
+  base::CallbackListSubscription keep_live_lease_subscription_;
+
+  void LoadLocalSpaces();
+  void LoadNativeSpaceBindings();
+  void OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor);
+  void AddLoadedNativeBinding(const base::DictValue& entry,
+                              const std::string& channel_token);
+  void PersistLocalSpaces();
+  void PersistNativeSpaceBindings();
+  void RestoreLocalSpaceProfiles();
+  bool KeepLocalSpaceProfileAlive(std::string_view space_id, Profile* profile);
+  std::string GetLocalSpaceName(std::string_view space_id) const;
+  // Prunes bindings for window-scoped Spaces the registry dropped.
+  void OnRegistryChanged();
+
+  base::WeakPtrFactory<SpaceBrowserService> weak_ptr_factory_{this};
+};
+
+}  // namespace cloud_chrome::spaces
+
+#endif  // CHROME_BROWSER_CLOUD_CHROME_SPACES_SPACE_BROWSER_SERVICE_H_

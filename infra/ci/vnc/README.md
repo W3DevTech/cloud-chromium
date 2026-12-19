@@ -77,7 +77,7 @@ Each step takes a screenshot `screens/NN-<stepid>.png`. Verdicts come from
 sources the driver does not control: X window queries (xwininfo, xprop,
 xdotool), the AT-SPI accessibility tree, DevTools target lists, Chromium's own
 `Local State` (`cloud_chrome.local_spaces`) and the product API. The Space UI
-labels it looks for were derived from `scripts/chromium/macos-source.patch`
+labels it looks for were derived from the Space UI sources under `chromium/overlay/` and `chromium/patches/`
 and have not been confirmed against the Linux build.
 
 ## Artifacts

@@ -39,13 +39,25 @@ Pushing a valid `vYYYY-MM-DD` tag on a commit reachable from `main` starts the d
 ## Native browser
 
 The submodule pins a public W3Dev Chromium revision. The project-specific
-native changes ship in this repository as a patch against that revision.
-From the repository root, initialize the source with these commands.
+native changes ship in this repository as the folder [`chromium/`](chromium):
+our own files as ordinary source files in a directory that mirrors the Chromium
+tree (`chromium/overlay/`), small patches by feature in a fixed order
+(`chromium/patches/`), and the CloudChromium product-name changes as rules
+(`chromium/branding/rules.json`). From the repository root, initialize the
+source with these commands.
 
 ```sh
 git submodule update --init --depth 1 deps/chromium
-bash scripts/chromium/apply-source-patch.sh
+bash scripts/chromium/apply-source.sh
 ```
+
+The apply tool is strict (no offsets, no fuzz, exact branding counts), safe to
+run twice, and refuses a dirty or partly applied tree without changing it.
+One fingerprint identifies the whole folder: `bash scripts/chromium/source-fingerprint.sh`
+(paths, modes, contents and order; the same on every OS and locale). The
+fingerprint is what the build workflows, the package and checkpoint matching and
+`BUILD-INFO.txt` record. [The layout, the daily workflow and how to prove it equal
+to the old single patch](.agents/tasks/2026-12-18/02-split-patch/README.md).
 
 The [macOS build workflow](.github/workflows/macos-fork-build.yml) records
 the depot_tools revision, dependency sync, SDK selection, GN arguments,
@@ -61,12 +73,25 @@ The December 5 signed-in Mac-to-Linux acceptance run used these packages.
 
 Both use Chromium fork commit `f1f1c8be96a15128dbe1e3ad99ba366b6f18f2d1` and
 source patch SHA-256 `8c204e534b98707c3d67e4708291bb104a4081b815bcc0988c99d186dc5fb2cf`.
-To verify the checkout for either build, run these commands from its outer commit.
+Those commits, and every release tag up to `v2026-12-17`, are from before the
+`chromium/` folder: they carry the single patch `scripts/chromium/macos-source.patch`
+and the helper `scripts/chromium/apply-source-patch.sh`. To verify or rebuild one of
+them, check out that commit or tag and follow the steps of that revision's README
+(`git show TAG:README.md`); its `BUILD-INFO.txt` line "Native source patch SHA-256"
+is `shasum -a 256 scripts/chromium/macos-source.patch` at that revision. For example,
+from the outer commit of the macOS build above:
 
 ```sh
 git rev-parse HEAD HEAD:deps/chromium
 shasum -a 256 scripts/chromium/macos-source.patch
 ```
+
+Releases built from the `chromium/` folder record `Native source fingerprint` instead.
+The folder gives the same Chromium tree as the old patch for the same pin (the same git
+tree object id, modes and the binary icon included), proven by
+`bash scripts/chromium/prove-source-equality.sh`, which reads the old patch from commit
+`21bc619` of this repository's history. Build artifacts and checkpoints from the single
+patch scheme are never matched with newer ones.
 
 The build workflows pin depot_tools to commit
 `55a39e603bee1ad299545508bc96e2a5d29d3cc4`. Chromium's `DEPS` file resolves
@@ -92,7 +117,7 @@ git -C chromium remote add origin https://github.com/W3Dev/chromium.git
 git -C chromium fetch --depth 1 origin "$fork_sha"
 git -C chromium checkout --detach FETCH_HEAD
 test "$(git -C chromium rev-parse HEAD)" = "$fork_sha"
-git -C chromium apply "$repo/scripts/chromium/macos-source.patch"
+python3 "$repo/scripts/chromium/source-layout.py" apply --fork "$PWD/chromium" --base "$fork_sha"
 git -C chromium diff --check
 ln -s chromium src
 gclient config --spec 'solutions = [{"name": "chromium", "url": "https://github.com/W3Dev/chromium.git", "managed": False}]'
@@ -143,7 +168,7 @@ The expected page title is **Cloud Chromium launch check**. After quitting the a
 
 ## Mac-to-Linux acceptance
 
-The acceptance workflow builds both fork binaries from the same native patch. By default the packaged arm64 app runs on a GitHub-hosted Mac and its x86-64 worker runs on a separate Ubuntu Actions runner. Both runners connect outbound through a time-limited WireGuard relay on the approved Linux host. The Mac reaches the worker’s test issuer, product service and website through pinned SSH and loopback forwards. [Acceptance workflow](.github/workflows/mac-linux-acceptance.yml) · [Relay setup and cleanup](infra/ci/README.md#native-actions-worker-over-wireguard).
+The acceptance workflow builds both fork binaries from the same `chromium/` source layout. By default the packaged arm64 app runs on a GitHub-hosted Mac and its x86-64 worker runs on a separate Ubuntu Actions runner. Both runners connect outbound through a time-limited WireGuard relay on the approved Linux host. The Mac reaches the worker’s test issuer, product service and website through pinned SSH and loopback forwards. [Acceptance workflow](.github/workflows/mac-linux-acceptance.yml) · [Relay setup and cleanup](infra/ci/README.md#native-actions-worker-over-wireguard).
 
 For a cold build, start the package and verification jobs first.
 
@@ -196,11 +221,10 @@ repository.
 
 ## Updating Chromium
 
-Use a fresh update branch and update the fork pin, patch and dependency record
-together. The patch-generation helper reads the fork gitlink from the current
-outer `HEAD`, so update it before regenerating the patch. Keep the temporary
-gitlink-only commit private until the patch is regenerated, then amend it so
-the published commit contains a matching fork pin and patch.
+Update the fork pin, the `chromium/` folder (with its `FINGERPRINT`) and the
+dependency record together, so the published commit has a matching pin and
+source layout. Use `scripts/chromium/export-source.sh` to regenerate `chromium/`
+from the edited fork, then `scripts/chromium/source-fingerprint.sh --check`.
 
 ```sh
 new_fork_sha=FULL_40_CHARACTER_W3DEV_CHROMIUM_SHA
@@ -210,41 +234,43 @@ git add deps/chromium
 git commit -m "Pin Chromium fork at $new_fork_sha"
 ```
 
-Port the native changes from the previous patch onto the new fork revision.
-If the old base object is available, try a three-way apply; resolve conflicts
-in the Chromium working tree and review each changed API. Regenerate and
-validate the patch, then amend the gitlink commit. If the old base is missing,
-fetch it before the three-way apply or port the changes manually; do not keep
-partial `.rej` files or publish a patch that has not been applied to a clean
-checkout of the new base.
+Port the native changes onto the new fork revision. Apply the folder to the old
+base first (a clean working tree of the old pin; `apply-source.sh`), then bring the
+tree to the new revision in `deps/chromium`, resolve conflicts in the Chromium
+working tree and review each changed API. If the old base object is missing, fetch
+it first or port the changes manually. To see what an upgrade breaks before porting,
+run `scripts/chromium/trial-newer-chromium.sh` (it is also the weekly
+[trial workflow](.github/workflows/chromium-patch-trial.yml)): it lists the failing
+edits per file and per feature patch and every branding rule that no longer matches
+its exact count. Branding rules fail loudly on purpose: read the listed lines, then
+update the rule (or the count) in `chromium/branding/rules.json`.
 
 ```sh
-git -C deps/chromium apply --3way "$PWD/scripts/chromium/macos-source.patch"
-git -C deps/chromium diff --check
-candidate_patch="$(mktemp)"
-bash scripts/chromium/macos-source-patch.sh > "$candidate_patch"
-mv "$candidate_patch" scripts/chromium/macos-source.patch
-git add scripts/chromium/macos-source.patch
+scripts/chromium/export-source.sh        # regenerate chromium/ from the deps/chromium working tree
+scripts/chromium/export-source.sh --check
+git add chromium
 git commit --amend --no-edit
 ```
 
+Export fails, and writes nothing, when a changed or untracked file in `deps/chromium`
+is neither exported nor on the small ignore list in `chromium/layout.json`.
+
 From a clean checkout of the candidate outer commit, run the native setup and
-dependency comparison above, then check the source patch and run the outer
+dependency comparison above, then check the source layout and run the outer
 tests. The checkout helper and both native builds read the gitlink from the
 outer commit. When reporting an acceptance result, identify both source inputs:
 
 ```sh
 git rev-parse HEAD HEAD:deps/chromium
-shasum -a 256 scripts/chromium/macos-source.patch
+bash scripts/chromium/source-fingerprint.sh
 ```
 
-After applying a published patch to a clean fork checkout, regenerate it
-with the same helper used for development and compare the bytes:
+Apply the folder to a clean checkout of the new base, and prove that the same
+tree comes out as from the developer working tree:
 
 ```sh
-candidate_patch="$(mktemp)"
-bash scripts/chromium/macos-source-patch.sh > "$candidate_patch"
-cmp scripts/chromium/macos-source.patch "$candidate_patch"
+bash scripts/chromium/check-pinned-patch.sh                       # sparse, strict, against the pin
+bash scripts/chromium/prove-source-equality.sh --reference-tree <tree-ish in deps/chromium>
 ```
 
 Run the full Actions workflow for the candidate, including the sidebar

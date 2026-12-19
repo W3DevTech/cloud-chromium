@@ -109,13 +109,16 @@ rm -f "$assets/$manifest.raw-sig"
 # BUILD-INFO records source identity, which is the same from either job, plus
 # the glibc line, which only the Linux job can measure (the macOS job says so).
 fork_revision="$(git rev-parse "$GITHUB_SHA:deps/chromium")"
-patch_sha256="$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)"
+# One fingerprint over the whole chromium/ folder (paths, modes, contents, order); it replaced the
+# SHA-256 of the single patch that earlier releases recorded.
+source_fingerprint="$(bash scripts/chromium/source-fingerprint.sh --check)"
+[[ "$source_fingerprint" =~ ^[0-9a-f]{64}$ ]]
 glibc_info="${glibc_measured:-not measured by the macOS job, see the Linux job BUILD-INFO}"
 cat > "$assets/BUILD-INFO.txt" <<INFO
 Release tag: $RELEASE_TAG
 Outer source commit: $GITHUB_SHA
 Chromium fork commit: $fork_revision
-Native source patch SHA-256: $patch_sha256
+Native source fingerprint: $source_fingerprint
 macOS package: Apple Silicon arm64
 Linux package: x86_64 runtime bundle, built and verified on Ubuntu 24.04
 Linux glibc required: $glibc_limit or newer (committed limit; the release fails if a package needs more)
@@ -177,6 +180,6 @@ notes="$RUNNER_TEMP/release-notes-$platform.md"
   echo
   echo "**Updates:** from this release on, CloudChromium checks this repository's releases about every five hours and shows **Update available** in the app menu when a newer one is published; the item opens its release page. It does not install updates by itself yet. Releases before this one never check, so download this one by hand."
   echo
-  echo "Verify each archive with its \`SHA256SUMS-<platform>.txt\` file. \`BUILD-INFO.txt\` records the source commit, Chromium fork pin and native patch digest."
+  echo "Verify each archive with its \`SHA256SUMS-<platform>.txt\` file. \`BUILD-INFO.txt\` records the source commit, Chromium fork pin and native source fingerprint."
 } > "$notes"
 gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$notes" --draft=false

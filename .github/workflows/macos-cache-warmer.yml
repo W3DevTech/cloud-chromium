@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       source_outer_sha:
-        description: Full outer commit SHA on main for the exact Chromium source/patch to warm (defaults to this workflow revision)
+        description: Full outer commit SHA on main for the exact Chromium source (chromium/ folder) to warm (defaults to this workflow revision)
         required: false
         type: string
         default: ""
@@ -99,7 +99,7 @@ jobs:
           echo "DEPOT_TOOLS=$RUNNER_TEMP/depot_tools" >> "$GITHUB_ENV"
           echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
 
-      - name: Fetch exact pinned fork and apply that revision's source patch
+      - name: Fetch exact pinned fork and apply that revision's chromium/ source layout
         run: |
           set -euxo pipefail
           FORK_REVISION="$(git -C "$GITHUB_WORKSPACE" rev-parse "$CLOUD_CHROME_WARMER_SOURCE_SHA:deps/chromium")"
@@ -110,9 +110,14 @@ jobs:
           git -C chromium fetch --depth 1 origin "$FORK_REVISION"
           git -C chromium checkout --detach FETCH_HEAD
           test "$(git -C chromium rev-parse HEAD)" = "$FORK_REVISION"
-          git -C "$GITHUB_WORKSPACE" show "$CLOUD_CHROME_WARMER_SOURCE_SHA:scripts/chromium/macos-source.patch" > "$RUNNER_TEMP/macos-source.patch"
-          shasum -a 256 "$RUNNER_TEMP/macos-source.patch" | tee "$RUNNER_TEMP/source-patch.sha256"
-          git -C chromium apply "$RUNNER_TEMP/macos-source.patch"
+          # The folder of that revision (this workflow's checkout may be another one), with the tools
+          # of this checkout. A revision from before the chromium/ folder has no fingerprint and fails here.
+          mkdir "$RUNNER_TEMP/source-layout"
+          git -C "$GITHUB_WORKSPACE" archive "$CLOUD_CHROME_WARMER_SOURCE_SHA" chromium | tar -x -C "$RUNNER_TEMP/source-layout"
+          python3 "$GITHUB_WORKSPACE/scripts/chromium/source-layout.py" fingerprint --layout "$RUNNER_TEMP/source-layout/chromium" --check | tee "$RUNNER_TEMP/source.fingerprint"
+          test "$(cat "$RUNNER_TEMP/source.fingerprint")" = "$(bash "$GITHUB_WORKSPACE/scripts/chromium/source-fingerprint.sh" --rev "$CLOUD_CHROME_WARMER_SOURCE_SHA")"
+          python3 "$GITHUB_WORKSPACE/scripts/chromium/source-layout.py" apply \
+            --layout "$RUNNER_TEMP/source-layout/chromium" --fork "$PWD/chromium" --base "$FORK_REVISION"
           git -C chromium diff --check
           git -C chromium diff --stat
 
@@ -165,7 +170,7 @@ jobs:
             --shard "$CLOUD_CHROME_WARMER_SHARD" \
             --source-sha "$CLOUD_CHROME_WARMER_SOURCE_SHA" \
             --production-run-id "$CLOUD_CHROME_WARMER_PRODUCTION_RUN_ID" \
-            --patch-sha-file "$RUNNER_TEMP/source-patch.sha256" \
+            --source-fingerprint-file "$RUNNER_TEMP/source.fingerprint" \
             --artifact-dir "$CLOUD_CHROME_WARMER_ARTIFACT_DIR"
 
       - name: Collect cache and completed-target evidence

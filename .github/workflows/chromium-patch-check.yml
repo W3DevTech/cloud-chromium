@@ -1,33 +1,28 @@
 name: Chromium patch check
 
-# Fails within a minute or two when scripts/chromium/macos-source.patch no
-# longer applies exactly to the pinned fork revision, instead of hours into the
-# macOS and Linux builds. Strict means no fuzz, no shifted lines (git apply
-# silently accepts offsets, this does not) and no whitespace errors. It fetches
-# only the files the patch touches, never a full Chromium checkout.
+# Fails within a minute or two when the chromium/ source layout (our own files,
+# the feature patches, the branding rules) no longer applies exactly to the
+# pinned fork revision, instead of hours into the macOS and Linux builds. Strict
+# means no fuzz, no shifted lines (git apply silently accepts offsets, this does
+# not) and every branding rule matching its exact count. It fetches only the
+# files the layout reads or writes, never a full Chromium checkout.
 on:
   push:
     paths:
       - ".github/workflows/chromium-patch-check.yml"
       - "deps/chromium"
       - ".gitmodules"
-      - "scripts/chromium/macos-source.patch"
-      - "scripts/chromium/macos-source.patch.manifest"
-      - "scripts/chromium/patch-check.py"
-      - "scripts/chromium/fetch-sparse.sh"
-      - "scripts/chromium/check-pinned-patch.sh"
-      - "scripts/chromium/test-patch-check.py"
+      - "chromium/**"
+      - ".gitattributes"
+      - "scripts/chromium/**"
   pull_request:
     paths:
       - ".github/workflows/chromium-patch-check.yml"
       - "deps/chromium"
       - ".gitmodules"
-      - "scripts/chromium/macos-source.patch"
-      - "scripts/chromium/macos-source.patch.manifest"
-      - "scripts/chromium/patch-check.py"
-      - "scripts/chromium/fetch-sparse.sh"
-      - "scripts/chromium/check-pinned-patch.sh"
-      - "scripts/chromium/test-patch-check.py"
+      - "chromium/**"
+      - ".gitattributes"
+      - "scripts/chromium/**"
   workflow_dispatch:
 
 concurrency:
@@ -38,7 +33,7 @@ permissions:
   contents: read
 
 jobs:
-  strict-patch:
+  strict-layout:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -47,8 +42,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the checker against small fixtures
-        run: python3 scripts/chromium/test-patch-check.py
+      - name: Test the tools against small fixtures
+        run: |
+          python3 scripts/chromium/test-source-layout.py
+          python3 scripts/chromium/test-patch-check.py
 
-      - name: Check the patch against the pinned fork revision
+      - name: Check the source layout against the pinned fork revision
         run: scripts/chromium/check-pinned-patch.sh

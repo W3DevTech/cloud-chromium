@@ -1,47 +1,33 @@
 #!/usr/bin/env python3
-"""Strict checks and rebase trials for scripts/chromium/macos-source.patch.
+"""Upgrade trial and sparse-checkout helper for the chromium/ source layout.
 
 Subcommands:
-  files    PATCH [--new|--existing]   list paths the patch touches
-  sparse   PATCH                      sparse-checkout patterns for those paths
-  strict   PATCH SOURCE_DIR           require the patch to apply exactly
-  manifest PATCH [--write FILE]       record file/hunk counts and a path-list hash
-  trial    PATCH SOURCE_DIR           count edits that no longer apply
-  report   JSON...                    markdown table over trial --json files
-  versions                            newest stable and dev versions (Chromium Dash)
+  sparse   LAYOUT                   sparse-checkout patterns for every Chromium file the layout
+                                    reads or writes (patch targets, branding files, overlay paths)
+  trial    LAYOUT SOURCE_DIR        which edits no longer place in another Chromium: per feature
+                                    patch and per file, plus branding rules that no longer match
+  report   JSON...                  markdown table over trial --json files
+  versions                          newest stable and dev versions (Chromium Dash)
 
-"Strict" is stricter than git apply. git apply silently accepts shifted hunks
-(offsets) and reduced context at file edges. Strict mode requires, for every
-hunk of a modified file, that the old lines (context and removals) equal the
-source lines at exactly the line number in the hunk header, that the new-side
-line number is consistent with the hunks before it, that the hunk body has the
-line counts its header promises, and that the result of applying the patch has
-the git blob hash recorded on the patch's index line whenever the source file
-is the very blob the patch was made from (a missing index line, or a source that is
-not that blob, is a failure). Renames, copies and mode changes get the same checks.
-A patch cut cleanly between file sections cannot be seen from the patch alone, so
-`--manifest` compares file count, hunk count and a hash of the path list with a
-recorded manifest. It then also runs
-`git apply --check --whitespace=error-all` for everything this parser does not
-model (modes, renames, binary patches, whitespace errors).
-
-Trial mode answers a different question: for a newer Chromium, which edits to
-existing files can still be placed at all (at any offset, no fuzz)? It never
+The strict application of the layout (no offsets, no fuzz, branding counts) is done by
+source-layout.py tree / apply; this file only answers the upgrade question: for a newer
+Chromium, which edits can still be placed at all (at any offset, no fuzz)? Trial mode never
 fails because edits fail; it fails only when its inputs are broken.
 """
 import argparse
 import base64
 import collections
 import hashlib
+import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 import urllib.request
 import zlib
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 HUNK_RE = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 DIFF_RE = re.compile(rb"^diff --git (.+)$")
 EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
@@ -221,92 +207,6 @@ def decode_binary_section(lines, i, cur):
     return kind, size, data, i + 1
 
 
-def apply_delta(base, delta):
-    """Apply a git binary delta to base bytes; raises PatchError when inconsistent."""
-    pos = 0
-
-    def varint():
-        nonlocal pos
-        v = shift = 0
-        while True:
-            if pos >= len(delta):
-                raise PatchError("binary delta is truncated in its header")
-            b = delta[pos]
-            pos += 1
-            v |= (b & 0x7F) << shift
-            shift += 7
-            if not b & 0x80:
-                return v
-
-    if varint() != len(base):
-        raise PatchError("binary delta was made against a base of a different size")
-    want = varint()
-    out = bytearray()
-    while pos < len(delta):
-        op = delta[pos]
-        pos += 1
-        if op & 0x80:
-            off = n = 0
-            for bit in range(4):
-                if op & (1 << bit):
-                    off |= delta[pos] << (8 * bit)
-                    pos += 1
-            for bit in range(3):
-                if op & (0x10 << bit):
-                    n |= delta[pos] << (8 * bit)
-                    pos += 1
-            n = n or 0x10000
-            if off + n > len(base):
-                raise PatchError("binary delta copies beyond its base")
-            out += base[off:off + n]
-        elif op:
-            out += delta[pos:pos + op]
-            if pos + op > len(delta):
-                raise PatchError("binary delta is truncated in an insert")
-            pos += op
-        else:
-            raise PatchError("binary delta contains a reserved opcode")
-    if len(out) != want:
-        raise PatchError("binary delta produced a different size than it announces")
-    return bytes(out)
-
-
-def binary_results(fp, src_bytes):
-    """Apply the forward (and check the reverse) binary section; return (new_bytes, problems)."""
-    if not fp.bin_sections:
-        return None, [f"{fp.path}: binary file differs but the patch carries no binary payload "
-                      "(was it made without --binary?)"]
-    problems = []
-
-    def run(section, base):
-        kind, _, data = section
-        return data if kind == "literal" else apply_delta(base, data)
-
-    def hash_ok(data, want):
-        if set(want) == {"0"}:
-            return not data  # all-zero hash: the file does not exist on that side
-        return blob_hash(data).startswith(want)
-
-    try:
-        new = run(fp.bin_sections[0], src_bytes or b"")
-    except PatchError as err:
-        return None, [f"{fp.path}: {err}"]
-    if not fp.new_hash:
-        problems.append(f"{fp.path}: binary section has no index line, so its payload cannot be confirmed")
-    elif not hash_ok(new, fp.new_hash) and not (fp.is_deleted and not new):
-        problems.append(f"{fp.path}: the binary payload gives blob {blob_hash(new)[:12]} but the "
-                        f"patch's index line says {fp.new_hash} (damaged payload)")
-    if len(fp.bin_sections) > 1 and fp.old_hash and not fp.is_new:
-        try:
-            old = run(fp.bin_sections[1], new)
-            if not hash_ok(old, fp.old_hash):
-                problems.append(f"{fp.path}: the reverse binary payload gives blob {blob_hash(old)[:12]} "
-                                f"but the index line says {fp.old_hash} (damaged payload)")
-        except PatchError as err:
-            problems.append(f"{fp.path}: reverse binary payload: {err}")
-    return new, problems
-
-
 def _is_empty_blob(h):
     return bool(h) and len(h) >= 7 and EMPTY_BLOB.startswith(h)
 
@@ -338,6 +238,9 @@ def parse_patch(data):
             cur = FilePatch(os.fsdecode(a[2:]), os.fsdecode(b[2:]), i + 1)
             files.append(cur)
             i += 1
+            continue
+        if cur is None and (line.startswith(b"#") or not line.strip()):
+            i += 1   # the generated comment header in front of the first diff
             continue
         if cur is None:
             raise PatchError(f"line {i + 1}: content before the first diff header")
@@ -483,158 +386,6 @@ def render(lines):
     return b"".join(out)
 
 
-def strict_file(fp, source_dir, stats):
-    """Return a list of human readable problems for one file."""
-    problems = []
-    src_bytes = read_source(source_dir, fp.a_path if not fp.is_new else fp.b_path)
-    if fp.is_new:
-        if src_bytes is not None or os.path.lexists(os.path.join(source_dir, fp.b_path)):
-            return [f"{fp.path}: new file already exists in the source"]
-        src = []
-    else:
-        if src_bytes is None:
-            return [f"{fp.a_path}: file to edit does not exist in the source"]
-        src = split_lines(src_bytes)
-    if fp.binary:
-        if not fp.is_new and fp.old_hash and not blob_hash(src_bytes).startswith(fp.old_hash):
-            problems.append(f"{fp.path}: binary edit was made against a different blob")
-        # git apply does not notice a damaged payload (it prints "corrupt binary patch" and
-        # exits 0), so decode it here and compare the result with the index line.
-        _, bin_problems = binary_results(fp, src_bytes)
-        problems.extend(bin_problems)
-        if not bin_problems:
-            stats["binary_verified"] += 1
-        return problems
-    # Renames, copies and mode changes are checked like any other section: the hunks
-    # are read from a_path and verified at their exact lines, and the result blob hash
-    # is required. (git apply alone would accept offsets for such sections.)
-    delta = 0
-    out, cursor, hunk_ok = [], 0, True
-    for h in fp.hunks:
-        where = f"{fp.path}: hunk at patch line {h.line_no} (-{h.old_start},{h.old_count})"
-        if h.new_idx != h.old_idx + delta:
-            problems.append(f"{where}: new-side line {h.new_start} is not old line "
-                            f"{h.old_start} plus the {delta:+d} earlier lines")
-            hunk_ok = False
-        old = h.old_block
-        pos = h.old_idx
-        if not block_matches(src, pos, old) or not boundary_ok(h, pos, len(src)):
-            hunk_ok = False
-            n = len(old)
-            found = [p for p in range(0, len(src) - n + 1) if block_matches(src, p, old)] if old else []
-            if found:
-                near = min(found, key=lambda p: abs(p - pos))
-                problems.append(f"{where}: context is at line {near + 1}, shifted by "
-                                f"{near - pos:+d} from the line the patch says")
-            else:
-                problems.append(f"{where}: old lines (context and removals) do not match the source")
-        elif pos < cursor:
-            problems.append(f"{where}: overlaps the previous hunk")
-            hunk_ok = False
-        else:
-            out.extend(src[cursor:pos])
-            out.extend((c, not noeol) for c, noeol in h.new_block)
-            cursor = pos + len(old)
-        delta += h.new_count - h.old_count
-    if hunk_ok:
-        out.extend(src[cursor:])
-        # Keep the end-of-line flag of a final line that the patch did not touch.
-        result = render(out)
-        if fp.is_deleted:
-            if result:
-                problems.append(f"{fp.path}: deletion does not remove the whole file")
-        elif fp.hunks:
-            # Every edited text file must be confirmable: an index line is required and
-            # the source must be the very blob the patch was made from.
-            if not fp.new_hash or not fp.old_hash:
-                problems.append(f"{fp.path}: section has no index line, so a dropped hunk "
-                                "could not be detected")
-            elif not fp.is_new and not blob_hash(src_bytes).startswith(fp.old_hash):
-                problems.append(f"{fp.path}: source blob {blob_hash(src_bytes)[:12]} is not the blob "
-                                f"{fp.old_hash} the patch was made from, so the result cannot be confirmed")
-            else:
-                stats["hashed"] += 1
-                if not blob_hash(result).startswith(fp.new_hash):
-                    problems.append(f"{fp.path}: applying the hunks gives blob {blob_hash(result)[:12]}, "
-                                    f"but the patch's index line says {fp.new_hash} (missing or altered hunks)")
-    return problems
-
-
-def git_apply_check(patch_path, source_dir):
-    proc = subprocess.run(
-        ["git", "apply", "--check", "--whitespace=error-all", "--verbose",
-         os.path.abspath(patch_path)],
-        cwd=source_dir, capture_output=True, text=True, errors="replace")
-    tail = (proc.stderr + proc.stdout).strip().splitlines()
-    rc = proc.returncode
-    # git 2.43 exits 0 after "error: corrupt binary patch" and stops reading there.
-    if rc == 0 and any(t.startswith(("error:", "fatal:")) for t in tail):
-        rc = 1
-    return rc, tail
-
-
-def manifest_text(files):
-    paths = "\n".join(f.path for f in files).encode()
-    return (f"files {len(files)}\nhunks {sum(len(f.hunks) for f in files)}\n"
-            f"paths_sha256 {hashlib.sha256(paths).hexdigest()}\n")
-
-
-def cmd_manifest(args):
-    text = manifest_text(parse_patch(open(args.patch, "rb").read()))
-    if args.write:
-        with open(args.write, "w") as fh:
-            fh.write(text)
-    else:
-        print(text, end="")
-    return 0
-
-
-def cmd_strict(args):
-    data = open(args.patch, "rb").read()
-    try:
-        files = parse_patch(data)
-    except PatchError as err:
-        print(f"FAIL: patch is malformed: {err}")
-        return 1
-    problems, stats = [], collections.Counter()
-    for fp in files:
-        problems.extend(strict_file(fp, args.source, stats))
-    if args.manifest:
-        want = open(args.manifest).read()
-        if want != manifest_text(files):
-            problems.append(f"patch does not match the recorded manifest {args.manifest} (a file "
-                            "section or hunk was dropped or added; if the change is intended, "
-                            "regenerate with: patch-check.py manifest PATCH --write MANIFEST)")
-            problems.extend("    recorded: " + l for l in want.splitlines())
-            problems.extend("    patch:    " + l for l in manifest_text(files).splitlines())
-    rc, tail = git_apply_check(args.patch, args.source)
-    if rc != 0:
-        problems.append("git apply --check --whitespace=error-all failed:")
-        problems.extend("    " + t for t in tail[-40:])
-    hunks = sum(len(f.hunks) for f in files)
-    existing = sum(1 for f in files if not f.is_new)
-    summary = (f"{len(files)} files ({existing} existing, {len(files) - existing} new), "
-               f"{hunks} hunks; result blob hash confirmed for {stats['hashed']} text and "
-               f"{stats['binary_verified']} binary files")
-    if problems:
-        print(f"FAIL: patch does not apply strictly: {summary}")
-        for p in problems:
-            print("  " + p)
-        if args.summary:
-            with open(args.summary, "a") as fh:
-                fh.write("## Patch does not apply strictly\n\n")
-                fh.write(f"{summary}\n\n```\n" + "\n".join(problems) + "\n```\n")
-        return 1
-    print(f"OK: patch applies strictly (no offsets, no fuzz, no whitespace errors): {summary}")
-    if args.summary:
-        with open(args.summary, "a") as fh:
-            fh.write(f"## Patch applies strictly\n\n{summary}. Every hunk matches at its exact "
-                     "line; `git apply --check --whitespace=error-all` passes.\n")
-    return 0
-
-
-# ---------------------------------------------------------------- trial
-
 
 def trimmed(h, context):
     """The hunk's old lines with at most `context` context lines kept at each end.
@@ -682,74 +433,164 @@ def place_hunks(fp, src, context):
     return results
 
 
-def trial(patch_path, source_dir):
-    files = parse_patch(open(patch_path, "rb").read())
-    rows, new_collisions, binary = [], [], []
-    for fp in files:
-        if fp.is_new:
-            if os.path.lexists(os.path.join(source_dir, fp.b_path)):
-                new_collisions.append(fp.b_path)
-            continue
-        if fp.binary:
-            data = read_source(source_dir, fp.a_path)
-            if data is None:
-                state = "missing"
-            elif fp.old_hash and not blob_hash(data).startswith(fp.old_hash):
-                state = "changed"
-            else:
-                state = "unchanged"
-            binary.append({"path": fp.a_path, "state": state})
-            continue
-        if not fp.hunks:
-            continue
-        data = read_source(source_dir, fp.a_path)
-        n = len(fp.hunks)
+
+
+def load_layout_module():
+    spec = importlib.util.spec_from_file_location("source_layout", os.path.join(HERE, "source-layout.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["source_layout"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# ---------------------------------------------------------------- trial
+
+
+def layout_files(sl, layout):
+    """[(patch name, description, [FilePatch])] in series order, plus the branding rules."""
+    conf = layout.conf()
+    described = {e["name"]: e["description"] for e in conf["patches"]}
+    out = []
+    for name in layout.series():
+        with open(os.path.join(layout.patches_dir, name), "rb") as fh:
+            out.append((name, described.get(name, ""), parse_patch(fh.read())))
+    return out, layout.rules()
+
+
+def trial_branding(sl, rules, source_dir):
+    """Run every rule against the new source. Returns (branded contents, rule rows, failed rows)."""
+    branded, rows = {}, []
+    for entry in rules:
+        path = entry["path"]
+        data = read_source(source_dir, path)
         if data is None:
-            rows.append({"path": fp.a_path, "total": n, "exact": 0, "shifted": 0, "failed": n,
-                         "failed_c1": n, "missing": True, "failed_lines": []})
+            for rule in entry["rules"]:
+                rows.append({"path": path, "rule": rule["id"], "expected": rule["count"], "found": 0,
+                             "state": "file missing", "lines": []})
             continue
-        src = split_lines(data)
-        res = place_hunks(fp, src, 3)
-        c = collections.Counter(r for r, _ in res)
-        c1 = collections.Counter(r for r, _ in place_hunks(fp, src, 1))
-        rows.append({"path": fp.a_path, "total": n, "exact": c["exact"], "shifted": c["shifted"],
-                     "failed": c["failed"], "failed_c1": c1["failed"], "missing": False,
-                     "failed_lines": [h.old_start for h, (r, _) in zip(fp.hunks, res) if r == "failed"]})
-    return rows, new_collisions, binary
+        try:
+            lines = data.decode("utf-8").split("\n")
+        except UnicodeDecodeError:
+            for rule in entry["rules"]:
+                rows.append({"path": path, "rule": rule["id"], "expected": rule["count"], "found": 0,
+                             "state": "not UTF-8", "lines": []})
+            continue
+        for rule in entry["rules"]:
+            total, hits = sl.run_rule(lines, rule)
+            state = "ok" if total == rule["count"] else ("string missing" if total == 0 else "count changed")
+            rows.append({"path": path, "rule": rule["id"], "expected": rule["count"], "found": total,
+                         "state": state, "lines": [[n, t[:140]] for n, t in hits[:8]]})
+        branded[path] = "\n".join(lines).encode("utf-8")
+    return branded, rows
+
+
+def trial(layout_root, source_dir):
+    sl = load_layout_module()
+    layout = sl.Layout(layout_root)
+    patches, rules = layout_files(sl, layout)
+    branded, brand_rows = trial_branding(sl, rules, source_dir)
+    rows, collisions, binary, per_patch = [], [], [], []
+    for name, description, files in patches:
+        p = {"name": name, "description": description, "edits": 0, "failed": 0, "shifted": 0, "failed_c1": 0,
+             "files": 0, "failed_files": 0, "binary_total": 0, "binary_failed": 0, "new_files": 0}
+        for fp in files:
+            if fp.is_new:
+                p["new_files"] += 1
+                if os.path.lexists(os.path.join(source_dir, fp.b_path)):
+                    collisions.append(fp.b_path)
+                continue
+            if fp.binary:
+                data = read_source(source_dir, fp.a_path)
+                if data is None:
+                    state = "missing"
+                elif fp.old_hash and not blob_hash(data).startswith(fp.old_hash):
+                    state = "changed"
+                else:
+                    state = "unchanged"
+                binary.append({"path": fp.a_path, "state": state, "patch": name})
+                p["binary_total"] += 1
+                p["binary_failed"] += state != "unchanged"
+                continue
+            if not fp.hunks:
+                continue
+            data = branded.get(fp.a_path)
+            if data is None:
+                data = read_source(source_dir, fp.a_path)
+            n = len(fp.hunks)
+            if data is None:
+                row = {"patch": name, "path": fp.a_path, "total": n, "exact": 0, "shifted": 0, "failed": n,
+                       "failed_c1": n, "missing": True, "failed_lines": []}
+            else:
+                src = split_lines(data)
+                res = place_hunks(fp, src, 3)
+                c = collections.Counter(r for r, _ in res)
+                c1 = collections.Counter(r for r, _ in place_hunks(fp, src, 1))
+                row = {"patch": name, "path": fp.a_path, "total": n, "exact": c["exact"],
+                       "shifted": c["shifted"], "failed": c["failed"], "failed_c1": c1["failed"],
+                       "missing": False,
+                       "failed_lines": [h.old_start for h, (r, _) in zip(fp.hunks, res) if r == "failed"]}
+            rows.append(row)
+            p["files"] += 1
+            p["edits"] += n
+            p["failed"] += row["failed"]
+            p["shifted"] += row["shifted"]
+            p["failed_c1"] += row["failed_c1"]
+            p["failed_files"] += bool(row["failed"])
+        per_patch.append(p)
+    for rel, _, _ in layout.overlay_files():
+        if os.path.lexists(os.path.join(source_dir, rel)) and rel not in collisions:
+            collisions.append(rel)
+    return rows, collisions, binary, per_patch, brand_rows
 
 
 def cmd_trial(args):
-    rows, collisions, binary = trial(args.patch, args.source)
+    rows, collisions, binary, per_patch, brand = trial(args.layout, args.source)
     bin_bad = [b for b in binary if b["state"] != "unchanged"]
+    brand_bad = [b for b in brand if b["state"] != "ok"]
     total = sum(r["total"] for r in rows)
     failed = sum(r["failed"] for r in rows)
     shifted = sum(r["shifted"] for r in rows)
     failed1 = sum(r["failed_c1"] for r in rows)
     bad_files = [r for r in rows if r["failed"]]
     line = (f"{args.label}: {failed} of {total} edits to existing files no longer apply "
-            f"({len(bad_files)} of {len(rows)} files); {shifted} apply only at an offset; "
-            f"{len(collisions)} new files already exist upstream; "
+            f"({len(bad_files)} of {len(rows)} files, {sum(1 for p in per_patch if p['failed'])} of "
+            f"{len(per_patch)} feature patches); {shifted} apply only at an offset; "
+            f"{len(collisions)} of our new files already exist upstream; "
             f"with only 1 line of context (git apply -C1): {failed1} of {total}; "
-            f"binary edits whose old blob changed upstream: {len(bin_bad)} of {len(binary)}")
+            f"binary edits whose old blob changed upstream: {len(bin_bad)} of {len(binary)}; "
+            f"branding rules that no longer match: {len(brand_bad)} of {len(brand)}")
     print(line)
     md = [f"### {args.label}", "", f"**{failed} of {total}** edits to existing files no longer apply "
           f"({len(bad_files)} of {len(rows)} files). {shifted} more apply only at a shifted line, "
-          f"{total - failed - shifted} at their exact line. {len(collisions)} of the patch's new "
-          f"files already exist upstream. Counting with only one line of context (`git apply -C1`) "
+          f"{total - failed - shifted} at their exact line. {len(collisions)} of our new files "
+          f"already exist upstream. Counting with only one line of context (`git apply -C1`) "
           f"leaves **{failed1} of {total}** failing; that is the figure comparable to the "
-          "plan's trial numbers.", ""]
+          "plan's trial numbers.", "",
+          "| Feature patch | Edits | Failed | Failed (-C1) | Shifted | Files with failures | Binary edits changed |",
+          "| --- | --- | --- | --- | --- | --- | --- |"]
+    for p in per_patch:
+        md.append(f"| `{p['name']}` | {p['edits']} | {p['failed']} | {p['failed_c1']} | {p['shifted']} | "
+                  f"{p['failed_files']} of {p['files']} | {p['binary_failed']} of {p['binary_total']} |")
+    md.append("")
     if bad_files:
-        md += ["| File | Failed / edits | Failed with -C1 | Note |", "| --- | --- | --- | --- |"]
-        for r in sorted(bad_files, key=lambda r: (-r["failed"], r["path"])):
+        md += ["| Patch | File | Failed / edits | Failed with -C1 | Note |", "| --- | --- | --- | --- | --- |"]
+        for r in sorted(bad_files, key=lambda r: (r["patch"], -r["failed"], r["path"])):
             note = "file missing upstream" if r["missing"] else \
                 "old lines at " + ", ".join(str(n) for n in r["failed_lines"][:8])
-            md.append(f"| `{r['path']}` | {r['failed']} / {r['total']} | {r['failed_c1']} | {note} |")
+            md.append(f"| `{r['patch']}` | `{r['path']}` | {r['failed']} / {r['total']} | {r['failed_c1']} | {note} |")
         md.append("")
     md += [f"Binary edits (not counted above; a binary edit applies only if the old blob is unchanged): "
            f"**{len(bin_bad)} of {len(binary)}** no longer apply."
-           + "".join(f" `{b['path']}` ({b['state']})" for b in bin_bad), ""]
+           + "".join(f" `{b['path']}` ({b['state']}, {b['patch']})" for b in bin_bad), ""]
+    md += [f"Branding rules (product name, generated from `chromium/branding/rules.json`): "
+           f"**{len(brand_bad)} of {len(brand)}** no longer match their expected count.", ""]
+    if brand_bad:
+        md += ["| File | Rule | Expected | Found | State |", "| --- | --- | --- | --- | --- |"]
+        for b in brand_bad:
+            md.append(f"| `{b['path']}` | `{b['rule']}` | {b['expected']} | {b['found']} | {b['state']} |")
+        md.append("")
     if collisions:
-        md += ["New files that already exist upstream: " +
+        md += ["Our new files that already exist upstream: " +
                ", ".join(f"`{p}`" for p in collisions[:20]), ""]
     if args.summary:
         with open(args.summary, "a") as fh:
@@ -759,33 +600,34 @@ def cmd_trial(args):
             json.dump({"label": args.label, "edits": total, "failed": failed, "shifted": shifted,
                        "failed_c1": failed1, "files": len(rows), "failed_files": len(bad_files),
                        "new_file_collisions": collisions, "binary": binary,
-                       "binary_failed": len(bin_bad), "binary_total": len(binary), "rows": rows}, fh, indent=1)
+                       "binary_failed": len(bin_bad), "binary_total": len(binary),
+                       "branding_failed": len(brand_bad), "branding_total": len(brand),
+                       "branding": brand, "patches": per_patch, "rows": rows}, fh, indent=1)
     return 0
 
 
 # ---------------------------------------------------------------- misc
 
 
-def cmd_files(args):
-    for fp in parse_patch(open(args.patch, "rb").read()):
-        if (args.new and not fp.is_new) or (args.existing and fp.is_new):
-            continue
-        print(fp.a_path if not fp.is_new else fp.b_path)
-        if fp.renamed and fp.a_path != fp.b_path and not fp.is_new:
-            print(fp.b_path)
-    return 0
-
-
 def cmd_sparse(args):
+    sl = load_layout_module()
+    layout = sl.Layout(args.layout)
+    patches, rules = layout_files(sl, layout)
+    paths = []
+    for _, _, files in patches:
+        for fp in files:
+            paths.extend([fp.a_path, fp.b_path])
+    paths.extend(entry["path"] for entry in rules)
+    paths.extend(rel for rel, _, _ in layout.overlay_files())
     seen = set()
-    for fp in parse_patch(open(args.patch, "rb").read()):
-        for p in {fp.a_path, fp.b_path}:
-            if p not in seen:
-                seen.add(p)
-                pat = re.sub(r"([*?\[\]\\])", r"\\\1", p)
-                if pat.endswith(" "):  # a trailing space is dropped by gitignore syntax unless escaped
-                    pat = pat[:-1] + "\\ "
-                print("/" + pat)
+    for p in paths:
+        if p in seen:
+            continue
+        seen.add(p)
+        pat = re.sub(r"([*?\[\]\\])", r"\\\1", p)
+        if pat.endswith(" "):  # a trailing space is dropped by gitignore syntax unless escaped
+            pat = pat[:-1] + "\\ "
+        print("/" + pat)
     return 0
 
 
@@ -822,12 +664,24 @@ def cmd_report(args):
     print("## Chromium patch trial\n")
     print("| Chromium | Edits to existing files | Fail (git apply, 3 lines of context) | "
           "Fail (`-C1`, comparable to the plan) | Files with failures | Apply only shifted | "
-          "Binary edits changed |")
-    print("| --- | --- | --- | --- | --- | --- | --- |")
+          "Binary edits changed | Branding rules not matching |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for r in rows:
         print(f"| {r['label']} | {r['edits']} | {r['failed']} | {r['failed_c1']} | "
               f"{r['failed_files']} of {r['files']} | {r['shifted']} | "
-              f"{r.get('binary_failed', 0)} of {r.get('binary_total', 0)} |")
+              f"{r.get('binary_failed', 0)} of {r.get('binary_total', 0)} | "
+              f"{r.get('branding_failed', 0)} of {r.get('branding_total', 0)} |")
+    names = [p["name"] for p in rows[0].get("patches", [])] if rows else []
+    if names:
+        print("\n### Failed edits per feature patch (`-C1` count in brackets)\n")
+        print("| Feature patch | " + " | ".join(r["label"] for r in rows) + " |")
+        print("| --- |" + " --- |" * len(rows))
+        for name in names:
+            cells = []
+            for r in rows:
+                p = next((q for q in r.get("patches", []) if q["name"] == name), None)
+                cells.append("n/a" if p is None else f"{p['failed']} of {p['edits']} ({p['failed_c1']})")
+            print(f"| `{name}` | " + " | ".join(cells) + " |")
     print("\n" + PLAN_NOTE + "\n")
     return 0
 
@@ -841,16 +695,8 @@ def cmd_versions(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("files"); p.add_argument("patch")
-    p.add_argument("--new", action="store_true"); p.add_argument("--existing", action="store_true")
-    p.set_defaults(fn=cmd_files)
-    p = sub.add_parser("sparse"); p.add_argument("patch"); p.set_defaults(fn=cmd_sparse)
-    p = sub.add_parser("strict"); p.add_argument("patch"); p.add_argument("source")
-    p.add_argument("--summary"); p.add_argument("--manifest")
-    p.set_defaults(fn=cmd_strict)
-    p = sub.add_parser("manifest"); p.add_argument("patch"); p.add_argument("--write")
-    p.set_defaults(fn=cmd_manifest)
-    p = sub.add_parser("trial"); p.add_argument("patch"); p.add_argument("source")
+    p = sub.add_parser("sparse"); p.add_argument("layout"); p.set_defaults(fn=cmd_sparse)
+    p = sub.add_parser("trial"); p.add_argument("layout"); p.add_argument("source")
     p.add_argument("--label", required=True); p.add_argument("--summary"); p.add_argument("--json")
     p.set_defaults(fn=cmd_trial)
     p = sub.add_parser("report"); p.add_argument("json", nargs="+"); p.set_defaults(fn=cmd_report)
@@ -859,8 +705,13 @@ def main(argv=None):
     try:
         return args.fn(args)
     except PatchError as err:
-        print(f"ERROR: patch is malformed: {err}", file=sys.stderr)
+        print(f"ERROR: a patch is malformed: {err}", file=sys.stderr)
         return 2
+    except Exception as err:
+        if type(err).__name__ == "LayoutError":
+            print(f"ERROR: {err}", file=sys.stderr)
+            return 2
+        raise
 
 
 if __name__ == "__main__":

@@ -28,12 +28,14 @@ fi
 
 # The resumed run builds the current main, so resume only while main
 # still has the same native inputs: the Chromium fork pin and the
-# macOS source patch. Commits that change neither do not matter.
+# fingerprint of the chromium/ source folder. Commits that change neither do not
+# matter. A commit from before the folder existed (the single-patch scheme) reads
+# as "no-source-layout", which differs from any fingerprint: its run is not resumed.
 native() {
   local a b
   a="$(gh api "repos/$repo/contents/deps/chromium?ref=$1" --jq .sha)" || return 1
-  b="$(gh api "repos/$repo/contents/scripts/chromium/macos-source.patch?ref=$1" --jq .sha)" || return 1
-  [[ "$a" =~ ^[0-9a-f]{40}$ && "$b" =~ ^[0-9a-f]{40}$ ]] || return 1
+  b="$("$(dirname "${BASH_SOURCE[0]}")/read-source-fingerprint.sh" "$repo" "$1")" || return 1
+  [[ "$a" =~ ^[0-9a-f]{40}$ && ( "$b" =~ ^[0-9a-f]{64}$ || "$b" == no-source-layout ) ]] || return 1
   printf '%s %s' "$a" "$b"
 }
 # A failed lookup must not read as "unchanged": stop the job.

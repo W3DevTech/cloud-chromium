@@ -20,6 +20,15 @@ esac
 gh api "$api/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' | grep -Fx "$job"
 git fetch --depth 1 --no-tags origin "$revision"
 git diff --exit-code --quiet "$revision" HEAD -- .gitmodules deps/chromium
+# The source the producing run built is the chromium/ folder, identified by one fingerprint (paths,
+# modes, contents, order). A run from before that folder existed (the single-patch scheme) has none:
+# source-fingerprint.sh --rev fails for it, so its package is never accepted for a newer checkout.
+producer_fingerprint=$(bash scripts/chromium/source-fingerprint.sh --rev "$revision")
+current_fingerprint=$(bash scripts/chromium/source-fingerprint.sh --check)
+if [[ ! "$producer_fingerprint" =~ ^[0-9a-f]{64}$ || "$producer_fingerprint" != "$current_fingerprint" ]]; then
+  echo "Run $run_id built source fingerprint $producer_fingerprint, this checkout has $current_fingerprint" >&2
+  exit 1
+fi
 checkpoint_reader=infra/ci/chromium-build-checkpoint.py
 if ! git diff --exit-code --quiet "$revision" HEAD -- "$checkpoint_reader"; then
   # Permit only reviewed checkpoint changes across previously verified packages.
@@ -43,24 +52,16 @@ if [[ "$platform" == mac ]]; then
   # helpers. These source comparisons keep legacy artifacts usable without
   # relying on a manifest they were not required to contain.
   git diff --exit-code --quiet "$revision" HEAD -- \
-    scripts/chromium/macos-source.patch \
     .github/workflows/macos-fork-build.yml \
     infra/ci/build-macos-fork.sh infra/ci/verify-macos-fork.sh \
     infra/ci/run-with-checkpoint-budget.py \
-    scripts/verify-sidebar-results.py
+    scripts/verify-sidebar-results.py \
+    scripts/chromium/source-layout.py
 else
-  producer_patch_sha=$(git show "$revision:scripts/chromium/macos-source.patch" | sha256sum | cut -d' ' -f1)
-  current_patch_sha=$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)
-  if [[ "$producer_patch_sha" != "$current_patch_sha" ]]; then
-    # Independently reviewed patch diff: these exact revisions change only the
-    # focused Mac sidebar browser test. The browser package is unaffected.
-    [[ "$producer_patch_sha" == bd77b0c323095540631f0ea81fe155e2adf243731ca51302750f7e04804afa78 ]]
-    [[ "$current_patch_sha" == e13f4517271f9a186fe40afc91a12e4e94f254a07cb3cf09c0214e1ddabc87be ||
-       "$current_patch_sha" == a8946b5d8bcb97cbd3ce1ffd9dd6c34aa5e544a7e56b8c4a4af05f9447fec87a ]]
-  fi
   git diff --exit-code --quiet "$revision" HEAD -- \
     infra/ci/run-with-checkpoint-budget.py \
-    infra/worker-image/stage-fork-browser.py
+    infra/worker-image/stage-fork-browser.py \
+    scripts/chromium/source-layout.py
 
   # Older successful builds pinned the same gitlink as a literal. Accept that
   # exact equivalent while requiring the current recipe to resolve the gitlink.

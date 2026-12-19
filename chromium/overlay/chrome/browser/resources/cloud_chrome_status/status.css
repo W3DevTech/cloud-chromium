@@ -1,0 +1,137 @@
+/* Copyright 2026 The Cloud Chromium Authors
+   Use of this source code is governed by a BSD-style license that can be
+   found in the LICENSE file. */
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  font-family: system-ui, sans-serif;
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+}
+
+.page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+h1 {
+  font-size: 20px;
+  margin: 0 0 6px;
+}
+
+.subtitle {
+  margin: 0;
+  color: GrayText;
+  font-size: 13px;
+  max-width: 52ch;
+}
+
+#refresh {
+  flex: none;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+#refresh:hover {
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+
+.summary {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  color: GrayText;
+}
+
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
+}
+
+.check {
+  padding: 14px 0;
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.badge {
+  flex: none;
+  min-width: 62px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.check.pass .badge {
+  background: #1e7a3c;
+  color: #fff;
+}
+
+.check.fail .badge {
+  background: #b3261e;
+  color: #fff;
+}
+
+.check.unknown .badge {
+  background: color-mix(in srgb, CanvasText 16%, transparent);
+  color: inherit;
+}
+
+.label {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.detail {
+  margin-left: auto;
+  color: GrayText;
+  font-size: 13px;
+  text-align: right;
+}
+
+.reason {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: color-mix(in srgb, CanvasText 76%, transparent);
+}
+
+@media (max-width: 480px) {
+  .row {
+    flex-wrap: wrap;
+  }
+
+  .detail {
+    margin-left: 0;
+    text-align: left;
+    width: 100%;
+  }
+}

@@ -1,0 +1,174 @@
+{
+  "format": 1,
+  "unsorted_patch": "9900-unsorted.patch",
+  "ignore": [
+    {
+      "path": "testfile",
+      "reason": "Stray empty file in the developer checkout; not ours to ship or delete."
+    },
+    {
+      "path": "third_party/crossbench-web-tests/analysis/mcp/test/mock_dataset1.json",
+      "reason": "Untracked mock data inside the crossbench-web-tests submodule of the developer checkout; not ours to ship."
+    },
+    {
+      "path": "third_party/crossbench-web-tests/analysis/mcp/test/mock_dataset2.json",
+      "reason": "Untracked mock data inside the crossbench-web-tests submodule of the developer checkout; not ours to ship."
+    },
+    {
+      "path": ".cc-private-overlay-check",
+      "reason": "Stray empty marker file in the developer checkout; not ours to ship or delete."
+    }
+  ],
+  "overlay": [
+    "chrome/browser/cloud_chrome/",
+    "chrome/browser/resources/cloud_chrome_command_bar/",
+    "chrome/browser/resources/cloud_chrome_remote/",
+    "chrome/browser/resources/cloud_chrome_status/",
+    "chrome/browser/resources/settings/cloud_account_page/",
+    "chrome/browser/resources/settings/labs_page/",
+    "chrome/browser/ui/views/cloud_chrome/",
+    "chrome/browser/ui/webui/cloud_chrome_command_bar/",
+    "chrome/browser/ui/webui/cloud_chrome_remote/",
+    "chrome/browser/ui/webui/cloud_chrome_status/",
+    "chrome/browser/ui/webui/settings/cloud_account_handler.*",
+    "chrome/browser/ui/webui/signin/cloud_account_profiles_handler.*",
+    "components/sync/service/sync_custom_account_source.h"
+  ],
+  "patches": [
+    {
+      "name": "0010-branding-build.patch",
+      "description": "Product naming that does not follow a string rule: executable name, bundle icon keys, installer paths, app icon.\nThe product-name text changes themselves are generated from chromium/branding/rules.json.",
+      "paths": [
+        "chrome/BUILD.gn",
+        "chrome/app/app-Info.plist",
+        "chrome/app/helper-alerts-Info.plist",
+        "chrome/app/theme/chromium/mac/app.icns",
+        "chrome/common/chrome_constants.cc",
+        "chrome/installer/linux/BUILD.gn"
+      ]
+    },
+    {
+      "name": "0100-devtools-page-capture.patch",
+      "description": "DevTools protocol additions for page capture and remote targets (Page and Target domains, video consumer, emulation, thumbnail capturer).",
+      "paths": [
+        "content/browser/devtools/",
+        "content/public/browser/devtools_agent_host.h",
+        "third_party/blink/public/devtools_protocol/",
+        "chrome/browser/ui/thumbnails/"
+      ]
+    },
+    {
+      "name": "0200-account-sync.patch",
+      "description": "Account-keyed sync: custom account source, sync service, auth manager, prefs and settings people handler.",
+      "paths": [
+        "components/sync/",
+        "components/safe_browsing/core/browser/sync/",
+        "chrome/browser/sync/sync_service_factory.cc",
+        "chrome/browser/signin/account_consistency_mode_manager.cc",
+        "chrome/browser/ui/views/profiles/profile_menu_view.cc",
+        "chrome/browser/ui/webui/settings/people_handler.cc",
+        "chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.cc"
+      ]
+    },
+    {
+      "name": "0300-profile-picker-accounts.patch",
+      "description": "Account profiles in the profile picker (WebUI proxy, view, handler wiring, strings, test proxy).",
+      "paths": [
+        "chrome/browser/resources/signin/",
+        "chrome/test/data/webui/signin/",
+        "chrome/browser/ui/webui/signin/",
+        "chrome/app/profiles_strings.grdp"
+      ]
+    },
+    {
+      "name": "0400-settings-account-labs.patch",
+      "description": "Settings pages: CloudChromium account and Labs (routes, menu, main view, handler, strings).",
+      "paths": [
+        "chrome/browser/resources/settings/BUILD.gn",
+        "chrome/browser/resources/settings/page_visibility.ts",
+        "chrome/browser/resources/settings/route.ts",
+        "chrome/browser/resources/settings/router.ts",
+        "chrome/browser/resources/settings/settings_main/",
+        "chrome/browser/resources/settings/settings_menu/",
+        "chrome/browser/ui/webui/settings/BUILD.gn",
+        "chrome/browser/ui/webui/settings/settings_ui.cc",
+        "chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc",
+        "chrome/app/settings_strings.grdp"
+      ]
+    },
+    {
+      "name": "0500-spaces-vertical-tabs.patch",
+      "description": "Spaces: vertical tab strip region, space layout, sidebar, tab dragging into spaces, session restore of space windows.",
+      "paths": [
+        "chrome/browser/ui/views/frame/",
+        "chrome/browser/ui/views/tabs/",
+        "chrome/browser/ui/views/toolbar/",
+        "chrome/browser/ui/tabs/vertical_tab_strip_state.h",
+        "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.*",
+        "chrome/browser/ui/tabs/tab_strip_prefs.cc",
+        "chrome/browser/sessions/session_restore.cc",
+        "chrome/browser/ui/browser_live_tab_context.cc",
+        "chrome/browser/profiles/",
+        "chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc",
+        "chrome/browser/ui/browser_window/public/create_browser_window.h",
+        "chrome/browser/resources/settings/appearance_page/",
+        "components/tabs/public/tab_context_menu_command.h",
+        "chrome/browser/ui/tabs/tab_menu_model.cc"
+      ]
+    },
+    {
+      "name": "0600-webui-command-bar-remote-status.patch",
+      "description": "Registration of the command bar, remote and status WebUIs: mojo binders, WebUI configs, resource packs, resource ids, histograms.",
+      "paths": [
+        "chrome/browser/chrome_browser_interface_binders_webui.cc",
+        "chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc",
+        "chrome/browser/resources/BUILD.gn",
+        "chrome/browser/ui/webui/BUILD.gn",
+        "chrome/browser/ui/webui/chrome_web_ui_configs.cc",
+        "chrome/chrome_paks.gni",
+        "tools/gritsettings/resource_ids.spec",
+        "tools/metrics/"
+      ]
+    },
+    {
+      "name": "0700-update-app-menu.patch",
+      "description": "Update notification in the app menu icon controller.",
+      "paths": [
+        "chrome/browser/ui/toolbar/app_menu_icon_controller.*"
+      ]
+    },
+    {
+      "name": "0750-first-run-landing.patch",
+      "description": "First-run landing tab.",
+      "paths": [
+        "chrome/browser/ui/startup/"
+      ]
+    },
+    {
+      "name": "0800-shared-wiring.patch",
+      "description": "Shared patch: files that serve several features at once (build targets, global features, prefs, switches, commands, browser window features, app menu, strings, tab strip model). Kept whole so each Chromium file lives in exactly one patch.",
+      "paths": [
+        "chrome/browser/BUILD.gn",
+        "chrome/browser/global_features.*",
+        "chrome/browser/prefs/",
+        "chrome/browser/extensions/api/settings_private/prefs_util.cc",
+        "chrome/browser/ui/BUILD.gn",
+        "chrome/browser/ui/actions/",
+        "chrome/browser/ui/browser_actions.cc",
+        "chrome/browser/ui/browser_command_controller.cc",
+        "chrome/browser/ui/browser_commands.*",
+        "chrome/browser/ui/browser_window/",
+        "chrome/browser/ui/tabs/BUILD.gn",
+        "chrome/browser/ui/tabs/tab_strip_model.*",
+        "chrome/browser/ui/toolbar/",
+        "chrome/browser/ui/unload_controller.cc",
+        "chrome/common/chrome_switches.h",
+        "chrome/common/pref_names.h",
+        "chrome/app/chrome_command_ids.h",
+        "chrome/app/generated_resources.grd",
+        "chrome/test/BUILD.gn",
+        "chrome/test/base/test_launcher_utils.cc"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,151 @@
+// Copyright 2026 The Cloud Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module cloud_chrome.command_bar.mojom;
+
+// Row families. Mirrors cloud_chrome::command_bar::CommandBarItemKind. New
+// kinds are appended, never renamed or reordered.
+enum ItemKind {
+  kOpenTab,
+  kSpaceSwitch,
+  kSpaceNewLocal,
+  kSpaceTakeover,
+  kSpaceHandback,
+  kSignIn,
+  kStatus,
+  kSuggestionUrl,
+  kSuggestionSearch,
+  kCloudTab,
+  // A tab of another local Space, listed only under the All Spaces toggle.
+  kOtherSpaceTab,
+  // "Move this tab to a Cloud Space". Selecting it switches the bar to the
+  // Move picker; it does not close the bar.
+  kSpaceMoveTab,
+  // A Cloud Space the tab can move to (Move picker only).
+  kMoveDestination,
+  // Resume the same move (Move picker only).
+  kMoveRetry,
+  // Cancel the move in flight (Move picker only).
+  kMoveCancel,
+  // Leave the Move picker.
+  kMoveBack,
+  // A tab open on another device of the same CloudChromium account ("Other
+  // devices"). Selecting it opens it in a new tab here.
+  kRemoteTab,
+  // "Move to Cloud Space" for such a tab: opens it here, then the Move picker.
+  kRemoteTabMove,
+};
+
+// What the open bar lists. Owned by the browser; the page only renders it.
+enum Mode {
+  kList,
+  // The Move picker: destination Spaces, then one move's progress.
+  kMoveToCloud,
+};
+
+enum Location {
+  kLocal,
+  kCloud,
+};
+
+// Why a click had no effect. Mirrors cloud_chrome::command_bar::
+// CommandBarErrorCode. Appended, never renamed.
+enum ErrorCode {
+  kOk,
+  kInvalidItem,
+  kRowDisabled,
+  kWindowGone,
+  kTargetGone,
+  kScopeUnavailable,
+  kBlockedUrl,
+};
+
+enum Scope {
+  kCurrentSpace,
+  kAllSpaces,
+};
+
+// One result row. Display data only: the page never receives, and can never
+// supply, a Space id, a window or a destination. `id` is an opaque token that
+// only the browser-process CommandBarService can resolve.
+struct Item {
+  string id;
+  ItemKind kind;
+  string title;
+  string subtitle;
+  Location location;
+  // Rendering hint only. The browser re-evaluates policy on Execute.
+  bool enabled;
+  // Stable machine-readable code (e.g. "AGENT_OWNS_SPACE"); empty when the
+  // row is enabled.
+  string disabled_reason;
+  // Short human explanation shown for disabled rows.
+  string disabled_explanation;
+  // Page URL for favicon lookup. Empty for rows with no page.
+  string url;
+  // Display name of the owning Space for kOtherSpaceTab rows (the Space
+  // badge), or the "Other devices" section label for kRemoteTab and
+  // kRemoteTabMove rows; empty for every other row. Never a Space id.
+  string space_label;
+  // Stable state of a move this row reports: "creating", "connecting",
+  // "opening", "ready", "failed", "uncertain", "cancelled", "retrying" or
+  // "cancelling". Empty for every other row. Display only.
+  string move_state;
+};
+
+struct ExecuteResult {
+  ErrorCode error;
+  // Stable code of the row's disabled reason when error is kRowDisabled;
+  // empty otherwise.
+  string disabled_reason;
+};
+
+// Browser to page.
+interface Page {
+  // A show began (or the page connected to one that is showing). `show_id`
+  // must be echoed on every call below. Until this arrives the page renders
+  // nothing and sends nothing.
+  ShowStarted(uint64 show_id);
+
+  // The show ended. Drop rows, input, selection and any toggle state. Sent
+  // while the page is still alive, before the host closes.
+  Reset();
+
+  // Replaces the rows. The page renders only when both ids are current and
+  // drops any snapshot older than the newest query it has sent. `mode` is what
+  // the rows are: when it changes the page clears its input, because the typed
+  // text found the previous mode's rows and must not filter the next mode's.
+  ItemsChanged(uint64 show_id, uint64 query_id, array<Item> items, Mode mode);
+};
+
+// Page to browser. Every call is validated in the browser process against the
+// service's current show, query and token table; stale calls are dropped.
+interface PageHandler {
+  // The page has rendered its blank, inert first frame and may be shown. The
+  // bar's bubble is created hidden and not preloaded, and stays hidden until
+  // this arrives (WebUIBubbleManager::ShowBubble waits for the embedder's
+  // ShowUI). Harmless when sent twice or after the bar closed.
+  ShowUI();
+
+  // No scope: the service owns scope and never takes it from the page.
+  Query(uint64 show_id, uint64 query_id, string text);
+
+  // The explicit All Spaces toggle. The browser owns scope: it is off at the
+  // start of every show, is not remembered, and a stale or absent show, an
+  // unavailable window or an unknown value is refused with kScopeUnavailable.
+  // On success the browser republishes the current query's rows through
+  // Page.ItemsChanged before this reply arrives.
+  SetScope(uint64 show_id, Scope scope) => (ErrorCode error);
+
+  // Runs the row `item_id` of the current snapshot of show `show_id`.
+  Execute(uint64 show_id, string item_id) => (ExecuteResult result);
+
+  // The user dismissed the bar.
+  Close();
+};
+
+interface PageHandlerFactory {
+  CreatePageHandler(pending_remote<Page> page,
+                    pending_receiver<PageHandler> handler);
+};

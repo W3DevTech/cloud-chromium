@@ -1,0 +1,31 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//ui/webui/resources/tools/build_webui.gni")
+
+assert(!is_android)
+
+build_webui("build") {
+  grd_prefix = "cloud_chrome_remote"
+  static_files = [
+    "index.html",
+    "viewer.css",
+  ]
+  ts_files = [
+    "controls.ts",
+    "endpoint.ts",
+    "local_moves.ts",
+    "moves.ts",
+    "protocol.ts",
+    "viewer.ts",
+  ]
+  mojo_files_deps = [ "//chrome/browser/ui/webui/cloud_chrome_remote:mojo_bindings_ts__generator" ]
+  mojo_files = [ "$root_gen_dir/chrome/browser/ui/webui/cloud_chrome_remote/cloud_chrome_remote.mojom-webui.ts" ]
+  ts_deps = [
+    "//ui/webui/resources/js:build_ts",
+    "//ui/webui/resources/mojo:build_ts",
+  ]
+  ts_composite = true
+  webui_context_type = "trusted"
+}

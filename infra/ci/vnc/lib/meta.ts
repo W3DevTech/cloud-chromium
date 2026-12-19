@@ -17,7 +17,8 @@ export interface RunMeta {
   forkSha: string | null;
   /** Outer commit that built the Linux package, from its build-provenance.json. */
   packageOuterSha: string | null;
-  sourcePatchSha256: string | null;
+  /** Fingerprint of the chromium/ source folder the Linux package was built from. */
+  sourceFingerprint: string | null;
   linuxBuildRunId: string | null;
   workflowRunId: string | null;
   workflowRunAttempt: string | null;
@@ -80,7 +81,7 @@ export function buildMeta(inputs: MetaInputs): RunMeta {
     outerState: outerState(env.GITHUB_WORKSPACE ?? process.cwd()),
     forkSha: env.VNC_FORK_SHA || provenance.forkSha,
     packageOuterSha: provenance.outerSha,
-    sourcePatchSha256: env.VNC_SOURCE_PATCH_SHA || null,
+    sourceFingerprint: env.VNC_SOURCE_FINGERPRINT || null,
     linuxBuildRunId: env.VNC_LINUX_BUILD_RUN_ID || null,
     workflowRunId: env.GITHUB_RUN_ID ?? null,
     workflowRunAttempt: env.GITHUB_RUN_ATTEMPT ?? null,

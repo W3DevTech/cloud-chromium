@@ -32,7 +32,7 @@ def main() -> None:
     parser.add_argument("--shard", choices=("a", "b", "c", "d", "e", "f", "g", "h"), required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--production-run-id", default="")
-    parser.add_argument("--patch-sha-file", type=Path, required=True)
+    parser.add_argument("--source-fingerprint-file", type=Path, required=True)
     parser.add_argument("--artifact-dir", type=Path, required=True)
     parser.add_argument("--validate-only", action="store_true")
     args = parser.parse_args()
@@ -48,9 +48,9 @@ def main() -> None:
     ).strip()
     if fork != EXPECTED_FORK:
         fail(f"target manifest requires fork {EXPECTED_FORK}, got {fork}")
-    patch_sha = args.patch_sha_file.read_text().split()[0]
-    if len(patch_sha) != 64:
-        fail("source patch SHA-256 file is malformed")
+    source_fingerprint = args.source_fingerprint_file.read_text().split()[0]
+    if not re.fullmatch(r"[0-9a-f]{64}", source_fingerprint):
+        fail("source fingerprint file is malformed")
 
     gn_args_file = source_root / "out/CloudChrome/args.gn"
     if gn_args_file.read_text().splitlines() != EXPECTED_GN_ARGS:
@@ -111,7 +111,7 @@ def main() -> None:
     manifest = {
         "source_outer_sha": args.source_sha,
         "fork_sha": fork,
-        "source_patch_sha256": patch_sha,
+        "source_fingerprint": source_fingerprint,
         "production_run_id": args.production_run_id or None,
         "gn_args": EXPECTED_GN_ARGS,
         "shard": args.shard,

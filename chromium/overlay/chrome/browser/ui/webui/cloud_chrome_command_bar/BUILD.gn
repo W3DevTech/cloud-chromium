@@ -1,0 +1,45 @@
+# Copyright 2026 The Cloud Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(!is_android)
+assert(is_linux || is_mac)
+
+import("//mojo/public/tools/bindings/mojom.gni")
+
+mojom("mojo_bindings") {
+  sources = [ "cloud_chrome_command_bar.mojom" ]
+  webui_module_path = "/"
+}
+
+# The WebUI controller, config and the handler that forwards to the window's
+# CommandBarService. All policy lives in //chrome/browser/cloud_chrome:
+# command_bar; this target only converts types and hosts the page.
+source_set("cloud_chrome_command_bar") {
+  sources = [
+    "command_bar_page_handler.cc",
+    "command_bar_page_handler.h",
+    "command_bar_ui.cc",
+    "command_bar_ui.h",
+  ]
+  public_deps = [
+    ":mojo_bindings",
+    "//chrome/browser/cloud_chrome:cloud_browsing",
+    "//chrome/browser/cloud_chrome:command_bar",
+    "//chrome/browser/ui/webui/top_chrome",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/resources/cloud_chrome_command_bar:resources",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/webui:favicon_source",
+    "//chrome/browser/ui/webui:webui_util",
+    "//components/favicon_base",
+    "//content/public/common",
+    "//services/network/public/mojom",
+    "//ui/webui",
+  ]
+}

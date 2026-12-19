@@ -138,7 +138,7 @@ export const faq: FaqEntry[] = [
     q: "Are the builds signed or notarized?",
     a: [
       "No. The macOS archive is unsigned and not notarized, so Gatekeeper may require explicit approval on first launch. The Linux archive is a plain runtime tarball, not a .deb or .rpm. Nothing on this site implies signed or notarized builds.",
-      "Every release publishes SHA256SUMS-<platform>.txt and BUILD-INFO.txt, which records the exact source commit, Chromium fork pin and native patch digest.",
+      "Every release publishes SHA256SUMS-<platform>.txt and BUILD-INFO.txt, which records the exact source commit, Chromium fork pin and native source fingerprint.",
     ],
   },
   {

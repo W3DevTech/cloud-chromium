@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Linux worker from the same public fork patch as the Mac client.
+# Build the Linux worker from the same pinned fork and chromium/ source layout as the Mac client.
 set -euo pipefail
 repo="$GITHUB_WORKSPACE"
 workspace="$RUNNER_TEMP/worker-build"
@@ -18,7 +18,10 @@ git -C chromium remote add origin https://github.com/W3Dev/chromium.git
 git -C chromium fetch -q --depth 1 origin "$base"
 git -C chromium checkout -q --detach FETCH_HEAD
 test "$(git -C chromium rev-parse HEAD)" = "$base"
-git -C chromium apply "$repo/scripts/chromium/macos-source.patch"
+# The folder must be what its FINGERPRINT says (a stale one would be built and recorded as another source).
+bash "$repo/scripts/chromium/source-fingerprint.sh" --check > "$workspace/source.fingerprint"
+python3 "$repo/scripts/chromium/source-layout.py" apply --layout "$repo/chromium" --fork "$PWD/chromium" --base "$base"
+git -C chromium diff --check
 ln -s chromium src
 test -f src/.vpython3
 gclient config --spec 'solutions = [{"name": "chromium", "url": "https://github.com/W3Dev/chromium.git", "managed": False}]'
@@ -58,7 +61,8 @@ echo 0 > "$workspace/build.exit"
 python3 "$repo/infra/worker-image/stage-fork-browser.py" "$output" "$workspace/bundle" \
   --chromium "$PWD" --build-exit-file "$workspace/build.exit"
 tar -czf "$RUNNER_TEMP/linux-worker.tar.gz" -C "$workspace/bundle" .
-sha256sum "$repo/scripts/chromium/macos-source.patch" | cut -d' ' -f1 > "$RUNNER_TEMP/linux-worker-source.sha256"
+# The package is bound to the fingerprint of the whole chromium/ folder it was built from.
+cp "$workspace/source.fingerprint" "$RUNNER_TEMP/linux-worker-source.fingerprint"
 sccache --show-stats | tee "$RUNNER_TEMP/linux-sccache-stats.txt"
 stop_sccache_stats_monitor
 trap - EXIT

@@ -29,7 +29,12 @@ while [[ $# -gt 0 ]]; do [[ "$1" == --jq ]] && jq_filter="$2"; shift; done
 emit() { if [[ -n "$jq_filter" ]]; then printf '%s' "$1" | jq -r "$jq_filter"; else printf '%s' "$1"; fi; }
 case "$path" in
   repos/*/contents/deps/chromium*) emit "{\"sha\":\"$(sha40 1)\"}" ;;
-  repos/*/contents/scripts/chromium/macos-source.patch*) emit "{\"sha\":\"$(sha40 2)\"}" ;;
+  repos/*/contents/chromium/FINGERPRINT*)
+    # The recorded fingerprint of the chromium/ folder. FAKE_OLD_HEAD: the run's commit is from the
+    # single-patch scheme and has no such file; FAKE_FP_ERROR: the lookup itself fails.
+    if [[ -n "${FAKE_FP_ERROR:-}" ]]; then echo "HTTP 502" >&2; exit 1; fi
+    if [[ -n "${FAKE_OLD_HEAD:-}" && "$path" == *"ref=$(sha40 9)" ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+    emit "{\"content\":\"$(printf '%064d\n' 2 | base64 | tr -d '\n')\"}" ;;
   repos/*/actions/runs/*/artifacts*)
     n=$(( $(cat "$FAKE_DIR/art_calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_DIR/art_calls"
     case "$FAKE_ART" in
@@ -117,6 +122,8 @@ case_ "present checkpoint, guard fails (3): job fails" present 3 0 1 FAKE_GUARD_
 case_ "present, job died for another reason: no dispatch" present 0 0 1 FAKE_LOG="some other failure"
 case_ "present, failing build steps: no dispatch" present 0 0 1 'FAKE_LOG=CLOUD_CHROME_BUILD_INCOMPLETE: reason=job_deadline_checkpoint_reserve
 Build Failure: 5 done, 2 failed'
+case_ "run from the single-patch scheme (no chromium/FINGERPRINT at its commit): not resumed, green" present 0 0 0 FAKE_OLD_HEAD=1
+case_ "fingerprint lookup fails: job fails, nothing dispatched" present 1 0 0 FAKE_FP_ERROR=1 READ_FINGERPRINT_SLEEP=0
 case_ "dispatch event of a non-main run is declined before the lookup" present 0 0 0 GITHUB_EVENT_NAME=workflow_dispatch FAKE_RUN_BAD=1
 # The retry sleeps are real calls to the (fake) sleep, never the system one.
 d="$t/case1"; grep -q '^sleep 5$' "$d/sleeps" && grep -q '^sleep 10$' "$d/sleeps" && echo "ok   retries back off (5, 10, 15 s)" || { echo "FAIL retries back off"; fails=$((fails + 1)); }

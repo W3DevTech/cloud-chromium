@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for patch-check.py and fetch-sparse.sh using small local git fixtures.
+"""Tests for patch-check.py (upgrade trial, sparse patterns) and fetch-sparse.sh, on small local fixtures.
 
 Run: python3 scripts/chromium/test-patch-check.py
 """
@@ -15,11 +15,12 @@ import unittest
 HERE = Path(__file__).resolve().parent
 CHECK = HERE / "patch-check.py"
 FETCH = HERE / "fetch-sparse.sh"
+LAYOUT_TOOL = HERE / "source-layout.py"
 pc = runpy.run_path(str(CHECK))
 
 GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
-           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 def git(cwd, *args, check=True):
@@ -39,330 +40,94 @@ def run_check(*args):
     return proc.returncode, proc.stdout + proc.stderr
 
 
+def make_patch(root, before, after):
+    """A git patch (bytes) turning {path: bytes} into {path: bytes}, paths relative to the tree root."""
+    root = Path(root)
+    for name, files in (("base", before), ("work", after)):
+        for rel, data in files.items():
+            path = root / name / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    out = subprocess.run(
+        ["git", "diff", "--no-index", "--no-color", "--binary", "--no-renames", "--src-prefix=a/",
+         "--dst-prefix=b/", "base", "work"], cwd=root, env=GIT_ENV, capture_output=True).stdout
+    for old, new in ((b"a/base/", b"a/"), (b"b/base/", b"b/"), (b"a/work/", b"a/"), (b"b/work/", b"b/")):
+        out = out.replace(old, new)
+    return out
+
+
+STRINGS = ('<message name="A">Welcome to Chromium</message>\n'
+           '<message name="B" desc="About Chromium">Chromium updated</message>\n'
+           '<!-- Chromium comment -->\n'
+           '<message name="C">Plain</message>\n')
+
+
 class Fixture:
-    """A base tree plus a patch that edits two files (one with two hunks) and adds one."""
+    """A fork tree (git repo) and a layout: two feature patches, branding rules, one overlay file.
+
+    The Chromium tree holds src/a.cc, src/b.cc, src/c.cc, res/strings.grd (with product names) and
+    bin/icon.bin. Patch 0100-alpha edits a.cc (two hunks) and b.cc; patch 0200-beta edits the branded
+    strings file (against its branded content, as exported) and changes the binary icon.
+    """
 
     def __init__(self, root):
         self.root = Path(root)
-        self.base = self.root / "base"
-        self.work = self.root / "work"
-        for tree in (self.base, self.work):
-            (tree / "src").mkdir(parents=True)
-        for name in ("a.cc", "b.cc", "c.cc"):
-            (self.base / "src" / name).write_text(numbered(name))
-        # Edited tree: a.cc gets two hunks, b.cc one, plus a brand new file.
-        (self.work / "src").mkdir(exist_ok=True)
+        self.fork = self.root / "fork"
+        self.layout = self.root / "chromium"
+        base = {"src/a.cc": numbered("a.cc").encode(), "src/b.cc": numbered("b.cc").encode(),
+                "src/c.cc": numbered("c.cc").encode(), "res/strings.grd": STRINGS.encode(),
+                "bin/icon.bin": b"\x00\x01binary-old\x02" * 8}
+        self.fork.mkdir()
+        for rel, data in base.items():
+            (self.fork / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.fork / rel).write_bytes(data)
+        git(self.fork, "init", "-q")
+        git(self.fork, "add", "-A")
+        git(self.fork, "commit", "-q", "-m", "base")
+        self.base = git(self.fork, "rev-parse", "HEAD").strip()
         a = numbered("a.cc").splitlines(keepends=True)
-        a[9] = "a.cc CHANGED ten\n"
-        a[44] = "a.cc CHANGED forty-five\n"
-        (self.work / "src" / "a.cc").write_text("".join(a))
+        a[9], a[44] = "a.cc CHANGED ten\n", "a.cc CHANGED forty-five\n"
         b = numbered("b.cc").splitlines(keepends=True)
         b.insert(30, "b.cc inserted\n")
-        (self.work / "src" / "b.cc").write_text("".join(b))
-        (self.work / "src" / "c.cc").write_text(numbered("c.cc"))
-        (self.work / "src" / "new.cc").write_text("brand new\nfile\n")
-        # Build the patch as the real one is built: old tree vs new tree.
-        patch = subprocess.run(
-            ["git", "diff", "--no-index", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
-             "base", "work"], cwd=self.root, env=GIT_ENV, capture_output=True).stdout
-        patch = patch.replace(b"a/base/", b"a/").replace(b"b/work/", b"b/")
-        self.patch = patch
-        self.patch_path = self.root / "good.patch"
-        self.patch_path.write_bytes(patch)
-        assert b"new file mode" in patch and patch.count(b"\n@@ ") >= 3, patch
+        alpha = make_patch(self.root / "pa", {"src/a.cc": base["src/a.cc"], "src/b.cc": base["src/b.cc"]},
+                           {"src/a.cc": "".join(a).encode(), "src/b.cc": "".join(b).encode()})
+        branded = STRINGS.replace("Welcome to Chromium", "Welcome to CloudChromium")
+        beta = make_patch(self.root / "pb", {"res/strings.grd": branded.encode(), "bin/icon.bin": base["bin/icon.bin"]},
+                          {"res/strings.grd": branded.replace("Plain", "Plain edited").encode(),
+                           "bin/icon.bin": b"\x00\x01binary-new\x02" * 9})
+        self.patches = {"0100-alpha.patch": alpha, "0200-beta.patch": beta}
+        self.write_layout()
+
+    def write_layout(self, rules=None, overlay=None):
+        import shutil
+        if self.layout.exists():
+            shutil.rmtree(self.layout)
+        (self.layout / "patches").mkdir(parents=True)
+        (self.layout / "branding").mkdir()
+        conf = {"format": 1, "unsorted_patch": "9900-unsorted.patch", "ignore": [], "overlay": ["ours/"],
+                "patches": [{"name": "0100-alpha.patch", "description": "Alpha feature.", "paths": ["src/*.cc"]},
+                            {"name": "0200-beta.patch", "description": "Beta feature.",
+                             "paths": ["res/strings.grd", "bin/icon.bin"]}]}
+        (self.layout / "layout.json").write_text(json.dumps(conf))
+        rules = rules if rules is not None else [{"path": "res/strings.grd", "rules": [{
+            "id": "product-name", "find": "\\bChromium\\b", "replace": "CloudChromium",
+            "skip": ["desc=\"", "<!\\-\\-"], "count": 1}]}]
+        (self.layout / "branding" / "rules.json").write_text(json.dumps({"format": 1, "files": rules}))
+        (self.layout / "patches" / "series").write_text("".join(n + "\n" for n in self.patches))
+        for name, data in self.patches.items():
+            (self.layout / "patches" / name).write_bytes(
+                b"# " + name.encode() + b"\n# Fixture header.\n\n" + data)
+        for rel, text in (overlay if overlay is not None else {"ours/new.cc": "ours\n"}).items():
+            (self.layout / "overlay" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.layout / "overlay" / rel).write_text(text)
 
     def source(self, name, mutate=None):
-        """Copy of the base tree with an optional mutation."""
+        """A copy of the fork's files with an optional mutation (a plain directory, as a fetched sparse tree)."""
         dest = self.root / name
-        subprocess.run(["cp", "-a", str(self.base), str(dest)], check=True)
+        subprocess.run(["cp", "-a", str(self.fork), str(dest)], check=True)
         if mutate:
             mutate(dest)
         return dest
-
-    def write_patch(self, name, data):
-        path = self.root / name
-        path.write_bytes(data)
-        return path
-
-
-class StrictTest(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.fx = Fixture(self._tmp.name)
-
-    def edit(self, name, fn):
-        def mutate(root):
-            path = root / "src" / name
-            path.write_text(fn(path.read_text()))
-        return mutate
-
-    def test_good_patch_passes(self):
-        rc, out = run_check("strict", self.fx.patch_path, self.fx.source("s"))
-        self.assertEqual(rc, 0, out)
-        self.assertIn("OK: patch applies strictly", out)
-        self.assertIn("blob hash confirmed for 3", out)
-
-    def test_shifted_hunk_is_rejected_although_git_apply_accepts_it(self):
-        source = self.fx.source("shift", self.edit("a.cc", lambda t: "extra 1\nextra 2\n" + t))
-        git(source, "apply", "--check", str(self.fx.patch_path))  # offsets are silently fine
-        rc, out = run_check("strict", self.fx.patch_path, source)
-        self.assertEqual(rc, 1, out)
-        self.assertRegex(out, r"shifted by \+2")
-        self.assertIn("src/a.cc", out)
-
-    def test_wrong_line_number_in_header_is_rejected(self):
-        patch = self.fx.patch.replace(b"@@ -7,7 +7,7 @@", b"@@ -9,7 +9,7 @@", 1)
-        self.assertNotEqual(patch, self.fx.patch)
-        path = self.fx.write_patch("hdr.patch", patch)
-        source = self.fx.source("hdr")
-        git(source, "apply", "--check", str(path))
-        rc, out = run_check("strict", path, source)
-        self.assertEqual(rc, 1, out)
-        self.assertRegex(out, r"shifted by -2")
-
-    def test_changed_context_is_rejected(self):
-        source = self.fx.source("ctx", self.edit("b.cc", lambda t: t.replace("b.cc line 29\n", "b.cc line twenty-nine\n")))
-        rc, out = run_check("strict", self.fx.patch_path, source)
-        self.assertEqual(rc, 1, out)
-        self.assertIn("do not match the source", out)
-        self.assertIn("src/b.cc", out)
-
-    def test_changed_removed_line_is_rejected(self):
-        source = self.fx.source("rem", self.edit("a.cc", lambda t: t.replace("a.cc line 10\n", "a.cc line ten\n")))
-        rc, out = run_check("strict", self.fx.patch_path, source)
-        self.assertEqual(rc, 1, out)
-
-    def test_truncated_mid_hunk_is_rejected(self):
-        cut = self.fx.patch[: self.fx.patch.index(b"+b.cc inserted") + 5]
-        rc, out = run_check("strict", self.fx.write_patch("cut.patch", cut), self.fx.source("t1"))
-        self.assertEqual(rc, 1, out)
-        self.assertRegex(out, "malformed|truncated")
-
-    def test_truncated_without_final_newline_is_rejected(self):
-        rc, out = run_check("strict", self.fx.write_patch("cut2.patch", self.fx.patch.rstrip(b"\n")),
-                            self.fx.source("t2"))
-        self.assertEqual(rc, 1, out)
-        self.assertIn("truncated", out)
-
-    def test_truncated_at_a_hunk_boundary_is_rejected(self):
-        # Drop a.cc's second hunk cleanly: the file's resulting blob no longer matches.
-        start = self.fx.patch.index(b"@@ -42,")
-        end = self.fx.patch.index(b"diff --git", start)
-        cut = self.fx.patch[:start] + self.fx.patch[end:]
-        rc, out = run_check("strict", self.fx.write_patch("cut3.patch", cut), self.fx.source("t3"))
-        self.assertEqual(rc, 1, out)
-        self.assertIn("missing or altered hunks", out)
-
-    def test_manifest_catches_files_dropped_between_sections(self):
-        manifest = Path(self._tmp.name) / "m"
-        rc, out = run_check("manifest", self.fx.patch_path, "--write", manifest)
-        self.assertEqual(rc, 0, out)
-        src = self.fx.source("mf")
-        rc, out = run_check("strict", self.fx.patch_path, src, "--manifest", manifest)
-        self.assertEqual(rc, 0, out)
-        # Cut cleanly before the last file section: passes without a manifest, fails with.
-        cut = self.fx.patch[: self.fx.patch.rindex(b"diff --git")]
-        path = self.fx.write_patch("cutfile.patch", cut)
-        rc, out = run_check("strict", path, src)
-        self.assertEqual(rc, 0, out)
-        rc, out = run_check("strict", path, src, "--manifest", manifest)
-        self.assertEqual(rc, 1, out)
-        self.assertIn("recorded manifest", out)
-
-    def _mode_patch(self, mode_lines, shift=False):
-        # a.cc section with mode headers; optionally the second hunk header moved by 4 lines.
-        p = self.fx.patch
-        head = b"diff --git a/src/a.cc b/src/a.cc\n"
-        assert head in p
-        p = p.replace(head, head + mode_lines, 1)
-        if shift:
-            p = p.replace(b"@@ -42,", b"@@ -46,", 1)
-        return p
-
-    def test_mode_change_section_is_still_checked_exactly(self):
-        modes = b"old mode 100644\nnew mode 100755\n"
-        src = self.fx.source("md")
-        good = self.fx.write_patch("mode.patch", self._mode_patch(modes))
-        git(src, "apply", "--check", str(good))
-        # Real git rejects the mode headers combined with index mode; check our own verdict.
-        rc, out = run_check("strict", good, src)
-        self.assertNotIn("shifted", out)
-        bad = self.fx.write_patch("modeshift.patch", self._mode_patch(modes, shift=True))
-        rc, out = run_check("strict", bad, src)
-        self.assertEqual(rc, 1, out)
-        self.assertIn("src/a.cc", out)
-        self.assertRegex(out, "shifted|do not match|new-side")
-
-    def test_mode_change_section_with_dropped_last_hunk_is_rejected(self):
-        modes = b"old mode 100644\nnew mode 100755\n"
-        p = self._mode_patch(modes)
-        start = p.index(b"@@ -42,")
-        end = p.index(b"diff --git", start)
-        rc, out = run_check("strict", self.fx.write_patch("modedrop.patch", p[:start] + p[end:]),
-                            self.fx.source("md2"))
-        self.assertEqual(rc, 1, out)
-        self.assertIn("missing or altered hunks", out)
-
-    def test_missing_index_line_is_rejected(self):
-        p = self.fx.patch
-        i = p.index(b"index ", p.index(b"diff --git a/src/a.cc"))
-        j = p.index(b"\n", i)
-        rc, out = run_check("strict", self.fx.write_patch("noidx.patch", p[:i] + p[j + 1:]),
-                            self.fx.source("noidx"))
-        self.assertEqual(rc, 1, out)
-        self.assertIn("no index line", out)
-
-    def test_source_that_is_not_the_original_blob_is_rejected(self):
-        # Changed outside every hunk: git apply is happy, but the result cannot be confirmed.
-        src = self.fx.source("blob", self.edit("a.cc", lambda t: t.replace("a.cc line 25\n", "a.cc line 25 x\n")))
-        rc, out = run_check("strict", self.fx.patch_path, src)
-        self.assertEqual(rc, 1, out)
-        self.assertIn("is not the blob", out)
-
-    def test_hunk_with_a_line_dropped_is_rejected(self):
-        lines = self.fx.patch.split(b"\n")
-        i = next(n for n, l in enumerate(lines) if l.startswith(b"+b.cc inserted"))
-        del lines[i]
-        rc, out = run_check("strict", self.fx.write_patch("drop.patch", b"\n".join(lines)), self.fx.source("t4"))
-        self.assertEqual(rc, 1, out)
-
-    def test_whitespace_error_is_rejected(self):
-        patch = self.fx.patch.replace(b"+b.cc inserted\n", b"+b.cc inserted \n")
-        path = self.fx.write_patch("ws.patch", patch)
-        rc, out = run_check("strict", path, self.fx.source("ws"))
-        self.assertEqual(rc, 1, out)
-        self.assertIn("trailing whitespace", out)
-
-    def test_new_file_that_already_exists_is_rejected(self):
-        def mutate(root):
-            (root / "src" / "new.cc").write_text("someone else's\n")
-        rc, out = run_check("strict", self.fx.patch_path, self.fx.source("exists", mutate))
-        self.assertEqual(rc, 1, out)
-        self.assertIn("already exists", out)
-
-    def test_missing_file_is_rejected(self):
-        rc, out = run_check("strict", self.fx.patch_path,
-                            self.fx.source("gone", lambda r: (r / "src" / "b.cc").unlink()))
-        self.assertEqual(rc, 1, out)
-        self.assertIn("does not exist", out)
-
-    def test_summary_file_is_written(self):
-        summary = Path(self._tmp.name) / "summary.md"
-        run_check("strict", self.fx.patch_path, self.fx.source("sm"), "--summary", summary)
-        self.assertIn("applies strictly", summary.read_text())
-
-    def test_no_newline_at_end_of_file(self):
-        base = Path(self._tmp.name) / "eol"
-        (base / "x").mkdir(parents=True)
-        (base / "x" / "f.txt").write_bytes(b"one\ntwo\nthree")
-        new = b"one\ntwo\nthree\nfour"
-        # Hand-written patch, as git would emit it, for a file without a trailing newline.
-        blob_old = pc["blob_hash"](b"one\ntwo\nthree")
-        blob_new = pc["blob_hash"](new)
-        text = (f"diff --git a/x/f.txt b/x/f.txt\nindex {blob_old[:12]}..{blob_new[:12]} 100644\n"
-                "--- a/x/f.txt\n+++ b/x/f.txt\n@@ -1,3 +1,4 @@\n one\n two\n-three\n"
-                "\\ No newline at end of file\n+three\n+four\n\\ No newline at end of file\n")
-        path = Path(self._tmp.name) / "eol.patch"
-        path.write_text(text)
-        rc, out = run_check("strict", path, base)
-        self.assertEqual(rc, 0, out)
-        self.assertIn("blob hash confirmed for 1", out)
-
-
-class BinaryTest(unittest.TestCase):
-    """git apply exits 0 on a damaged binary payload; the strict check must not."""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
-        import random
-        rnd = random.Random(7)
-        self.old = bytes(rnd.randrange(256) for _ in range(6000))
-        self.new_literal = bytes(rnd.randrange(256) for _ in range(5000))
-        self.new_delta = self.old[:3000] + b"CHANGED!" + self.old[3008:]
-        for tree in ("base", "work"):
-            (self.root / tree / "d").mkdir(parents=True)
-        (self.root / "base" / "d" / "lit.bin").write_bytes(self.old)
-        (self.root / "base" / "d" / "del.bin").write_bytes(self.old)
-        (self.root / "work" / "d" / "lit.bin").write_bytes(self.new_literal)
-        (self.root / "work" / "d" / "del.bin").write_bytes(self.new_delta)
-        patch = subprocess.run(
-            ["git", "diff", "--no-index", "--binary", "--no-color", "--src-prefix=a/",
-             "--dst-prefix=b/", "base", "work"], cwd=self.root, env=GIT_ENV,
-            capture_output=True).stdout
-        self.patch = patch.replace(b"a/base/", b"a/").replace(b"b/work/", b"b/")
-        self.lines = self.patch.split(b"\n")
-        self.assertIn(b"literal 5000", self.patch)
-        self.assertIn(b"delta ", self.patch)
-
-    def check(self, patch_bytes):
-        path = self.root / "p.patch"
-        path.write_bytes(patch_bytes)
-        return run_check("strict", path, self.root / "base")
-
-    def payload_indexes(self):
-        return [i for i, l in enumerate(self.lines)
-                if l and l[:1].isalpha() and not l.startswith((b"diff", b"index", b"GIT", b"literal", b"delta"))]
-
-    def test_good_binary_patch_passes_and_is_verified(self):
-        rc, out = self.check(self.patch)
-        self.assertEqual(rc, 0, out)
-        self.assertIn("2 binary files", out)
-
-    def test_dropped_payload_line_is_rejected(self):
-        idx = self.payload_indexes()[1]
-        rc, out = self.check(b"\n".join(self.lines[:idx] + self.lines[idx + 1:]))
-        self.assertEqual(rc, 1, out)
-        self.assertIn("FAIL", out)
-
-    def test_flipped_payload_character_is_rejected(self):
-        idx = self.payload_indexes()[2]
-        line = bytearray(self.lines[idx])
-        line[10] = ord("z") if line[10] != ord("z") else ord("y")
-        rc, out = self.check(b"\n".join(self.lines[:idx] + [bytes(line)] + self.lines[idx + 1:]))
-        self.assertEqual(rc, 1, out)
-
-    def test_missing_payload_is_rejected(self):
-        i = next(i for i, l in enumerate(self.lines) if l.startswith(b"literal 5000"))
-        j = i + 1
-        while self.lines[j] != b"":
-            j += 1
-        rc, out = self.check(b"\n".join(self.lines[:i + 1] + self.lines[j:]))
-        self.assertEqual(rc, 1, out)
-
-    def test_delta_with_dropped_line_is_rejected(self):
-        i = next(i for i, l in enumerate(self.lines) if l.startswith(b"delta "))
-        rc, out = self.check(b"\n".join(self.lines[:i + 1] + self.lines[i + 2:]))
-        self.assertEqual(rc, 1, out)
-
-    def test_git_apply_alone_would_have_accepted_the_damage(self):
-        # Documents why the strict check decodes payloads itself.
-        idx = self.payload_indexes()[1]
-        damaged = self.root / "damaged.patch"
-        damaged.write_bytes(b"\n".join(self.lines[:idx] + self.lines[idx + 1:]))
-        proc = subprocess.run(["git", "apply", "--check", str(damaged)], cwd=self.root / "base",
-                              env=GIT_ENV, capture_output=True, text=True)
-        if proc.returncode == 0:
-            self.assertIn("corrupt", proc.stderr + proc.stdout)
-        rc, _ = self.check(damaged.read_bytes())
-        self.assertEqual(rc, 1)
-
-    def test_trial_reports_changed_binary_blob(self):
-        (self.root / "other").mkdir()
-        subprocess.run(["cp", "-a", str(self.root / "base"), str(self.root / "up")], check=True)
-        (self.root / "up" / "d" / "lit.bin").write_bytes(b"changed upstream")
-        path = self.root / "p.patch"
-        path.write_bytes(self.patch)
-        out_json = self.root / "t.json"
-        summary = self.root / "t.md"
-        rc, out = run_check("trial", path, self.root / "up", "--label", "v", "--json", out_json,
-                            "--summary", summary)
-        self.assertEqual(rc, 0, out)
-        data = json.loads(out_json.read_text())
-        self.assertEqual((data["binary_failed"], data["binary_total"]), (1, 2))
-        self.assertIn("d/lit.bin", summary.read_text())
 
 
 class TrialTest(unittest.TestCase):
@@ -371,36 +136,45 @@ class TrialTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.fx = Fixture(self._tmp.name)
 
-    def trial(self, source):
+    def trial(self, source, expect=0):
         out_json = Path(self._tmp.name) / "t.json"
         summary = Path(self._tmp.name) / "t.md"
-        rc, out = run_check("trial", self.fx.patch_path, source, "--label", "v1", "--json", out_json,
+        for p in (out_json, summary):
+            if p.exists():
+                p.unlink()
+        rc, out = run_check("trial", self.fx.layout, source, "--label", "v1", "--json", out_json,
                             "--summary", summary)
-        self.assertEqual(rc, 0, out)
+        self.assertEqual(rc, expect, out)
+        if expect:
+            return None, None, out
         return json.loads(out_json.read_text()), summary.read_text(), out
 
     def test_unchanged_source_has_no_failures(self):
         data, md, _ = self.trial(self.fx.source("same"))
-        self.assertEqual((data["edits"], data["failed"], data["shifted"]), (3, 0, 0))
-        self.assertNotIn("| File |", md)
+        self.assertEqual((data["failed"], data["shifted"], data["branding_failed"], data["binary_failed"]), (0, 0, 0, 0))
+        self.assertEqual(data["edits"], 4)       # a.cc 2 hunks, b.cc 1, strings.grd 1
+        self.assertEqual([p["name"] for p in data["patches"]], ["0100-alpha.patch", "0200-beta.patch"])
+        self.assertEqual([(p["edits"], p["failed"]) for p in data["patches"]], [(3, 0), (1, 0)])
+        self.assertEqual(data["branding_total"], 1)
+        self.assertEqual(data["new_file_collisions"], [])
+        self.assertIn("`0200-beta.patch`", md)
 
-    def test_shifted_failed_and_missing_are_counted_per_file(self):
+    def test_failed_and_shifted_edits_are_counted_per_file_and_per_feature_patch(self):
         def mutate(root):
             a = root / "src" / "a.cc"
             a.write_text("pad\n" * 3 + a.read_text().replace("a.cc line 46\n", "a.cc other 46\n"))
             (root / "src" / "b.cc").unlink()
-            (root / "src" / "new.cc").write_text("x\n")
         data, md, out = self.trial(self.fx.source("moved", mutate))
         rows = {r["path"]: r for r in data["rows"]}
-        self.assertEqual(rows["src/a.cc"]["shifted"], 1)
-        self.assertEqual(rows["src/a.cc"]["failed"], 1)
-        self.assertEqual(rows["src/b.cc"]["failed"], 1)
+        self.assertEqual((rows["src/a.cc"]["shifted"], rows["src/a.cc"]["failed"]), (1, 1))
         self.assertTrue(rows["src/b.cc"]["missing"])
-        self.assertEqual(data["failed"], 2)
-        self.assertEqual(data["failed_files"], 2)
-        self.assertEqual(data["new_file_collisions"], ["src/new.cc"])
-        self.assertIn("2 of 3", out)
-        self.assertIn("`src/b.cc`", md)
+        self.assertEqual(rows["src/a.cc"]["patch"], "0100-alpha.patch")
+        alpha, beta = data["patches"]
+        self.assertEqual((alpha["failed"], alpha["failed_files"], alpha["files"]), (2, 2, 2))
+        self.assertEqual((beta["failed"], beta["failed_files"]), (0, 0))
+        self.assertIn("2 of 4", out)
+        self.assertIn("1 of 2 feature patches", out)
+        self.assertIn("| `0100-alpha.patch` | `src/b.cc` |", md)
         self.assertIn("file missing upstream", md)
 
     def test_reduced_context_counts_fewer_failures(self):
@@ -408,200 +182,134 @@ class TrialTest(unittest.TestCase):
         src = self.fx.source("outer", lambda r: (r / "src" / "b.cc").write_text(
             (r / "src" / "b.cc").read_text().replace("b.cc line 28\n", "b.cc changed 28\n")))
         data, _, _ = self.trial(src)
-        self.assertEqual(data["failed"], 1)
-        self.assertEqual(data["failed_c1"], 0)
+        self.assertEqual((data["failed"], data["failed_c1"]), (1, 0))
 
-    def test_broken_patch_is_an_error_not_a_count(self):
-        bad = self.fx.write_patch("bad.patch", self.fx.patch[:200])
-        rc, out = run_check("trial", bad, self.fx.source("x"), "--label", "v")
+    def test_branding_rules_that_no_longer_match_are_reported_not_hidden(self):
+        def mutate(root):
+            grd = root / "res" / "strings.grd"
+            grd.write_text(grd.read_text().replace("Welcome to Chromium", "Welcome to Chromium, Chromium"))
+        data, md, out = self.trial(self.fx.source("rebranded", mutate))
+        self.assertEqual((data["branding_failed"], data["branding_total"]), (1, 1))
+        row = data["branding"][0]
+        self.assertEqual((row["path"], row["rule"], row["expected"], row["found"], row["state"]),
+                         ("res/strings.grd", "product-name", 1, 2, "count changed"))
+        self.assertIn("branding rules that no longer match: 1 of 1", out)
+        self.assertIn("| `res/strings.grd` | `product-name` | 1 | 2 | count changed |", md)
+
+        def gone(root):
+            grd = root / "res" / "strings.grd"
+            grd.write_text(grd.read_text().replace("Chromium", "Browser"))
+        data, md, _ = self.trial(self.fx.source("gone", gone))
+        self.assertEqual(data["branding"][0]["state"], "string missing")
+        def no_file(root):
+            (root / "res" / "strings.grd").unlink()
+        data, md, _ = self.trial(self.fx.source("nofile", no_file))
+        self.assertEqual(data["branding"][0]["state"], "file missing")
+        self.assertEqual(data["failed"], 1)        # the beta edit of that file cannot be placed either
+
+    def test_patches_are_placed_against_the_branded_content(self):
+        # The beta patch was cut against the branded file; the raw upstream file only matches after the rules.
+        data, _, _ = self.trial(self.fx.source("raw"))
+        beta = data["patches"][1]
+        self.assertEqual((beta["edits"], beta["failed"]), (1, 0))
+
+    def test_changed_binary_blob_and_new_file_collision(self):
+        def mutate(root):
+            (root / "bin" / "icon.bin").write_bytes(b"upstream changed the icon")
+            (root / "ours").mkdir()
+            (root / "ours" / "new.cc").write_text("upstream now has this\n")
+        data, md, out = self.trial(self.fx.source("icon", mutate))
+        self.assertEqual((data["binary_total"], data["binary_failed"]), (1, 1))
+        self.assertEqual(data["binary"][0]["patch"], "0200-beta.patch")
+        self.assertEqual(data["new_file_collisions"], ["ours/new.cc"])
+        self.assertIn("`bin/icon.bin` (changed, 0200-beta.patch)", md)
+
+    def test_broken_patch_or_rules_are_an_error_not_a_count(self):
+        src = self.fx.source("x")
+        path = self.fx.layout / "patches" / "0100-alpha.patch"
+        path.write_bytes(path.read_bytes()[:300])
+        rc, out = run_check("trial", self.fx.layout, src, "--label", "v")
+        self.assertEqual(rc, 2, out)
+        self.fx.write_layout()
+        (self.fx.layout / "branding" / "rules.json").write_text("{not json")
+        rc, out = run_check("trial", self.fx.layout, src, "--label", "v")
         self.assertEqual(rc, 2, out)
 
-
-class MiniTree:
-    """Build a patch from two small trees given as {path: bytes}."""
-
-    def __init__(self, root, before, after):
-        self.root = Path(root)
-        for name, files in (("base", before), ("work", after)):
-            (self.root / name).mkdir(parents=True, exist_ok=True)
-            for rel, data in files.items():
-                path = self.root / name / rel
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
-        out = subprocess.run(
-            ["git", "diff", "--no-index", "--no-color", "--binary", "--no-renames", "--src-prefix=a/",
-             "--dst-prefix=b/", "base", "work"], cwd=self.root, env=GIT_ENV,
-            capture_output=True).stdout
-        self.patch = out
-        for old, new in ((b"a/base/", b"a/"), (b"b/base/", b"b/"), (b"a/work/", b"a/"),
-                         (b"b/work/", b"b/")):
-            self.patch = self.patch.replace(old, new)
-        self.patch_path = self.root / "p.patch"
-        self.patch_path.write_bytes(self.patch)
-        self.source = self.root / "base"
-
-    def strict(self, patch=None):
-        path = self.patch_path
-        if patch is not None:
-            path = self.root / "q.patch"
-            path.write_bytes(patch)
-        return run_check("strict", path, self.source)
-
-
-def lines(name, n=20):
-    return numbered(name, n).encode()
-
-
-class EdgeCaseTest(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = Path(self._tmp.name)
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    def tree(self, before, after):
-        self.n = getattr(self, "n", 0) + 1
-        return MiniTree(self.tmp / f"t{self.n}", before, after)
-
-    def test_file_name_containing_corrupt_is_not_a_corrupt_patch(self):
-        name = "chrome/corrupted_extension_reinstaller.cc"
-        before = {name: lines("x")}
-        after = {name: lines("x").replace(b"x line 10", b"CHANGED")}
-        t = self.tree(before, after)
-        rc, out = t.strict()
+    def test_report_has_per_patch_and_branding_columns(self):
+        data, _, _ = self.trial(self.fx.source("a"))
+        j = Path(self._tmp.name) / "t.json"
+        rc, out = run_check("report", j)
         self.assertEqual(rc, 0, out)
-        # A real error line from git still fails (unit level, no git needed).
-        self.assertIn("error:", "error: corrupt binary patch at line 3")
+        self.assertIn("Branding rules not matching", out)
+        self.assertIn("| `0100-alpha.patch` | 0 of 3 (0) |", out)
 
-    def test_git_apply_check_counts_only_error_lines(self):
-        import types
-        calls = {}
-
-        def fake_run(cmd, **kw):
-            return types.SimpleNamespace(returncode=0, stdout="",
-                                         stderr=calls["stderr"])
-        g = pc["git_apply_check"]
-        orig = g.__globals__["subprocess"].run
-        g.__globals__["subprocess"].run = fake_run
-        try:
-            calls["stderr"] = "Checking patch a/corrupted_x.cc...\nApplied patch a/corrupted_x.cc cleanly.\n"
-            self.assertEqual(g("p", ".")[0], 0)
-            calls["stderr"] = "error: corrupt binary patch at line 7: x\n"
-            self.assertEqual(g("p", ".")[0], 1)
-            calls["stderr"] = "fatal: corrupt patch at line 9\n"
-            self.assertEqual(g("p", ".")[0], 1)
-        finally:
-            g.__globals__["subprocess"].run = orig
-
-    def test_empty_file_added_and_deleted_is_accepted(self):
-        t = self.tree({"keep.cc": lines("k"), "gone.txt": b""},
-                      {"keep.cc": lines("k"), "empty/new.txt": b""})
-        self.assertIn(b"new file mode", t.patch)
-        self.assertIn(b"deleted file mode", t.patch)
-        self.assertIn(b"e69de29", t.patch)
-        rc, out = t.strict()
+    def test_trial_agrees_with_the_strict_tool(self):
+        """The counting must say 'all fine' exactly when source-layout.py tree applies strictly."""
+        def tree(fork):
+            proc = subprocess.run([sys.executable, str(LAYOUT_TOOL), "tree", "--layout", str(self.fx.layout),
+                                   "--fork", str(fork), "--base", self.fx.base],
+                                  capture_output=True, text=True, env=GIT_ENV)
+            return proc.returncode, proc.stdout + proc.stderr
+        data, _, _ = self.trial(self.fx.fork)
+        rc, out = tree(self.fx.fork)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(pc["parse_patch"](t.patch)[0].hunks, [])
+        self.assertEqual((data["failed"], data["shifted"], data["branding_failed"]), (0, 0, 0))
+        # a branding drift: both must notice
+        grd = self.fx.fork / "res" / "strings.grd"
+        grd.write_text(grd.read_text() + "<message name=\"D\">More Chromium</message>\n")
+        git(self.fx.fork, "add", "-A")
+        git(self.fx.fork, "commit", "-q", "-m", "more Chromium")
+        self.fx.base = git(self.fx.fork, "rev-parse", "HEAD").strip()
+        data, _, _ = self.trial(self.fx.fork)
+        rc, out = tree(self.fx.fork)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("count changed", out)
+        self.assertEqual(data["branding_failed"], 1)
 
-    def test_hunkless_section_of_a_non_empty_file_is_still_truncated(self):
-        t = self.tree({"a.cc": lines("a")}, {"a.cc": lines("a"), "n.txt": b"data\n"})
-        cut = t.patch.split(b"\n--- ")[0] + b"\n"  # drop ---/+++ and hunk of the new file
-        self.assertIn(b"new file mode", cut)
-        rc, out = t.strict(cut)
-        self.assertEqual(rc, 1, out)
-        self.assertIn("no hunks", out)
-        # Deleted non-empty file with its hunk cut away.
-        t2 = self.tree({"d.txt": b"data\n"}, {"x.cc": b"x\n"})
-        sec = [s for s in t2.patch.split(b"diff --git ") if b"deleted file" in s][0]
-        cut2 = b"diff --git " + sec.split(b"\n--- ")[0] + b"\n"
-        rc, out = t2.strict(cut2)
-        self.assertEqual(rc, 1, out)
-        self.assertIn("no hunks", out)
 
-    def test_empty_blob_hash_on_the_wrong_side_is_rejected(self):
-        # A new file whose index says old hash is not zero, or a modified file that
-        # merely lacks hunks, is not an empty-file section.
-        good = (b"diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\n")
-        self.assertEqual(len(pc["parse_patch"](good)), 1)
-        for bad in (b"diff --git a/e b/e\nindex 1111111..e69de29 100644\n",
-                    b"diff --git a/e b/e\nnew file mode 100644\nindex 0000000..1111111\n",
-                    b"diff --git a/e b/e\ndeleted file mode 100644\nindex 1111111..0000000\n"):
-            with self.assertRaises(pc["PatchError"]):
-                pc["parse_patch"](bad)
+class SparseTest(unittest.TestCase):
+    def test_patterns_cover_patch_targets_branding_files_and_overlay_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            rc, out = run_check("sparse", fx.layout)
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(set(out.split()), {"/src/a.cc", "/src/b.cc", "/res/strings.grd", "/bin/icon.bin",
+                                                "/ours/new.cc"})
 
-    def test_hunkless_section_with_changed_index_is_rejected_despite_mode_or_rename(self):
-        P, E = pc["parse_patch"], pc["PatchError"]
-        # Pure metadata changes carry no differing index line: accepted.
-        pure_rename = (b"diff --git a/x.cc b/y.cc\nsimilarity index 100%\nrename from x.cc\nrename to y.cc\n")
-        pure_mode = (b"diff --git a/x.cc b/x.cc\nold mode 100644\nnew mode 100755\n")
-        same_index_mode = (b"diff --git a/x.cc b/x.cc\nold mode 100644\nnew mode 100755\n"
-                           b"index 1234567..1234567\n")
-        for ok in (pure_rename, pure_mode, same_index_mode):
-            self.assertEqual(P(ok)[0].hunks, [], ok)
-        # The content changes according to the index line, but no hunk follows.
-        rejected = {
-            "mode change": b"diff --git a/x.cc b/x.cc\nold mode 100644\nnew mode 100755\nindex 1234567..89abcde\n",
-            "mode change, full hashes": b"diff --git a/x.cc b/x.cc\nold mode 100644\nnew mode 100755\n"
-                                        b"index " + b"1" * 40 + b".." + b"2" * 40 + b"\n",
-            "rename": b"diff --git a/x.cc b/y.cc\nsimilarity index 90%\nrename from x.cc\nrename to y.cc\n"
-                      b"index 1234567..89abcde 100644\n",
-            "rename and mode": b"diff --git a/x.cc b/y.cc\nold mode 100644\nnew mode 100755\nsimilarity index 90%\n"
-                               b"rename from x.cc\nrename to y.cc\nindex 1234567..89abcde\n",
-            "copy": b"diff --git a/x.cc b/y.cc\nsimilarity index 90%\ncopy from x.cc\ncopy to y.cc\n"
-                    b"index 1234567..89abcde 100644\n",
-        }
-        for name, patch in rejected.items():
-            with self.assertRaisesRegex(E, "no hunks"):
-                P(patch)
-        # Empty-file add and delete stay accepted, also with a mode.
-        P(b"diff --git a/e b/e\nnew file mode 100755\nindex 0000000..e69de29\n")
-        P(b"diff --git a/e b/e\ndeleted file mode 100644\nindex e69de29..0000000\n")
-        # A rename that keeps its hunks is untouched by the rule.
-        with_hunk = (b"diff --git a/x.cc b/y.cc\nsimilarity index 90%\nrename from x.cc\nrename to y.cc\n"
-                     b"index 1234567..89abcde 100644\n--- a/x.cc\n+++ b/y.cc\n@@ -1 +1 @@\n-a\n+b\n")
-        self.assertEqual(len(P(with_hunk)[0].hunks), 1)
+    def test_glob_characters_and_spaces_are_escaped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            fx.patches = {"0100-alpha.patch": make_patch(
+                Path(tmp) / "odd", {"a b/c[1] d.cc": b"x\ny\nz\n"}, {"a b/c[1] d.cc": b"x\nY\nz\n"})}
+            fx.write_layout(rules=[], overlay={})
+            rc, out = run_check("sparse", fx.layout)
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(out.strip(), "/a b/c\\[1\\] d.cc")
 
-    def test_mode_change_section_with_every_hunk_dropped_is_rejected_end_to_end(self):
-        t = self.tree({"a.cc": lines("a")}, {"a.cc": lines("a2")})
-        head, _, _ = t.patch.partition(b"--- a/")
-        modes = head.replace(b"index ", b"old mode 100644\nnew mode 100755\nindex ", 1)
-        rc, out = t.strict(modes)
-        self.assertEqual(rc, 1, out)
-        self.assertIn("no hunks", out)
-        # The same section with its hunks and the mode change still passes.
-        rc, out = t.strict(t.patch.replace(b"index ", b"old mode 100644\nnew mode 100644\nindex ", 1))
-        self.assertEqual(rc, 0, out)
 
-    def test_unquoted_path_with_spaces(self):
-        name = "dir with space/a b.cc"
-        t = self.tree({name: lines("s"), "plain.cc": lines("p")},
-                      {name: lines("s").replace(b"s line 10", b"CHANGED"),
-                       "plain.cc": lines("p"), "new dir/n f.cc": b"hi\nthere\n"})
-        self.assertIn(b"diff --git a/dir with space/a b.cc b/dir with space/a b.cc", t.patch)
-        rc, out = t.strict()
-        self.assertEqual(rc, 0, out)
-        paths = [f.path for f in pc["parse_patch"](t.patch)]
-        self.assertIn(name, paths)
-        self.assertIn("new dir/n f.cc", paths)
+class ParseTest(unittest.TestCase):
+    def test_header_comments_before_the_first_diff_are_skipped(self):
+        files = pc["parse_patch"](b"# 0100-x.patch\n# Description.\n\n"
+                                  b"diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n")
+        self.assertEqual([f.path for f in files], ["f"])
 
-    def test_quoted_paths(self):
-        names = ["caf\u00e9 x.cc", 'we"ird\ttab.cc']
-        before = {n: lines("q") for n in names}
-        after = {n: lines("q").replace(b"q line 5", b"CHANGED") for n in names}
-        after["tab\tnew.cc"] = b"new\n"
-        t = self.tree(before, after)
-        self.assertIn(b'diff --git "a/', t.patch)
-        rc, out = t.strict()
-        self.assertEqual(rc, 0, out)
-        paths = {f.path for f in pc["parse_patch"](t.patch)}
+    def test_other_text_before_the_first_diff_is_still_rejected(self):
+        with self.assertRaises(pc["PatchError"]):
+            pc["parse_patch"](b"garbage\ndiff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n")
+
+    def test_truncated_patch_is_rejected(self):
+        patch = make_patch(tempfile.mkdtemp(), {"f": numbered("f").encode()}, {"f": numbered("f").replace("f line 5", "X").encode()})
+        with self.assertRaises(pc["PatchError"]):
+            pc["parse_patch"](patch[:-30])
+
+    def test_paths_with_spaces_and_quotes(self):
+        names = ["dir with space/a b.cc", "caf\u00e9 x.cc", 'we"ird\ttab.cc']
+        tmp = tempfile.mkdtemp()
+        patch = make_patch(tmp, {n: numbered("q", 20).encode() for n in names},
+                           {**{n: numbered("q", 20).replace("q line 5", "CHANGED").encode() for n in names},
+                            "tab\tnew.cc": b"new\n"})
+        paths = {f.path for f in pc["parse_patch"](patch)}
         self.assertEqual(paths, set(names) | {"tab\tnew.cc"})
-
-    def test_sparse_patterns_for_spaces(self):
-        t = self.tree({"a b/c d.cc ": lines("s")} if False else {"a b/c d.cc": lines("s")},
-                      {"a b/c d.cc": lines("s").replace(b"s line 3", b"X")})
-        rc, out = run_check("sparse", t.patch_path)
-        self.assertEqual(out.strip(), "/a b/c d.cc")
 
     def test_ambiguous_rename_with_spaces_is_a_clear_rejection(self):
         data = (b"diff --git a/x b/y b/z\nsimilarity index 100%\n"
@@ -610,30 +318,52 @@ class EdgeCaseTest(unittest.TestCase):
             pc["parse_patch"](data)
         self.assertIn("ambiguous", str(cm.exception))
 
+    def test_binary_patch_is_decoded(self):
+        patch = make_patch(tempfile.mkdtemp(), {"b.bin": b"\x00old" * 10}, {"b.bin": b"\x00new" * 12})
+        (f,) = pc["parse_patch"](patch)
+        self.assertTrue(f.binary)
+        self.assertTrue(f.bin_sections)
+
 
 class FetchTest(unittest.TestCase):
-    def test_fetches_only_the_touched_files_including_glob_characters(self):
+    def _layout(self, tmp, paths):
+        """A layout folder whose one patch edits the given paths."""
+        layout = tmp / "layout"
+        (layout / "patches").mkdir(parents=True)
+        (layout / "branding").mkdir()
+        (layout / "layout.json").write_text(json.dumps({
+            "format": 1, "unsorted_patch": "9900-unsorted.patch", "ignore": [], "overlay": ["ours/"],
+            "patches": [{"name": "0100-x.patch", "description": "x", "paths": paths}]}))
+        (layout / "branding" / "rules.json").write_text(json.dumps({"format": 1, "files": []}))
+        (layout / "patches" / "series").write_text("0100-x.patch\n")
+        body = "".join(
+            f"diff --git a/{p} b/{p}\nindex 1..2 100644\n--- a/{p}\n+++ b/{p}\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"
+            for p in paths)
+        (layout / "patches" / "0100-x.patch").write_text("# 0100-x.patch\n\n" + body)
+        (layout / "overlay" / "ours").mkdir(parents=True)
+        (layout / "overlay" / "ours" / "new.txt").write_text("hi\n")
+        return layout
+
+    def _upstream(self, tmp, files):
+        up = tmp / "upstream"
+        for rel, text in files.items():
+            (up / rel).parent.mkdir(parents=True, exist_ok=True)
+            (up / rel).write_text(text)
+        git(up, "init", "-q")
+        git(up, "config", "uploadpack.allowFilter", "true")
+        git(up, "config", "uploadpack.allowAnySHA1InWant", "true")
+        git(up, "add", "-A")
+        git(up, "commit", "-q", "-m", "x")
+        return up, git(up, "rev-parse", "HEAD").strip()
+
+    def test_fetches_only_the_files_the_layout_touches_including_glob_characters(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            up = tmp / "upstream"
-            (up / "dir").mkdir(parents=True)
-            (up / "dir" / "a[1].txt").write_text("one\ntwo\nthree\n")
-            (up / "dir" / "other.txt").write_text("not touched\n")
-            (up / "top.txt").write_text("a\nb\nc\n")
-            git(up, "init", "-q")
-            git(up, "config", "uploadpack.allowFilter", "true")
-            git(up, "config", "uploadpack.allowAnySHA1InWant", "true")
-            git(up, "add", "-A")
-            git(up, "commit", "-q", "-m", "x")
-            rev = git(up, "rev-parse", "HEAD").strip()
-            patch = tmp / "p.patch"
-            patch.write_text(
-                "diff --git a/dir/a[1].txt b/dir/a[1].txt\nindex 1..2 100644\n--- a/dir/a[1].txt\n"
-                "+++ b/dir/a[1].txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"
-                "diff --git a/dir/new.txt b/dir/new.txt\nnew file mode 100644\nindex 0000000..1\n"
-                "--- /dev/null\n+++ b/dir/new.txt\n@@ -0,0 +1 @@\n+hi\n")
+            up, rev = self._upstream(tmp, {"dir/a[1].txt": "one\ntwo\nthree\n", "dir/other.txt": "not touched\n",
+                                           "top.txt": "a\nb\nc\n"})
+            layout = self._layout(tmp, ["dir/a[1].txt"])
             dest = tmp / "dest"
-            proc = subprocess.run(["bash", str(FETCH), f"file://{up}", rev, str(dest), str(patch)],
+            proc = subprocess.run(["bash", str(FETCH), f"file://{up}", rev, str(dest), str(layout)],
                                   capture_output=True, text=True, env=GIT_ENV)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertTrue((dest / "dir" / "a[1].txt").is_file())
@@ -641,28 +371,19 @@ class FetchTest(unittest.TestCase):
             self.assertFalse((dest / "top.txt").exists())
             self.assertEqual(git(dest, "rev-parse", "HEAD").strip(), rev)
             # Refuses a non-empty destination rather than mixing trees.
-            again = subprocess.run(["bash", str(FETCH), f"file://{up}", rev, str(dest), str(patch)],
+            again = subprocess.run(["bash", str(FETCH), f"file://{up}", rev, str(dest), str(layout)],
                                    capture_output=True, text=True, env=GIT_ENV)
             self.assertEqual(again.returncode, 2)
-
-    def _upstream(self, tmp):
-        up = tmp / "upstream"
-        up.mkdir()
-        (up / "f.txt").write_text("one\n")
-        git(up, "init", "-q")
-        git(up, "config", "uploadpack.allowFilter", "true")
-        git(up, "config", "uploadpack.allowAnySHA1InWant", "true")
-        git(up, "add", "-A")
-        git(up, "commit", "-q", "-m", "x")
-        patch = tmp / "p.patch"
-        patch.write_text("diff --git a/f.txt b/f.txt\nindex 1..2 100644\n--- a/f.txt\n"
-                         "+++ b/f.txt\n@@ -1 +1 @@\n-one\n+two\n")
-        return up, git(up, "rev-parse", "HEAD").strip(), patch
+            # and a missing layout folder
+            bad = subprocess.run(["bash", str(FETCH), f"file://{up}", rev, str(tmp / "d2"), str(tmp / "nope")],
+                                 capture_output=True, text=True, env=GIT_ENV)
+            self.assertEqual(bad.returncode, 2)
 
     def _fetch_with_failing_checkouts(self, failures):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            up, rev, patch = self._upstream(tmp)
+            up, rev = self._upstream(tmp, {"f.txt": "one\ntwo\nthree\n"})
+            layout = self._layout(tmp, ["f.txt"])
             real = subprocess.run(["which", "git"], capture_output=True, text=True).stdout.strip()
             bindir = tmp / "bin"
             bindir.mkdir()
@@ -677,7 +398,7 @@ class FetchTest(unittest.TestCase):
                 f'exec "{real}" "$@"\n')
             wrapper.chmod(0o755)
             env = {**GIT_ENV, "PATH": f"{bindir}:{os.environ['PATH']}", "FETCH_SPARSE_RETRY_DELAY": "0"}
-            proc = subprocess.run(["bash", str(FETCH), f"file://{up}", rev, str(tmp / "dest"), str(patch)],
+            proc = subprocess.run(["bash", str(FETCH), f"file://{up}", rev, str(tmp / "dest"), str(layout)],
                                   capture_output=True, text=True, env=env)
             return proc, int(counter.read_text()), (tmp / "dest" / "f.txt").is_file()
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Focused tests for patch-aware checkpoint restoration."""
+"""Focused tests for source-layout-aware checkpoint restoration."""
 
 from __future__ import annotations
 
@@ -42,13 +42,40 @@ def commit(path: Path, message: str, fork: str | None = None) -> str:
     return git(path, "rev-parse", "HEAD")
 
 
-def make_patch(source: Path, base: str, value: str, added: str) -> bytes:
-    (source / "base.txt").write_text(f"value={value}\n")
-    (source / added).write_text(f"{added}\n")
-    git(source, "add", "-N", added)
-    patch = subprocess.check_output(["git", "diff", "--binary", "HEAD"], cwd=source)
-    git(source, "reset", "--hard", base)
+REPO = HERE.parents[1]
+LAYOUT_TOOL = REPO / "scripts" / "chromium" / "source-layout.py"
+
+
+def edit_patch(source: Path, base: str, relative: str, text: str) -> bytes:
+    """A git patch that rewrites one tracked file of the fork fixture, leaving the checkout as it was."""
+    (source / relative).write_text(text)
+    patch = subprocess.check_output(["git", "diff", "--binary", "HEAD", "--", relative], cwd=source)
+    git(source, "checkout", "-q", "--", relative)
     return patch
+
+
+def write_layout(outer: Path, patch: bytes, overlay: dict[str, str]) -> None:
+    """Replace outer/chromium/ with a one-patch layout: the patch edits tracked files, overlay adds new ones."""
+    folder = outer / MODULE.LAYOUT
+    if folder.exists():
+        shutil.rmtree(folder)
+    (folder / "patches").mkdir(parents=True)
+    (folder / "branding").mkdir()
+    (folder / "layout.json").write_text(json.dumps({
+        "format": 1, "unsorted_patch": "9900-unsorted.patch", "ignore": [], "overlay": ["*.txt"],
+        "patches": [{"name": "0100-fixture.patch", "description": "Fixture edit.", "paths": ["header.h", "base.txt"]}]}))
+    (folder / "branding" / "rules.json").write_text(json.dumps({"format": 1, "files": []}))
+    (folder / "patches" / "series").write_text("0100-fixture.patch\n")
+    (folder / "patches" / "0100-fixture.patch").write_bytes(b"# 0100-fixture.patch\n\n" + patch)
+    for name, text in overlay.items():
+        (folder / "overlay" / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / "overlay" / name).write_text(text)
+
+
+def apply_layout(outer: Path, source: Path, base: str) -> None:
+    """Put the fork checkout at the layout, with the same tool the build uses."""
+    subprocess.run([sys.executable, str(LAYOUT_TOOL), "--layout", str(outer / MODULE.LAYOUT), "--fork", str(source),
+                    "--base", base, "apply"], check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
 def command(args: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
@@ -138,8 +165,7 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
 
             init_repo(outer)
             (outer / "deps").mkdir()
-            (outer / MODULE.PATCH).parent.mkdir(parents=True)
-            (outer / MODULE.PATCH).write_bytes(old_patch)
+            write_layout(outer, old_patch, {})
             recipe_files = [MODULE.CHECKPOINT_READER, "infra/ci/run-with-checkpoint-budget.py",
                             "infra/ci/build-linux-fork.sh", "infra/worker-image/stage-fork-browser.py"]
             for relative in recipe_files:
@@ -221,8 +247,7 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             self.assertEqual(create.returncode, 0, create.stdout)
             shutil.rmtree(output)
 
-            (outer / MODULE.PATCH).write_bytes(current_patch)
-            git(outer, "add", MODULE.PATCH)
+            write_layout(outer, current_patch, {})
             current_head = commit(outer, "current main with header change", fork)
             subprocess.run(["git", "apply", "--binary", "--reverse"], cwd=source,
                            input=old_patch, check=True)
@@ -238,8 +263,8 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                                "--gn-args", "is_debug=false", "--checkpoint", str(checkpoint)],
                               cwd=outer, env=env)
             self.assertEqual(restore.returncode, 0, restore.stdout)
-            self.assertIn(hashlib.sha256(old_patch).hexdigest(), restore.stdout)
-            self.assertIn(hashlib.sha256(current_patch).hexdigest(), restore.stdout)
+            self.assertIn(MODULE.layout_fingerprint(outer, old_head), restore.stdout)
+            self.assertIn(MODULE.layout_fingerprint(outer, current_head), restore.stdout)
             self.assertEqual((source / "header.h").read_text(), '#define VALUE "new"\n')
             self.assertEqual((source / "gclient-managed.txt").read_text(),
                              "runner generated tracked state\n")
@@ -273,8 +298,8 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                              "new 42 7")
 
             # A changed generator must not inherit the restored timestamp. Build
-            # a trusted patch transition that changes only the generator on top
-            # of the current patch, then verify both the provenance guard and
+            # a trusted source transition that changes only the generator on top
+            # of the current layout, then verify both the provenance guard and
             # the real Siso edge regenerate its header.
             original_generator = buildflag_generator.read_bytes()
             changed_generator = original_generator.replace(
@@ -285,8 +310,12 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                 ["git", "diff", "--binary", "HEAD"], cwd=source)
             buildflag_generator.write_bytes(original_generator)
             with tempfile.TemporaryDirectory(prefix="checkpoint-generator-delta-") as scratch:
+                for label, patch in (("current", current_patch), ("changed", changed_generator_patch)):
+                    write_layout(Path(scratch) / label, patch, {})
+                (Path(scratch) / "private").mkdir()
                 _, old_tree, changed_tree, git_env = MODULE.patch_delta(
-                    source, current_patch, changed_generator_patch, Path(scratch))
+                    source, Path(scratch) / "current" / MODULE.LAYOUT, Path(scratch) / "changed" / MODULE.LAYOUT,
+                    Path(scratch) / "private")
                 changed_paths = MODULE.tree_change_paths(
                     source, old_tree, changed_tree, env=git_env)
                 self.assertIn(b"build/write_buildflag_header.py", changed_paths)
@@ -393,31 +422,34 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             self.assertEqual((source / "header.h").read_text(), '#define VALUE "new"\n',
                              "failed validation did not restore the current source patch")
 
-    def test_private_index_delta_round_trips_old_and_current_patches(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="checkpoint-patch-test-") as temp:
+    def test_private_index_delta_round_trips_old_and_current_layouts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="checkpoint-layout-test-") as temp:
             root = Path(temp)
             source, outer = root / "chromium", root / "outer"
             init_repo(source)
             (source / "base.txt").write_text("value=0\n")
-            git(source, "add", "base.txt")
+            (source / "header.h").write_text("header=0\n")
+            git(source, "add", "base.txt", "header.h")
             git(source, "commit", "-qm", "fork base")
             fork = git(source, "rev-parse", "HEAD")
-            old_patch = make_patch(source, fork, "1", "old.txt")
-            current_patch = make_patch(source, fork, "2", "new.txt")
-            subprocess.run(["git", "apply", "--binary"], cwd=source, input=current_patch, check=True)
+            old_patch = edit_patch(source, fork, "base.txt", "value=1\n")
+            current_patch = edit_patch(source, fork, "base.txt", "value=2\n")
 
             init_repo(outer)
-            patch_path = outer / MODULE.PATCH
-            patch_path.parent.mkdir(parents=True)
-            patch_path.write_bytes(old_patch)
+            write_layout(outer, old_patch, {"old.txt": "old\n"})
             old_head = commit(outer, "previous main", fork)
-            patch_path.write_bytes(current_patch)
+            write_layout(outer, current_patch, {"new.txt": "new\n"})
             current_head = commit(outer, "current main", fork)
+            apply_layout(outer, source, fork)
+            self.assertEqual((source / "base.txt").read_text(), "value=2\n")
+            old_fingerprint = MODULE.layout_fingerprint(outer, old_head)
+            self.assertNotEqual(old_fingerprint, MODULE.layout_fingerprint(outer, current_head))
+            self.assertEqual(MODULE.layout_fingerprint(outer), MODULE.layout_fingerprint(outer, current_head))
             starting_fingerprint = MODULE.source_fingerprint(source)
             with tempfile.TemporaryDirectory(prefix="private-index-") as private:
                 with MODULE.checkpoint_source(source, outer, old_head, current_head,
-                                              Path(private)) as prior_patch:
-                    self.assertEqual(prior_patch, old_patch)
+                                              Path(private)) as prior_layout:
+                    self.assertEqual(prior_layout, old_fingerprint)
                     self.assertEqual((source / "base.txt").read_text(), "value=1\n")
                     self.assertTrue((source / "old.txt").exists())
                     self.assertFalse((source / "new.txt").exists())
@@ -453,6 +485,35 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                         source, outer, old_head, current_head, Path(private)):
                         raise RuntimeError("synthetic full-identity mismatch")
             self.assertEqual((source / "local-edit.txt").read_text(), "must be preserved\n")
+
+    def test_checkpoint_from_the_single_patch_scheme_never_matches(self) -> None:
+        """A checkpoint made before the source layout folder existed has no layout identity."""
+        with tempfile.TemporaryDirectory(prefix="checkpoint-old-scheme-") as temp:
+            root = Path(temp)
+            source, outer = root / "chromium", root / "outer"
+            init_repo(source)
+            (source / "base.txt").write_text("value=0\n")
+            git(source, "add", "base.txt")
+            git(source, "commit", "-qm", "fork base")
+            fork = git(source, "rev-parse", "HEAD")
+            init_repo(outer)
+            (outer / "scripts/chromium").mkdir(parents=True)
+            (outer / "scripts/chromium/macos-source.patch").write_text("the old single patch\n")
+            old_head = commit(outer, "single patch scheme", fork)
+            write_layout(outer, edit_patch(source, fork, "base.txt", "value=1\n"), {})
+            current_head = commit(outer, "source layout folder", fork)
+            apply_layout(outer, source, fork)
+            with self.assertRaisesRegex(RuntimeError, "single-patch scheme has no such folder"):
+                MODULE.layout_fingerprint(outer, old_head)
+            with tempfile.TemporaryDirectory(prefix="old-scheme-scratch-") as private:
+                with self.assertRaises(RuntimeError):
+                    with MODULE.checkpoint_source(source, outer, old_head, current_head, Path(private)):
+                        self.fail("a checkpoint from the old scheme must not be accepted")
+            self.assertEqual((source / "base.txt").read_text(), "value=1\n")
+            # An old manifest carries patch_sha256 and no layout_fingerprint: the identities differ.
+            identity_keys = set(MODULE.identity.__code__.co_consts) | set(MODULE.identity.__code__.co_names)
+            self.assertIn("layout_fingerprint", identity_keys)
+            self.assertNotIn("patch_sha256", identity_keys)
 
     def test_apple_linker_version_requires_matching_source_and_graph(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -524,16 +585,40 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                     expected, {"build_recipe_sha256": old_recipes}, outer=outer,
                     old_head=old_head, current_head=bad_recipe_head)
 
-    def test_only_exact_macos_smoke_pythonpath_addition_is_compatible(self) -> None:
-        current_bytes = (HERE / "build-macos-fork.sh").read_bytes()
-        new_line = (b"PYTHONPATH=third_party/catapult/telemetry/third_party/png:"
-                    b"third_party/catapult/third_party/six python3")
-        old_line = b"PYTHONPATH=third_party/catapult/telemetry/third_party/png python3"
-        self.assertEqual(current_bytes.count(new_line), 1)
-        old_bytes = current_bytes.replace(new_line, old_line, 1)
-        self.assertEqual(tuple(hashlib.sha256(value).hexdigest()
-                               for value in (old_bytes, current_bytes)),
+    def test_recorded_smoke_recipe_digests_are_the_commit_that_made_the_change(self) -> None:
+        """MACOS_SMOKE_PYTHONPATH_RECIPE names the exact old and new build-macos-fork.sh of one commit.
+
+        build-macos-fork.sh keeps changing, so the live file cannot be compared with the recorded
+        pair; the pair is checked against the commit that introduced the addition instead.
+        """
+        try:
+            old, new = (subprocess.check_output(
+                ["git", "show", f"{revision}:infra/ci/build-macos-fork.sh"], cwd=REPO, stderr=subprocess.DEVNULL)
+                for revision in ("153b5cf^", "153b5cf"))
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            self.skipTest("commit 153b5cf (smoke test PYTHONPATH change) is not in this checkout's history")
+        self.assertEqual(tuple(hashlib.sha256(value).hexdigest() for value in (old, new)),
                          MODULE.MACOS_SMOKE_PYTHONPATH_RECIPE)
+        self.assertEqual(new.count(self.NEW_LINE), 1)
+        self.assertEqual(new.replace(self.NEW_LINE, self.OLD_LINE, 1), old)
+
+    NEW_LINE = (b"PYTHONPATH=third_party/catapult/telemetry/third_party/png:"
+                b"third_party/catapult/third_party/six python3")
+    OLD_LINE = b"PYTHONPATH=third_party/catapult/telemetry/third_party/png python3"
+
+    def test_only_exact_macos_smoke_pythonpath_addition_is_compatible(self) -> None:
+        """The mechanism: exactly the recorded (old, new) pair is accepted, nothing else.
+
+        Uses a synthetic recipe and a recorded pair patched to its digests, so the test does not
+        depend on how the live recipe has evolved since the recorded change.
+        """
+        new_bytes = b"#!/usr/bin/env bash\nPYTHONPATH_PLACEHOLDER\nsign the app\n".replace(
+            b"PYTHONPATH_PLACEHOLDER", self.NEW_LINE)
+        old_bytes = new_bytes.replace(self.NEW_LINE, self.OLD_LINE, 1)
+        self.assertNotEqual(old_bytes, new_bytes)
+        pair = tuple(hashlib.sha256(value).hexdigest() for value in (old_bytes, new_bytes))
+        # Without the patched pair nothing synthetic is ever compatible.
+        self.assertNotEqual(pair, MODULE.MACOS_SMOKE_PYTHONPATH_RECIPE)
 
         with tempfile.TemporaryDirectory(prefix="macos-smoke-recipe-test-") as temp:
             outer = Path(temp)
@@ -545,27 +630,32 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
             other.write_text("same recipe\n")
             old_head = commit(outer, "old macOS smoke recipe")
             old_recipes = {
-                "infra/ci/build-macos-fork.sh": hashlib.sha256(old_bytes).hexdigest(),
+                "infra/ci/build-macos-fork.sh": pair[0],
                 "recipe.sh": hashlib.sha256(b"same recipe\n").hexdigest(),
             }
-            recipe.write_bytes(current_bytes)
+            recipe.write_bytes(new_bytes)
             current_head = commit(outer, "add Catapult six to smoke test path")
             expected = {"build_recipe_sha256": {
-                "infra/ci/build-macos-fork.sh": hashlib.sha256(current_bytes).hexdigest(),
+                "infra/ci/build-macos-fork.sh": pair[1],
                 "recipe.sh": old_recipes["recipe.sh"],
             }}
-            adjusted = MODULE.compatible_transition_identity(
-                expected, {"build_recipe_sha256": old_recipes}, outer=outer,
-                old_head=old_head, current_head=current_head)
-            self.assertEqual(adjusted["build_recipe_sha256"], old_recipes)
-
-            recipe.write_bytes(current_bytes + b"# unrelated change\n")
-            bad_head = commit(outer, "add unrelated recipe change")
-            with self.assertRaisesRegex(RuntimeError,
-                                        "checkpoint recipe changed incompatibly: infra/ci/build-macos-fork.sh"):
+            with self.assertRaisesRegex(RuntimeError, "checkpoint recipe changed incompatibly: infra/ci/build-macos-fork.sh"):
                 MODULE.compatible_transition_identity(
                     expected, {"build_recipe_sha256": old_recipes}, outer=outer,
-                    old_head=old_head, current_head=bad_head)
+                    old_head=old_head, current_head=current_head)
+            with mock.patch.object(MODULE, "MACOS_SMOKE_PYTHONPATH_RECIPE", pair):
+                adjusted = MODULE.compatible_transition_identity(
+                    expected, {"build_recipe_sha256": old_recipes}, outer=outer,
+                    old_head=old_head, current_head=current_head)
+                self.assertEqual(adjusted["build_recipe_sha256"], old_recipes)
+
+                recipe.write_bytes(new_bytes + b"# unrelated change\n")
+                bad_head = commit(outer, "add unrelated recipe change")
+                with self.assertRaisesRegex(RuntimeError,
+                                            "checkpoint recipe changed incompatibly: infra/ci/build-macos-fork.sh"):
+                    MODULE.compatible_transition_identity(
+                        expected, {"build_recipe_sha256": old_recipes}, outer=outer,
+                        old_head=old_head, current_head=bad_head)
 
 
 if __name__ == "__main__":

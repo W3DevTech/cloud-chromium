@@ -5,8 +5,11 @@
 #
 # The macOS package is built only from these files; a main build whose commit
 # has the same blob for each of them produced the same app:
-#   deps/chromium (the fork pin), scripts/chromium/macos-source.patch,
-#   infra/ci/build-macos-fork.sh, .github/workflows/macos-fork-build.yml
+#   deps/chromium (the fork pin), the fingerprint of the whole chromium/ source
+#   folder (chromium/FINGERPRINT), infra/ci/build-macos-fork.sh and
+#   .github/workflows/macos-fork-build.yml.
+# A main build from before the chromium/ folder existed (the single-patch scheme)
+# has no source fingerprint and never matches.
 # Main builds macOS only when one of them changes, so a release tag on a later
 # commit that touched none of them still finds the earlier build's package.
 #
@@ -26,7 +29,9 @@ sha="$1"
 repository="${GITHUB_REPOSITORY:?}"
 [[ "$repository" == W3DevTech/cloud-chromium ]] || { echo 'package reuse is restricted to the canonical repository' >&2; exit 2; }
 
-native_inputs=(deps/chromium scripts/chromium/macos-source.patch infra/ci/build-macos-fork.sh .github/workflows/macos-fork-build.yml)
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# source-layout.py produces the branding edits and the apply order, so it decides the built tree too.
+native_inputs=(deps/chromium infra/ci/build-macos-fork.sh .github/workflows/macos-fork-build.yml scripts/chromium/source-layout.py)
 declare -A fingerprints=()
 blob() {
   local attempt value
@@ -50,11 +55,16 @@ fingerprint() {
       value="$(blob "$commit" "$path")" || return 1
       out+="$value "
     done
+    value="$("$here/read-source-fingerprint.sh" "$repository" "$commit")" || return 1
+    out+="source:$value "
     fingerprints[$commit]="$out"
   fi
   printf '%s' "${fingerprints[$commit]}"
 }
 wanted="$(fingerprint "$sha")" || { echo "cannot fingerprint $sha" >&2; exit 1; }
+# Two commits from before the chromium/ folder (the single-patch scheme) must not match each
+# other either: this scheme has no source fingerprint to compare.
+[[ "$wanted" != *no-source-layout* ]] || { echo "$sha has no chromium/ source folder; no package is reused" >&2; wanted=""; }
 
 found=""
 candidates="$(gh api "repos/$repository/actions/workflows/macos-fork-build.yml/runs?branch=main&status=completed&per_page=100" \
@@ -76,7 +86,7 @@ while read -r run_id run_sha; do
         any(.steps[]; .name == "Package the development app" and .conclusion == "success"))')"
   [[ "$packaged" == true ]] || continue
   candidate="$(fingerprint "$run_sha")" || continue
-  [[ "$candidate" == "$wanted" ]] || continue
+  [[ -n "$wanted" && "$candidate" != *no-source-layout* && "$candidate" == "$wanted" ]] || continue
   found="$run_id"
   echo "Main build run $found at $run_sha packaged macOS from the same native inputs as $sha" >&2
   break

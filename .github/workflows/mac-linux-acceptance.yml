@@ -28,12 +28,12 @@ on:
         type: boolean
         default: false
       mac_build_run_id:
-        description: Optional macOS fork build run with the same native source patch
+        description: Optional macOS fork build run with the same native source (chromium/ folder fingerprint)
         required: false
         type: string
         default: ""
       linux_build_run_id:
-        description: Optional Linux fork build run with the same native source patch
+        description: Optional Linux fork build run with the same native source (chromium/ folder fingerprint)
         required: false
         type: string
         default: ""
@@ -73,7 +73,7 @@ on:
         type: boolean
         default: false
       mac_build_run_id:
-        description: Optional macOS fork build run on main with the same native source patch
+        description: Optional macOS fork build run on main with the same native source (chromium/ folder fingerprint)
         required: false
         type: string
       linux_build_run_id:
@@ -105,7 +105,7 @@ jobs:
     outputs:
       browser_sha256: ${{ steps.verify_linux.outputs.browser_sha256 }}
       package_sha256: ${{ steps.verify_linux.outputs.package_sha256 }}
-      source_patch_sha256: ${{ steps.verify_linux.outputs.source_patch_sha256 }}
+      source_fingerprint: ${{ steps.verify_linux.outputs.source_fingerprint }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -187,7 +187,7 @@ jobs:
           path: ${{ runner.temp }}/reused-linux-worker
           run-id: ${{ inputs.linux_build_run_id }}
           github-token: ${{ github.token }}
-      - name: Validate the reused package patch fingerprint
+      - name: Validate the reused package source fingerprint
         if: inputs.linux_build_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -195,14 +195,17 @@ jobs:
         run: |
           set -euo pipefail
           prior_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_LINUX" --jq .head_sha)"
-          expected_patch="$(git show "$prior_sha:scripts/chromium/macos-source.patch" | sha256sum | cut -d' ' -f1)"
+          # Fails for a producer commit from before the chromium/ folder (the single-patch scheme):
+          # such a package (it carries no linux-worker-source.fingerprint) is never accepted.
+          expected_fingerprint="$(bash scripts/chromium/source-fingerprint.sh --rev "$prior_sha")"
+          [[ "$expected_fingerprint" =~ ^[0-9a-f]{64}$ ]]
           expected_gitlink="$(git rev-parse "$prior_sha:deps/chromium")"
-          test "$(cat "$RUNNER_TEMP/reused-linux-worker/linux-worker-source.sha256")" = "$expected_patch"
+          test "$(cat "$RUNNER_TEMP/reused-linux-worker/linux-worker-source.fingerprint")" = "$expected_fingerprint"
           provenance="$(tar -xOf "$RUNNER_TEMP/reused-linux-worker/linux-worker.tar.gz" ./build-provenance.json)"
           jq -e --arg outer "$prior_sha" --arg fork "$expected_gitlink" \
             '.outer.head == $outer and .fork.head == $fork' <<<"$provenance" >/dev/null
           cp "$RUNNER_TEMP/reused-linux-worker/linux-worker.tar.gz" "$RUNNER_TEMP/linux-worker.tar.gz"
-          cp "$RUNNER_TEMP/reused-linux-worker/linux-worker-source.sha256" "$RUNNER_TEMP/linux-worker-source.sha256"
+          cp "$RUNNER_TEMP/reused-linux-worker/linux-worker-source.fingerprint" "$RUNNER_TEMP/linux-worker-source.fingerprint"
           mkdir -p "$RUNNER_TEMP/worker-build/bundle"
           tar -xzf "$RUNNER_TEMP/linux-worker.tar.gz" -C "$RUNNER_TEMP/worker-build/bundle"
           (cd "$RUNNER_TEMP/worker-build/bundle" && sha256sum -c SHA256SUMS)
@@ -257,7 +260,7 @@ jobs:
           name: linux-fork-worker
           path: |
             ${{ runner.temp }}/linux-worker.tar.gz
-            ${{ runner.temp }}/linux-worker-source.sha256
+            ${{ runner.temp }}/linux-worker-source.fingerprint
           # The verified worker can finish several Mac build checkpoints earlier.
           retention-days: 7
           compression-level: 0
@@ -289,15 +292,15 @@ jobs:
           [[ "$browser_sha256" =~ ^[0-9a-f]{64}$ ]]
           echo "browser_sha256=$browser_sha256" >> "$GITHUB_OUTPUT"
           package_sha256=$(sha256sum "$RUNNER_TEMP/linux-worker.tar.gz" | cut -d' ' -f1)
-          source_patch_sha256=$(cat "$RUNNER_TEMP/linux-worker-source.sha256")
+          source_fingerprint=$(cat "$RUNNER_TEMP/linux-worker-source.fingerprint")
           if [[ -z "$PRIOR_LINUX_BUILD" ]]; then
-            current_patch_sha256=$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)
-            test "$source_patch_sha256" = "$current_patch_sha256"
+            current_fingerprint=$(bash scripts/chromium/source-fingerprint.sh --check)
+            test "$source_fingerprint" = "$current_fingerprint"
           fi
           [[ "$package_sha256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$source_patch_sha256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$source_fingerprint" =~ ^[0-9a-f]{64}$ ]]
           echo "package_sha256=$package_sha256" >> "$GITHUB_OUTPUT"
-          echo "source_patch_sha256=$source_patch_sha256" >> "$GITHUB_OUTPUT"
+          echo "source_fingerprint=$source_fingerprint" >> "$GITHUB_OUTPUT"
       - name: Identify failing Linux test locations
         if: failure() && steps.verify_linux.outcome == 'failure'
         run: |
@@ -348,11 +351,11 @@ jobs:
         env:
           VERIFIED_BROWSER_SHA256: ${{ needs.linux.outputs.browser_sha256 }}
           VERIFIED_PACKAGE_SHA256: ${{ needs.linux.outputs.package_sha256 }}
-          VERIFIED_SOURCE_PATCH_SHA256: ${{ needs.linux.outputs.source_patch_sha256 }}
+          VERIFIED_SOURCE_FINGERPRINT: ${{ needs.linux.outputs.source_fingerprint }}
         run: |
           set -euo pipefail
           printf '%s  %s\n' "$VERIFIED_PACKAGE_SHA256" "$RUNNER_TEMP/worker/linux-worker.tar.gz" | sha256sum --check
-          test "$(cat "$RUNNER_TEMP/worker/linux-worker-source.sha256")" = "$VERIFIED_SOURCE_PATCH_SHA256"
+          test "$(cat "$RUNNER_TEMP/worker/linux-worker-source.fingerprint")" = "$VERIFIED_SOURCE_FINGERPRINT"
           sudo install -d /opt/cloud-chromium
           sudo tar -xzf "$RUNNER_TEMP/worker/linux-worker.tar.gz" -C /opt/cloud-chromium
           (cd /opt/cloud-chromium && sha256sum --quiet -c SHA256SUMS && ./CloudChromium --version)
@@ -486,9 +489,9 @@ jobs:
           bash "$GITHUB_WORKSPACE/infra/ci/macos-client-identity.sh" "$PWD/CloudChromium.app/Contents/MacOS/CloudChromium" arm64 |
             jq --arg run "$MAC_BUILD_RUN" --arg outer "$GITHUB_SHA" \
               --arg fork "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD:deps/chromium)" \
-              --arg patch "$(shasum -a 256 "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch" | cut -d' ' -f1)" \
+              --arg source "$(bash "$GITHUB_WORKSPACE/scripts/chromium/source-fingerprint.sh")" \
               --arg archive "$(cut -d' ' -f1 CloudChromium-macOS-arm64.sha256)" \
-              '. + {buildRun:$run, acceptanceRevision:$outer, forkRevision:$fork, patchSha256:$patch, archiveSha256:$archive}' \
+              '. + {buildRun:$run, acceptanceRevision:$outer, forkRevision:$fork, sourceFingerprint:$source, archiveSha256:$archive}' \
               > "$RUNNER_TEMP/mac-tested-package.json"
       - name: Connect to the native Linux Actions runner
         if: inputs.worker_network == 'native-wireguard'
@@ -499,7 +502,7 @@ jobs:
         if: inputs.worker_network != 'native-wireguard'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
-          CLOUD_CHROME_VERIFIED_LINUX_SOURCE_SHA256: ${{ needs.linux.outputs.source_patch_sha256 }}
+          CLOUD_CHROME_VERIFIED_LINUX_SOURCE_FINGERPRINT: ${{ needs.linux.outputs.source_fingerprint }}
           CLOUD_CHROME_VERIFIED_LINUX_PACKAGE_SHA256: ${{ needs.linux.outputs.package_sha256 }}
         run: |
           set -euo pipefail

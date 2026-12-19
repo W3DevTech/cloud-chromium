@@ -1,0 +1,48 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(!is_android)
+assert(is_linux || is_mac)
+
+import("//mojo/public/tools/bindings/mojom.gni")
+
+mojom("mojo_bindings") {
+  sources = [ "cloud_chrome_remote.mojom" ]
+  webui_module_path = "/"
+}
+
+source_set("cloud_chrome_remote") {
+  sources = [
+    "cloud_chrome_login_handler.cc",
+    "cloud_chrome_login_handler.h",
+    "cloud_chrome_remote_ui.cc",
+    "cloud_chrome_remote_ui.h",
+    "worker_origin.cc",
+    "worker_origin.h",
+  ]
+  public_deps = [
+    ":mojo_bindings",
+    "//content/public/browser",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
+    "//chrome/browser/cloud_chrome:account",
+    "//chrome/browser/cloud_chrome:automation",
+    "//chrome/browser/cloud_chrome:cloud_browsing",
+    "//chrome/browser/cloud_chrome:launcher",
+    "//chrome/browser/cloud_chrome:spaces",
+    "//chrome/browser/cloud_chrome:identity",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/resources/cloud_chrome_remote:resources",
+    "//content/public/common",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//ui/base",
+    "//ui/webui",
+    "//url",
+  ]
+}

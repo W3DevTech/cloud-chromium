@@ -1,0 +1,58 @@
+# Copyright 2026 The Cloud Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+source_set("cloud_chrome") {
+  public = [
+    "command_bar_host.h",
+    "space_control_indicator.h",
+    "space_sidebar_host_view.h",
+    "space_overview_view.h",
+    "space_selector_view.h",
+  ]
+
+  sources = [
+    "command_bar_host.cc",
+    "command_bar_host.h",
+    "space_control_indicator.cc",
+    "space_control_indicator.h",
+    "space_sidebar_host_view.cc",
+    "space_sidebar_host_view.h",
+    "space_overview_view.cc",
+    "space_overview_view.h",
+    "space_selector_view.cc",
+    "space_selector_view.h",
+  ]
+
+  public_deps = [
+    "//base",
+    "//chrome/browser/cloud_chrome:command_bar",
+    "//chrome/browser/cloud_chrome:spaces",
+    "//chrome/browser/ui/tabs",
+    "//chrome/browser/ui/views/bubble",
+    "//chrome/browser/ui/webui/cloud_chrome_command_bar",
+    "//ui/events",
+    "//ui/views",
+    "//url",
+  ]
+
+  deps = [
+    "//chrome/app:generated_resources",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/webui/top_chrome",
+    "//components/tabs:public",
+    "//ui/accessibility",
+    "//ui/base",
+    "//ui/gfx",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/views/tabs/dragging:dragging",
+    "//content/public/browser",
+    "//chrome/app/vector_icons",
+    "//components/vector_icons",
+    "//components/viz/common",
+    "//skia",
+    "//ui/color",
+    "//ui/compositor",
+    "//ui/menus",
+  ]
+}

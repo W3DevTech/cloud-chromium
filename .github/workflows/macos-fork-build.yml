@@ -33,7 +33,10 @@ on:
     paths:
       - ".github/workflows/macos-fork-build.yml"
       - "deps/chromium"
-      - "scripts/chromium/macos-source.patch"
+      # The project's source changes: our own files, the patches and the branding rules.
+      - "chromium/**"
+      # The apply tool generates the branding edits, so a change to it changes the built tree.
+      - "scripts/chromium/source-layout.py"
       - "infra/ci/build-macos-fork.sh"
   schedule:
     - cron: "17 3 * * 1"
@@ -107,7 +110,7 @@ jobs:
           echo "DEPOT_TOOLS=$RUNNER_TEMP/depot_tools" >> "$GITHUB_ENV"
           echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
 
-      - name: Checkout pinned W3Dev fork and apply CI source patch
+      - name: Checkout pinned W3Dev fork and apply the chromium/ source layout
         run: |
           set -euxo pipefail
           FORK_REVISION="$(git rev-parse HEAD:deps/chromium)"
@@ -118,7 +121,11 @@ jobs:
           git -C chromium fetch --depth 1 origin "$FORK_REVISION"
           git -C chromium checkout --detach FETCH_HEAD
           test "$(git -C chromium rev-parse HEAD)" = "$FORK_REVISION"
-          git -C chromium apply "$GITHUB_WORKSPACE/scripts/chromium/macos-source.patch"
+          # The folder must be what its FINGERPRINT says; the tool then applies it strictly
+          # (no offsets, no fuzz, exact branding counts) to the pinned revision.
+          bash "$GITHUB_WORKSPACE/scripts/chromium/source-fingerprint.sh" --check | tee "$RUNNER_TEMP/source.fingerprint"
+          python3 "$GITHUB_WORKSPACE/scripts/chromium/source-layout.py" apply \
+            --layout "$GITHUB_WORKSPACE/chromium" --fork "$PWD/chromium" --base "$FORK_REVISION"
           git -C chromium diff --check
           git -C chromium rev-parse HEAD
           git -C chromium diff --stat

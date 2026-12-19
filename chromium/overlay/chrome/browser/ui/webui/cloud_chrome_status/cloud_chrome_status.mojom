@@ -1,0 +1,36 @@
+// Copyright 2026 The Cloud Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module cloud_chrome.status.mojom;
+
+// The three states of one checklist row. The native model decides these; the
+// page only renders them. Do not add a second status model here.
+enum CheckState {
+  kPass,
+  kFail,
+  kUnknown,
+};
+
+// One row of chrome://cloud-chrome-status. `reason` is always a plain-language
+// explanation, and for failures it names the next action.
+struct StatusCheck {
+  string label;
+  CheckState state;
+  string detail;
+  string reason;
+};
+
+struct StatusSnapshot {
+  array<StatusCheck> checks;
+};
+
+interface PageHandler {
+  // Returns the checklist for the window this page is open in, computed from
+  // existing native state. Called on load and by the Refresh button.
+  GetStatus() => (StatusSnapshot snapshot);
+};
+
+interface PageHandlerFactory {
+  CreatePageHandler(pending_receiver<PageHandler> handler);
+};

@@ -1,0 +1,42 @@
+# Copyright 2026 The Cloud Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(!is_android)
+assert(is_linux || is_mac)
+
+import("//mojo/public/tools/bindings/mojom.gni")
+
+mojom("mojo_bindings") {
+  sources = [ "cloud_chrome_status.mojom" ]
+  webui_module_path = "/"
+}
+
+# Trusted chrome://cloud-chrome-status page. All status policy lives in
+# //chrome/browser/cloud_chrome:cloud_status; this target hosts the page and
+# converts the model to Mojo.
+source_set("cloud_chrome_status") {
+  sources = [
+    "cloud_chrome_status_page_handler.cc",
+    "cloud_chrome_status_page_handler.h",
+    "cloud_chrome_status_ui.cc",
+    "cloud_chrome_status_ui.h",
+  ]
+  public_deps = [
+    ":mojo_bindings",
+    "//chrome/browser/cloud_chrome:cloud_browsing",
+    "//chrome/browser/cloud_chrome:cloud_status",
+    "//chrome/browser/ui/browser_window",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/resources/cloud_chrome_status:resources",
+    "//chrome/browser/ui/webui:webui_util",
+    "//content/public/common",
+    "//services/network/public/mojom",
+    "//ui/webui",
+  ]
+}

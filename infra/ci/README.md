@@ -127,17 +127,23 @@ checkpoint artifact upload at 35 minutes. On a new dispatch from
 `mac_checkpoint_run_id`; do not also select the completed-package run ID for the
 same platform. The restore check accepts only an unexpired checkpoint artifact
 from a failed `workflow_dispatch` run on this repository's `main` branch. It
-checks the source fork revision and patch, build recipe, exact GN arguments,
+checks the source fork revision and the fingerprint of the `chromium/` source folder, build recipe, exact GN arguments,
 and the pinned GN, Siso, Clang, Rust, depot_tools, OS and (on macOS) Xcode/SDK
 fingerprints before unpacking. The Linux workflow also compares the recorded Ubuntu image version with the
 current runner before restore. An image change selects a clean Linux build.
 On macOS, the image label is diagnostic and the toolchain checks govern reuse.
 
-When the fork gitlink is unchanged and the native patch has advanced, the reader
-computes the difference between the two committed patches in a private Git
-index. It verifies the old checkout against the checkpoint's full source and
-toolchain identity, restores the current checkout, and records both patch
-digests in the job log. A different compiler, dependency fingerprint or build
+When the fork gitlink is unchanged and the `chromium/` source folder has advanced,
+the reader builds the Chromium tree of the old and of the current folder with
+`scripts/chromium/source-layout.py tree` in a private object store (the fork's own
+index and objects are never touched) and computes the difference between the two
+trees. It verifies the old checkout against the checkpoint's full source and
+toolchain identity, restores the current checkout, and records both source
+fingerprints in the job log. A checkpoint made at a commit from before the folder
+existed (the single-patch scheme) records no source fingerprint and is never
+restored; the same holds for packages and runs found by
+`find-main-macos-package.sh`, `macos-build-resume.sh`, the rerun sweep and
+`verify-build-inputs.sh`, which compare `chromium/FINGERPRINT` instead of a patch. A different compiler, dependency fingerprint or build
 recipe fails verification. The reader allows the recorded legacy reader
 versions and the specific addition of the cross-Space drop test to the
 required Mac suite. GN and Siso then build the selected current targets.

@@ -24,4 +24,4 @@ A platform's package is never replaced once it is published. Rerunning a publish
 
 ## Keeping the macOS build within the time limit
 
-A tag build can only read the macOS compiler cache. Builds on `main` write it. [The macOS build workflow](.github/workflows/macos-fork-build.yml) runs in build-only mode on `main` whenever the Chromium pin, the native source patch or the build script changes, and weekly so the cache does not expire. A release tagged after one of those runs has finished mostly reuses cached compiles. For a new Chromium pin, wait for that `main` run to finish before tagging.
+A tag build can only read the macOS compiler cache. Builds on `main` write it. [The macOS build workflow](.github/workflows/macos-fork-build.yml) runs in build-only mode on `main` whenever the Chromium pin, the `chromium/` source folder or the build script changes, and weekly so the cache does not expire. A release tagged after one of those runs has finished mostly reuses cached compiles. For a new Chromium pin, wait for that `main` run to finish before tagging.

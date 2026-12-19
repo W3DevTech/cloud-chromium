@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest infra/ci/test-sweep-rerun-unacquired.py
 """
+import base64
 import copy
 import datetime as dt
 import json
@@ -23,6 +24,7 @@ RES = ".github/workflows/macos-build-resume.yml"
 UNACQ = "The job was not acquired by Runner of type hosted even after multiple attempts"
 BASE = dt.datetime(2026, 12, 19, 12, 0, 0, tzinfo=dt.timezone.utc).timestamp()
 SHA_A, SHA_B, SHA_C = "a" * 40, "b" * 40, "c" * 40
+FP_A, FP_B = "1" * 64, "2" * 64   # fingerprints of the chromium/ source folder
 
 
 def stamp(epoch):
@@ -35,7 +37,8 @@ class World:
     def __init__(self):
         self.t = BASE
         self.runs, self.jobs, self.annotations, self.artifacts = {}, {}, {}, {}
-        self.contents = {"main": (SHA_A, SHA_B), SHA_C: (SHA_A, SHA_B)}
+        # ref -> (deps/chromium pin, chromium/FINGERPRINT or None for a commit from the single-patch scheme)
+        self.contents = {"main": (SHA_A, FP_B), SHA_C: (SHA_A, FP_B)}
         self.tags = {}
         self.events = []  # (time, seq, fn)
         self.seq = 0
@@ -215,7 +218,12 @@ class World:
             pair = self.contents.get(ref)
             if pair is None:
                 raise ApiError("404", 404)
-            return {"sha": pair[0] if m.group(1) == "deps/chromium" else pair[1]}
+            if m.group(1) == "deps/chromium":
+                return {"sha": pair[0]}
+            assert m.group(1) == "chromium/FINGERPRINT", m.group(1)
+            if pair[1] is None:
+                raise ApiError("404", 404)
+            return {"encoding": "base64", "content": base64.encodebytes((pair[1] + "\n").encode()).decode()}
         m = re.fullmatch(rf"repos/{REPO}/git/ref/tags/(.+)", p)
         if m:
             return {"object": {"type": "commit", "sha": self.tags[m.group(1)]}}
@@ -343,12 +351,12 @@ class RerunTests(unittest.TestCase):
         setup(clean)
         clean.sweeper().run_once()
         self.assertEqual(len(clean.reruns()), 1)
-        paths = sorted({re.sub(r"\d{3,}", "N", p.split("?")[0]) + ("?" + p.split("?")[1].split("&")[0] if "contents" in p else "")
+        paths = sorted({re.sub(r"\d{3,}", "<N>", p.split("?")[0]) + ("?" + p.split("?")[1].split("&")[0] if "contents" in p else "")
                         for p in clean.get_log})
         self.assertGreaterEqual(len(paths), 6)
         # The release run list is read after the macOS part and does not gate it.
         for shape in paths:
-            pattern = re.escape(shape).replace("N", r"\d+")
+            pattern = re.escape(shape).replace("<N>", r"\d+")
             w = self.run_with_get_failure(setup, pattern, None)
             expected = 1 if "release.yml" in shape else 0
             if "macos-build-resume" in shape or "artifacts" in shape:
@@ -383,7 +391,9 @@ class RerunTests(unittest.TestCase):
             ],
             r"/annotations": [lambda d: None, lambda d: {}, lambda d: [], lambda d: [{"message": None}], lambda d: [None]],
             r"contents/deps/chromium": [lambda d: None, lambda d: {}, lambda d: {"sha": None}, lambda d: {"sha": "abc"}],
-            r"contents/scripts": [lambda d: {"sha": ""}, lambda d: []],
+            r"contents/chromium": [lambda d: {"content": ""}, lambda d: [], lambda d: {"sha": "abc"},
+                                   lambda d: {"content": base64.b64encode(b"not a fingerprint").decode()},
+                                   lambda d: {"content": base64.b64encode(("A" * 64).encode()).decode()}],
         }
         for pattern, mutations in cases.items():
             for i, fn in enumerate(mutations):
@@ -432,7 +442,7 @@ class RerunTests(unittest.TestCase):
             self.assertEqual(w.post_attempts, 0, later)
         w = World()  # native inputs moved on main
         w.unacquired_run()
-        w.contents["main"] = (SHA_B, SHA_B)
+        w.contents["main"] = (SHA_B, FP_B)
         w.sweeper().run_once()
         self.assertEqual(w.post_attempts, 0)
         w = World()  # older than 24 h
@@ -696,6 +706,22 @@ class HardeningTests(unittest.TestCase):
             return original(path)
         w.get = get
 
+    def test_run_from_the_single_patch_scheme_is_never_rerun(self):
+        """A failed run whose commit has no chromium/FINGERPRINT built the old scheme: not the same inputs."""
+        w = World()
+        rid = w.unacquired_run()
+        head = w.runs[rid]["head_sha"]
+        w.contents[head] = (SHA_A, None)   # same pin, but no source folder at that commit
+        w.sweeper().run_once()
+        self.assertEqual(w.post_attempts, 0)
+        # and main without the folder never equals a newer main either
+        w = World()
+        rid = w.unacquired_run()
+        head = w.runs[rid]["head_sha"]
+        w.contents[head] = (SHA_A, FP_A)
+        w.sweeper().run_once()
+        self.assertEqual(w.post_attempts, 0, "a different fingerprint must supersede the run")
+
     def test_native_inputs_are_read_again_by_every_sweep(self):
         w = World()
         rid = w.unacquired_run()
@@ -709,7 +735,7 @@ class HardeningTests(unittest.TestCase):
         self.assertEqual(len(w.reruns(rid)), 2)
         w.sleep(20 * 60)
         self.assertEqual(w.runs[rid]["status"], "completed")
-        w.contents["main"] = (SHA_B, SHA_B)  # main moved its native inputs meanwhile
+        w.contents["main"] = (SHA_B, FP_B)  # main moved its native inputs meanwhile
         s.run_once()
         self.assertEqual(len(w.reruns(rid)), 2)  # a stale cache would have rerun it (3)
 

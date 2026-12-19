@@ -78,8 +78,15 @@ jobs:
           python3 -m unittest infra/ci/test-sweep-rerun-unacquired.py
       - name: macOS resume step (real script, fake gh)
         run: bash infra/ci/test-macos-build-resume.sh
-      - name: Chromium patch check
-        run: python3 scripts/chromium/test-patch-check.py
+      - name: Source layout (fingerprint, branding rules, export, apply) and upgrade trial
+        run: |
+          python3 scripts/chromium/source-layout.py check
+          python3 scripts/chromium/test-source-layout.py
+          python3 scripts/chromium/test-patch-check.py
+      - name: Checkpoint restore across source layouts
+        run: python3 infra/ci/test-chromium-build-checkpoint.py
+      - name: Main macOS package lookup (real script, fake gh)
+        run: bash infra/ci/test-find-main-macos-package.sh
       - name: Publish release platform script
         run: bash infra/ci/test-publish-release-platform.sh
       - name: Process-group watchdog (bounded) of the macOS package test

@@ -48,7 +48,7 @@ jobs:
   # roughly an hour. A full macOS build on a hosted runner can exceed a job's
   # time limit, so the release first reuses the package a main-branch macOS
   # build already made from the tagged commit's native inputs (the fork pin,
-  # the macOS source patch and the macOS build recipe), and builds macOS itself
+  # the chromium/ source folder and the macOS build recipe), and builds macOS itself
   # only when there is none. If that build fails or times out, use "Re-run failed jobs" on
   # this run: it attaches the macOS package to the release that Linux already
   # published, without a new tag.

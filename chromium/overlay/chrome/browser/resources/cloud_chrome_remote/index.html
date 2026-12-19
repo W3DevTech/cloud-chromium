@@ -1,0 +1,163 @@
+<!doctype html>
+<!-- Copyright 2026 The Chromium Authors
+     Use of this source code is governed by a BSD-style license that can be
+     found in the LICENSE file. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="cloud-worker-origin" content="$i18n{cloudWorkerOrigin}">
+  <title>Cloud Tab Viewer</title>
+  <link rel="stylesheet" href="viewer.css">
+  <script type="module" src="viewer.js"></script>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Cloud Tab Viewer</h1>
+      <p>Open a tab from a Cloud Chromium worker.</p>
+    </div>
+    <div class="account">
+      <p id="account-status" role="status">Not signed in</p>
+      <button id="sign-in" type="button">Sign in</button>
+      <button id="cancel-sign-in" type="button" hidden>Cancel sign-in</button>
+      <button id="sign-out" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+  <main>
+    <section id="native-pair" aria-labelledby="native-pair-heading">
+      <h2 id="native-pair-heading">Pair this browser Space</h2>
+      <p>Pair the current isolated browser profile with an active Space you own.</p>
+      <label>Product Space
+        <select id="native-pair-space" disabled>
+          <option value="">Sign in to load Spaces</option>
+        </select>
+      </label>
+      <button id="native-pair-action" type="button" disabled>Pair this profile</button>
+      <button id="native-create-space" type="button" disabled>Create and pair a local Space</button>
+      <p id="native-pair-status" role="status">Not paired</p>
+    </section>
+    <details id="local-move-panel" hidden>
+      <summary>Move a local tab to a Cloud Space</summary>
+      <p>The destination opens the website URL. The local tab closes only after the destination confirms the transfer.</p>
+      <label>Local tab
+        <select id="local-move-source" disabled>
+          <option value="">Pair this profile to list its tabs</option>
+        </select>
+      </label>
+      <label>Cloud destination
+        <select id="local-move-destination" disabled>
+          <option value="">Choose a local tab first</option>
+        </select>
+      </label>
+      <div class="navigation">
+        <button id="local-move-refresh" type="button">Refresh tabs and Spaces</button>
+        <button id="local-move-start" type="button" disabled>Move tab</button>
+        <button id="local-move-cancel" type="button" hidden>Cancel move</button>
+        <button id="local-move-status" type="button" hidden>Check outcome</button>
+        <button id="local-move-retry" type="button" hidden>Retry same move</button>
+        <button id="local-move-new" type="button" hidden>Choose another tab</button>
+      </div>
+      <p id="local-move-message" role="status">Sign in and pair this local profile.</p>
+    </details>
+    <form id="connection" autocomplete="off">
+      <fieldset id="settings">
+        <legend>Connection</legend>
+        <p id="worker-endpoint" hidden></p>
+        <label id="port-label">Loopback worker port
+          <input id="port" type="number" min="1" max="65535" value="8787" required>
+        </label>
+        <label>Space ID <input id="space-id" maxlength="512" required></label>
+        <label>Page ID <input id="page-id" maxlength="512" required></label>
+        <label>Lease epoch
+          <input id="lease-epoch" type="number" min="0" required>
+        </label>
+        <label>Runtime generation
+          <input id="runtime-generation" type="number" min="0" required>
+        </label>
+        <button id="connect" type="submit" disabled>Connect</button>
+      </fieldset>
+      <div id="connection-actions" hidden>
+        <button id="reconnect" type="button" hidden>Reconnect</button>
+        <button id="disconnect" type="button">Close connection</button>
+      </div>
+    </form>
+    <p id="status" role="status">Disconnected</p>
+    <section id="display" aria-label="Remote tab">
+      <div class="display-header">
+        <strong>Remote tab</strong>
+        <span id="scope">Observe only</span>
+      </div>
+      <div id="controls" hidden>
+        <div class="navigation">
+          <button id="back" type="button">Back</button>
+          <button id="forward" type="button">Forward</button>
+          <button id="reload" type="button">Reload</button>
+          <form id="navigate" class="inline-form">
+            <input id="remote-url" aria-label="Remote URL" type="text"
+                   spellcheck="false" maxlength="4096" required>
+            <button id="go" type="submit">Go</button>
+          </form>
+        </div>
+        <div class="remote-page">
+          <strong id="remote-title"></strong>
+          <span id="remote-status" role="status"></span>
+          <span id="remote-viewport"></span>
+        </div>
+      </div>
+      <div id="stage">
+        <p id="placeholder">Connect to a worker to see its tab.</p>
+        <canvas id="surface" aria-label="Live pixels from the remote tab" hidden></canvas>
+      </div>
+      <div id="input-controls" hidden>
+        <form id="send-text" class="inline-form">
+          <input id="remote-text" aria-label="Text for the focused remote field"
+                 maxlength="4096" placeholder="Text for the focused remote field"
+                 autocomplete="off" required>
+          <button id="insert-text" type="submit">Send text</button>
+        </form>
+        <button id="resize" type="button">Match view size</button>
+        <details id="clipboard-controls">
+          <summary>Text clipboard</summary>
+          <p>Drag across remote text to select it, or focus a remote field to paste.</p>
+          <textarea id="clipboard-text" aria-label="Text to copy or paste"
+                    maxlength="16384" rows="3" autocomplete="off"></textarea>
+          <div class="navigation">
+            <button id="clipboard-read" type="button">Read selection</button>
+            <button id="clipboard-copy-local" type="button">Copy locally</button>
+            <button id="clipboard-paste" type="button">Paste into remote field</button>
+          </div>
+          <p id="clipboard-status" role="status"></p>
+        </details>
+        <details id="file-controls">
+          <summary>Files</summary>
+          <label>Local file (up to 256 KiB)
+            <input id="local-file" type="file">
+          </label>
+          <div class="navigation">
+            <button id="file-upload" type="button">Select remote file field</button>
+            <button id="file-download" type="button">Select download link</button>
+            <button id="file-cancel" type="button" hidden>Cancel selection</button>
+            <a id="file-save" class="file-save" hidden>Save file</a>
+          </div>
+          <p id="file-status" role="status"></p>
+        </details>
+      </div>
+      <details id="move-panel" hidden>
+        <summary>Move to another Space</summary>
+        <p>The URL opens with the destination Space’s session. Unsaved page state stays behind.</p>
+        <form id="move-form" class="inline-form">
+          <select id="move-destination" aria-label="Destination Space" required></select>
+          <button id="move-submit" type="submit">Move tab</button>
+        </form>
+        <div class="navigation">
+          <button id="move-refresh" type="button" hidden>Check outcome</button>
+          <button id="move-retry" type="button" hidden>Retry same move</button>
+          <button id="move-new" type="button" hidden>New move</button>
+        </div>
+        <p id="move-status" role="status"></p>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

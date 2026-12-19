@@ -26,7 +26,12 @@ SAFE_MISSING_GENERATOR_INPUTS = (
     "build/write_buildflag_header.py",
     "base/allocator/partition_allocator/src/partition_alloc/write_buildflag_header.py",
 )
-PATCH = "scripts/chromium/macos-source.patch"
+# The project's source changes: the chromium/ folder, identified by one fingerprint (paths, modes,
+# contents, order), and applied with the tool below. A checkpoint made at a commit that has no such
+# folder (the single patch scheme) can never match: its manifest has no layout_fingerprint.
+LAYOUT = "chromium"
+# The tool of the checkout this script runs from, which is the workflow checkout.
+LAYOUT_TOOL = Path(__file__).resolve().parents[2] / "scripts" / "chromium" / "source-layout.py"
 CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
 SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
 KNOWN_OLD_READER_DIGESTS = {
@@ -94,14 +99,13 @@ def identity(
     platform: str,
     *,
     outer_head: str = "HEAD",
-    patch_bytes: bytes | None = None,
+    layout_fingerprint_value: str | None = None,
 ) -> dict:
     outer = Path(os.environ["GITHUB_WORKSPACE"])
     fork = run("git", "rev-parse", "HEAD", cwd=source)
     pinned_fork = run("git", "rev-parse", f"{outer_head}:deps/chromium", cwd=outer)
     if fork != pinned_fork:
         raise RuntimeError(f"checked-out fork {fork} does not match outer gitlink {pinned_fork}")
-    patch = outer / PATCH
     applied_diff_sha256, untracked_source_sha256 = source_fingerprint(source)
     depot = Path(os.environ.get("DEPOT_TOOLS", source.parent / "depot_tools"))
     gn = source / ("buildtools/linux64/gn" if platform == "linux" else "buildtools/mac/gn")
@@ -150,7 +154,7 @@ def identity(
         "outer_gitlink": pinned_fork,
         "source_root": str(source.resolve()),
         "output_root": str(output.resolve()),
-        "patch_sha256": hashlib.sha256(patch_bytes).hexdigest() if patch_bytes is not None else sha256_file(patch),
+        "layout_fingerprint": layout_fingerprint_value or layout_fingerprint(outer),
         "applied_source_diff_sha256": applied_diff_sha256,
         "untracked_source_sha256": untracked_source_sha256,
         "build_recipe_sha256": recipe_hashes,
@@ -192,12 +196,57 @@ def expected_gn_args(text: str) -> dict[str, str]:
     return result
 
 
+def layout_tool(outer: Path, *args: str, env: dict[str, str] | None = None) -> str:
+    """Run the layout tool of the current outer checkout."""
+    return run(sys.executable, str(LAYOUT_TOOL), *args, cwd=outer, env=env).splitlines()[-1]
+
+
+def layout_fingerprint(outer: Path, revision: str | None = None) -> str:
+    """Fingerprint of chromium/ in the working tree, or as committed at revision (no checkout needed)."""
+    try:
+        if revision is None:
+            return layout_tool(outer, "fingerprint", "--layout", str(outer / LAYOUT))
+        return layout_tool(outer, "fingerprint", "--layout", str(outer / LAYOUT), "--rev", revision)
+    except subprocess.CalledProcessError as failure:
+        raise RuntimeError(f"cannot fingerprint {LAYOUT}/ at {revision or 'the working tree'} (a revision from "
+                           f"the single-patch scheme has no such folder, so its checkpoints never match): "
+                           f"{(failure.output or '').strip()[-300:]}") from failure
+
+
+def committed_layout(outer: Path, revision: str, destination: Path) -> Path:
+    """Export chromium/ as committed at revision into destination; returns the folder."""
+    destination.mkdir(parents=True)
+    with subprocess.Popen(["git", "archive", "--format=tar", revision, LAYOUT], cwd=outer,
+                          stdout=subprocess.PIPE) as archive:
+        with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
+            for member in tar:
+                target = PurePosixPath(member.name)
+                if target.is_absolute() or ".." in target.parts or target.parts[:1] != (LAYOUT,):
+                    raise RuntimeError(f"unsafe entry in {LAYOUT} at {revision}: {member.name}")
+                path = destination / member.name
+                if member.isdir():
+                    path.mkdir(parents=True, exist_ok=True)
+                elif member.isfile():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(tar.extractfile(member).read())
+                    path.chmod(0o755 if member.mode & 0o100 else 0o644)
+                else:
+                    raise RuntimeError(f"unexpected entry in {LAYOUT} at {revision}: {member.name}")
+    if archive.returncode != 0:
+        raise RuntimeError(f"cannot read {LAYOUT}/ at {revision}: the revision has no source layout folder")
+    return destination / LAYOUT
+
+
 def committed_bytes(outer: Path, revision: str, relative: str) -> bytes:
     return subprocess.check_output(["git", "show", f"{revision}:{relative}"], cwd=outer)
 
 
-def patch_delta(source: Path, old_patch: bytes, current_patch: bytes, scratch: Path) -> tuple[bytes, str, str, dict[str, str]]:
-    """Compute old-tree to current-tree delta using private index/object storage."""
+def patch_delta(source: Path, old_layout: Path, current_layout: Path, scratch: Path) -> tuple[bytes, str, str, dict[str, str]]:
+    """Compute the old-layout to current-layout delta using private object storage.
+
+    The layout tool builds both trees on the checked-out base in a private object directory
+    (read access to the fork's own objects through alternates), never touching the fork's index.
+    """
     objects = Path(run("git", "rev-parse", "--git-path", "objects", cwd=source))
     if not objects.is_absolute():
         objects = source / objects
@@ -207,14 +256,11 @@ def patch_delta(source: Path, old_patch: bytes, current_patch: bytes, scratch: P
     env_base.pop("GIT_INDEX_FILE", None)
     env_base["GIT_OBJECT_DIRECTORY"] = str(private_objects)
     env_base["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(objects.resolve())
+    tool = LAYOUT_TOOL
     trees = []
-    for label, patch_bytes in (("old", old_patch), ("current", current_patch)):
-        patch_file = scratch / f"{label}.patch"
-        patch_file.write_bytes(patch_bytes)
-        env = dict(env_base, GIT_INDEX_FILE=str(scratch / f"{label}.index"))
-        run("git", "read-tree", "HEAD", cwd=source, env=env)
-        subprocess.run(["git", "apply", "--cached", "--binary", str(patch_file)], cwd=source, env=env, check=True)
-        trees.append(run("git", "write-tree", cwd=source, env=env))
+    for layout in (old_layout, current_layout):
+        trees.append(run(sys.executable, str(tool), "--layout", str(layout), "--fork", str(source), "--base", "HEAD",
+                         "--object-dir", str(private_objects), "tree", cwd=source).splitlines()[-1])
     delta = subprocess.check_output(["git", "diff", "--binary", *trees], cwd=source, env=env_base)
     return delta, trees[0], trees[1], env_base
 
@@ -271,18 +317,20 @@ def restore_source_paths(source: Path, snapshot: dict[bytes, tuple[str, bytes, i
 @contextmanager
 def checkpoint_source(source: Path, outer: Path, old_head: str,
                        current_head: str, scratch: Path):
-    """Temporarily put source at the checkpoint patch; always restore current patch."""
+    """Temporarily put source at the checkpoint source layout; always restore the current one."""
     old_gitlink = run("git", "rev-parse", f"{old_head}:deps/chromium", cwd=outer)
     current_gitlink = run("git", "rev-parse", f"{current_head}:deps/chromium", cwd=outer)
     if old_gitlink != current_gitlink or run("git", "rev-parse", "HEAD", cwd=source) != current_gitlink:
         raise RuntimeError("source transition requires the same pinned Chromium gitlink")
-    old_patch = committed_bytes(outer, old_head, PATCH)
-    current_patch = committed_bytes(outer, current_head, PATCH)
-    if (outer / PATCH).read_bytes() != current_patch:
-        raise RuntimeError("current patch is not the committed main revision's patch")
-    delta, old_tree, current_tree, env = patch_delta(source, old_patch, current_patch, scratch)
-    if hashlib.sha256(old_patch).digest() == hashlib.sha256(current_patch).digest():
-        raise RuntimeError("checkpoint patch is already identical to current main")
+    old_fingerprint = layout_fingerprint(outer, old_head)
+    current_fingerprint = layout_fingerprint(outer, current_head)
+    if layout_fingerprint(outer) != current_fingerprint:
+        raise RuntimeError("current source layout is not the committed main revision's layout")
+    if old_fingerprint == current_fingerprint:
+        raise RuntimeError("checkpoint source layout is already identical to current main")
+    old_layout = committed_layout(outer, old_head, scratch / "old-layout")
+    current_layout = committed_layout(outer, current_head, scratch / "current-layout")
+    delta, old_tree, current_tree, env = patch_delta(source, old_layout, current_layout, scratch)
     affected_paths = tree_change_paths(source, old_tree, current_tree, env=env)
     starting_fingerprint = source_fingerprint(source)
     source_paths = snapshot_source_paths(source, affected_paths)
@@ -294,7 +342,7 @@ def checkpoint_source(source: Path, outer: Path, old_head: str,
             raise RuntimeError("could not restore source fingerprint after failed reverse delta") from failure
         raise RuntimeError("source recovered after reverse delta failure; checkpoint was not restored") from failure
     try:
-        yield old_patch
+        yield old_fingerprint
     finally:
         try:
             apply_delta(source, delta)
@@ -481,14 +529,14 @@ def extract_checkpoint(args: argparse.Namespace, manifest: dict, archive: Path, 
 def verified_transition_heads(manifest: dict) -> tuple[Path, str, str]:
     outer = Path(os.environ["GITHUB_WORKSPACE"])
     if os.environ.get("GITHUB_REPOSITORY") != "W3DevTech/cloud-chromium" or os.environ.get("GITHUB_REF") != "refs/heads/main":
-        raise RuntimeError("patch transition is restricted to the canonical main workflow")
+        raise RuntimeError("source transition is restricted to the canonical main workflow")
     current_head = run("git", "rev-parse", "HEAD", cwd=outer)
     if current_head != os.environ.get("GITHUB_SHA"):
         raise RuntimeError("current source checkout differs from the workflow revision")
     old_head = os.environ.get("CLOUD_CHROME_EXPECTED_CHECKPOINT_OUTER_HEAD", "")
     expected_run = os.environ.get("CLOUD_CHROME_EXPECTED_CHECKPOINT_RUN_ID", "")
     if not expected_run.isdigit() or len(old_head) != 40:
-        raise RuntimeError("patch transition requires verified checkpoint run and head values")
+        raise RuntimeError("source transition requires verified checkpoint run and head values")
     if str(manifest.get("run_id")) != expected_run or manifest.get("outer_head") != old_head:
         raise RuntimeError("checkpoint manifest differs from the verified main run")
     try:
@@ -562,7 +610,7 @@ def restore(args: argparse.Namespace) -> None:
 
     expected = identity(source, output, args.gn_args, args.platform)
     old_linker = apple_linker_digest(source) if args.platform == "macos" else None
-    current_patch_digest = expected["patch_sha256"]
+    current_layout_digest = expected["layout_fingerprint"]
     checkpoint_identity = manifest.get("identity")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{output.name}.restore-", dir=output.parent) as scratch:
@@ -570,12 +618,12 @@ def restore(args: argparse.Namespace) -> None:
             if not isinstance(checkpoint_identity, dict):
                 raise RuntimeError("checkpoint is missing its build identity")
             outer, old_head, current_head = verified_transition_heads(manifest)
-            if checkpoint_identity.get("patch_sha256") != expected["patch_sha256"]:
-                with checkpoint_source(source, outer, old_head, current_head, Path(scratch)) as old_patch:
+            if checkpoint_identity.get("layout_fingerprint") != expected["layout_fingerprint"]:
+                with checkpoint_source(source, outer, old_head, current_head, Path(scratch)) as old_fingerprint:
                     if args.platform == "macos":
                         old_linker = apple_linker_digest(source)
                     expected = identity(source, output, args.gn_args, args.platform,
-                                        outer_head=old_head, patch_bytes=old_patch)
+                                        outer_head=old_head, layout_fingerprint_value=old_fingerprint)
             expected = compatible_transition_identity(
                 expected, checkpoint_identity, outer=outer, old_head=old_head, current_head=current_head)
             if checkpoint_identity != expected:
@@ -588,9 +636,9 @@ def restore(args: argparse.Namespace) -> None:
         if args.platform == "macos":
             restore_apple_linker_version(source, staged_output, old_linker)
         staged_output.rename(output)
-    if checkpoint_identity["patch_sha256"] != current_patch_digest:
-        print(f"Validated checkpoint patch {checkpoint_identity['patch_sha256']} "
-              f"and restored the checkout at patch {current_patch_digest}")
+    if checkpoint_identity["layout_fingerprint"] != current_layout_digest:
+        print(f"Validated checkpoint source layout {checkpoint_identity['layout_fingerprint']} "
+              f"and restored the checkout at layout {current_layout_digest}")
     print(f"Restored validated {args.platform} in-progress checkpoint to {output}")
 
 
@@ -706,7 +754,7 @@ def retime_missing_generator_inputs(
         if not output_times:
             skipped += 1
             continue
-        # The generator content is identical in both authenticated patch trees.
+        # The generator content is identical in both authenticated source trees.
         # Set it just before the oldest extant output from that generator, so
         # restored outputs remain current without assigning a broad checkout time.
         safe_mtime_ns = min(output_times) - 1
@@ -791,14 +839,14 @@ def retime(args: argparse.Namespace) -> None:
         if run("git", "rev-parse", "HEAD", cwd=source) != checkpoint_identity.get("fork_head"):
             raise RuntimeError("timestamp restore source does not match the checkpoint fork revision")
         outer, old_head, current_head = verified_transition_heads(manifest)
-        old_patch = committed_bytes(outer, old_head, PATCH)
-        current_patch = committed_bytes(outer, current_head, PATCH)
-        if hashlib.sha256(old_patch).hexdigest() != checkpoint_identity.get("patch_sha256"):
-            raise RuntimeError("timestamp restore old patch differs from the trusted checkpoint")
-        if (outer / PATCH).read_bytes() != current_patch:
-            raise RuntimeError("timestamp restore current patch differs from its committed revision")
-        with tempfile.TemporaryDirectory(prefix="checkpoint-retime-patch-") as scratch:
-            _, old_tree, current_tree, git_env = patch_delta(source, old_patch, current_patch, Path(scratch))
+        if layout_fingerprint(outer, old_head) != checkpoint_identity.get("layout_fingerprint"):
+            raise RuntimeError("timestamp restore old source layout differs from the trusted checkpoint")
+        if layout_fingerprint(outer) != layout_fingerprint(outer, current_head):
+            raise RuntimeError("timestamp restore current source layout differs from its committed revision")
+        with tempfile.TemporaryDirectory(prefix="checkpoint-retime-layout-") as scratch:
+            old_layout = committed_layout(outer, old_head, Path(scratch) / "old-layout")
+            current_layout = committed_layout(outer, current_head, Path(scratch) / "current-layout")
+            _, old_tree, current_tree, git_env = patch_delta(source, old_layout, current_layout, Path(scratch))
             changed_paths = tree_change_paths(source, old_tree, current_tree, env=git_env)
             generator_restored, generator_skipped = retime_missing_generator_inputs(
                 source, output, state, old_tree, current_tree, changed_paths, git_env

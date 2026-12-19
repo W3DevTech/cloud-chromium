@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Count how many edits in macos-source.patch no longer apply to the newest
-# Chromium stable and dev releases. Failing edits are the result, not an error:
+# Count how many edits of the chromium/ layout no longer apply to the newest
+# Chromium stable and dev releases: per file, per feature patch, and which branding
+# rules (product-name changes) no longer match their expected count. Failing edits
+# and rules are the result, not an error:
 # this exits non-zero only when a fetch, a version lookup or the counting itself
 # is broken. The pinned fork is trialled first as a control and must show zero
-# failures, which proves the counting agrees with the strict check.
+# failures and no unmatched branding rule, which proves the counting agrees with the strict check.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
-patch="$repo/scripts/chromium/macos-source.patch"
+layout="${CC_LAYOUT_DIR:-$repo/chromium}"
 check="$here/patch-check.py"
 upstream="${CHROMIUM_UPSTREAM_URL:-https://github.com/chromium/chromium.git}"
 work="$(mktemp -d)"
@@ -22,17 +24,18 @@ dev="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["dev"])' "$ver
 echo "Newest stable: $stable; newest dev: $dev"
 
 trial() { # label url ref dir
-  "$here/fetch-sparse.sh" "$2" "$3" "$work/$4" "$patch"
-  python3 "$check" trial "$patch" "$work/$4" --label "$1" --json "$work/$4.json" --summary "$work/details.md"
+  "$here/fetch-sparse.sh" "$2" "$3" "$work/$4" "$layout"
+  python3 "$check" trial "$layout" "$work/$4" --label "$1" --json "$work/$4.json" --summary "$work/details.md"
 }
 
 trial "Pinned fork ${fork_rev:0:12} (control)" "$fork_url" "$fork_rev" control
 python3 - "$work/control.json" <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))
-if r["failed"] or r["shifted"] or r["new_file_collisions"]:
-    sys.exit(f"control run is wrong: the patch must apply cleanly to the pinned fork, got {r['failed']} failed, "
-             f"{r['shifted']} shifted, {len(r['new_file_collisions'])} new-file collisions")
+if r["failed"] or r["shifted"] or r["new_file_collisions"] or r["binary_failed"] or r["branding_failed"]:
+    sys.exit(f"control run is wrong: the layout must apply cleanly to the pinned fork, got {r['failed']} failed, "
+             f"{r['shifted']} shifted, {len(r['new_file_collisions'])} new-file collisions, "
+             f"{r['binary_failed']} changed binary edits, {r['branding_failed']} unmatched branding rules")
 PY
 trial "Stable $stable" "$upstream" "refs/tags/$stable" stable
 trial "Dev $dev" "$upstream" "refs/tags/$dev" dev

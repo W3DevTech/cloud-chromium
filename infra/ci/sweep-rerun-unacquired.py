@@ -34,6 +34,7 @@ rerun job has a runner or has failed again, then sweeps again. Losing that wait
 is harmless: the schedule is the safety net (GitHub may run schedules hours
 late) and every workflow_run completion starts a sweep.
 """
+import base64
 import datetime as dt
 import http.client
 import importlib.util
@@ -59,6 +60,10 @@ CHECKPOINT_ARTIFACT = "chromium-build-checkpoint-macos"
 RESUME_TITLE = "Resume from run {}"
 MAX_FAILED_RESUME_RUNS = 3
 SHA40 = re.compile(r"[0-9a-f]{40}")
+FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+# One fingerprint over the whole chromium/ folder, recorded by scripts/chromium/source-layout.py export.
+SOURCE_FINGERPRINT_PATH = "chromium/FINGERPRINT"
+NO_SOURCE_LAYOUT = "no-source-layout"
 HOUR = 3600
 
 
@@ -266,15 +271,31 @@ class Sweeper:
         return [r for r in runs if r.get("head_branch") == "main"]
 
     def native(self, ref):
+        """The native inputs of a commit: the Chromium pin and the fingerprint of the chromium/ folder.
+
+        A commit from before the folder existed (the single-patch scheme) has no FINGERPRINT file; that
+        is a value of its own, so it never equals the fingerprint of a newer main.
+        """
         if ref not in self.native_cache:
-            parts = []
-            for path in ("deps/chromium", "scripts/chromium/macos-source.patch"):
-                data = self.api.get(f"repos/{self.repo}/contents/{path}?ref={urllib.parse.quote(ref, safe='')}")
-                sha = data.get("sha") if isinstance(data, dict) else None
-                if not isinstance(sha, str) or not SHA40.fullmatch(sha):
-                    raise Malformed(f"no SHA for {path} at {ref}")
-                parts.append(sha)
-            self.native_cache[ref] = " ".join(parts)
+            quoted = urllib.parse.quote(ref, safe="")
+            data = self.api.get(f"repos/{self.repo}/contents/deps/chromium?ref={quoted}")
+            pin = data.get("sha") if isinstance(data, dict) else None
+            if not isinstance(pin, str) or not SHA40.fullmatch(pin):
+                raise Malformed(f"no SHA for deps/chromium at {ref}")
+            try:
+                data = self.api.get(f"repos/{self.repo}/contents/{SOURCE_FINGERPRINT_PATH}?ref={quoted}")
+            except ApiError as error:
+                if error.status != 404:
+                    raise
+                self.native_cache[ref] = f"{pin} {NO_SOURCE_LAYOUT}"
+                return self.native_cache[ref]
+            try:
+                fingerprint = base64.b64decode(data["content"]).decode("ascii").strip()
+            except (KeyError, TypeError, ValueError) as error:
+                raise Malformed(f"no fingerprint in {SOURCE_FINGERPRINT_PATH} at {ref}") from error
+            if not FINGERPRINT.fullmatch(fingerprint):
+                raise Malformed(f"bad fingerprint in {SOURCE_FINGERPRINT_PATH} at {ref}")
+            self.native_cache[ref] = f"{pin} {fingerprint}"
         return self.native_cache[ref]
 
     def tag_commit(self, tag):
