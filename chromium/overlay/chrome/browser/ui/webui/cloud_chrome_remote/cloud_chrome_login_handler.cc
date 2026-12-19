@@ -39,6 +39,9 @@
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
+#include "chrome/browser/cloud_chrome/agent_control/agent_control_client.h"
+#include "chrome/browser/cloud_chrome/agent_control/agent_control_service.h"
+#include "chrome/browser/cloud_chrome/agent_control/agent_control_session.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
 #include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
@@ -206,6 +209,7 @@ CloudChromeLoginHandler::CloudChromeLoginHandler(
 }
 CloudChromeLoginHandler::~CloudChromeLoginHandler() {
   native_control_poll_timer_.Stop();
+  StopAgentControl();
   if (g_browser_process && g_browser_process->GetFeatures()) {
     if (auto* service =
             g_browser_process->GetFeatures()->space_browser_service()) {
@@ -598,6 +602,15 @@ void CloudChromeLoginHandler::ViewerRequest(uint32_t request_id,
     return;
   }
 
+  std::string open_space_id;
+  if (operation == mojom::ViewerOperation::kOpenViewer) {
+    const auto parsed = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+    const std::string* space = parsed ? parsed->FindString("spaceId") : nullptr;
+    if (space && !space->empty() && space->size() <= 128) {
+      open_space_id = *space;
+    }
+  }
+
   auto request = std::make_unique<network::ResourceRequest>();
   request->url = origin->Resolve(path);
   request->method = post ? "POST" : "GET";
@@ -629,7 +642,8 @@ void CloudChromeLoginHandler::ViewerRequest(uint32_t request_id,
   }
   auto* raw_loader = loader.get();
   viewer_requests_.emplace(
-      request_id, PendingViewerRequest{std::move(loader), std::move(callback)});
+      request_id, PendingViewerRequest{std::move(loader), std::move(callback),
+                                       std::move(open_space_id)});
   auto factory = web_ui_->GetWebContents()
                      ->GetBrowserContext()
                      ->GetDefaultStoragePartition()
@@ -654,6 +668,11 @@ void CloudChromeLoginHandler::OnViewerResponse(
   const int status = body && response && response->headers
                          ? response->headers->response_code()
                          : 0;
+  if (status == 200 && !pending.open_space_id.empty() &&
+      agent_control_space_id_.empty()) {
+    // The window now shows a cloud Space: follow who is in control of it.
+    StartAgentControl(pending.open_space_id);
+  }
   std::move(pending.callback).Run(status, body.value_or(""));
 }
 
@@ -773,6 +792,7 @@ void CloudChromeLoginHandler::SignOut(SignOutCallback callback) {
   if (launcher_mode_) {
     // The install token stays valid; this page just disconnects.
     native_control_poll_timer_.Stop();
+    StopAgentControl();
     native_control_poll_in_flight_ = false;
     CancelNativeTransferRequests();
     CancelJsonRequests();
@@ -786,6 +806,7 @@ void CloudChromeLoginHandler::SignOut(SignOutCallback callback) {
   }
   native_control_poll_timer_.Stop();
   native_control_poll_in_flight_ = false;
+  StopAgentControl();
   CancelNativeTransferRequests();
   CancelJsonRequests();
   // The account service revokes the session; the page's own state is cleared
@@ -1060,6 +1081,7 @@ void CloudChromeLoginHandler::OnReattachSpaceList(
       FROM_HERE, kNativeControlPollInterval,
       base::BindRepeating(&CloudChromeLoginHandler::PollNativeControl,
                           weak_factory_.GetWeakPtr()));
+  StartAgentControl(paired_product_space_id_);
   PollNativeControl();
   if (pairing_callback_ && pairing_product_space_id_ == product_space_id) {
     ResolvePairing("paired", true, control_ready);
@@ -1320,6 +1342,68 @@ void CloudChromeLoginHandler::ResolvePairing(std::string status,
       control_ready);
   pairing_product_space_id_.clear();
   std::move(pairing_callback_).Run(std::move(result));
+}
+
+void CloudChromeLoginHandler::StartAgentControl(
+    const std::string& product_space_id) {
+  if (session_id_.empty() || product_space_id.empty() ||
+      product_origin_.empty() || !web_ui_ || !web_ui_->GetWebContents() ||
+      !g_browser_process || !g_browser_process->GetFeatures()) {
+    return;
+  }
+  auto* service = g_browser_process->GetFeatures()->space_browser_service();
+  auto* control = service ? service->agent_control() : nullptr;
+  if (!control) {
+    return;
+  }
+  if (!agent_control_space_id_.empty() &&
+      agent_control_space_id_ != product_space_id) {
+    StopAgentControl();
+  }
+  agent_control::AgentControlSession* session =
+      control->GetSession(product_space_id);
+  if (!session) {
+    agent_control::AgentControlClient::Config config;
+    config.origin = GURL(product_origin_);
+    config.bearer = session_id_;
+    config.space_id = product_space_id;
+    config.viewer_id = native_command_consumer_id_;
+    session = control->StartWatching(std::move(config), nullptr);
+  }
+  if (!session) {
+    return;
+  }
+  agent_control_space_id_ = product_space_id;
+  agent_control_phase_subscription_ = session->RegisterOnPhaseChanged(
+      base::BindRepeating(
+          [](base::WeakPtr<CloudChromeLoginHandler> self,
+             agent_control::Phase) {
+            if (self) {
+              self->PollNativeControl();
+            }
+          },
+          weak_factory_.GetWeakPtr()));
+  if (auto* window =
+          service->GetWindowForWebContents(web_ui_->GetWebContents())) {
+    control->AttachWindow(window, agent_control_space_id_);
+  }
+}
+
+void CloudChromeLoginHandler::StopAgentControl() {
+  agent_control_phase_subscription_ = {};
+  if (agent_control_space_id_.empty()) {
+    return;
+  }
+  const std::string space_id = std::move(agent_control_space_id_);
+  agent_control_space_id_.clear();
+  if (g_browser_process && g_browser_process->GetFeatures()) {
+    if (auto* service =
+            g_browser_process->GetFeatures()->space_browser_service()) {
+      if (auto* control = service->agent_control()) {
+        control->StopWatching(space_id);
+      }
+    }
+  }
 }
 
 void CloudChromeLoginHandler::PollNativeControl() {
@@ -1903,6 +1987,7 @@ void CloudChromeLoginHandler::OnLogout(bool revoked) {
   }
   native_control_poll_timer_.Stop();
   native_control_poll_in_flight_ = false;
+  StopAgentControl();
   if (web_ui_ && web_ui_->GetWebContents() && g_browser_process &&
       g_browser_process->GetFeatures()) {
     if (auto* service =

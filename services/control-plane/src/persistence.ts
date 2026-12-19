@@ -1,7 +1,9 @@
 import {
   ContractErrorException,
+  validateControlView,
   validateSpace,
   validateTask,
+  type ControlView,
   type Lease,
   type Task,
   type TransferRecord,
@@ -23,6 +25,8 @@ export interface ControlPlaneState {
   tasks: Task[];
   transfers: TransferRecord[];
   nativeControl?: NativeControlAckState;
+  /** Additive: control views per Space. States written before this existed have none. */
+  controlViews?: ControlView[];
 }
 
 export interface ControlPlaneFileAdapter {
@@ -142,8 +146,17 @@ function captureState(
     runtimes: [...store.runtimes.values()].map(cloneRuntime),
     tasks: [...store.tasks.values()].map(cloneTask),
     transfers: [...store.transfers.values()].map(cloneTransfer),
-    ...(nativeControl === undefined ? {} : { nativeControl })
+    ...(nativeControl === undefined ? {} : { nativeControl }),
+    ...controlViewsOf(spaces, store)
   };
+}
+
+/** Views of Spaces that still exist and have (or had) an agent session; an empty list is left out. */
+function controlViewsOf(spaces: SpaceRegistry, store: InMemoryStore): { controlViews?: ControlView[] } {
+  const views = [...store.controlViews.values()]
+    .filter((view) => view.phase !== "none" && spaces.get(view.spaceId) !== undefined)
+    .map((view) => structuredClone(view));
+  return views.length === 0 ? {} : { controlViews: views };
 }
 
 function applyState(
@@ -170,6 +183,10 @@ function applyState(
   }
   for (const transfer of state.transfers) {
     store.transfers.set(transfer.transferId, cloneTransfer(transfer));
+  }
+  store.controlViews.clear();
+  for (const view of state.controlViews ?? []) {
+    store.controlViews.set(view.spaceId, structuredClone(view));
   }
 }
 
@@ -262,6 +279,19 @@ function validateState(state: ControlPlaneState): void {
     }
     transferIds.add(transfer.transferId);
     idempotencyKeys.add(transfer.idempotencyKey);
+  }
+  if (state.controlViews !== undefined) {
+    const seen = new Set<string>();
+    try {
+      if (!Array.isArray(state.controlViews)) throw new Error("control_views_not_array");
+      for (const view of state.controlViews) {
+        validateControlView(view);
+        if (seen.has(view.spaceId) || !spaceIds.has(view.spaceId)) throw new Error("control_view_scope");
+        seen.add(view.spaceId);
+      }
+    } catch {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Control view snapshot is invalid");
+    }
   }
   if (state.nativeControl !== undefined) {
     try {
@@ -427,7 +457,8 @@ function isStateShape(value: unknown): value is ControlPlaneState {
     Array.isArray(candidate.runtimes) &&
     Array.isArray(candidate.tasks) &&
     Array.isArray(candidate.transfers) &&
-    (candidate.nativeControl === undefined || isNativeControlState(candidate.nativeControl));
+    (candidate.nativeControl === undefined || isNativeControlState(candidate.nativeControl)) &&
+    (candidate.controlViews === undefined || Array.isArray(candidate.controlViews));
 }
 
 function isNativeControlState(value: unknown): value is NativeControlAckState {
@@ -460,7 +491,10 @@ function cloneState(state: ControlPlaneState): ControlPlaneState {
     runtimes: state.runtimes.map(cloneRuntime),
     tasks: state.tasks.map(cloneTask),
     transfers: state.transfers.map(cloneTransfer),
-    ...(state.nativeControl === undefined ? {} : { nativeControl: cloneNativeControl(state.nativeControl) })
+    ...(state.nativeControl === undefined ? {} : { nativeControl: cloneNativeControl(state.nativeControl) }),
+    ...(state.controlViews === undefined ? {} : {
+      controlViews: state.controlViews.map((view) => structuredClone(view))
+    })
   };
 }
 

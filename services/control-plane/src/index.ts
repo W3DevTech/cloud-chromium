@@ -1,6 +1,7 @@
 export * from "./store";
 export * from "./tasks";
 export * from "./leases";
+export * from "./control-view";
 export * from "./authorization";
 export * from "./runtimes";
 export * from "./scheduler";

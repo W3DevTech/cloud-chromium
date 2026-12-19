@@ -14,6 +14,7 @@ import {
 import type { NativeControlAckRegistry } from "../native-control-ack";
 import type { NativeTabTransfers } from "../native-tab-transfers";
 import { NativeCommandBridge } from "../native-command-bridge";
+import { ControlViewService } from "../control-view";
 
 export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
   ["/product/login/start", "POST"],
@@ -24,6 +25,7 @@ export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
   ["/product/runtime", "POST"],
   ["/product/membership", "POST"],
   ["/product/control", "POST"],
+  ["/product/control/view", "POST"],
   ["/product/commands", "POST"],
   ["/product/worker-tokens", "POST"],
   ["/product/worker-command", "POST"],
@@ -62,6 +64,8 @@ export class ProductGateway {
   private readonly workerTokens = new WorkerTokenService();
   private readonly nativeCommands = new NativeCommandBridge(() => this.now());
   private readonly workerDispatch = new Map<string, { expiresAtMs: number; transport: LocalCommandTransport }>();
+  /** What a person sees while an agent works, and who may act (see control-view.ts). */
+  readonly controlViews: ControlViewService;
 
   constructor(
     private readonly provider: LoginProvider,
@@ -83,8 +87,15 @@ export class ProductGateway {
       nativeControl?: NativeControlAckRegistry;
       nativeTransfers?: NativeTabTransfers;
       nativeBridgeToken?: string;
+      /** Control views kept with the persisted state; the gateway makes its own when absent. */
+      controlViews?: ControlViewService;
+      /** How long a takeover waits for an agent action under way before answering "pending". */
+      takeoverDrainWaitMs?: number;
     }
-  ) {}
+  ) {
+    this.controlViews = management?.controlViews ??
+      new ControlViewService({ leases, tasks: management?.tasks, nowMs: now });
+  }
 
   async handle(path: string, request: Request, input: unknown): Promise<Response> {
     try {
@@ -274,7 +285,11 @@ export class ProductGateway {
           throw new ContractErrorException("NOT_AUTHORIZED", "Native profile binding is invalid");
         }
         const transitions = this.management?.nativeControl?.next(channelToken, localSpaceId, profileRef) ?? [];
-        return json({ lease: transitions.length === 0 ? lease : null, transitions });
+        return json({
+          lease: transitions.length === 0 ? lease : null, transitions,
+          // Additive: a browser that knows the control view shows it; an older one ignores it.
+          controlView: this.controlViews.get(binding.spaceId)
+        });
       }
       if (path === "/product/native-spaces/ack") {
         this.assertNativeBridge(request);
@@ -305,6 +320,8 @@ export class ProductGateway {
         if (result === undefined || result === "stale") {
           throw new ContractErrorException("LEASE_STALE", "Native transition acknowledgement is stale");
         }
+        // The browser applied a person's lease: the agent has really stopped.
+        if (transition.holder === "human") this.controlViews.completeTakeover(transition.spaceId);
         await this.management?.persist?.();
         return json({ status: result });
       }
@@ -407,7 +424,7 @@ export class ProductGateway {
           throw new ContractErrorException("INVALID_ARGUMENT", "Native error message is invalid");
         }
         const accepted = this.nativeCommands.complete(
-          binding, requestId, result as { result?: unknown; eventCursor?: number } | undefined,
+          binding, requestId, withCleanTarget(result as { result?: unknown; eventCursor?: number } | undefined),
           error as { code: string; message?: string } | undefined
         );
         if (accepted === "stale") {
@@ -425,10 +442,14 @@ export class ProductGateway {
             name: space.id,
             lease: lease === undefined ? undefined : {
               holder: lease.holder, epoch: lease.epoch, runtimeGeneration: lease.runtimeGeneration,
-              expiresAtMs: lease.expiresAtMs, heldByYou: lease.principalId === session.session.subjectId
+              expiresAtMs: lease.expiresAtMs, heldByYou: lease.principalId === session.session.subjectId,
+              controlPhase: this.controlViews.get(space.id).phase
             }
           };
         }));
+      }
+      if (path === "/product/control/view") {
+        return await this.controlViewRoute(request, session, object(input));
       }
       if (path === "/product/membership" || path === "/product/control") {
         return await this.manage(path, session, object(input));
@@ -531,6 +552,7 @@ export class ProductGateway {
             throw new ContractErrorException("LEASE_STALE", "Paired native revocation retry does not match the pending transition");
           }
           memberships.revoke(spaceId, subjectId, actor);
+          this.controlViews.forget(spaceId, subjectId);
           this.workerTokens.revokeSpaceSubject(spaceId, subjectId);
           await persist?.();
           if (!await this.waitForNativeAcknowledgement(spaceId, transitionId!)) {
@@ -568,6 +590,7 @@ export class ProductGateway {
           });
         }
         memberships.revoke(spaceId, subjectId, actor);
+          this.controlViews.forget(spaceId, subjectId);
         this.workerTokens.revokeSpaceSubject(spaceId, subjectId);
         if (pairedAgentLease) {
           const nextLease = this.leases.grant({
@@ -601,13 +624,112 @@ export class ProductGateway {
       return json(result);
     }
 
-    const operation = string(body, "operation");
-    if (operation !== "takeover" && operation !== "delegate") {
+    return await this.controlOperation(session, body, actor);
+  }
+
+  /**
+   * Takeover, delegate, hand back and stop. Takeover and stop first stop the agent
+   * (new actions are refused at once, an action under way finishes), then change
+   * the lease as before. Hand back is a delegate to the agent that was taken over from.
+   */
+  private async controlOperation(
+    session: ActiveDispatch, body: Record<string, unknown>, actor: AuthorizationActor
+  ): Promise<Response> {
+    const spaceId = string(body, "spaceId");
+    const requested = string(body, "operation");
+    if (requested !== "takeover" && requested !== "delegate" && requested !== "handback" && requested !== "stop") {
       throw new ContractErrorException("INVALID_ARGUMENT", "Unknown control operation");
     }
+    const views = this.controlViews;
+    const operation: "takeover" | "delegate" = requested === "delegate" ? "delegate" : requested === "handback" ? "delegate" : "takeover";
+    let effective = body;
+    if (requested === "handback") {
+      const view = views.get(spaceId);
+      const lease = this.leases.get(spaceId);
+      if (view.agentPrincipalId === undefined || lease === undefined) {
+        throw new ContractErrorException("INVALID_ARGUMENT", "There is no agent to hand back to");
+      }
+      if (lease.holder === "agent" && lease.principalId === view.agentPrincipalId &&
+          view.phase === "handed_back" && !this.management?.nativeControl?.isPending(spaceId)) {
+        // A repeated hand back after it went through.
+        return json({ ...lease, heldByYou: false, controlView: view });
+      }
+      if (view.phase !== "person") {
+        throw new ContractErrorException("LEASE_STALE", "Control can only be handed back while the person is in control");
+      }
+      effective = { ...body, operation: "delegate", subjectId: view.agentPrincipalId };
+    }
+    const stopsAgent = requested === "takeover" || requested === "stop";
+    if (stopsAgent) {
+      views.requestTakeover(spaceId);
+      const drained = await views.waitForDrain(spaceId, this.management?.takeoverDrainWaitMs ?? 8_000);
+      if (!drained) {
+        return json({ status: "pending", reason: "agent_action_in_flight", controlView: views.get(spaceId) }, 202);
+      }
+    }
+    let response: Response;
+    try {
+      response = await this.controlTransition(session, effective, actor, operation);
+    } catch (error) {
+      // The lease did not change: the agent was only asked to pause, so it carries on.
+      if (stopsAgent && this.leases.get(spaceId)?.holder === "agent") views.cancelTakeover(spaceId);
+      throw error;
+    }
+    if (response.status !== 200) {
+      return response;
+    }
+    const payload = await response.clone().json() as Record<string, unknown>;
+    if (stopsAgent) views.completeTakeover(spaceId);
+    if (requested === "handback") await this.resumePausedTasks(spaceId);
+    if (requested === "stop") await this.stopAgentSession(spaceId);
+    return json({ ...payload, controlView: views.get(spaceId) });
+  }
+
+  private pauseTasks(spaceId: string, operation: "takeover" | "delegate"): void {
+    const paused = this.management!.tasks.interruptActive(spaceId);
+    if (operation === "takeover" && paused.length > 0) {
+      const known = this.controlViews.get(spaceId).pausedTaskIds;
+      this.controlViews.recordPausedTasks(spaceId, [...new Set([...known, ...paused.map((task) => task.id)])]);
+    }
+  }
+
+  private async resumePausedTasks(spaceId: string): Promise<void> {
+    const tasks = this.management!.tasks;
+    for (const taskId of this.controlViews.get(spaceId).pausedTaskIds) {
+      if (tasks.get(spaceId, taskId)?.state === "interrupted") tasks.resume(spaceId, taskId);
+    }
+    this.controlViews.recordPausedTasks(spaceId, []);
+    await this.management?.persist?.();
+  }
+
+  /** Stop: the agent's paused Tasks are cancelled and the session ends. */
+  private async stopAgentSession(spaceId: string): Promise<void> {
+    const tasks = this.management!.tasks;
+    for (const taskId of this.controlViews.get(spaceId).pausedTaskIds) {
+      try {
+        if (tasks.get(spaceId, taskId)?.state === "interrupted") tasks.cancel(spaceId, taskId);
+      } catch {
+        // A Task that already ended needs nothing more.
+      }
+    }
+    this.controlViews.endSession(spaceId);
+    await this.management?.persist?.();
+  }
+
+  private async controlTransition(
+    session: ActiveDispatch, body: Record<string, unknown>, actor: AuthorizationActor,
+    operation: "takeover" | "delegate"
+  ): Promise<Response> {
+    const management = this.management;
+    if (management === undefined) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "Space management is unavailable");
+    }
+    const { memberships, leaseTtlMs, tasks, persist } = management;
+    const spaceId = string(body, "spaceId");
+    const nowMs = this.now();
     const generation = body.expectedRuntimeGeneration;
     const current = this.leases.get(spaceId);
-    const binding = this.management.nativeControl?.binding(spaceId);
+    const binding = management.nativeControl?.binding(spaceId);
     if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1 ||
       typeof body.expectedEpoch !== "number" || !Number.isSafeInteger(body.expectedEpoch) || body.expectedEpoch < 1) {
       throw new ContractErrorException("INVALID_ARGUMENT", "Invalid runtime or lease fence");
@@ -620,9 +742,9 @@ export class ProductGateway {
     const holder: "agent" | "human" = operation === "delegate" ? "agent" : "human";
     const principalId = holder === "agent" ? string(body, "subjectId") : actor.subjectId;
     const transitionId = binding === undefined ? undefined : string(body, "transitionId");
-    const pending = this.management.nativeControl?.pendingTransition(spaceId);
+    const pending = management.nativeControl?.pendingTransition(spaceId);
     const completed = transitionId === undefined
-      ? undefined : this.management.nativeControl?.completedTransition(transitionId);
+      ? undefined : management.nativeControl?.completedTransition(transitionId);
     const retry = pending ?? completed;
     if (binding && retry) {
       if (retry.transitionId !== transitionId || retry.expectedEpoch !== body.expectedEpoch ||
@@ -642,7 +764,7 @@ export class ProductGateway {
       if (!await this.waitForNativeAcknowledgement(spaceId, transitionId!)) {
         return json({ errorCode: "NATIVE_ACK_PENDING" }, 503);
       }
-      const committed = this.management.nativeControl!.completedTransition(transitionId!);
+      const committed = management.nativeControl!.completedTransition(transitionId!);
       this.assertActive(session);
       this.acl.requireActor(session.session, { spaceId, nowMs: this.now(), capability: "manage" });
       const latest = this.leases.get(spaceId);
@@ -651,7 +773,7 @@ export class ProductGateway {
           latest.expiresAtMs !== committed.expiresAtMs) {
         throw new ContractErrorException("LEASE_STALE", "Acknowledged native transition has been superseded");
       }
-      tasks.interruptActive(spaceId);
+      this.pauseTasks(spaceId, operation);
       this.workerTokens.revokeSpaceSubject(spaceId, committed.previousPrincipalId ?? current.principalId);
       await persist?.();
       return json({ ...committed, heldByYou: committed.principalId === actor.subjectId });
@@ -673,13 +795,13 @@ export class ProductGateway {
       expiresAtMs: nowMs + (holder === "agent" ? Math.min(300_000, leaseTtlMs) : leaseTtlMs),
       previousPrincipalId: current.principalId
     } : undefined;
-    if (proposed) this.management.nativeControl!.validate(proposed);
+    if (proposed) management.nativeControl!.validate(proposed);
     const lease = this.leases.grant({
       spaceId, principalId, holder, runtimeGeneration: generation, nowMs,
       ttlMs: holder === "agent" ? Math.min(300_000, leaseTtlMs) : leaseTtlMs
     }, actor);
     if (binding) {
-      this.management.nativeControl!.prepare({ ...proposed!, ...lease });
+      management.nativeControl!.prepare({ ...proposed!, ...lease });
       await persist?.();
       if (!await this.waitForNativeAcknowledgement(spaceId, transitionId!)) {
         return json({ errorCode: "NATIVE_ACK_PENDING" }, 503);
@@ -693,10 +815,49 @@ export class ProductGateway {
         throw new ContractErrorException("LEASE_STALE", "Acknowledged native transition has been superseded");
       }
     }
-    tasks.interruptActive(spaceId);
+    this.pauseTasks(spaceId, operation);
     this.workerTokens.revokeSpaceSubject(spaceId, proposed?.previousPrincipalId ?? current.principalId);
     await persist?.();
     return json({ ...lease, heldByYou: principalId === actor.subjectId });
+  }
+
+  /**
+   * What the browser shows while an agent works: the current control view, as a
+   * long poll (`sinceSequence` + `waitMs`), plus what the window reports about
+   * itself (visible and uncovered, reduced motion, the cursor reached its target).
+   */
+  private async controlViewRoute(
+    request: Request, session: ActiveDispatch, body: Record<string, unknown>
+  ): Promise<Response> {
+    const spaceId = string(body, "spaceId");
+    const nowMs = this.now();
+    this.acl.requireMembership(session.session, { spaceId, nowMs, capability: "observe" });
+    let watched = this.controlViews.isWatched(spaceId);
+    const reports = body.watching !== undefined || body.reducedMotion !== undefined ||
+      body.presentedActionId !== undefined;
+    let mayReport = false;
+    try {
+      this.acl.requireMembership(session.session, { spaceId, nowMs, capability: "manage" });
+      mayReport = true;
+    } catch {
+      // Observers read the view; only the people who manage the Space affect the agent's pace.
+    }
+    if (reports && mayReport) {
+      const viewerId = typeof body.viewerId === "string" && body.viewerId.length <= 64 ? body.viewerId : "window";
+      watched = this.controlViews.report(spaceId, {
+        ...(typeof body.watching === "boolean" ? { watching: body.watching } : {}),
+        ...(typeof body.reducedMotion === "boolean" ? { reducedMotion: body.reducedMotion } : {}),
+        ...(typeof body.presentedActionId === "string" ? { presentedActionId: body.presentedActionId } : {})
+      }, session.session.subjectId + ":" + viewerId);
+    }
+    const since = body.sinceSequence;
+    const waitMs = body.waitMs;
+    const view = typeof since === "number" && Number.isSafeInteger(since) && since >= 0 &&
+      typeof waitMs === "number" && Number.isFinite(waitMs) && waitMs > 0
+      ? await this.controlViews.waitForChange(spaceId, since, Math.min(waitMs, 25_000), request.signal)
+      : this.controlViews.get(spaceId);
+    this.assertActive(session);
+    return json({ controlView: view, watched });
   }
 
   async viewerTransport(request: Request, spaceId: string, pageId: string): Promise<LocalCommandTransport> {
@@ -767,6 +928,7 @@ export class ProductGateway {
         tasks: this.management?.tasks,
         onTaskChanged: this.management?.persist,
         nowMs: this.now,
+        controlView: this.controlViews,
         assertSessionActive: () => this.assertActive(session)
       });
       session.transports.set(actor.teamId, transport);
@@ -797,7 +959,7 @@ export class ProductGateway {
     return {
       runtimeGenerationFor: (spaceId) =>
         registry?.binding(spaceId)?.runtimeGeneration ?? fallback?.runtimeGenerationFor?.(spaceId),
-      apply: (command, assertAuthority) => {
+      apply: (command, assertAuthority, observer) => {
         const binding = registry?.binding(command.spaceId);
         if (binding) {
           return this.nativeCommands.apply(binding, actor.subjectId, command, () => {
@@ -812,7 +974,7 @@ export class ProductGateway {
         if (!fallback) {
           throw new ContractErrorException("OUTCOME_UNKNOWN", "Space runtime is unavailable");
         }
-        return fallback.apply(command, assertAuthority);
+        return fallback.apply(command, assertAuthority, observer);
       },
       artifactFor: (requestId, spaceId) => fallback?.artifactFor?.(requestId, spaceId),
       artifactById: (artifactId) => fallback?.artifactById?.(artifactId),
@@ -896,6 +1058,7 @@ export class ProductGateway {
         transport: new LocalCommandTransport(this.leases, actor, {
           nativeRuntime: this.runtime,
           nowMs: this.now,
+          controlView: this.controlViews,
           assertSessionActive: () => {
             this.assertActive(session);
             this.workerTokens.checkForSubject(this.acl, session.session, authorization());
@@ -1032,6 +1195,18 @@ export class ProductGateway {
     }
     assertSubjectSessionActive(session.session, this.now());
   }
+}
+
+/** A native result may say where an action landed; anything but two finite numbers is dropped. */
+function withCleanTarget<T extends { result?: unknown; eventCursor?: number } | undefined>(result: T): T {
+  if (result === undefined || !("target" in result)) return result;
+  const { target, ...rest } = result as { target?: unknown };
+  const point = typeof target === "object" && target !== null ? target as Record<string, unknown> : undefined;
+  if (point !== undefined && typeof point.x === "number" && Number.isFinite(point.x) &&
+      typeof point.y === "number" && Number.isFinite(point.y)) {
+    return { ...rest, target: { x: point.x, y: point.y } } as unknown as T;
+  }
+  return rest as unknown as T;
 }
 
 function requireBearer(request: Request): string {

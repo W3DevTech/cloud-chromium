@@ -1,0 +1,268 @@
+[
+  {
+    "step": "agent filled the first field",
+    "glideMs": 239,
+    "geometry": {
+      "bar": {
+        "height": 60,
+        "width": 371,
+        "x": 414,
+        "y": 712
+      },
+      "contents": {
+        "height": 689,
+        "width": 952,
+        "x": 240,
+        "y": 103
+      },
+      "cursor": {
+        "gliding": true,
+        "label": "Typing",
+        "visible": true,
+        "x": 543,
+        "y": 207
+      },
+      "detail": "Book the 9am train",
+      "glow": true,
+      "overlayVisible": true,
+      "phase": 1,
+      "primary": {
+        "enabled": true,
+        "height": 38,
+        "text": "Take over",
+        "visible": true,
+        "width": 100,
+        "x": 592,
+        "y": 723
+      },
+      "status": "Agent is in control",
+      "stop": {
+        "enabled": true,
+        "height": 38,
+        "text": "Stop",
+        "visible": true,
+        "width": 64,
+        "x": 704,
+        "y": 723
+      },
+      "watching": true,
+      "window": {
+        "height": 800,
+        "width": 1200,
+        "x": 0,
+        "y": 0
+      }
+    },
+    "view": {
+      "spaceId": "agent-view-space",
+      "phase": "agent",
+      "sequence": 12,
+      "leaseEpoch": 2,
+      "runtimeGeneration": 1,
+      "inFlight": 0,
+      "clickWasInFlight": false,
+      "snapshotRequired": false,
+      "pausedTaskIds": [],
+      "updatedAtMs": 1797703461380,
+      "agentPrincipalId": "https://issuer.test#agent-view",
+      "action": {
+        "actionId": "view-cloud-4",
+        "kind": "type",
+        "label": "Typing",
+        "pageId": "page-2",
+        "startedAtMs": 1797703461143,
+        "position": {
+          "x": 240,
+          "y": 98,
+          "viewportWidth": 752,
+          "viewportHeight": 645
+        },
+        "finishedAtMs": 1797703461380,
+        "outcome": "applied"
+      },
+      "taskId": "task-1",
+      "taskName": "Book the 9am train"
+    }
+  },
+  {
+    "step": "person took over",
+    "geometry": {
+      "bar": {
+        "height": 60,
+        "width": 374,
+        "x": 413,
+        "y": 712
+      },
+      "contents": {
+        "height": 689,
+        "width": 952,
+        "x": 240,
+        "y": 103
+      },
+      "cursor": {
+        "gliding": false,
+        "label": "Typing",
+        "visible": false
+      },
+      "detail": "Book the 9am train",
+      "glow": false,
+      "overlayVisible": true,
+      "phase": 4,
+      "primary": {
+        "enabled": true,
+        "height": 38,
+        "text": "Hand back",
+        "visible": true,
+        "width": 108,
+        "x": 586,
+        "y": 723
+      },
+      "status": "You are in control",
+      "stop": {
+        "enabled": true,
+        "height": 38,
+        "text": "Stop",
+        "visible": true,
+        "width": 64,
+        "x": 706,
+        "y": 723
+      },
+      "watching": true,
+      "window": {
+        "height": 800,
+        "width": 1200,
+        "x": 0,
+        "y": 0
+      }
+    }
+  },
+  {
+    "step": "person handed back",
+    "geometry": {
+      "bar": {
+        "height": 60,
+        "width": 570,
+        "x": 315,
+        "y": 712
+      },
+      "contents": {
+        "height": 689,
+        "width": 952,
+        "x": 240,
+        "y": 103
+      },
+      "cursor": {
+        "gliding": false,
+        "label": "Typing",
+        "visible": false
+      },
+      "detail": "Book the 9am train · it will look at the page again first",
+      "glow": true,
+      "overlayVisible": true,
+      "phase": 5,
+      "primary": {
+        "enabled": true,
+        "height": 38,
+        "text": "Take over",
+        "visible": true,
+        "width": 100,
+        "x": 692,
+        "y": 723
+      },
+      "status": "Agent is in control",
+      "stop": {
+        "enabled": true,
+        "height": 38,
+        "text": "Stop",
+        "visible": true,
+        "width": 64,
+        "x": 804,
+        "y": 723
+      },
+      "watching": true,
+      "window": {
+        "height": 800,
+        "width": 1200,
+        "x": 0,
+        "y": 0
+      }
+    }
+  },
+  {
+    "step": "agent clicked Pay",
+    "geometry": {
+      "bar": {
+        "height": 60,
+        "width": 371,
+        "x": 414,
+        "y": 712
+      },
+      "contents": {
+        "height": 689,
+        "width": 952,
+        "x": 240,
+        "y": 103
+      },
+      "cursor": {
+        "gliding": false,
+        "label": "Clicking Pay",
+        "visible": true,
+        "x": 429,
+        "y": 286
+      },
+      "detail": "Book the 9am train",
+      "glow": true,
+      "overlayVisible": true,
+      "phase": 1,
+      "primary": {
+        "enabled": true,
+        "height": 38,
+        "text": "Take over",
+        "visible": true,
+        "width": 100,
+        "x": 592,
+        "y": 723
+      },
+      "status": "Agent is in control",
+      "stop": {
+        "enabled": true,
+        "height": 38,
+        "text": "Stop",
+        "visible": true,
+        "width": 64,
+        "x": 704,
+        "y": 723
+      },
+      "watching": true,
+      "window": {
+        "height": 800,
+        "width": 1200,
+        "x": 0,
+        "y": 0
+      }
+    },
+    "view": {
+      "spaceId": "agent-view-space",
+      "phase": "agent",
+      "sequence": 29,
+      "leaseEpoch": 4,
+      "runtimeGeneration": 1,
+      "inFlight": 0,
+      "clickWasInFlight": false,
+      "snapshotRequired": false,
+      "pausedTaskIds": [],
+      "updatedAtMs": 1797703467729,
+      "agentPrincipalId": "https://issuer.test#agent-view",
+      "action": {
+        "actionId": "view-cloud-14",
+        "kind": "other",
+        "label": "Working",
+        "startedAtMs": 1797703467723,
+        "finishedAtMs": 1797703467729,
+        "outcome": "applied"
+      },
+      "taskId": "task-1",
+      "taskName": "Book the 9am train"
+    }
+  }
+]

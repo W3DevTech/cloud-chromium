@@ -2,8 +2,12 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/ui.gni")
+
 source_set("cloud_chrome") {
   public = [
+    "agent_control_overlay_view.h",
+    "agent_control_window_controller.h",
     "command_bar_host.h",
     "space_control_indicator.h",
     "space_sidebar_host_view.h",
@@ -12,6 +16,10 @@ source_set("cloud_chrome") {
   ]
 
   sources = [
+    "agent_control_overlay_view.cc",
+    "agent_control_overlay_view.h",
+    "agent_control_window_controller.cc",
+    "agent_control_window_controller.h",
     "command_bar_host.cc",
     "command_bar_host.h",
     "space_control_indicator.cc",
@@ -26,6 +34,7 @@ source_set("cloud_chrome") {
 
   public_deps = [
     "//base",
+    "//chrome/browser/cloud_chrome:agent_control",
     "//chrome/browser/cloud_chrome:command_bar",
     "//chrome/browser/cloud_chrome:spaces",
     "//chrome/browser/ui/tabs",
@@ -50,10 +59,15 @@ source_set("cloud_chrome") {
     "//content/public/browser",
     "//chrome/app/vector_icons",
     "//components/vector_icons",
+    "//cc/paint",
     "//components/viz/common",
     "//skia",
     "//ui/color",
     "//ui/compositor",
     "//ui/menus",
   ]
+
+  if (use_aura) {
+    deps += [ "//ui/aura" ]
+  }
 }

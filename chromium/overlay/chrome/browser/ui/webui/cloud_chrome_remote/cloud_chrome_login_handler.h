@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "base/files/scoped_file.h"
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -104,6 +105,10 @@ class CloudChromeLoginHandler : public mojom::PageHandler {
                           uint64_t runtime_generation,
                           std::optional<std::string> response_body);
   void PollNativeControl();
+  // Starts following the paired Space's agent control view and shows it in the
+  // window that holds this page. Idempotent.
+  void StartAgentControl(const std::string& product_space_id);
+  void StopAgentControl();
   void OnNativeControlPoll(std::optional<std::string> response_body);
   void OnNativeControlAck(std::optional<std::string> response_body);
   void PollNativeCommand();
@@ -145,6 +150,9 @@ class CloudChromeLoginHandler : public mojom::PageHandler {
   struct PendingViewerRequest {
     std::unique_ptr<network::SimpleURLLoader> loader;
     ViewerRequestCallback callback;
+    // The Space a successful kOpenViewer request opens (shown with the agent
+    // control view in this window); empty for other requests.
+    std::string open_space_id;
   };
   struct NativeMoveSourceState {
     std::string handle;
@@ -220,6 +228,11 @@ class CloudChromeLoginHandler : public mojom::PageHandler {
   std::vector<std::string> completed_native_command_order_;
   std::string active_native_request_id_;
   base::RepeatingTimer native_control_poll_timer_;
+  // The Space this page started the agent control view for (glow, cursor and
+  // control bar of the window), and the subscription that makes a takeover or
+  // a hand back reach the native lease at once instead of at the next poll.
+  std::string agent_control_space_id_;
+  base::CallbackListSubscription agent_control_phase_subscription_;
   bool native_control_poll_in_flight_ = false;
   bool native_command_poll_in_flight_ = false;
   bool native_command_execution_in_flight_ = false;

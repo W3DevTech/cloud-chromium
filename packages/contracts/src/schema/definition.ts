@@ -10,7 +10,7 @@ export const protocolSchemaV1 = {
       "runtimeGeneration",
       "lifecycleState"
     ],
-    Task: ["id", "spaceId", "createdBy", "state", "pages"],
+    Task: ["id", "spaceId", "createdBy", "state", "pages", "name"],
     Page: [
       "id",
       "spaceId",
@@ -46,7 +46,7 @@ export const protocolSchemaV1 = {
       "params",
       "deadlineMs"
     ],
-    Receipt: ["requestId", "status", "errorCode", "eventCursor", "result", "runtimeGeneration"],
+    Receipt: ["requestId", "status", "errorCode", "eventCursor", "result", "runtimeGeneration", "refusal"],
     ViewerGrant: [
       "viewerId",
       "subjectId",
@@ -57,6 +57,23 @@ export const protocolSchemaV1 = {
       "capabilities",
       "expiresAtMs"
     ],
+    ControlView: [
+      "spaceId",
+      "phase",
+      "sequence",
+      "leaseEpoch",
+      "runtimeGeneration",
+      "agentPrincipalId",
+      "taskId",
+      "taskName",
+      "action",
+      "inFlight",
+      "clickWasInFlight",
+      "snapshotRequired",
+      "pausedTaskIds",
+      "updatedAtMs"
+    ],
+    ControlRefusal: ["reason", "message", "retryable", "nextStep", "currentEpoch"],
     EventRecord: ["cursor", "spaceId", "type", "payload", "runtimeGeneration", "createdAtMs"],
     BrowserEvent: ["cursor", "spaceId", "type", "payload", "runtimeGeneration", "createdAtMs"],
     FileGrantRef: ["grantId", "direction"],
@@ -111,6 +128,8 @@ export const protocolSchemaV1 = {
     taskState: ["active", "finished", "interrupted", "cancelled"],
     pageOpenedBy: ["user", "agent", "unknown"],
     pageLifecycleState: ["open", "closed"],
+    controlPhase: ["none", "agent", "takeover_requested", "click_in_flight", "person", "handed_back"],
+    controlRefusalReason: ["takeover_pending", "person_in_control", "snapshot_required"],
     receiptStatus: ["accepted", "applied", "failed", "cancelled", "unknown"],
     transferPhase: [
       "requested",

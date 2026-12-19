@@ -8,6 +8,7 @@ import {
   type ChromiumRuntimeConfig
 } from "./chromium-runtime";
 import type {
+  ActionObserver,
   CommandArtifact,
   NativeCommandRuntime,
   NativeCommandResult,
@@ -229,7 +230,11 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
     };
   }
 
-  async apply(command: CommandEnvelope, assertAuthority?: () => void): Promise<NativeCommandResult> {
+  async apply(
+    command: CommandEnvelope,
+    assertAuthority?: () => void,
+    observer?: ActionObserver
+  ): Promise<NativeCommandResult> {
     const applyToCurrentRuntime = async () => {
       if (this.stoppingSpaces.has(command.spaceId)) {
         throw new ContractErrorException("RUNTIME_REPLACED", "The Space runtime is stopping");
@@ -248,7 +253,8 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
         assertAuthority?.();
       };
       fence();
-      const result = await entry.runtime.apply(command, assertAuthority === undefined ? undefined : fence);
+      const result = await entry.runtime.apply(
+        command, assertAuthority === undefined ? undefined : fence, observer);
       if (this.config.onTabCheckpointChanged !== undefined && entry.runtime.captureTabCheckpoint !== undefined) {
         try {
           await this.persistTabCheckpoint(command.spaceId, entry);

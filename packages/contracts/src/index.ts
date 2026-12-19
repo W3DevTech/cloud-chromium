@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./lease";
+export * from "./control-view";
 export * from "./command";
 export * from "./error";
 export * from "./events";

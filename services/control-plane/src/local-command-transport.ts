@@ -1,11 +1,15 @@
 import {
   ContractErrorException,
+  sanitizeTaskName,
   validateCommandEnvelope,
+  type ActionPosition,
   type CommandEnvelope,
   type ContractErrorCode,
+  type ControlRefusal,
   type PageSummary,
   type Receipt
 } from "@cloud-chrome/contracts";
+import type { ActionHandle, ControlViewService } from "./control-view";
 import { LeaseService } from "./leases";
 import { TaskRegistry } from "./tasks";
 import { FileGrantService } from "./file-grants";
@@ -36,6 +40,24 @@ export interface LocalCommandTransportOptions {
   };
   onApplied?: (command: CommandEnvelope) => void;
   onTaskChanged?: () => Promise<void>;
+  /** Adds the person-in-control, takeover and snapshot-required refusals and tracks agent actions. */
+  controlView?: ControlViewService;
+}
+
+/**
+ * Handed to a runtime that can tell where an action lands before it lands, so the
+ * browser can glide a cursor there. Never required: a runtime that does not call
+ * it still works, and a failure to present never fails the action.
+ */
+export interface ActionObserver {
+  targetResolved(target: ActionPosition): Promise<void>;
+}
+
+/** An agent action the control view refused, carrying the reason for the receipt. */
+export class ControlRefusalError extends ContractErrorException {
+  constructor(code: ContractErrorCode, readonly refusal: ControlRefusal) {
+    super(code, refusal.message);
+  }
 }
 
 export interface CommandArtifact {
@@ -47,6 +69,8 @@ export interface CommandArtifact {
 export interface NativeCommandResult {
   eventCursor?: number;
   result?: unknown;
+  /** Where the action landed (for example a click), when the runtime knows. Never part of the receipt. */
+  target?: ActionPosition;
 }
 
 export interface RecordingDescriptor {
@@ -61,7 +85,11 @@ export interface RecordingDescriptor {
 }
 
 export interface NativeCommandRuntime {
-  apply(command: CommandEnvelope, assertAuthority?: () => void): Promise<NativeCommandResult>;
+  apply(
+    command: CommandEnvelope,
+    assertAuthority?: () => void,
+    observer?: ActionObserver
+  ): Promise<NativeCommandResult>;
   artifactFor?(requestId: string, spaceId?: string): CommandArtifact | undefined;
   artifactById?(artifactId: string): CommandArtifact | undefined;
   recordingFor?(requestId: string, spaceId?: string): RecordingDescriptor | undefined;
@@ -227,7 +255,7 @@ export class LocalCommandTransport {
     }
     try {
       const runtime = await this.apply(command, this.nowMs());
-      const latest = this.validateCurrentCommand(command);
+      const latest = this.validateCurrentCommand(command, { admit: false });
       return latest.status !== "applied" ? latest : {
         ...latest,
         result: command.method === "page.viewer_state" ? {
@@ -254,11 +282,19 @@ export class LocalCommandTransport {
 
     const leaseReceipt = this.evaluateDispatchAuthority(command, nowMs);
     if (leaseReceipt.status !== "applied") {
-      return this.remember(receiptKey, fingerprint, leaseReceipt);
+      // A refusal can be retried with the same request id once the person hands back.
+      return leaseReceipt.refusal !== undefined
+        ? leaseReceipt : this.remember(receiptKey, fingerprint, leaseReceipt);
     }
 
+    const handle = this.options.viewerObserver === undefined
+      ? this.options.controlView?.begin(command, this.principal.subjectId) : undefined;
     try {
-      const fixtureResult = await this.apply(command, nowMs);
+      const fixtureResult = await this.apply(command, nowMs, handle);
+      if (fixtureResult.target !== undefined) {
+        handle?.setTarget(fixtureResult.target);
+      }
+      handle?.finish("applied", fixtureResult.result);
       this.appliedCommands.push(cloneCommand(command));
       if (TASK_MUTATIONS.has(command.method)) {
         try {
@@ -301,6 +337,10 @@ export class LocalCommandTransport {
       return this.remember(receiptKey, fingerprint, receipt);
     } catch (error) {
       const code = errorCode(error);
+      handle?.finish(code === "OUTCOME_UNKNOWN" ? "unknown" : "failed");
+      if (error instanceof ControlRefusalError) {
+        return { ...failedReceipt(command, code, leaseReceipt.runtimeGeneration), refusal: error.refusal };
+      }
       if (code === "OUTCOME_UNKNOWN") {
         return this.remember(receiptKey, fingerprint, {
           requestId: command.requestId,
@@ -317,17 +357,22 @@ export class LocalCommandTransport {
     }
   }
 
-  validateCurrentCommand(command: CommandEnvelope): Receipt {
+  /**
+   * Checks the envelope and the lease. With `admit` (the default, for a command
+   * that is about to start) the control view may also refuse an agent action;
+   * a check made again in the middle of an action passes `admit: false`.
+   */
+  validateCurrentCommand(command: CommandEnvelope, options: { admit?: boolean } = {}): Receipt {
     const nowMs = this.nowMs();
     try {
       validateCommandEnvelope(command, { nowMs });
     } catch (error) {
       return failedReceipt(command, errorCode(error));
     }
-    return this.evaluateDispatchAuthority(command, nowMs);
+    return this.evaluateDispatchAuthority(command, nowMs, options.admit ?? true);
   }
 
-  private evaluateDispatchAuthority(command: CommandEnvelope, nowMs: number): Receipt {
+  private evaluateDispatchAuthority(command: CommandEnvelope, nowMs: number, admit = true): Receipt {
     const observer = this.options.viewerObserver;
     if (observer !== undefined) {
       if (command.spaceId !== observer.spaceId ||
@@ -349,6 +394,16 @@ export class LocalCommandTransport {
       return failedReceipt(command, errorCode(error));
     }
     const receipt = this.leases.evaluateAuthorized(command, this.principal, nowMs);
+    const refusal = admit && !VIEWER_COMMAND_METHODS.has(command.method)
+      ? this.options.controlView?.admit(command, this.principal.subjectId) : undefined;
+    if (refusal !== undefined) {
+      // The error code stays the one an older client knows; the refusal says why.
+      return {
+        ...(receipt.status === "applied"
+          ? failedReceipt(command, "LEASE_STALE", receipt.runtimeGeneration) : receipt),
+        refusal
+      };
+    }
     if (receipt.status === "applied" && VIEWER_COMMAND_METHODS.has(command.method) &&
       command.method !== "page.viewer_state" && this.leases.get(command.spaceId)?.holder !== "human") {
       return failedReceipt(command, "NOT_AUTHORIZED", receipt.runtimeGeneration);
@@ -357,12 +412,13 @@ export class LocalCommandTransport {
   }
 
   isLeaseCurrent(command: CommandEnvelope): Receipt {
-    return this.evaluateDispatchAuthority(command, this.nowMs());
+    return this.evaluateDispatchAuthority(command, this.nowMs(), false);
   }
 
   private async apply<TParams>(
     command: CommandEnvelope<TParams>,
-    nowMs: number
+    nowMs: number,
+    handle?: ActionHandle
   ): Promise<NativeCommandResult> {
     if (command.method.startsWith("page.frame_") && this.options.nativeRuntime === undefined) {
       throw new ContractErrorException("RUNTIME_REPLACED", "Frame commands require Chromium");
@@ -396,22 +452,25 @@ export class LocalCommandTransport {
         return this.options.nativeRuntime.apply(command, () => {
           this.assertCurrentAuthority(command);
           this.assertTaskCanAct(command);
-        });
+        }, this.observerFor(command, handle));
       }
       return this.options.nativeFixture?.apply(command) ?? {};
     }
 
     switch (command.method) {
-      case "task.create":
+      case "task.create": {
         this.requireRunningTaskRuntime(command);
+        const name = sanitizeTaskName(asRecord(command.params).name);
         return {
           result: {
             task: this.requireTasks().create({
               spaceId: command.spaceId,
-              createdBy: this.principal.subjectId
+              createdBy: this.principal.subjectId,
+              ...(name === undefined ? {} : { name })
             })
           }
         };
+      }
       case "task.list":
         return { result: { tasks: this.requireTasks().list(command.spaceId) } };
       case "task.get":
@@ -488,6 +547,26 @@ export class LocalCommandTransport {
     }
 
     throw new ContractErrorException("INVALID_ARGUMENT", "Unsupported command method");
+  }
+
+  /**
+   * Lets a runtime announce where an action lands. While somebody watches, the
+   * agent waits (briefly) for the cursor to get there; when the person asked to
+   * take over in the meantime the action stops before it has any effect.
+   */
+  private observerFor(command: CommandEnvelope, handle: ActionHandle | undefined): ActionObserver | undefined {
+    const controlView = this.options.controlView;
+    if (handle === undefined || controlView === undefined) return undefined;
+    return {
+      targetResolved: async (target) => {
+        handle.setTarget(target);
+        await handle.awaitGlide();
+        const refusal = controlView.admit(command, this.principal.subjectId);
+        if (refusal !== undefined) {
+          throw new ControlRefusalError("LEASE_STALE", refusal);
+        }
+      }
+    };
   }
 
   private async createTaskPage(command: CommandEnvelope, taskId: string): Promise<NativeCommandResult> {
@@ -608,7 +687,7 @@ export class LocalCommandTransport {
   }
 
   private assertCurrentAuthority(command: CommandEnvelope): void {
-    const receipt = this.validateCurrentCommand(command);
+    const receipt = this.validateCurrentCommand(command, { admit: false });
     if (receipt.status !== "applied") {
       throw new ContractErrorException(receipt.errorCode ?? "NOT_AUTHORIZED", "Command authority changed");
     }

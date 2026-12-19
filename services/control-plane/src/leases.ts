@@ -14,11 +14,31 @@ import type {
 } from "./authorization";
 import { InMemoryStore } from "./store";
 
+export type LeaseChangeListener = (lease: Lease) => void;
+
 export class LeaseService {
+  private readonly listeners = new Set<LeaseChangeListener>();
+
   constructor(
     private readonly store: InMemoryStore,
     private readonly authorization?: SpaceAuthorizationService
   ) {}
+
+  /** Calls `listener` synchronously after every grant and expiry; returns a function that stops it. */
+  onChange(listener: LeaseChangeListener): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  private notify(lease: Lease): void {
+    for (const listener of this.listeners) {
+      try {
+        listener({ ...lease });
+      } catch {
+        // An observer can never undo or block a lease change.
+      }
+    }
+  }
 
   get(spaceId: string): Lease | undefined {
     const lease = this.store.leases.get(spaceId);
@@ -56,6 +76,7 @@ export class LeaseService {
       ? takeoverLease(current, params)
       : grantInitialLease(params);
     this.store.leases.set(params.spaceId, next);
+    this.notify(next);
     return next;
   }
 
@@ -64,7 +85,9 @@ export class LeaseService {
     if (lease?.principalId !== subjectId) {
       return false;
     }
-    this.store.leases.set(spaceId, { ...lease, expiresAtMs: Math.min(nowMs, lease.expiresAtMs) });
+    const expired = { ...lease, expiresAtMs: Math.min(nowMs, lease.expiresAtMs) };
+    this.store.leases.set(spaceId, expired);
+    this.notify(expired);
     return true;
   }
 

@@ -102,6 +102,15 @@ int main(int argc, char** argv) {
     XCloseDisplay(display);
     return ok ? 0 : 5;
   }
+  if (strcmp(argv[1], "hotkey") == 0 && argc == 3 && strcmp(argv[2], "ctrl+shift+.") == 0) {
+    // The agent control view's Take over / Hand back shortcut.
+    const int ok = SendKey(display, XK_Control_L, 1) && SendKey(display, XK_Shift_L, 1) &&
+        SendKey(display, XK_period, 1) && SendKey(display, XK_period, 0) &&
+        SendKey(display, XK_Shift_L, 0) && SendKey(display, XK_Control_L, 0);
+    XSync(display, False);
+    XCloseDisplay(display);
+    return ok ? 0 : 5;
+  }
   if (strcmp(argv[1], "hotkey") == 0 && argc == 3 &&
       (strcmp(argv[2], "ctrl+t") == 0 || strcmp(argv[2], "ctrl+l") == 0 || strcmp(argv[2], "ctrl+w") == 0)) {
     const KeySym key = strcmp(argv[2], "ctrl+t") == 0 ? XK_t :

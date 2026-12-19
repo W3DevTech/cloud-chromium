@@ -447,7 +447,11 @@ describe("native paired-profile control acknowledgement", () => {
     };
     const reattached = await gateway.handle("/product/native-spaces/pending",
       request(attachedProfile), attachedProfile);
-    expect(await reattached.json()).toEqual({ lease: leases.get(space.id), transitions: [] });
+    // `controlView` is an additive field; a browser that does not know it ignores it.
+    expect(await reattached.json()).toEqual({
+      lease: leases.get(space.id), transitions: [],
+      controlView: expect.objectContaining({ spaceId: space.id, phase: "agent" })
+    });
     const unauthorizedIdempotentAck = await gateway.handle("/product/native-spaces/ack", new Request("https://worker.test/product/native-spaces/ack", {
       method: "POST",
       headers: {

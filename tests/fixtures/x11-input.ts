@@ -20,7 +20,7 @@ export function x11Click(driver: string, x: number, y: number, text?: string): v
   assert.equal(result.status, 0, "XTest could not deliver native input to the isolated X display");
 }
 
-export function x11Hotkey(driver: string, shortcut: "ctrl+t" | "ctrl+l" | "ctrl+w"): void {
+export function x11Hotkey(driver: string, shortcut: "ctrl+t" | "ctrl+l" | "ctrl+w" | "ctrl+shift+."): void {
   const result = spawnSync(driver, ["hotkey", shortcut], { encoding: "utf8", env: process.env });
   assert.equal(result.status, 0, "XTest could not deliver a native browser shortcut");
 }

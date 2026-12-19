@@ -25,7 +25,13 @@ issuer and use `/product/commands`.
    lease epoch. List its pages to find the required page ID.
 3. Use the SDK to attach to a Task and submit commands with a unique request
    ID and a deadline. An explicit takeover changes the lease epoch.
-4. After a replaced runtime, list its pages again and refresh references.
+4. A person can take over while an agent works. From then on every agent
+   action fails: the receipt keeps its `errorCode` and adds `refusal`
+   (`takeover_pending`, `person_in_control`, or `snapshot_required`). After the
+   person hands control back, the next action fails with `snapshot_required`
+   and the new lease epoch (`refusal.currentEpoch`); send `page.snapshot` (or
+   `page.frame_snapshot`) with that epoch, then act on the new references.
+5. After a replaced runtime, list its pages again and refresh references.
    After an uncertain mutation, inspect the receipt and observed page state
    before issuing another command.
 

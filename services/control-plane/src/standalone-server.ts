@@ -7,6 +7,7 @@ import {
 } from "./http-command-endpoint";
 import { SpaceAuthorizationService } from "./authorization";
 import { LeaseService } from "./leases";
+import { ControlViewService } from "./control-view";
 import {
   ChromiumSpaceRuntimeManager,
   type ChromiumRuntimeFactory,
@@ -399,6 +400,9 @@ function createStandaloneControlPlaneWithRuntime(
         new SpaceAclService(services.authorization), leases, nativeRuntime, nowMs, {
           memberships: services.authorization, leaseTtlMs: services.leaseTtlMs, tasks: services.tasks,
           owner: principal, persist: persistState,
+          controlViews: new ControlViewService({
+            leases, views: services.store.controlViews, tasks: services.tasks, nowMs
+          }),
           nativeControl,
           ...(transferRuntime && nativeControl ? {
             nativeTransfers: new NativeTabTransfers(transfers, services.spaces, services.authorization,

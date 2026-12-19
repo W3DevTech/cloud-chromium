@@ -15,6 +15,8 @@ export interface CreateTaskInput {
   id?: string;
   spaceId: string;
   createdBy: string;
+  /** Shown in the control bar while an agent works on the Task. */
+  name?: string;
 }
 
 export class TaskRegistry {
@@ -32,7 +34,8 @@ export class TaskRegistry {
       spaceId: input.spaceId,
       createdBy: input.createdBy,
       state: "active",
-      pages: {}
+      pages: {},
+      ...(input.name === undefined ? {} : { name: input.name })
     };
     validateTask(task);
     this.store.tasks.set(id, task);

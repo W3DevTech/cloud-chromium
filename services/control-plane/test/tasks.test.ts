@@ -19,6 +19,16 @@ describe("control-plane Task registry", () => {
     expect(tasks.get("space-b", created.id)).toBeUndefined();
   });
 
+  test("a Task name is optional, survives interrupt and resume, and old Tasks have none", () => {
+    const tasks = new TaskRegistry(new InMemoryStore());
+    const plain = tasks.create({ spaceId: "space-a", createdBy: "agent-a" });
+    const named = tasks.create({ spaceId: "space-a", createdBy: "agent-a", name: "Book a train" });
+    expect(plain).not.toHaveProperty("name");
+    expect(tasks.interrupt("space-a", named.id).name).toBe("Book a train");
+    expect(tasks.resume("space-a", named.id).name).toBe("Book a train");
+    expect(() => tasks.create({ spaceId: "space-a", createdBy: "agent-a", name: "x".repeat(201) })).toThrow();
+  });
+
   test("marks active Tasks interrupted on restart and resumes them explicitly", () => {
     const tasks = new TaskRegistry(new InMemoryStore());
     const first = tasks.create({ spaceId: "space-a", createdBy: "agent-a" });

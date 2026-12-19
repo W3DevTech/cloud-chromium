@@ -267,3 +267,28 @@ worker restarts. On first open, including the first open of an older profile,
 the worker records the configured Space, team, owner and profile reference.
 Subsequent opens check this binding before launching Chromium. When upgrading,
 keep each existing volume mounted under its original Space configuration.
+
+## Agent control view
+
+While an agent works in a Space a person can watch it, take over, and hand
+control back. The lease still decides who may send commands; the control view
+(`packages/contracts/src/control-view.ts`, `src/control-view.ts`) adds what the
+person sees and the refusals an agent needs.
+
+Phases: `none` (no agent session), `agent`, `takeover_requested`,
+`click_in_flight` (takeover requested while an agent action with an effect was
+still running), `person`, `handed_back` (the agent must look at the page again).
+`POST /product/control/view` `{ spaceId, sinceSequence?, waitMs? }` returns
+`{ controlView, watched }` and long-polls up to 25 s for a change. A window that
+manages the Space may also send `watching`, `reducedMotion` and
+`presentedActionId`; while no window watches (hidden, covered, not reporting for
+6 s) or the window asks for reduced motion, an agent click never waits for the
+cursor. `POST /product/control` accepts `takeover`, `handback` (to the agent that
+was taken over from) and `stop` besides `delegate`; each answers with the lease and the
+view. A takeover answers `202 { status: "pending" }` while an action is still
+running; the browser repeats the same request until it answers 200.
+`POST /product/native-spaces/pending` and `GET /product/spaces` carry the phase
+as additive fields. A refused agent action returns its usual `errorCode` and a
+`refusal` with the reason; refusals are not remembered, so the same request id
+works once the agent may act again.
+

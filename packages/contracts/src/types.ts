@@ -31,6 +31,8 @@ export interface Task {
   createdBy: string;
   state: TaskState;
   pages: Record<string, TaskPageBinding>;
+  /** Short name shown in the control bar while an agent works on the Task. Optional and additive. */
+  name?: string;
 }
 
 export type PageOpenedBy = "user" | "agent" | "unknown";

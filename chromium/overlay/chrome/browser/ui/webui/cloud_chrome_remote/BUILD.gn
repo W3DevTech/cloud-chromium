@@ -30,6 +30,7 @@ source_set("cloud_chrome_remote") {
     "//chrome/browser:browser_process",
     "//chrome/browser:global_features",
     "//chrome/browser/cloud_chrome:account",
+    "//chrome/browser/cloud_chrome:agent_control",
     "//chrome/browser/cloud_chrome:automation",
     "//chrome/browser/cloud_chrome:cloud_browsing",
     "//chrome/browser/cloud_chrome:launcher",

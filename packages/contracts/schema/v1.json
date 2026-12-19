@@ -15,7 +15,8 @@
       "spaceId",
       "createdBy",
       "state",
-      "pages"
+      "pages",
+      "name"
     ],
     "Page": [
       "id",
@@ -65,7 +66,8 @@
       "errorCode",
       "eventCursor",
       "result",
-      "runtimeGeneration"
+      "runtimeGeneration",
+      "refusal"
     ],
     "ViewerGrant": [
       "viewerId",
@@ -76,6 +78,29 @@
       "streamGeneration",
       "capabilities",
       "expiresAtMs"
+    ],
+    "ControlView": [
+      "spaceId",
+      "phase",
+      "sequence",
+      "leaseEpoch",
+      "runtimeGeneration",
+      "agentPrincipalId",
+      "taskId",
+      "taskName",
+      "action",
+      "inFlight",
+      "clickWasInFlight",
+      "snapshotRequired",
+      "pausedTaskIds",
+      "updatedAtMs"
+    ],
+    "ControlRefusal": [
+      "reason",
+      "message",
+      "retryable",
+      "nextStep",
+      "currentEpoch"
     ],
     "EventRecord": [
       "cursor",
@@ -166,6 +191,19 @@
     "pageLifecycleState": [
       "open",
       "closed"
+    ],
+    "controlPhase": [
+      "none",
+      "agent",
+      "takeover_requested",
+      "click_in_flight",
+      "person",
+      "handed_back"
+    ],
+    "controlRefusalReason": [
+      "takeover_pending",
+      "person_in_control",
+      "snapshot_required"
     ],
     "receiptStatus": [
       "accepted",

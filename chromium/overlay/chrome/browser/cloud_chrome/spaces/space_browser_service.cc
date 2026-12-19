@@ -14,6 +14,8 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "chrome/browser/cloud_chrome/agent_control/agent_control_service.h"
 #include "chrome/browser/cloud_chrome/spaces/space_profile_manager.h"
 #include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
 #include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
@@ -65,6 +67,17 @@ void SpaceBrowserService::InitializeProfiles() {
 
 SpaceBrowserService::~SpaceBrowserService() {
   weak_ptr_factory_.InvalidateWeakPtrs();
+}
+
+agent_control::AgentControlService* SpaceBrowserService::agent_control() {
+  if (!agent_control_) {
+    agent_control_ = std::make_unique<agent_control::AgentControlService>();
+    agent_control_->SetFactoryProvider(base::BindRepeating([]() {
+      return g_browser_process ? g_browser_process->shared_url_loader_factory()
+                               : nullptr;
+    }));
+  }
+  return agent_control_.get();
 }
 
 SpaceWindowSwitcher* SpaceBrowserService::window_switcher() {

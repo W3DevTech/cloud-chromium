@@ -377,7 +377,7 @@ index 97e7fef48cea16c35417f630281a552beeb80ae0..0bdb8d13338e4888cc5a41a8690598b9
  
    bool is_expand_on_hover_enabled_ = false;
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index c5d86ed07676b4a91959662c14c6c4ce0cf7cc82..a204be83d33573f128e481b8dfecdc9977bba7b0 100644
+index c5d86ed07676b4a91959662c14c6c4ce0cf7cc82..98a5ce2b3c010b1df114b8c500b9ebe6e30fa687 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -552,6 +552,7 @@ source_set("vertical_tab_strip_region_view") {
@@ -388,10 +388,11 @@ index c5d86ed07676b4a91959662c14c6c4ce0cf7cc82..a204be83d33573f128e481b8dfecdc99
      ":browser_view_header",
      ":custom_corners_background",
      ":frame",
-@@ -759,6 +760,11 @@ source_set("browser_view") {
+@@ -759,6 +760,12 @@ source_set("browser_view") {
    sources = [ "browser_view.cc" ]
    public_deps = [ ":browser_view_header" ]
    deps = [
++    "//chrome/browser/cloud_chrome:agent_control",
 +    "//chrome/browser/cloud_chrome:spaces",
 +    "//chrome/browser/cloud_chrome:cloud_browsing",
 +    "//chrome/browser/ui/views/cloud_chrome:cloud_chrome",
@@ -401,7 +402,7 @@ index c5d86ed07676b4a91959662c14c6c4ce0cf7cc82..a204be83d33573f128e481b8dfecdc99
      ":browser_frame_view",
      ":browser_native_widget",
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f0286a8f89e1 100644
+index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a63598b9d6 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -33,6 +33,7 @@
@@ -451,11 +452,13 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
  #include "chrome/browser/ui/tabs/features.h"
  #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
-@@ -149,6 +161,15 @@
+@@ -149,6 +161,17 @@
  #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
  #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
  #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
 +#if !BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/cloud_chrome/agent_control/agent_control_service.h"
++#include "chrome/browser/ui/views/cloud_chrome/agent_control_window_controller.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_overview_view.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
 +#include "chrome/browser/ui/views/message_box_dialog.h"
@@ -467,7 +470,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
  #include "chrome/browser/ui/views/extensions/extension_keybinding_registry_views.h"
-@@ -327,6 +348,7 @@
+@@ -327,6 +350,7 @@
  #include "ui/base/ui_base_features.h"
  #include "ui/base/window_open_disposition_utils.h"
  #include "ui/color/color_id.h"
@@ -475,7 +478,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  #include "ui/compositor/debug_utils.h"
  #include "ui/compositor/layer.h"
  #include "ui/compositor/paint_recorder.h"
-@@ -428,6 +450,16 @@ namespace {
+@@ -428,6 +452,16 @@ namespace {
  // treated as clicks to the frame, rather than clicks to the tab.
  const int kTabShadowSize = 2;
  
@@ -492,7 +495,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  #if BUILDFLAG(IS_CHROMEOS)
  // UMA histograms that record animation smoothness for tab loading animation.
  constexpr char kTabLoadingSmoothnessHistogramName[] =
-@@ -638,6 +670,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+@@ -638,6 +672,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
    return dst->HitTestPoint(*point);
  }
  
@@ -529,7 +532,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  }  // namespace
  
  #if BUILDFLAG(IS_WIN)
-@@ -777,6 +839,104 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -777,6 +841,104 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -634,7 +637,36 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -935,6 +1095,11 @@ BrowserView::~BrowserView() {
+@@ -889,9 +1051,28 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+   auto* const animation_controller = BrowserAnimationController::From(browser_);
+   CHECK(animation_controller);
+   animation_controller->set_browser_view(this);
++
++#if !BUILDFLAG(IS_ANDROID)
++  // Cloud Chromium agent control view: the glow, the agent cursor and the
++  // control bar of a window an agent works in. The controller adds its overlay
++  // as the last child, above the page, only while this window's Space has an
++  // agent session.
++  if (g_browser_process && g_browser_process->GetFeatures() &&
++      g_browser_process->GetFeatures()->space_browser_service()) {
++    agent_control_controller_ =
++        std::make_unique<cloud_chrome::views::AgentControlWindowController>(
++            this, browser_,
++            g_browser_process->GetFeatures()
++                ->space_browser_service()
++                ->agent_control());
++  }
++#endif
+ }
+ 
+ BrowserView::~BrowserView() {
++#if !BUILDFLAG(IS_ANDROID)
++  agent_control_controller_.reset();
++#endif
+   // Remove the layout manager to avoid dangling. This needs to be earlier than
+   // other cleanups that destroy views referenced in the layout manager.
+   SetLayoutManager(nullptr);
+@@ -935,6 +1116,11 @@ BrowserView::~BrowserView() {
    window_scrim_view_ = nullptr;
    side_panel_content_transition_scrim_view_ = nullptr;
    vertical_tab_strip_region_view_ = nullptr;
@@ -646,7 +678,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
    vertical_tab_strip_background_blur_backdrop_ = nullptr;
    vertical_tab_strip_top_corner_ = nullptr;
    vertical_tab_strip_bottom_corner_ = nullptr;
-@@ -2349,6 +2514,12 @@ void BrowserView::ToolbarSizeChanged(bool is_animating) {
+@@ -2349,6 +2535,12 @@ void BrowserView::ToolbarSizeChanged(bool is_animating) {
  }
  
  void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
@@ -659,7 +691,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  #if !BUILDFLAG(IS_LINUX)
    UpdateFastResizeForContentViews(is_dragging);
  
-@@ -2366,6 +2537,18 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
+@@ -2366,6 +2558,18 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
  
  TabDragTarget* BrowserView::GetTabDragTarget(
      const gfx::Point& point_in_screen) {
@@ -678,7 +710,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
    if (ShouldDrawVerticalTabStrip()) {
      if (vertical_tab_strip_region_view_) {
        if (auto* target = vertical_tab_strip_region_view_->GetTabDragTarget(
-@@ -2390,6 +2573,83 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2390,6 +2594,83 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -762,7 +794,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -3147,6 +3407,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3147,6 +3428,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
    }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -776,7 +808,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
    content::KeyboardEventProcessingResult result =
        browser_widget_->PreHandleKeyboardEvent(event);
    if (result != content::KeyboardEventProcessingResult::NOT_HANDLED) {
-@@ -4106,6 +4373,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4106,6 +4394,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -788,7 +820,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4817,6 +5089,19 @@ void BrowserView::Layout(PassKey) {
+@@ -4817,6 +5110,19 @@ void BrowserView::Layout(PassKey) {
    }
  
    LayoutSuperclass<views::View>(this);
@@ -808,7 +840,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
-@@ -5169,6 +5454,11 @@ const views::View* BrowserView::GetViewByElementId(
+@@ -5169,6 +5475,11 @@ const views::View* BrowserView::GetViewByElementId(
  // BrowserView, ui::AcceleratorTarget overrides:
  
  bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
@@ -820,7 +852,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  #if BUILDFLAG(IS_MAC)
    // Forward accelerators to ExclusiveAccessManager to handle Esc press-and-hold
    // fullscreen exit when native UI has focus on macOS (crbug.com/460745767).
-@@ -5715,6 +6005,28 @@ void BrowserView::LoadAccelerators() {
+@@ -5715,6 +6026,28 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
  
@@ -849,7 +881,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  #if BUILDFLAG(IS_MAC)
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
-@@ -5741,6 +6053,204 @@ void BrowserView::LoadAccelerators() {
+@@ -5741,6 +6074,204 @@ void BrowserView::LoadAccelerators() {
  #endif
  }
  
@@ -1055,10 +1087,10 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..b831e32eadf45aecc72a19561949f028
  #if BUILDFLAG(IS_WIN)
    switch (app_command_id) {
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..edeadc7d5e544ca638460bbcf2469148114ea077 100644
+index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a98c665481 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
-@@ -112,6 +112,15 @@ namespace tabs {
+@@ -112,6 +112,16 @@ namespace tabs {
  class VerticalTabStripStateController;
  }  // namespace tabs
  
@@ -1067,6 +1099,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..edeadc7d5e544ca638460bbcf2469148
 +class SpaceSidebarController;
 +}  // namespace cloud_chrome::spaces
 +namespace cloud_chrome::views {
++class AgentControlWindowController;
 +class SpaceOverviewView;
 +}  // namespace cloud_chrome::views
 +#endif
@@ -1074,7 +1107,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..edeadc7d5e544ca638460bbcf2469148
  namespace ui {
  class NativeTheme;
  }  // namespace ui
-@@ -123,6 +132,7 @@ enum class Channel;
+@@ -123,6 +133,7 @@ enum class Channel;
  namespace views {
  class LabelButton;
  class NativeViewHost;
@@ -1082,7 +1115,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..edeadc7d5e544ca638460bbcf2469148
  class WebView;
  }  // namespace views
  
-@@ -749,6 +759,35 @@ class BrowserView : public BrowserWindow,
+@@ -749,6 +760,35 @@ class BrowserView : public BrowserWindow,
  
    // GlobalErrorObserver:
    void OnGlobalErrorsChanged() override;
@@ -1118,7 +1151,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..edeadc7d5e544ca638460bbcf2469148
  
    // ImmersiveModeController::Observer:
    void OnImmersiveFullscreenEntered() override;
-@@ -822,6 +861,14 @@ class BrowserView : public BrowserWindow,
+@@ -822,6 +862,14 @@ class BrowserView : public BrowserWindow,
  
    // Returns a `TabDragHandler`, if any available, to handle a tab drag.
    TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
@@ -1133,7 +1166,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..edeadc7d5e544ca638460bbcf2469148
  
  #if BUILDFLAG(IS_CHROMEOS)
    // This is used only for SWA/PWA scenario. Not used when
-@@ -1228,6 +1275,22 @@ class BrowserView : public BrowserWindow,
+@@ -1228,6 +1276,25 @@ class BrowserView : public BrowserWindow,
  
    // The view responsible for housing the contents of the vertical tab strip.
    raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
@@ -1143,6 +1176,9 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..edeadc7d5e544ca638460bbcf2469148
 +  std::unique_ptr<cloud_chrome::spaces::SpaceSidebarController>
 +      space_sidebar_controller_;
 +  raw_ptr<cloud_chrome::views::SpaceOverviewView> spaces_overview_ = nullptr;
++  // The agent control overlay of this window (glow, agent cursor, control bar).
++  std::unique_ptr<cloud_chrome::views::AgentControlWindowController>
++      agent_control_controller_;
 +  void EnsureSpacesOverview();
 +  void CloseSpacesOverview();
 +  // SP-04: opens the overview after a dragged tab hovers the Spaces button.

@@ -33,6 +33,10 @@ namespace content {
 class WebContents;
 }
 
+namespace cloud_chrome::agent_control {
+class AgentControlService;
+}  // namespace cloud_chrome::agent_control
+
 namespace cloud_chrome::spaces {
 
 class SpaceSidebarController;
@@ -58,6 +62,10 @@ class SpaceBrowserService {
   SpaceControlLeaseRegistry* control_leases() { return &control_leases_; }
   SpaceRegistry* registry() { return &registry_; }
   SpaceBrowserController* browser_controller() { return &browser_controller_; }
+
+  // The agent control sessions of this process (the glow, the agent cursor and
+  // the control bar of the windows an agent works in). Created on first use.
+  agent_control::AgentControlService* agent_control();
 
   // Space layout (Labs -> Cloud browsing): one visible window per Space and
   // frame-matched swaps between Spaces of any profile. Created on first use.
@@ -159,6 +167,7 @@ class SpaceBrowserService {
   const std::string native_instance_id_;
   std::unique_ptr<SpaceProfileManager> profile_manager_;
   std::unique_ptr<SpaceWindowSwitcher> window_switcher_;
+  std::unique_ptr<agent_control::AgentControlService> agent_control_;
   std::map<std::string, std::string, std::less<>> native_command_consumers_;
   std::map<std::string, std::unique_ptr<ScopedProfileKeepAlive>, std::less<>>
       local_space_keep_alives_;

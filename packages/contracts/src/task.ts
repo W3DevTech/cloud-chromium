@@ -14,6 +14,9 @@ export function validateTask(task: Task): void {
   if (!["active", "finished", "interrupted", "cancelled"].includes(task.state)) {
     throw new ContractErrorException("INVALID_ARGUMENT", "task.state is invalid");
   }
+  if (task.name !== undefined && (typeof task.name !== "string" || task.name.length > 200)) {
+    throw new ContractErrorException("INVALID_ARGUMENT", "task.name must be a short string");
+  }
   if (typeof task.pages !== "object" || task.pages === null || Array.isArray(task.pages)) {
     throw new ContractErrorException("INVALID_ARGUMENT", "task.pages must be an object");
   }

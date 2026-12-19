@@ -1,0 +1,133 @@
+[
+  {
+    "step": "agent filled the first field",
+    "view": {
+      "spaceId": "manual-space",
+      "phase": "agent",
+      "sequence": 10,
+      "leaseEpoch": 2,
+      "runtimeGeneration": 1,
+      "inFlight": 0,
+      "clickWasInFlight": false,
+      "snapshotRequired": false,
+      "pausedTaskIds": [],
+      "updatedAtMs": 1797699370915,
+      "agentPrincipalId": "https://issuer.test#agent-journey",
+      "action": {
+        "actionId": "journey-3",
+        "kind": "type",
+        "label": "Typing",
+        "pageId": "page-2",
+        "startedAtMs": 1797699370900,
+        "position": {
+          "x": 235.015625,
+          "y": 18.5,
+          "viewportWidth": 1032,
+          "viewportHeight": 745
+        },
+        "finishedAtMs": 1797699370915,
+        "outcome": "applied"
+      },
+      "taskId": "task-1",
+      "taskName": "Book the 9am train"
+    }
+  },
+  {
+    "step": "person took over",
+    "view": {
+      "spaceId": "manual-space",
+      "phase": "person",
+      "sequence": 14,
+      "leaseEpoch": 3,
+      "runtimeGeneration": 1,
+      "inFlight": 0,
+      "clickWasInFlight": false,
+      "snapshotRequired": false,
+      "pausedTaskIds": [
+        "task-1"
+      ],
+      "updatedAtMs": 1797699370919,
+      "agentPrincipalId": "https://issuer.test#agent-journey",
+      "taskId": "task-1",
+      "taskName": "Book the 9am train"
+    }
+  },
+  {
+    "step": "person handed back",
+    "view": {
+      "spaceId": "manual-space",
+      "phase": "handed_back",
+      "sequence": 16,
+      "leaseEpoch": 4,
+      "runtimeGeneration": 1,
+      "inFlight": 0,
+      "clickWasInFlight": false,
+      "snapshotRequired": true,
+      "pausedTaskIds": [],
+      "updatedAtMs": 1797699370978,
+      "agentPrincipalId": "https://issuer.test#agent-journey",
+      "taskId": "task-1",
+      "taskName": "Book the 9am train"
+    }
+  },
+  {
+    "step": "agent looked again",
+    "view": {
+      "spaceId": "manual-space",
+      "phase": "agent",
+      "sequence": 21,
+      "leaseEpoch": 4,
+      "runtimeGeneration": 1,
+      "inFlight": 0,
+      "clickWasInFlight": false,
+      "snapshotRequired": false,
+      "pausedTaskIds": [],
+      "updatedAtMs": 1797699370994,
+      "agentPrincipalId": "https://issuer.test#agent-journey",
+      "action": {
+        "actionId": "journey-12",
+        "kind": "look",
+        "label": "Reading the page",
+        "pageId": "page-2",
+        "startedAtMs": 1797699370985,
+        "finishedAtMs": 1797699370994,
+        "outcome": "applied"
+      },
+      "taskId": "task-1",
+      "taskName": "Book the 9am train"
+    }
+  },
+  {
+    "step": "agent clicked Pay",
+    "view": {
+      "spaceId": "manual-space",
+      "phase": "agent",
+      "sequence": 27,
+      "leaseEpoch": 4,
+      "runtimeGeneration": 1,
+      "inFlight": 0,
+      "clickWasInFlight": false,
+      "snapshotRequired": false,
+      "pausedTaskIds": [],
+      "updatedAtMs": 1797699371022,
+      "agentPrincipalId": "https://issuer.test#agent-journey",
+      "action": {
+        "actionId": "journey-14",
+        "kind": "click",
+        "label": "Clicking Pay",
+        "pageId": "page-2",
+        "startedAtMs": 1797699371008,
+        "position": {
+          "x": 253.015625,
+          "y": 18.5,
+          "viewportWidth": 1032,
+          "viewportHeight": 745
+        },
+        "finishedAtMs": 1797699371022,
+        "outcome": "applied"
+      },
+      "taskId": "task-1",
+      "taskName": "Book the 9am train"
+    }
+  }
+]

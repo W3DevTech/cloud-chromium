@@ -1,4 +1,5 @@
 import type { ChromiumTransferTabs, TransferEffectFence } from "./chromium-transfer";
+import type { ActionObserver } from "./local-command-transport";
 import { TransferOutcomeUnknownError, type TransferSourceTab } from "./transfers";
 import { ChromiumFileUpload } from "./chromium-file-upload";
 import { downloadPageFile } from "./chromium-file-download";
@@ -567,7 +568,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
 
   async apply(
     command: CommandEnvelope,
-    assertAuthority?: () => void
+    assertAuthority?: () => void,
+    observer?: ActionObserver
   ): Promise<ChromiumRuntimeResult> {
     if (command.method === "browser.events.read") {
       if (assertAuthority === undefined || this.config.eventScope?.spaceId !== command.spaceId ||
@@ -625,10 +627,10 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         await this.waitForCondition(command, page, assertAuthority);
         return {};
       case "page.click":
-        await this.click(command, page);
+        await this.click(command, page, observer);
         return {};
       case "page.fill":
-        await this.fill(command, page);
+        await this.fill(command, page, observer);
         return {};
       case "page.frame_snapshot":
       case "page.frame_click":
@@ -709,7 +711,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         await this.keyPress(command, page);
         return {};
       case "page.mouse_click":
-        await this.mouseClick(command, page);
+        await this.mouseClick(command, page, observer);
         return {};
       case "page.snapshot": {
         const snapshot = await this.accessibilitySnapshot(command, page, assertAuthority);
@@ -1627,17 +1629,38 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     return { width, height };
   }
 
-  private async click(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
+  private async click(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    observer?: ActionObserver
+  ): Promise<void> {
     const params = asRecord(command.params);
     const selector = selectorString(params.selector);
     const point = await this.elementPoint(selector, command.deadlineMs, page.sessionId);
+    // The person may be watching: say where the click lands before it does.
+    await observer?.targetResolved(point);
     await this.mouseClickAt(point.x, point.y, page.sessionId);
   }
 
-  private async fill(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
+  private async fill(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    observer?: ActionObserver
+  ): Promise<void> {
     const params = asRecord(command.params);
     const selector = selectorString(params.selector);
     const value = requireString(params.value, "value");
+    if (observer !== undefined) {
+      let point: { x: number; y: number } | undefined;
+      try {
+        point = await this.elementPoint(selector, command.deadlineMs, page.sessionId);
+      } catch {
+        // Showing the cursor is never a reason to fail the fill.
+      }
+      if (point !== undefined) {
+        await observer.targetResolved(point);
+      }
+    }
     const expression = elementExpression(selector, `
       if (!(element instanceof HTMLInputElement) &&
           !(element instanceof HTMLTextAreaElement) &&
@@ -1730,10 +1753,15 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     );
   }
 
-  private async mouseClick(command: CommandEnvelope, page: ChromiumPageTarget): Promise<void> {
+  private async mouseClick(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    observer?: ActionObserver
+  ): Promise<void> {
     const params = asRecord(command.params);
     const x = requireFiniteNumber(params.x, "x");
     const y = requireFiniteNumber(params.y, "y");
+    await observer?.targetResolved({ x, y });
     await this.mouseClickAt(x, y, page.sessionId);
   }
 
@@ -1759,7 +1787,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     selector: string,
     deadlineMs: number,
     sessionId: string
-  ): Promise<{ x: number; y: number }> {
+  ): Promise<{ x: number; y: number; viewportWidth?: number; viewportHeight?: number }> {
     const expression = elementExpression(selector, `
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) {
@@ -1767,7 +1795,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       }
       return {
         x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2
+        y: rect.top + rect.height / 2,
+        vw: window.innerWidth,
+        vh: window.innerHeight
       };
     `);
     const result = await this.evaluateExpression(expression, deadlineMs, sessionId);
@@ -1776,7 +1806,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     }
     return {
       x: requireFiniteNumber(result.x, "x"),
-      y: requireFiniteNumber(result.y, "y")
+      y: requireFiniteNumber(result.y, "y"),
+      ...(typeof result.vw === "number" && result.vw > 0 ? { viewportWidth: result.vw } : {}),
+      ...(typeof result.vh === "number" && result.vh > 0 ? { viewportHeight: result.vh } : {})
     };
   }
 

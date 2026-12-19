@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createTransfer } from "@cloud-chrome/contracts";
 import {
+  ControlViewService,
   InMemoryStore,
   NativeControlAckRegistry,
   JsonControlPlanePersistence,
@@ -158,5 +159,39 @@ describe("control-plane JSON persistence", () => {
       transfers: []
     });
     await expect(persistence.load()).rejects.toThrow("Task scope is invalid");
+  });
+
+  test("control views and Task names persist additively; older state without them still loads", async () => {
+    const adapter = new MemoryFileAdapter();
+    const persistence = new JsonControlPlanePersistence("control-plane.json", adapter);
+    const source = createSource();
+    const views = new ControlViewService({
+      leases: new LeaseService(source.store), views: source.store.controlViews
+    });
+    source.store.leases.set("space-a", { ...source.store.leases.get("space-a")!, epoch: 3 });
+    expect(views.get("space-a")).toMatchObject({ phase: "agent", agentPrincipalId: "agent-a" });
+    const named = new TaskRegistry(source.store).create({ spaceId: "space-a", createdBy: "agent-a", name: "Book a train" });
+    // A view for a Space that is gone must not make the next load fail.
+    source.store.controlViews.set("space-gone", { ...views.get("space-a"), spaceId: "space-gone" });
+
+    const saved = await persistence.saveFrom(source.spaces, source.authorization, source.store);
+    expect(saved.controlViews?.map((view) => view.spaceId)).toEqual(["space-a"]);
+
+    const restored = new InMemoryStore();
+    const restoredSpaces = new SpaceRegistry();
+    await persistence.restoreInto(restoredSpaces, new SpaceAuthorizationService(restoredSpaces), restored);
+    expect(restored.controlViews.get("space-a")).toMatchObject({ phase: "agent", agentPrincipalId: "agent-a" });
+    expect(restored.tasks.get(named.id)?.name).toBe("Book a train");
+
+    // State written before control views existed.
+    const { controlViews: _dropped, ...older } = JSON.parse(adapter.contents!);
+    adapter.contents = JSON.stringify(older);
+    const loaded = await persistence.load();
+    expect(loaded.controlViews).toBeUndefined();
+
+    adapter.contents = JSON.stringify({ ...older, controlViews: [{ spaceId: "space-a", phase: "paused" }] });
+    await expect(persistence.load()).rejects.toThrow("Control view snapshot is invalid");
+    adapter.contents = JSON.stringify({ ...older, controlViews: saved.controlViews!.map((view) => ({ ...view, spaceId: "missing" })) });
+    await expect(persistence.load()).rejects.toThrow("Control view snapshot is invalid");
   });
 });
