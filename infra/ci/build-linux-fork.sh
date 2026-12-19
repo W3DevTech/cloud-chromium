@@ -23,7 +23,7 @@ bash "$repo/scripts/chromium/source-fingerprint.sh" --check > "$workspace/source
 python3 "$repo/scripts/chromium/source-layout.py" apply --layout "$repo/chromium" --fork "$PWD/chromium" --base "$base"
 git -C chromium diff --check
 ln -s chromium src
-test -f src/.vpython3
+test -f src/.vpython3 || test -f src/vpython.toml  # 160 replaced .vpython3 with vpython.toml
 gclient config --spec 'solutions = [{"name": "chromium", "url": "https://github.com/W3Dev/chromium.git", "managed": False}]'
 gclient sync --no-history --nohooks
 chromium/build/install-build-deps.sh --no-prompt --no-arm --no-chromeos-fonts

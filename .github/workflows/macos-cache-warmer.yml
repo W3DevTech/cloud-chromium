@@ -145,7 +145,7 @@ jobs:
           set -euxo pipefail
           cd "$RUNNER_TEMP/chromium-workspace"
           ln -s chromium src
-          test -f src/.vpython3
+          test -f src/.vpython3 || test -f src/vpython.toml  # 160 replaced .vpython3 with vpython.toml
           gclient config --spec 'solutions = [{"name": "chromium", "url": "https://github.com/W3Dev/chromium.git", "managed": False}]'
           gclient sync --no-history --nohooks
           gclient runhooks
