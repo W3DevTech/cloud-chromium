@@ -1,0 +1,33 @@
+name: Chromium patch trial
+
+# Weekly: how much of macos-source.patch would still apply to the newest
+# Chromium stable and dev releases? The counts per file land in the job summary.
+# Edits that no longer apply are the answer, not a failure; this run is red only
+# when a version lookup, a fetch or the counting itself breaks (the pinned fork
+# is trialled as a control and must show zero failures).
+on:
+  schedule:
+    - cron: "23 5 * * 3"
+  workflow_dispatch:
+
+concurrency:
+  group: chromium-patch-trial
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Test the counting against small fixtures
+        run: python3 scripts/chromium/test-patch-check.py
+
+      - name: Trial the patch on the newest stable and dev Chromium
+        run: scripts/chromium/trial-newer-chromium.sh

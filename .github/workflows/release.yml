@@ -107,12 +107,31 @@ jobs:
         with:
           name: linux-fork-worker
           path: ${{ runner.temp }}/release-inputs/linux
-      - name: Verify and attach the Linux package
+      - name: Install xvfb for the packaged-browser check
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get -y install --no-install-recommends xvfb xauth
+          fi
+      # publish-release-platform.sh stamps the archive, then runs
+      # infra/ci/check-linux-package.sh on that exact archive: glibc ceiling,
+      # xvfb launch with an empty profile, page rendered, every process exited.
+      - name: Test, verify and attach the Linux package
+        timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
           CLOUDCHROMIUM_UPDATE_SIGNING_KEY: ${{ secrets.CLOUDCHROMIUM_UPDATE_SIGNING_KEY }}
         run: bash infra/ci/publish-release-platform.sh linux "$RUNNER_TEMP/release-inputs/linux"
+      - name: Keep the packaged-browser reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-package-test-reports
+          path: ${{ runner.temp }}/linux-package-reports
+          if-no-files-found: ignore
+          retention-days: 14
 
   stamp-macos:
     # The reused package does not know its release tag; stamp it and re-sign
@@ -138,6 +157,23 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: bash infra/ci/stamp-macos-release.sh "$RUNNER_TEMP/release-inputs/macos"
+      # The exact zip that ships: unpack, verify the signature, run windowed
+      # with the GPU on and an empty profile, then run again from a mounted
+      # disk image. The /Volumes run is reported but not blocking until the
+      # browser fix lands; the switch is VOLUMES_CHECK_BLOCKING in the script.
+      # Hosted macOS runners are virtual machines, so the GPU is Apple's
+      # paravirtualized one, not real hardware.
+      - name: Test the shipped macOS package
+        timeout-minutes: 30
+        run: bash infra/ci/test-macos-package.sh "$RUNNER_TEMP/release-inputs/macos/CloudChromium-macOS-arm64.zip" "$RUNNER_TEMP/macos-package-reports"
+      - name: Keep the packaged-app reports and crash reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-package-test-reports
+          path: ${{ runner.temp }}/macos-package-reports
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: macos-release-stamped

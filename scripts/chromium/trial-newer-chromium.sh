@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Count how many edits in macos-source.patch no longer apply to the newest
+# Chromium stable and dev releases. Failing edits are the result, not an error:
+# this exits non-zero only when a fetch, a version lookup or the counting itself
+# is broken. The pinned fork is trialled first as a control and must show zero
+# failures, which proves the counting agrees with the strict check.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+patch="$repo/scripts/chromium/macos-source.patch"
+check="$here/patch-check.py"
+upstream="${CHROMIUM_UPSTREAM_URL:-https://github.com/chromium/chromium.git}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+fork_url="$(git config -f "$repo/.gitmodules" --get submodule.deps/chromium.url)"
+fork_rev="$(git -C "$repo" rev-parse HEAD:deps/chromium)"
+versions="$(python3 "$check" versions)"
+stable="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["stable"])' "$versions")"
+dev="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["dev"])' "$versions")"
+[[ "$stable" =~ ^[0-9]+(\.[0-9]+){3}$ && "$dev" =~ ^[0-9]+(\.[0-9]+){3}$ ]]
+echo "Newest stable: $stable; newest dev: $dev"
+
+trial() { # label url ref dir
+  "$here/fetch-sparse.sh" "$2" "$3" "$work/$4" "$patch"
+  python3 "$check" trial "$patch" "$work/$4" --label "$1" --json "$work/$4.json" --summary "$work/details.md"
+}
+
+trial "Pinned fork ${fork_rev:0:12} (control)" "$fork_url" "$fork_rev" control
+python3 - "$work/control.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+if r["failed"] or r["shifted"] or r["new_file_collisions"]:
+    sys.exit(f"control run is wrong: the patch must apply cleanly to the pinned fork, got {r['failed']} failed, "
+             f"{r['shifted']} shifted, {len(r['new_file_collisions'])} new-file collisions")
+PY
+trial "Stable $stable" "$upstream" "refs/tags/$stable" stable
+trial "Dev $dev" "$upstream" "refs/tags/$dev" dev
+
+python3 "$check" report "$work/control.json" "$work/stable.json" "$work/dev.json" >"$work/report.md"
+cat "$work/report.md" "$work/details.md"
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  cat "$work/report.md" "$work/details.md" >>"$GITHUB_STEP_SUMMARY"
+fi

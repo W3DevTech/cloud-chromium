@@ -1,0 +1,73 @@
+name: Rerun builds that got no runner
+
+# GitHub sometimes ends a hosted macOS job without ever assigning a runner
+# ("The job was not acquired by Runner of type hosted even after multiple
+# attempts", after about 15 minutes). This workflow reruns such a macOS fork
+# build or release run, at most 5 attempts in total. Compile failures, test
+# failures, timeouts, cancellations, superseded runs and anything with a real
+# runner are never rerun.
+#
+# It is a stateless sweep (infra/ci/sweep-rerun-unacquired.py): every run lists
+# the failed runs of the last 24 hours, decides each with
+# infra/ci/decide-rerun-unacquired.py and acts. Nothing is remembered between
+# sweeps, so a failed API call just means the next sweep tries again.
+#
+# Triggers:
+#  - workflow_run: a finished build or release.
+#  - schedule: the safety net, every 30 minutes. GitHub can run schedules hours
+#    late (and drops them under load), so it is a net, not a timer.
+#  - workflow_dispatch: by hand.
+# A rerun made with GITHUB_TOKEN seems to fire no workflow_run event, so after
+# issuing a rerun the sweep waits (at most about 25 minutes per rerun) until the
+# rerun job has a runner or failed again, and then sweeps again. Losing that
+# wait (a cancelled or timed out job) is harmless: the next trigger sweeps.
+#
+# The same sweep resumes a checkpointed main macOS build whose failure no
+# workflow_run event announced (bot rerun or bot dispatch), by dispatching
+# macos-build-resume.yml, which serializes and re-checks so a build resumes once.
+#
+# Separate from macos-fork-build.yml (part of the checkpoint recipe).
+
+on:
+  workflow_run:
+    workflows: ["macOS fork build and smoke", "Publish dated development release"]
+    types: [completed]
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    if: >-
+      ${{ github.repository == 'W3DevTech/cloud-chromium' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure') }}
+    # Sweeps never overlap and a waiting sweep is never cancelled; a queued one
+    # replaces an older queued one, which is fine because a sweep reads
+    # everything. The group is on the JOB, behind the `if` above, on purpose:
+    # a workflow-level group is entered before any condition is checked, so the
+    # events of successful or cancelled builds (which this workflow ignores)
+    # would replace a pending real sweep. A skipped job never enters the group.
+    concurrency:
+      group: rerun-unacquired-sweep
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    # The sweep stops waiting after SWEEP_BUDGET_MINUTES.
+    timeout-minutes: 170
+    permissions:
+      actions: write   # rerun failed jobs, dispatch the resume workflow
+      checks: read     # annotations that say a job was never acquired
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Sweep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MAX_ATTEMPTS: "5"
+          SWEEP_BUDGET_MINUTES: "150"
+        run: python3 -I infra/ci/sweep-rerun-unacquired.py

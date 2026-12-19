@@ -12,9 +12,16 @@
 # release-signing environment; infra/ci/update-signing-public.pem must verify it.
 # The macOS package arrives already stamped by stamp-macos-release.sh.
 #
+# The Linux archive that is attached is first opened as a user would: unpacked
+# into a new directory, its files checked against SHA256SUMS, the highest glibc
+# version any ELF file needs computed (and held under infra/ci/linux-glibc-limit.txt),
+# and the browser run under xvfb with an empty profile, a page loaded and rendered
+# and every process confirmed gone (infra/ci/check-linux-package.sh).
+#
 # Usage: publish-release-platform.sh <macos|linux> <artifact-dir>
 # Env:   RELEASE_TAG, GITHUB_SHA, GITHUB_REPOSITORY, GH_TOKEN, RUNNER_TEMP,
-#        CLOUDCHROMIUM_UPDATE_SIGNING_KEY (PEM)
+#        CLOUDCHROMIUM_UPDATE_SIGNING_KEY (PEM),
+#        CLOUDCHROMIUM_LINUX_PACKAGE_CHECK (a replacement for check-linux-package.sh; tests only)
 set -euo pipefail
 
 platform="$1"
@@ -51,6 +58,11 @@ case "$platform" in
       > "$bundle/cloudchromium-release.json"
     archive="$RUNNER_TEMP/linux-worker-stamped.tar.gz"
     tar -czf "$archive" -C "$bundle" .
+    # Test the exact archive that will be attached, not the build directory.
+    linux_reports="$RUNNER_TEMP/linux-package-reports"
+    rm -rf "$linux_reports"
+    bash "${CLOUDCHROMIUM_LINUX_PACKAGE_CHECK:-infra/ci/check-linux-package.sh}" "$archive" "$linux_reports"
+    glibc_measured="$(cat "$linux_reports/linux-glibc.txt")"
     asset="$linux_asset"
     update_platform="linux-x86_64"
     ;;
@@ -60,6 +72,7 @@ case "$platform" in
     ;;
 esac
 
+glibc_limit="$(tr -d '[:space:]' < infra/ci/linux-glibc-limit.txt)"
 checksums="SHA256SUMS-$platform.txt"
 cp "$archive" "$assets/$asset"
 (cd "$assets" && sha256sum "$asset" > "$checksums" && sha256sum --check "$checksums")
@@ -93,9 +106,11 @@ openssl pkeyutl -verify -rawin -pubin -inkey "${UPDATE_SIGNING_PUBLIC_KEY:-infra
 base64 -w0 "$assets/$manifest.raw-sig" > "$assets/$manifest.sig"
 rm -f "$assets/$manifest.raw-sig"
 
-# BUILD-INFO is identical from either job: it records source identity only.
+# BUILD-INFO records source identity, which is the same from either job, plus
+# the glibc line, which only the Linux job can measure (the macOS job says so).
 fork_revision="$(git rev-parse "$GITHUB_SHA:deps/chromium")"
 patch_sha256="$(sha256sum scripts/chromium/macos-source.patch | cut -d' ' -f1)"
+glibc_info="${glibc_measured:-not measured by the macOS job, see the Linux job BUILD-INFO}"
 cat > "$assets/BUILD-INFO.txt" <<INFO
 Release tag: $RELEASE_TAG
 Outer source commit: $GITHUB_SHA
@@ -103,6 +118,8 @@ Chromium fork commit: $fork_revision
 Native source patch SHA-256: $patch_sha256
 macOS package: Apple Silicon arm64
 Linux package: x86_64 runtime bundle, built and verified on Ubuntu 24.04
+Linux glibc required: $glibc_limit or newer (committed limit; the release fails if a package needs more)
+Linux glibc needed by this package: $glibc_info
 macOS signing: unsigned
 macOS notarization: not configured
 INFO
@@ -125,10 +142,17 @@ if [[ "$is_draft" != true ]] && has "$asset"; then
 fi
 
 uploads=("$assets/$asset" "$assets/$checksums" "$assets/$manifest" "$assets/$manifest.sig")
-# Both platforms write the same BUILD-INFO; the first one to publish keeps it.
-has BUILD-INFO.txt || uploads+=("$assets/BUILD-INFO.txt")
-if [[ "$is_draft" == true ]]; then
-  # A draft may hold a partial upload from an interrupted attempt.
+# The Linux job measures the glibc version, so its BUILD-INFO replaces one a
+# macOS job wrote first; the macOS job never replaces the Linux one.
+if [[ "$platform" == linux ]]; then
+  uploads+=("$assets/BUILD-INFO.txt")
+elif ! has BUILD-INFO.txt; then
+  uploads+=("$assets/BUILD-INFO.txt")
+fi
+if [[ "$is_draft" == true || "$platform" == linux ]]; then
+  # A draft may hold a partial upload from an interrupted attempt, and a
+  # published release may hold a BUILD-INFO to be replaced by the Linux one.
+  # The package itself was checked above not to exist yet.
   gh release upload "$RELEASE_TAG" "${uploads[@]}" --clobber
 else
   gh release upload "$RELEASE_TAG" "${uploads[@]}"
@@ -146,7 +170,7 @@ notes="$RUNNER_TEMP/release-notes-$platform.md"
     echo "- **macOS Apple Silicon:** not attached yet. The macOS package is built separately and is added to this release when its build finishes."
   fi
   if has "$linux_asset"; then
-    echo "- **Linux x86_64:** \`$linux_asset\` contains the CloudChromium executable and its runtime files. Extract it and run \`./CloudChromium\`. This is a runtime archive rather than a distro-specific \`.deb\` or \`.rpm\` installer. The build is verified on Ubuntu 24.04."
+    echo "- **Linux x86_64:** \`$linux_asset\` contains the CloudChromium executable and its runtime files. Extract it and run \`./CloudChromium\`. This is a runtime archive rather than a distro-specific \`.deb\` or \`.rpm\` installer. It needs glibc $glibc_limit or newer: the release fails if any file in the package needs a newer version, and \`BUILD-INFO.txt\` records the exact figure. Every release opens this archive under xvfb on Ubuntu 24.04 and loads a page; other distributions are not tested, and the browser also needs the usual desktop libraries such as GTK 3 and NSS."
   else
     echo "- **Linux x86_64:** not attached yet."
   fi

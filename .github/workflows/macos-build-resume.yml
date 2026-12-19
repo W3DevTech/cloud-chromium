@@ -13,6 +13,19 @@ on:
     workflows: ["macOS fork build and smoke"]
     types: [completed]
     branches: [main]
+  # Started by the sweep in rerun-unacquired-runners.yml for a failed run that
+  # no workflow_run event announced (a rerun or dispatch made with
+  # GITHUB_TOKEN seems to fire none), so nothing else would look for its
+  # checkpoint.
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Finished macOS fork build run to resume from
+        required: true
+        type: string
+
+# The title lets the sweep see which runs already have a resume check.
+run-name: Resume from run ${{ github.event.workflow_run.id || inputs.run_id }}
 
 permissions:
   contents: read
@@ -20,77 +33,34 @@ permissions:
 jobs:
   resume:
     if: >-
-      ${{ github.event.workflow_run.conclusion == 'failure' &&
+      ${{ (github.event_name == 'workflow_dispatch' &&
+      github.repository == 'W3DevTech/cloud-chromium') ||
+      (github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.repository.full_name == 'W3DevTech/cloud-chromium' &&
-      github.event.workflow_run.head_repository.full_name == 'W3DevTech/cloud-chromium' }}
+      github.event.workflow_run.head_repository.full_name == 'W3DevTech/cloud-chromium') }}
+    # One resume decision at a time, never cancelled, so the workflow_run path
+    # and the sweep cannot both start a build: the second one finds the first
+    # one's build in the run list (see the guard step and the wait after the
+    # dispatch). On the JOB, behind the `if`: a workflow-level group would be
+    # entered by the events of successful builds too, and those could replace
+    # a pending real resume.
+    concurrency:
+      group: macos-build-resume
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     permissions:
       actions: write
       contents: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Resume from the checkpoint when the build ran out of time
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           MAX_RESUMED_RUNS: "10"
-        run: |
-          set -euo pipefail
-          repo="$GITHUB_REPOSITORY"
-
-          # The resumed run builds the current main, so resume only while main
-          # still has the same native inputs: the Chromium fork pin and the
-          # macOS source patch. Commits that change neither do not matter.
-          native() {
-            printf '%s %s' \
-              "$(gh api "repos/$repo/contents/deps/chromium?ref=$1" --jq .sha)" \
-              "$(gh api "repos/$repo/contents/scripts/chromium/macos-source.patch?ref=$1" --jq .sha)"
-          }
-          if [[ "$(native "$HEAD_SHA")" != "$(native main)" ]]; then
-            echo "Main changed its native inputs since run $RUN_ID built $HEAD_SHA; not resuming"
-            exit 0
-          fi
-
-          if ! gh api "repos/$repo/actions/runs/$RUN_ID/artifacts" \
-              | jq -e 'any(.artifacts[]; .name == "chromium-build-checkpoint-macos" and .expired == false)' >/dev/null; then
-            echo "Run $RUN_ID uploaded no checkpoint; not resuming"
-            exit 0
-          fi
-
-          job_id="$(gh api "repos/$repo/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.name == "build") | .id')"
-          log="$RUNNER_TEMP/build.log"
-          # Newer gh refuses to print logs that contain terminal colour codes,
-          # so fetch the raw log with curl.
-          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/$repo/actions/jobs/$job_id/logs" -o "$log"
-          if ! grep -q 'CLOUD_CHROME_BUILD_INCOMPLETE: reason=job_deadline_checkpoint_reserve' "$log"; then
-            echo "Run $RUN_ID failed for a reason other than its time budget; not resuming"
-            grep -m5 -E 'CLOUD_CHROME_BUILD_INCOMPLETE|##\[error\]' "$log" || true
-            exit 0
-          fi
-          if grep -qE 'Build Failure: [0-9]+ done, [1-9][0-9]* failed' "$log"; then
-            echo "Run $RUN_ID had failing build steps; not resuming"
-            exit 0
-          fi
-
-          # Bound the chain: count earlier dispatched builds of this commit.
-          resumed="$(gh api "repos/$repo/actions/workflows/macos-fork-build.yml/runs?branch=main&head_sha=$HEAD_SHA&event=workflow_dispatch&per_page=100" \
-            --jq '.total_count')"
-          if (( resumed >= MAX_RESUMED_RUNS )); then
-            echo "Already $resumed dispatched macOS builds of $HEAD_SHA; not resuming again"
-            exit 0
-          fi
-
-          # Push and scheduled builds verify the app only; keep that for the
-          # resumed run. A dispatched run keeps the mode it was started with.
-          build_only=true
-          if [[ "$RUN_EVENT" == workflow_dispatch ]] && grep -qE 'CLOUD_CHROME_BUILD_ONLY: 0$' "$log"; then
-            build_only=false
-          fi
-
-          gh workflow run macos-fork-build.yml --repo "$repo" --ref main \
-            -f checkpoint_run_id="$RUN_ID" -f build_only="$build_only"
-          echo "Resumed from run $RUN_ID (build_only=$build_only, earlier dispatched runs: $resumed)"
+        run: bash infra/ci/macos-build-resume.sh

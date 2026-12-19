@@ -1,0 +1,54 @@
+name: Chromium patch check
+
+# Fails within a minute or two when scripts/chromium/macos-source.patch no
+# longer applies exactly to the pinned fork revision, instead of hours into the
+# macOS and Linux builds. Strict means no fuzz, no shifted lines (git apply
+# silently accepts offsets, this does not) and no whitespace errors. It fetches
+# only the files the patch touches, never a full Chromium checkout.
+on:
+  push:
+    paths:
+      - ".github/workflows/chromium-patch-check.yml"
+      - "deps/chromium"
+      - ".gitmodules"
+      - "scripts/chromium/macos-source.patch"
+      - "scripts/chromium/macos-source.patch.manifest"
+      - "scripts/chromium/patch-check.py"
+      - "scripts/chromium/fetch-sparse.sh"
+      - "scripts/chromium/check-pinned-patch.sh"
+      - "scripts/chromium/test-patch-check.py"
+  pull_request:
+    paths:
+      - ".github/workflows/chromium-patch-check.yml"
+      - "deps/chromium"
+      - ".gitmodules"
+      - "scripts/chromium/macos-source.patch"
+      - "scripts/chromium/macos-source.patch.manifest"
+      - "scripts/chromium/patch-check.py"
+      - "scripts/chromium/fetch-sparse.sh"
+      - "scripts/chromium/check-pinned-patch.sh"
+      - "scripts/chromium/test-patch-check.py"
+  workflow_dispatch:
+
+concurrency:
+  group: chromium-patch-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  strict-patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The gitlink is read from the commit; no submodule checkout is needed.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Test the checker against small fixtures
+        run: python3 scripts/chromium/test-patch-check.py
+
+      - name: Check the patch against the pinned fork revision
+        run: scripts/chromium/check-pinned-patch.sh

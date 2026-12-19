@@ -34,6 +34,8 @@ runs Chromium with a private profile volume.
 
 Pushing a valid `vYYYY-MM-DD` tag on a commit reachable from `main` starts the dated release workflow. It verifies the macOS and Linux packages before publishing downloadable Apple Silicon macOS and x86_64 Linux bundles, checksums and install notes to GitHub Releases. See [RELEASING.md](RELEASING.md). The macOS app is currently unsigned and not notarized.
 
+**Linux requirement:** x86_64 with glibc 2.25 or newer (Ubuntu 18.04 or Debian 10 and later), plus the usual desktop libraries such as GTK 3 and NSS. The release workflow computes the highest `GLIBC_x.y` symbol version needed by every ELF file in the final archive, records it in `BUILD-INFO.txt` and the release notes, and fails if it rises above the limit committed in [`infra/ci/linux-glibc-limit.txt`](infra/ci/linux-glibc-limit.txt) (v2026-12-17 needed 2.25). Raising the limit is a deliberate change made together with this text. CI opens the archive on Ubuntu 24.04 only; older distributions are not tested.
+
 ## Native browser
 
 The submodule pins a public W3Dev Chromium revision. The project-specific

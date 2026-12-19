@@ -1,0 +1,48 @@
+{
+ "run": {
+  "id": 50258646542,
+  "name": "macOS fork build and smoke",
+  "path": ".github/workflows/macos-fork-build.yml",
+  "event": "push",
+  "head_branch": "main",
+  "head_sha": "2b7a25c6d1e79968c099e9d24c69663fa6a50241",
+  "status": "completed",
+  "conclusion": "failure",
+  "run_attempt": 1,
+  "created_at": "2026-12-18T08:38:43Z",
+  "repository": {
+   "full_name": "W3DevTech/cloud-chromium"
+  },
+  "head_repository": {
+   "full_name": "W3DevTech/cloud-chromium"
+  }
+ },
+ "jobs": [
+  {
+   "id": 155011482169,
+   "name": "build",
+   "status": "completed",
+   "conclusion": "cancelled",
+   "runner_name": "",
+   "runner_id": 0,
+   "started_at": "2026-12-18T08:38:44Z",
+   "completed_at": "2026-12-18T08:53:46Z",
+   "labels": [
+    "macos-26"
+   ],
+   "steps": []
+  }
+ ],
+ "annotations": {
+  "155011482169": [
+   {
+    "annotation_level": "failure",
+    "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+   },
+   {
+    "annotation_level": "notice",
+    "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+   }
+  ]
+ }
+}

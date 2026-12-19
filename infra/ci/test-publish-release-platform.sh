@@ -22,9 +22,27 @@ esac
 GH
 chmod +x "$t/bin/gh"
 
+# The real package check opens a browser; infra/ci/test-package-smoke.sh covers it.
+cat > "$t/check-ok" <<'CHECK'
+#!/bin/sh
+tar -tzf "$1" ./cloudchromium-release.json >/dev/null || exit 1   # it must be handed the stamped archive
+mkdir -p "$2" && echo 2.25 > "$2/linux-glibc.txt"
+CHECK
+printf '#!/bin/sh\necho "package check refused the archive" >&2\nexit 1\n' > "$t/check-bad"
+chmod +x "$t/check-ok" "$t/check-bad"
+# A package that fails its check is never attached.
+if PATH="$t/bin:$PATH" GH_STATE="$t/state-bad" RELEASE_TAG=v2026-12-18 GITHUB_SHA="$(git rev-parse HEAD)" \
+  GITHUB_REPOSITORY=W3DevTech/cloud-chromium RUNNER_TEMP="$t/runner-bad" UPDATE_SIGNING_PUBLIC_KEY="$t/key.pub" \
+  CLOUDCHROMIUM_UPDATE_SIGNING_KEY="$(cat "$t/key.pem")" CLOUDCHROMIUM_LINUX_PACKAGE_CHECK="$t/check-bad" \
+  bash infra/ci/publish-release-platform.sh linux "$t/in" > "$t/log-bad" 2>&1; then
+  echo "a failing package check did not stop the release"; exit 1
+fi
+test ! -e "$t/state-bad" || { echo "a release was created for a package that failed its check"; exit 1; }
+grep -q 'refused the archive' "$t/log-bad"
+
 PATH="$t/bin:$PATH" GH_STATE="$t/state" RELEASE_TAG=v2026-12-18 GITHUB_SHA="$(git rev-parse HEAD)" \
   GITHUB_REPOSITORY=W3DevTech/cloud-chromium RUNNER_TEMP="$t/runner" UPDATE_SIGNING_PUBLIC_KEY="$t/key.pub" \
-  CLOUDCHROMIUM_UPDATE_SIGNING_KEY="$(cat "$t/key.pem")" \
+  CLOUDCHROMIUM_UPDATE_SIGNING_KEY="$(cat "$t/key.pem")" CLOUDCHROMIUM_LINUX_PACKAGE_CHECK="$t/check-ok" \
   bash infra/ci/publish-release-platform.sh linux "$t/in" > "$t/log" 2>&1 || { cat "$t/log"; exit 1; }
 
 a="$t/runner/release-assets-linux"
@@ -39,6 +57,8 @@ assert manifest["url"] == "https://github.com/W3DevTech/cloud-chromium/releases/
 assert manifest["size"] == os.path.getsize(asset)
 assert manifest["sha256"] == hashlib.sha256(open(asset, "rb").read()).hexdigest()
 PY
+grep -qx 'Linux glibc required: 2.25 or newer (committed limit; the release fails if a package needs more)' "$a/BUILD-INFO.txt"
+grep -qx 'Linux glibc needed by this package: 2.25' "$a/BUILD-INFO.txt"
 base64 -d "$a/update-linux-x86_64.json.sig" > "$t/sig"
 openssl pkeyutl -verify -rawin -pubin -inkey "$t/key.pub" -in "$a/update-linux-x86_64.json" -sigfile "$t/sig" >/dev/null
 echo "publish-release-platform: OK"

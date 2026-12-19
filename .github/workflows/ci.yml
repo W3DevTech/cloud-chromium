@@ -59,3 +59,33 @@ jobs:
         run: bun test ./apps ./packages ./services ./tests
       - name: Typecheck
         run: bun run typecheck
+  # Fast Linux-only checks of the CI scripts themselves. They need no browser,
+  # no network, no Bun and no Postgres; only python3, bash, git, openssl, zip,
+  # unzip and procps (pgrep), all present on ubuntu-24.04.
+  ci-scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+          persist-credentials: false
+      - name: Rerun sweep and decider (stateful fake GitHub API)
+        run: |
+          python3 -m unittest infra/ci/test-decide-rerun-unacquired.py
+          python3 -m unittest infra/ci/test-sweep-rerun-unacquired.py
+      - name: macOS resume step (real script, fake gh)
+        run: bash infra/ci/test-macos-build-resume.sh
+      - name: Chromium patch check
+        run: python3 scripts/chromium/test-patch-check.py
+      - name: Publish release platform script
+        run: bash infra/ci/test-publish-release-platform.sh
+      - name: Process-group watchdog (bounded) of the macOS package test
+        run: bash infra/ci/test-bounded.sh 300
+      - name: Shipped-package checks (launcher, glibc, macOS package script)
+        run: bash infra/ci/test-package-smoke.sh
+      - name: Shell syntax of the CI scripts
+        run: |
+          for f in infra/ci/*.sh; do bash -n "$f"; done
