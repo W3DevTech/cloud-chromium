@@ -54,6 +54,9 @@ export interface CloudAccountState {
   sandbox: CloudAccountSandbox;
   // "Profiles on your account": the account's profiles not yet on this device.
   accountProfiles: CloudAccountProfile[];
+  // This profile's synced data was deleted from the account: it does not sync
+  // until the person turns sync on again.
+  syncEnded: boolean;
   analytics: CloudAnalyticsState;
 }
 
@@ -74,6 +77,15 @@ export interface CloudAccountBrowserProxy {
 
   // Turns anonymous usage statistics on or off. Off deletes the random id.
   setAnalyticsEnabled(enabled: boolean): void;
+
+  // Deletes everything this profile stored on the account. Resolves to true
+  // when it is gone, false when it could not be deleted (the profile keeps
+  // syncing as before).
+  deleteProfileData(): Promise<boolean>;
+
+  // Turns sync on again for a profile whose synced data was deleted. It then
+  // syncs from nothing. The result arrives as a state change.
+  turnOnProfileSync(): void;
 }
 
 export class CloudAccountBrowserProxyImpl implements CloudAccountBrowserProxy {
@@ -95,6 +107,14 @@ export class CloudAccountBrowserProxyImpl implements CloudAccountBrowserProxy {
 
   setAnalyticsEnabled(enabled: boolean) {
     chrome.send('cloudAnalyticsSetEnabled', [enabled]);
+  }
+
+  deleteProfileData() {
+    return sendWithPromise<boolean>('cloudAccountDeleteProfileData');
+  }
+
+  turnOnProfileSync() {
+    chrome.send('cloudAccountTurnOnProfileSync');
   }
 
   static getInstance(): CloudAccountBrowserProxy {

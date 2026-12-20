@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "chrome/browser/cloud_chrome/command_bar/command_bar_suggestions.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace cloud_chrome::command_bar {
@@ -133,9 +134,15 @@ FakeCommandBarEnvironment::CreateSuggestionSource() {
 }
 
 bool FakeCommandBarEnvironment::OpenUrlInNewTab(std::string_view url,
-                                                uint32_t transition) {
+                                                uint32_t transition,
+                                                bool typed_internal_page) {
   host_showing_at_last_effect = host_ && host_->showing;
   if (!open_url_succeeds || !current_space) {
+    return false;
+  }
+  // The same sink rule as the production environment.
+  if (!IsAllowedSuggestionUrl(url) &&
+      !(typed_internal_page && IsAllowedTypedInternalUrl(url))) {
     return false;
   }
   opened_urls.push_back(OpenedUrl{std::string(url), transition});

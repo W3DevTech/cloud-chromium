@@ -4,9 +4,12 @@
 
 #include "chrome/browser/cloud_chrome/command_bar/command_bar_suggestions.h"
 
+#include <algorithm>
+#include <array>
 #include <set>
 #include <utility>
 
+#include "base/strings/string_util.h"
 #include "chrome/browser/cloud_chrome/command_bar/command_bar_lease_policy.h"
 #include "url/gurl.h"
 
@@ -16,6 +19,80 @@ bool IsAllowedSuggestionUrl(std::string_view url) {
   const GURL gurl(url);
   return gurl.is_valid() && gurl.SchemeIsHTTPOrHTTPS() && gurl.has_host() &&
          !gurl.has_username() && !gurl.has_password();
+}
+
+namespace {
+
+// chrome:// hosts the bar opens when the person types them. Deliberately
+// short; anything not listed (crash, kill, hang, gpucrash, quit, restart,
+// inducebrowsercrashforrealz, dino, net-internals, inspect, ...) goes to
+// search like any other text.
+constexpr auto kTypedInternalHosts = std::to_array<std::string_view>({
+    "about",
+    "bookmarks",
+    "cloud-chrome-status",
+    "downloads",
+    "extensions",
+    "flags",
+    "history",
+    "newtab",
+    "settings",
+    "version",
+});
+
+}  // namespace
+
+bool IsAllowedTypedInternalUrl(std::string_view url) {
+  const GURL gurl(url);
+  return gurl.is_valid() && gurl.SchemeIs("chrome") && gurl.has_host() &&
+         !gurl.has_username() && !gurl.has_password() && !gurl.has_port() &&
+         std::ranges::contains(kTypedInternalHosts, gurl.host());
+}
+
+bool IsWhatWasTyped(std::string_view destination, std::string_view typed_text) {
+  const std::string_view typed =
+      base::TrimWhitespaceASCII(typed_text, base::TRIM_ALL);
+  if (typed.empty() || destination.empty()) {
+    return false;
+  }
+  for (const char c : typed) {
+    // Plain printable ASCII only: no control characters (GURL drops tabs and
+    // new lines inside a URL) and nothing a normalization could rewrite into
+    // a different host.
+    if (static_cast<unsigned char>(c) < 0x20 ||
+        static_cast<unsigned char>(c) > 0x7e) {
+      return false;
+    }
+  }
+  // The address itself is written out: "chrome://" and a plain host name. User
+  // info, a port, a trailing dot, percent escapes, back slashes and the like
+  // are refused even when URL canonicalization would drop them and land on an
+  // allowlisted page.
+  constexpr std::string_view kPrefix = "chrome://";
+  if (!base::StartsWith(typed, kPrefix, base::CompareCase::INSENSITIVE_ASCII) ||
+      typed.find('\\') != std::string_view::npos) {
+    return false;
+  }
+  const std::string_view rest = typed.substr(kPrefix.size());
+  const std::string_view authority = rest.substr(0, rest.find_first_of("/?#"));
+  if (authority.empty()) {
+    return false;
+  }
+  for (const char c : authority) {
+    if (!base::IsAsciiAlpha(c) && !base::IsAsciiDigit(c) && c != '-') {
+      return false;
+    }
+  }
+  const GURL typed_url(typed);
+  const GURL dest(destination);
+  return typed_url.is_valid() && dest.is_valid() &&
+         typed_url.spec() == dest.spec();
+}
+
+bool IsAllowedTypedInternalDestination(std::string_view destination,
+                                       std::string_view typed_text) {
+  return IsAllowedTypedInternalUrl(destination) &&
+         IsWhatWasTyped(destination, typed_text);
 }
 
 std::vector<CommandBarRow> BuildSuggestionRows(
@@ -42,7 +119,14 @@ std::vector<CommandBarRow> BuildSuggestionRows(
     if (suggestion.has_post_content || suggestion.from_keyword) {
       continue;
     }
-    if (!IsAllowedSuggestionUrl(suggestion.destination_url)) {
+    // http(s) always; a chrome:// page only when it is on the allowlist and
+    // exactly what the person typed (never a completion or a search).
+    const bool typed_destination =
+        !suggestion.is_search &&
+        IsAllowedTypedInternalDestination(suggestion.destination_url,
+                                          context.typed_text);
+    if (!typed_destination &&
+        !IsAllowedSuggestionUrl(suggestion.destination_url)) {
       continue;
     }
     const GURL destination(suggestion.destination_url);
@@ -77,6 +161,7 @@ std::vector<CommandBarRow> BuildSuggestionRows(
           "Opening new pages from the bar is paused for this Space.";
     }
     row.url = destination.spec();
+    row.typed_destination = typed_destination;
     row.transition = suggestion.transition;
     rows.push_back(std::move(row));
   }

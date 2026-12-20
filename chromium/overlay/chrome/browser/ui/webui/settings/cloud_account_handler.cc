@@ -10,6 +10,8 @@
 #include "base/functional/bind.h"
 #include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
 #include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
+#include "chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h"
+#include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/common/referrer.h"
@@ -76,6 +78,14 @@ void CloudAccountHandler::RegisterMessages() {
       base::BindRepeating(&CloudAccountHandler::HandleSetAnalyticsEnabled,
                           base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
+      "cloudAccountDeleteProfileData",
+      base::BindRepeating(&CloudAccountHandler::HandleDeleteProfileData,
+                          base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
+      "cloudAccountTurnOnProfileSync",
+      base::BindRepeating(&CloudAccountHandler::HandleTurnOnProfileSync,
+                          base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
       "cloudAccountSignOut",
       base::BindRepeating(&CloudAccountHandler::HandleSignOut,
                           base::Unretained(this)));
@@ -128,7 +138,7 @@ void CloudAccountHandler::HandleSetAnalyticsEnabled(
   FireState();
 }
 
-base::DictValue CloudAccountHandler::BuildState() const {
+base::DictValue CloudAccountHandler::BuildState() {
   base::DictValue state;
   CloudAccountService* service = CloudAccountService::Get();
   CloudLauncherClient* client = CloudLauncherClient::Get();
@@ -158,6 +168,13 @@ base::DictValue CloudAccountHandler::BuildState() const {
     }
   }
   state.Set("accountProfiles", std::move(account_profiles));
+  // This profile's synced data was deleted: it does not sync until the person
+  // turns sync on again.
+  Profile* profile = Profile::FromWebUI(web_ui());
+  state.Set("syncEnded",
+            signed_in && profile &&
+                cloud_chrome::tab_sync::IsProfileSyncEnded(
+                    profile->GetPrefs(), service->subject_id()));
   // Usage statistics. Never the id, only whether the switch is on.
   base::DictValue analytics_state;
   cloud_chrome::analytics::AnalyticsService* analytics =
@@ -240,6 +257,41 @@ void CloudAccountHandler::HandleCreateProfile(const base::ListValue& args) {
       args[0].GetString(),
       base::BindOnce(&CloudAccountHandler::OnProfileCreated,
                      weak_factory_.GetWeakPtr()));
+}
+
+void CloudAccountHandler::HandleDeleteProfileData(
+    const base::ListValue& args) {
+  AllowJavascript();
+  CHECK_EQ(args.size(), 1U);
+  const std::string callback_id = args[0].GetString();
+  cloud_chrome::tab_sync::CloudTabSyncService* sync =
+      cloud_chrome::tab_sync::CloudTabSyncService::Get();
+  Profile* profile = Profile::FromWebUI(web_ui());
+  if (!sync || !profile) {
+    ResolveJavascriptCallback(base::Value(callback_id), base::Value(false));
+    return;
+  }
+  // The profile of this settings page, not another one the browser has open.
+  sync->DeleteProfileData(
+      profile, base::BindOnce(&CloudAccountHandler::OnProfileDataDeleted,
+                              weak_factory_.GetWeakPtr(), callback_id));
+}
+
+void CloudAccountHandler::HandleTurnOnProfileSync(const base::ListValue& args) {
+  AllowJavascript();
+  cloud_chrome::tab_sync::CloudTabSyncService* sync =
+      cloud_chrome::tab_sync::CloudTabSyncService::Get();
+  Profile* profile = Profile::FromWebUI(web_ui());
+  if (sync && profile) {
+    sync->TurnProfileSyncBackOn(profile);
+  }
+  FireState();
+}
+
+void CloudAccountHandler::OnProfileDataDeleted(const std::string& callback_id,
+                                               bool success) {
+  ResolveJavascriptCallback(base::Value(callback_id), base::Value(success));
+  FireState();
 }
 
 void CloudAccountHandler::OnProfileCreated(bool success) {

@@ -9,6 +9,7 @@
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/uuid.h"
@@ -400,6 +401,28 @@ std::optional<std::vector<SyncedProfile>> ParseProfilesResponse(
         .hidden = entry->FindBool("hidden").value_or(false)});
   }
   return result;
+}
+
+std::string BuildProfileDeletePath(std::string_view profile_sync_id) {
+  if (!IsValidProfileSyncId(profile_sync_id)) {
+    return std::string();
+  }
+  return base::StrCat({"/api/sync/profiles/", profile_sync_id, "/"});
+}
+
+std::vector<std::string> DeletedProfileIds(
+    const std::vector<SyncedProfile>& profiles) {
+  std::vector<std::string> result;
+  for (const SyncedProfile& profile : profiles) {
+    if (profile.deleted && IsValidProfileSyncId(profile.profile_sync_id)) {
+      result.push_back(profile.profile_sync_id);
+    }
+  }
+  return result;
+}
+
+bool IsProfileDeleteSuccess(int http_status) {
+  return http_status == 200 || http_status == 404;
 }
 
 }  // namespace cloud_chrome::tab_sync

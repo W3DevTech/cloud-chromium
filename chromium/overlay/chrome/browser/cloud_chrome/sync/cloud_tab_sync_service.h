@@ -95,6 +95,28 @@ class CloudTabSyncService
   void CreateProfileForSyncId(const std::string& profile_sync_id,
                               base::OnceCallback<void(bool)> callback);
 
+  // Deletes everything `profile` stored on the account: its Chromium sync data
+  // (history, bookmarks, passwords, ...) and its entry under "Profiles on your
+  // account" (DELETE /api/sync/profiles/<id>). The server ends the data at
+  // once, whatever the other devices do; no upload brings it back.
+  //
+  // When the account has answered, this device stops syncing the profile: its
+  // sync engine stops (and stays off until TurnProfileSyncBackOn()), "Sync open
+  // tabs" and "Show on my other devices" are off, the data type choices are
+  // back to the defaults and the profile's sync ID is forgotten, so turning sync
+  // on again starts a new, empty profile on the account. Every other device that has the profile
+  // does the same at its next poll (the account lists the profile as deleted).
+  // Nothing already on a device is removed.
+  //
+  // `callback` gets true when the data is gone, false when it is not (not
+  // signed in, no answer, refused). Only one deletion runs at a time.
+  void DeleteProfileData(Profile* profile,
+                         base::OnceCallback<void(bool)> callback);
+
+  // Turns sync on again for a profile whose sync data was deleted: it syncs
+  // from nothing, under a new ID, as soon as its sync engine starts.
+  void TurnProfileSyncBackOn(Profile* profile);
+
   // Whether the user turned "Sync open tabs" on for `profile` (the pref),
   // regardless of sign-in.
   static bool IsTabSyncEnabled(Profile* profile);
@@ -158,6 +180,14 @@ class CloudTabSyncService
   void OnDevicesPolled(std::optional<std::string> body, int status);
   void OnProfilesPolled(std::optional<std::string> body, int status);
 
+  void OnProfileDataDeleted(base::WeakPtr<Profile> profile,
+                            std::optional<std::string> body,
+                            int status);
+  // Stops syncing `profile` on this device (see DeleteProfileData()).
+  void EndProfileSync(Profile* profile);
+  // Ends the sync of every local profile that the account lists as deleted.
+  void EndSyncOfDeletedProfiles(const std::vector<SyncedProfile>& account_list);
+
   void BecomeInactive();
   void ScheduleTick();
   void RememberBoundProfile(const std::string& profile_sync_id);
@@ -192,6 +222,10 @@ class CloudTabSyncService
   std::unique_ptr<network::SimpleURLLoader> profiles_up_loader_;
   std::unique_ptr<network::SimpleURLLoader> devices_loader_;
   std::unique_ptr<network::SimpleURLLoader> profiles_down_loader_;
+  std::unique_ptr<network::SimpleURLLoader> profile_delete_loader_;
+  // The caller of the running DeleteProfileData(); run with false when sync
+  // becomes inactive first.
+  base::OnceCallback<void(bool)> profile_delete_callback_;
 
   base::OneShotTimer tick_timer_;
   base::ObserverList<Observer> observers_;

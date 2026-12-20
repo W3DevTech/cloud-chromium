@@ -378,6 +378,7 @@ CommandBarSnapshot CommandBarService::BuildSnapshot(std::string_view text,
       .query = &query,
       .cloud_tabs = cloud_result_ ? &*cloud_result_ : nullptr,
       .move = move_source_ ? &move_ : nullptr,
+      .typed_text = text,
   };
 
   std::vector<CommandBarRow> rows;
@@ -472,6 +473,7 @@ CommandBarSnapshot CommandBarService::FinishSnapshot(
         .tab_id = row.tab_id,
         .url = row.url,
         .transition = row.transition,
+        .typed_destination = row.typed_destination,
         .cloud = row.cloud,
         .move = row.move,
         .key = key,
@@ -597,7 +599,12 @@ CommandBarService::ExecuteResult CommandBarService::ExecuteRow(
       // Policy P1 was evaluated above on fresh facts. The destination was
       // filtered when the row was built and is checked again here: the
       // allowlist applies at render and at execute.
-      if (!IsAllowedSuggestionUrl(target.url)) {
+      // A chrome:// destination runs only when it is on the allowlist and is
+      // still exactly what the person typed in the current query.
+      const bool typed_internal =
+          target.typed_destination &&
+          IsAllowedTypedInternalDestination(target.url, last_query_text_);
+      if (!typed_internal && !IsAllowedSuggestionUrl(target.url)) {
         return Reject(CommandBarErrorCode::kBlockedUrl);
       }
       // The snapshot was rendered for one Space; if the window now resolves
@@ -611,7 +618,8 @@ CommandBarService::ExecuteResult CommandBarService::ExecuteRow(
       // Close first, then navigate, so the new tab takes focus from a closed
       // bar rather than racing its dismissal.
       Hide();
-      if (!environment_->OpenUrlInNewTab(target.url, target.transition)) {
+      if (!environment_->OpenUrlInNewTab(target.url, target.transition,
+                                         typed_internal)) {
         return Reject(CommandBarErrorCode::kWindowGone);
       }
       return ExecuteResult{};
@@ -813,7 +821,8 @@ CommandBarService::ExecuteResult CommandBarService::ExecuteRemoteTab(
   }
   // Close first, then open, so the new tab takes focus from a closed bar.
   Hide();
-  if (!environment_->OpenUrlInNewTab(target.url, target.transition)) {
+  if (!environment_->OpenUrlInNewTab(target.url, target.transition,
+                                     /*typed_internal_page=*/false)) {
     return Reject(CommandBarErrorCode::kWindowGone);
   }
   return ExecuteResult{};
@@ -856,7 +865,8 @@ CommandBarService::ExecuteResult CommandBarService::ExecuteRemoteTabMove(
        environment_->ListOpenTabs()) {
     existing.insert(tab.tab_id);
   }
-  if (!environment_->OpenUrlInNewTab(target.url, target.transition)) {
+  if (!environment_->OpenUrlInNewTab(target.url, target.transition,
+                                     /*typed_internal_page=*/false)) {
     return Reject(CommandBarErrorCode::kWindowGone);
   }
   if (host_ && host_->IsShowing()) {

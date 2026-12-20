@@ -330,7 +330,7 @@ index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..b073de794f8bf0d5d543a84aa1cf62df
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 9a3e612b5203b112d7aa874489940a4b32c2bce7..7f846979283f40244ef5aff82d48d1f68a90c973 100644
+index 9a3e612b5203b112d7aa874489940a4b32c2bce7..7e56a46ae556e0fdcf3d8be4fc2def6ae5ac75b1 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -26,6 +26,14 @@
@@ -367,7 +367,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..7f846979283f40244ef5aff82d48d1f6
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -2151,6 +2171,17 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -2151,6 +2171,19 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -382,6 +382,8 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..7f846979283f40244ef5aff82d48d1f6
 +  registry->RegisterStringPref(prefs::kCloudChromeProfileSyncIdOwner,
 +                               std::string());
 +  registry->RegisterDictionaryPref(prefs::kCloudChromeProfileSyncIdsByAccount);
++  registry->RegisterStringPref(prefs::kCloudChromeProfileSyncEnded,
++                               std::string());
    // User prefs. Please keep this list alphabetized.
    AccessibilityLabelsService::RegisterProfilePrefs(registry);
    registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
@@ -1157,10 +1159,10 @@ index ecd7c6bc70e4944ecc15b65627273436b4b8e93d..66192ccb1da8175bfc6bad3935d5973c
  inline constexpr char kEnableBookmarkUndo[] = "enable-bookmark-undo";
  
 diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
-index 86920468b63b618e4ae7383424047f1a9cfd46a7..e30fe271215d169ad90d18eecdb779280197bee1 100644
+index 86920468b63b618e4ae7383424047f1a9cfd46a7..e28d7f876028346514eb23f03a161b99d42f500c 100644
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
-@@ -3166,6 +3166,59 @@ inline constexpr char kCpuPerformanceTierOverride[] =
+@@ -3166,6 +3166,67 @@ inline constexpr char kCpuPerformanceTierOverride[] =
  // Value indicating that the CPU performance tier has not been overridden.
  inline constexpr int kCpuPerformanceTierOverrideNone = -1;
  
@@ -1205,6 +1207,14 @@ index 86920468b63b618e4ae7383424047f1a9cfd46a7..e30fe271215d169ad90d18eecdb77928
 +// own (kCloudChromeProfileSyncIdsByAccount), not this one.
 +inline constexpr char kCloudChromeProfileSyncIdOwner[] =
 +    "cloud_chrome.profile_sync_id_owner";
++
++// Cloud Chromium: the subject of the account whose sync data this profile
++// deleted ("Delete this profile's synced data") or that another device deleted.
++// While it is the signed-in account, the profile does not sync at all (the
++// sync account source reports no account) until the person turns sync on
++// again, which clears it. Empty when sync was never ended.
++inline constexpr char kCloudChromeProfileSyncEnded[] =
++    "cloud_chrome.profile_sync_ended";
 +
 +// Cloud Chromium: dictionary of account subject to the profile sync ID this
 +// profile uses on that account. Switching back to an account finds its ID.

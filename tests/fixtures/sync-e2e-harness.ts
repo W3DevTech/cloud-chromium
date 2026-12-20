@@ -1,5 +1,6 @@
 // Building blocks for tests/integration/sync-e2e.ts: a throwaway database, the
 // real launcher served on loopback, accounts, and built browsers driven over CDP.
+import { spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
@@ -410,7 +411,21 @@ export interface InstallOptions {
   launcherOrigin: string;
   /** Names the profile's sync ID before the first start, so another install can share it. */
   profileSyncId?: string;
+  /** Extra environment of the browser, for example the fake clock of {@link fakeClockEnvironment}. */
+  env?: Record<string, string>;
   headless: boolean;
+}
+
+/**
+ * Compiles the test-only clock shim (fake-time.c) into `directory` and returns the environment that
+ * makes a browser's wall clock run `offsetSeconds` ahead (negative: behind). That is how a test gets
+ * history that is days old through the browser's own history and sync code.
+ */
+export function fakeClockEnvironment(directory: string, offsetSeconds: number): Record<string, string> {
+  const library = join(directory, "fake-time.so");
+  const result = spawnSync("cc", ["-shared", "-fPIC", "-O2", "-o", library, new URL("./fake-time.c", import.meta.url).pathname, "-ldl"], { encoding: "utf8" });
+  if (result.status !== 0) throw new Error("could not compile the fake clock: " + result.stderr);
+  return { LD_PRELOAD: library, CC_FAKE_TIME_OFFSET_SECONDS: String(offsetSeconds) };
 }
 
 // Browser sign-in redirects to one fixed loopback port, so only one sign-in may run at a time.
@@ -429,6 +444,7 @@ export class Install {
     }
     const browser = await TestBrowser.launch({
       name: options.name, binary: options.binary, profileDir, headless: options.headless,
+      ...(options.env === undefined ? {} : { env: options.env }),
       flags: [
         "--enable-cloud-browsing", `--cloudchromium-launcher-origin-for-testing=${options.launcherOrigin}`,
         "--host-resolver-rules=MAP *.sync.test 127.0.0.1",
@@ -471,6 +487,8 @@ export class Install {
   async accountState(): Promise<{
     signedIn: boolean; linked: boolean; email: string; message: string; linkError: string;
     accountProfiles: Array<{ profileSyncId: string; name: string }>;
+    /** The profile's synced data was deleted from the account; it does not sync until sync is turned on again. */
+    syncEnded: boolean;
   }> {
     return JSON.parse(await this.browser.run<string>(this.settings,
       "return JSON.stringify(deepQuery('settings-cloud-account-page').state_)"));
@@ -543,9 +561,19 @@ export class Install {
   }
 
   // Bookmarks, in the bookmark bar (the synced tree).
-  async addBookmark(title: string, url: string): Promise<string> {
+  /** `parentId` '5' is the account's bookmark bar (the synced tree), '1' the device's own. */
+  async addBookmark(title: string, url: string, parentId = "5"): Promise<string> {
     return await this.browser.run<string>(this.probe,
-      `return (await chrome.bookmarks.create({ parentId: '5', title: ${JSON.stringify(title)}, url: ${JSON.stringify(url)} })).id`);
+      `return (await chrome.bookmarks.create({ parentId: ${JSON.stringify(parentId)}, title: ${JSON.stringify(title)}, url: ${JSON.stringify(url)} })).id`);
+  }
+  /** The id of the account's bookmark bar (the node that syncs), or undefined while the account has none. */
+  async accountBookmarkBar(): Promise<string | undefined> {
+    return await this.browser.run<string | undefined>(this.probe, `
+      const nodes = [];
+      const walk = (node) => { nodes.push(node); for (const child of node.children ?? []) walk(child); };
+      for (const root of await chrome.bookmarks.getTree()) walk(root);
+      const bar = nodes.find((node) => node.folderType === 'bookmarks-bar' && node.syncing === true);
+      return bar ? bar.id : undefined;`);
   }
   async removeBookmark(id: string): Promise<void> {
     await this.browser.run(this.probe, `await chrome.bookmarks.remove(${JSON.stringify(id)}); return 1`);
@@ -609,6 +637,155 @@ export class Install {
         button.click();
         return true`), `${this.name} "Remove from history" menu item`, 15_000);
       await Bun.sleep(1000);
+    } finally {
+      await this.browser.close(page);
+    }
+  }
+
+  /**
+   * Opens the account section of Settings in a new tab with the page's console watched from before it
+   * loads (uncaught exceptions, console.error and assert, errors the browser reports for the page) and
+   * runs `steps` on it. Returns what the page reported while `steps` ran.
+   */
+  async withAccountPage(steps: (run: (body: string) => Promise<any>, shot: (name: string) => Promise<void>) => Promise<void>): Promise<string[]> {
+    const target = await this.browser.open("about:blank");
+    const cdp = await connectCdp(target.webSocketDebuggerUrl);
+    const errors: string[] = [];
+    cdp.onEvent((method, params) => {
+      if (method === "Runtime.exceptionThrown") {
+        const details = params.exceptionDetails ?? {};
+        errors.push("exception: " + (details.exception?.description ?? details.text) + " at " + (details.url ?? "") + ":" + details.lineNumber);
+      } else if (method === "Runtime.consoleAPICalled" && (params.type === "error" || params.type === "assert")) {
+        errors.push("console." + params.type + ": " + (params.args ?? []).map((arg: any) => arg.value ?? arg.description ?? "").join(" "));
+      } else if (method === "Log.entryAdded" && params.entry?.level === "error") {
+        errors.push("log: " + params.entry.text + " " + (params.entry.url ?? ""));
+      }
+    });
+    try {
+      for (const domain of ["Runtime", "Log", "Page"]) await cdp.call(domain + ".enable");
+      await cdp.call("Page.navigate", { url: "chrome://settings/cloudAccount" });
+      const run = async (body: string) => {
+        const response = await cdp.call("Runtime.evaluate", {
+          expression: `(async () => { ${DEEP_QUERY}\n${body}\n})()`, returnByValue: true, awaitPromise: true,
+        });
+        if (response.exceptionDetails) throw new Error("evaluation failed: " + JSON.stringify(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text));
+        return response.result?.value;
+      };
+      await waitFor(async () => await run("return !!deepQuery('settings-cloud-account-page')?.state_"), `${this.name} account page`, 30_000);
+      // CLOUD_CHROME_TEST_EVIDENCE: a directory that gets a screenshot of the steps that ask for one.
+      const shot = async (name: string) => {
+        const directory = process.env.CLOUD_CHROME_TEST_EVIDENCE;
+        if (!directory) return;
+        await mkdir(directory, { recursive: true });
+        const image = await cdp.call("Page.captureScreenshot", { format: "png" });
+        await writeFile(join(directory, `${this.name}-${name}.png`), Buffer.from(image.data, "base64"));
+      };
+      await steps(run, shot);
+      return errors;
+    } finally {
+      cdp.socket.close();
+      await this.browser.close(target);
+    }
+  }
+
+  /** "Turn on sync" in the account section, shown for a profile whose synced data was deleted. */
+  async turnOnProfileSync(): Promise<void> {
+    await this.browser.run(this.settings, "deepQuery('#turnOnProfileSync').click(); return 1");
+    await waitFor(async () => !(await this.accountState()).syncEnded, `${this.name} sync turned on again`, 30_000);
+    await waitFor(async () => await this.browser.run<boolean>(
+      this.settings, "const c = deepQuery('settings-sync-controls'); return !!(c && c.syncPrefs)"), `${this.name} sync controls`, 60_000);
+  }
+
+  /** The text the account section shows for the "Show this profile on my other devices" switch. */
+  async profileSyncSwitchText(): Promise<{ label: string; subLabel: string }> {
+    return JSON.parse(await this.browser.run<string>(this.settings, `
+      const toggle = deepQuery('#profileSync');
+      return JSON.stringify({ label: toggle.label, subLabel: toggle.subLabel });`));
+  }
+
+  /**
+   * "Delete this profile's synced data" the way a person does it: the button in the account section,
+   * the confirmation dialog, "Delete from account". With `confirm` false the dialog is cancelled
+   * instead. Returns the page's console errors.
+   */
+  async deleteProfileData(options: { confirm: boolean }): Promise<string[]> {
+    return await this.withAccountPage(async (run, shot) => {
+      await waitFor(() => run("const b = deepQuery('#deleteProfileData'); return !!b && b.checkVisibility()"), `${this.name} delete button`, 30_000);
+      await shot("1-account-section");
+      await run("deepQuery('#deleteProfileData').click(); return 1");
+      await waitFor(() => run("const d = deepQuery('#deleteProfileDataDialog'); return !!d && d.open && !!deepQuery('#deleteProfileDataBody')"), `${this.name} confirmation`, 15_000);
+      await shot(options.confirm ? "2-confirmation" : "2-confirmation-to-cancel");
+      if (!options.confirm) {
+        await run("deepQuery('#cancelDeleteProfileData').click(); return 1");
+        await waitFor(() => run("return !deepQuery('#deleteProfileDataDialog')"), `${this.name} dialog closed`, 15_000);
+        return;
+      }
+      await run("deepQuery('#confirmDeleteProfileData').click(); return 1");
+      await waitFor(() => run("return !!deepQuery('#deleteProfileDataDone')"), `${this.name} deletion confirmed on the page`, 60_000);
+      await waitFor(() => run("return !deepQuery('#deleteProfileDataDialog')"), `${this.name} dialog closed`, 15_000);
+      await shot("3-after-deletion");
+    });
+  }
+
+  /**
+   * "Clear browsing data" the way a person does it: chrome://settings/clearBrowserData, pick the time
+   * range chip, tick exactly the data types asked for, press "Delete data". That is
+   * BrowsingDataRemover with the chosen range, not chrome.browsingData.
+   * `timePeriod` is the TimePeriod enum: 0 last hour, 1 last day, 2 last week, 3 last four weeks,
+   * 4 all time, 6 last fifteen minutes.
+   */
+  async clearBrowsingData(options: { timePeriod: number; history: boolean }): Promise<void> {
+    const page = await this.browser.open("chrome://settings/clearBrowserData");
+    const step = (body: string) => this.browser.run<boolean>(page, body);
+    try {
+      await waitFor(() => step(`
+        const dialog = deepQuery('settings-clear-browsing-data-dialog');
+        const button = dialog?.shadowRoot?.querySelector('#deleteButton');
+        return !!button && button.checkVisibility() && !!dialog.shadowRoot.querySelector('settings-clear-browsing-data-time-picker');`),
+      `${this.name} clear browsing data dialog`, 30_000);
+      // The time range: a chip, or an entry of the "More" menu.
+      await waitFor(() => step(`
+        const dialog = deepQuery('settings-clear-browsing-data-dialog');
+        const picker = dialog.shadowRoot.querySelector('settings-clear-browsing-data-time-picker');
+        const value = ${JSON.stringify(String(options.timePeriod))};
+        const chip = picker.shadowRoot.querySelector('cr-chip[data-time-period="' + value + '"]');
+        if (chip) { if (!chip.hasAttribute('selected')) chip.click(); return chip.hasAttribute('selected') || true; }
+        const entry = picker.shadowRoot.querySelector('button.dropdown-item[data-time-period="' + value + '"]');
+        if (!entry) {
+          // Open the "More" menu once; it renders lazily, so the entry shows up on a later try.
+          if (!picker.shadowRoot.querySelector('cr-action-menu')) picker.shadowRoot.querySelector('#moreButton').click();
+          return false;
+        }
+        entry.click();
+        return true`), `${this.name} time range ${options.timePeriod}`, 15_000);
+      await waitFor(() => step(`
+        const dialog = deepQuery('settings-clear-browsing-data-dialog');
+        const picker = dialog.shadowRoot.querySelector('settings-clear-browsing-data-time-picker');
+        return picker.getSelectedTimePeriod() === ${options.timePeriod}`), `${this.name} time range selected`, 10_000);
+      // Only the wanted data types: the checkboxes live in the dialog and in its "more options" list.
+      await step(`
+        const dialog = deepQuery('settings-clear-browsing-data-dialog');
+        const more = dialog?.shadowRoot?.querySelector('#showMoreButton');
+        if (more && more.checkVisibility() && !dialog?.shadowRoot?.querySelector('#moreOptionsList')?.checkVisibility()) more.click();
+        return true`);
+      await waitFor(() => step(`
+        const dialog = deepQuery('settings-clear-browsing-data-dialog');
+        const boxes = [...dialog.shadowRoot.querySelectorAll('settings-checkbox[no-set-pref]')];
+        if (boxes.length === 0) return false;
+        for (const box of boxes) {
+          const want = box.prefKey === 'browser.clear_data.browsing_history' ? ${options.history} : false;
+          if (box.checked !== want) box.shadowRoot.querySelector('cr-checkbox').click();
+        }
+        return boxes.every((box) => box.checked === (box.prefKey === 'browser.clear_data.browsing_history' ? ${options.history} : false))`),
+      `${this.name} data types`, 15_000);
+      await step(`
+        const dialog = deepQuery('settings-clear-browsing-data-dialog');
+        dialog.shadowRoot.querySelector('#deleteButton').click();
+        return true`);
+      await waitFor(() => step(`
+        const dialog = deepQuery('settings-clear-browsing-data-dialog');
+        return !dialog || !dialog?.shadowRoot?.querySelector('#deleteBrowsingDataDialog')?.open`), `${this.name} deletion done`, 30_000);
+      await Bun.sleep(500);
     } finally {
       await this.browser.close(page);
     }

@@ -1,0 +1,38 @@
+launcher http://127.0.0.1:45389, browser /data/chromium-160/src/out/Release/CloudChromium
+scenario 1: one account on two installs
+  ok  two installs signed in and linked to one account
+  ok  only open tabs sync until the person turns more on
+  ok  bookmarks: added in A, present in B
+  ok  reading list: added in A, present in B
+  ok  history: a page visited in A is in B's history
+  ok  autofill: an address saved in A (Settings) is in B
+  ok  open tabs: A's tab is under Tabs from other devices in B
+  ok  preferences: the Home button setting changed in A reaches B
+  ok  passwords (keystore encryption): saved in A, readable in B
+  ok  changes flow both ways (bookmarks, reading list)
+  ok  a deleted bookmark is deleted in the other install
+  ok  clearing history: the server has no live history row for the cleared page, and still has the other
+(node:4163889) TimeoutNegativeWarning: -7264.031539051037 is a negative number.
+Timeout duration was set to 1.
+(Use `bun --trace-warnings ...` to show where the warning was created)
+  ok  clearing a page reached by a client redirect: neither the destination nor the redirect source stays live on the server
+  ok  a new install on the account gets the uncleared page and not the cleared one
+  ok  a new install has no visits to the cleared client redirect's source or destination
+  ok  server: the password is not stored in plaintext
+scenario 2: a second account
+  ok  a second account sees none of the first account's bookmarks, reading list, history, tabs, preferences or passwords
+  ok  the first account's profile ID is useless to another account (not registered, nothing read or written)
+scenario 3: a custom passphrase
+  ok  custom passphrase set in D
+  ok  a second install is asked for the passphrase and reads nothing before it
+  ok  a wrong passphrase is refused
+  ok  bookmarks: readable in E after the passphrase
+  ok  passwords (custom passphrase): saved in D, readable in E after the passphrase
+  ok  reading list (custom passphrase): present in E
+  ok  open tabs (custom passphrase): D's tab is under Tabs from other devices in E
+  ok  preferences (custom passphrase): present in E
+  ok  history stops syncing under a custom passphrase, as in Chrome (nothing in E, no new rows on the server)
+  ok  server: with a custom passphrase none of the data is stored readable
+
+verified 28 checks
+exit 0

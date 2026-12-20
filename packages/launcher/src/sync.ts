@@ -63,7 +63,8 @@ export interface SyncStore {
    * Drops snapshots of installs not seen since `cutoffMs`, snapshots of installs
    * no longer linked to their account, and profile tombstones older than the
    * cutoff, and Chromium sync data of profiles with no row on any account (a
-   * deleted profile keeps its data until its tombstone is that old) and history
+   * profile deleted by an upload keeps its data until its tombstone is that old; one deleted with
+   * `DELETE /api/sync/profiles/<id>` has none left) and history
    * entities past their retention. Returns how many snapshots went.
    */
   reap(cutoffMs: number): Promise<number>;
@@ -81,7 +82,19 @@ export interface SyncStore {
    * account, and SyncProfileLimitError if the account would pass SYNC_MAX_PROFILES.
    */
   upsertProfiles(userId: string, profiles: ProfileUpsert[], nowMs: number): Promise<void>;
+  /**
+   * Ends a profile of the account now: its row becomes a tombstone (`deleted`, not
+   * hidden, with a neutral name and picture, so nothing about it is kept) and no
+   * upload can undelete it. `deleted` also when it already was; `not_found` when
+   * the account has no such profile, whoever else might own the ID. The profile's
+   * Chromium sync data is removed by the caller (SyncProtocolServer.deleteProfileData);
+   * this is only the part that stops the account from using the ID.
+   */
+  deleteProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"deleted" | "not_found">;
 }
+
+/** What a deleted profile is called on the account; its own name and picture are not kept. */
+export const DELETED_PROFILE_NAME = "Deleted profile";
 
 export class SyncValidationError extends Error {}
 
@@ -270,8 +283,25 @@ export class MemorySyncStore implements SyncStore {
       throw new SyncProfileLimitError();
     }
     for (const profile of profiles) {
-      this.profiles.set(userId + "\0" + profile.profileSyncId, { userId, ...profile, hidden: profile.hidden ?? false, updatedAtMs: nowMs });
+      const key = userId + "\0" + profile.profileSyncId;
+      // A deleted profile stays deleted: no upload brings it back.
+      const existing = this.profiles.get(key);
+      if (existing?.deleted === true) {
+        this.profiles.set(key, { ...existing, updatedAtMs: nowMs });
+        continue;
+      }
+      this.profiles.set(key, { userId, ...profile, hidden: profile.hidden ?? false, updatedAtMs: nowMs });
     }
+  }
+
+  async deleteProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"deleted" | "not_found"> {
+    const key = userId + "\0" + profileSyncId.toLowerCase();
+    const row = this.profiles.get(key);
+    if (row === undefined) return "not_found";
+    if (!row.deleted) {
+      this.profiles.set(key, { ...row, name: DELETED_PROFILE_NAME, avatarIndex: 0, deleted: true, hidden: false, updatedAtMs: nowMs });
+    }
+    return "deleted";
   }
 }
 
@@ -328,8 +358,9 @@ export class DrizzleSyncStore implements SyncStore {
     await this.db.delete(accountProfile)
       .where(and(eq(accountProfile.deleted, true), lt(accountProfile.updatedAt, cutoff)));
     // Chromium sync data (entities go with it, by cascade) of profiles no account has a row for. A
-    // deleted profile keeps its data, for the same grace period as its tombstone, so a mistaken
-    // delete (or another install that still syncs it) does not lose data at once.
+    // profile deleted by an upload keeps its data, for the same grace period as its tombstone, so a
+    // mistaken delete (or another install that still syncs it) does not lose data at once. The
+    // explicit delete (`DELETE /api/sync/profiles/<id>`) purges the data itself.
     const listed = this.db.select({ one: sql`1` }).from(accountProfile).where(
       eq(accountProfile.profileSyncId, syncProfileState.profileSyncId)
     );
@@ -418,9 +449,13 @@ export class DrizzleSyncStore implements SyncStore {
           .values(profiles.map((profile) => ({ userId, ...profile, hidden: profile.hidden ?? false, updatedAt })))
           .onConflictDoUpdate({
             target: [accountProfile.userId, accountProfile.profileSyncId],
+            // A deleted profile stays deleted, as it was left (no upload brings it back or renames it).
             set: {
-              name: sql`excluded.name`, avatarIndex: sql`excluded.avatar_index`,
-              deleted: sql`excluded.deleted`, hidden: sql`excluded.hidden`, updatedAt
+              name: sql`case when ${accountProfile.deleted} then ${accountProfile.name} else excluded.name end`,
+              avatarIndex: sql`case when ${accountProfile.deleted} then ${accountProfile.avatarIndex} else excluded.avatar_index end`,
+              deleted: sql`${accountProfile.deleted} or excluded.deleted`,
+              hidden: sql`case when ${accountProfile.deleted} then ${accountProfile.hidden} else excluded.hidden end`,
+              updatedAt
             }
           });
       } catch (error) {
@@ -430,6 +465,21 @@ export class DrizzleSyncStore implements SyncStore {
         }
         throw error;
       }
+    });
+  }
+
+  async deleteProfile(userId: string, profileSyncId: string, nowMs: number): Promise<"deleted" | "not_found"> {
+    const id = profileSyncId.toLowerCase();
+    return this.withAccountLock(userId, async (db) => {
+      const [row] = await db.select({ deleted: accountProfile.deleted }).from(accountProfile)
+        .where(and(eq(accountProfile.userId, userId), eq(accountProfile.profileSyncId, id))).limit(1);
+      if (row === undefined) return "not_found";
+      if (!row.deleted) {
+        await db.update(accountProfile)
+          .set({ name: DELETED_PROFILE_NAME, avatarIndex: 0, deleted: true, hidden: false, updatedAt: new Date(nowMs) })
+          .where(and(eq(accountProfile.userId, userId), eq(accountProfile.profileSyncId, id)));
+      }
+      return "deleted";
     });
   }
 }

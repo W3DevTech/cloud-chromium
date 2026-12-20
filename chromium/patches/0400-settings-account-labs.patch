@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index c8b580b62400227c47a3f36b1383708f6da183f5..4560a7369c5868a6c52c0a1dd6392e0de0941dde 100644
+index c8b580b62400227c47a3f36b1383708f6da183f5..8bd843c6f3e77e085674676296c651bf64385554 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -211,6 +211,12 @@
@@ -21,7 +21,7 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..4560a7369c5868a6c52c0a1dd6392e0d
      <message name="IDS_SETTINGS_CTRL_TAB_MRU" desc="Label for the checkbox which enables or disables switching between the two most recently used tabs with Ctrl+Tab.">
        Switch between two most recently used tabs with Ctrl+Tab
      </message>
-@@ -952,6 +958,115 @@
+@@ -952,6 +958,151 @@
        Please enter a shorter URL
      </message>
  
@@ -118,11 +118,47 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..4560a7369c5868a6c52c0a1dd6392e0d
 +    <message name="IDS_SETTINGS_CLOUD_ANALYTICS_BLOCKED" desc="Cloud Chromium: Shown instead of the usage statistics switch when this browser was started for automation or tests, which never send statistics.">
 +      Usage statistics are never sent from automated or test launches, so they cannot be turned on in this one.
 +    </message>
-+    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC" desc="Cloud Chromium: Label for the toggle that lists this profile under Profiles on your account.">
-+      Sync this profile
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC" desc="Cloud Chromium: Label for the toggle that lists this profile under Profiles on your account on the other devices. It only hides or shows the profile; it does not stop syncing or delete anything.">
++      Show this profile on my other devices
 +    </message>
-+    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC_DESCRIPTION" desc="Cloud Chromium: Sub-label for the Sync this profile toggle.">
-+      This profile's name and picture are listed on your other devices, which can create a matching profile. Turning it off only hides it from that list: the profile's synced data stays on your account and keeps syncing, and nothing is deleted. Applies while you are signed in.
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC_DESCRIPTION" desc="Cloud Chromium: Sub-label for the toggle that shows this profile on the other devices. Says plainly that turning it off only hides the profile.">
++      Lists this profile's name and picture under "Profiles on your account" on your other devices, so you can add a matching profile there. Turning this off only hides it from that list. It does not stop this profile from syncing and does not delete anything from your account. To remove its data from your account, use "Delete synced data" below.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA" desc="Cloud Chromium: Label of the row with the button that deletes this profile's synced data from the account.">
++      Delete this profile's synced data
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_DESCRIPTION" desc="Cloud Chromium: Sub-label of the delete synced data row. Says what is deleted and what is not.">
++      Permanently deletes what this profile has synced to your account: history, bookmarks, passwords, open tabs and the rest. Syncing stops for this profile on all your devices until you turn it on again. Each device keeps the history of the pages visited on it. History that came from your other devices, and bookmarks, passwords and other items kept in your account storage, are removed from the devices that have this profile.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_BUTTON" desc="Cloud Chromium: Button that opens the confirmation for deleting this profile's synced data.">
++      Delete synced data
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_TITLE" desc="Cloud Chromium: Title of the confirmation dialog for deleting this profile's synced data from the account.">
++      Delete this profile's synced data?
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_BODY" desc="Cloud Chromium: Body of the confirmation dialog for deleting this profile's synced data from the account.">
++      This permanently deletes everything this profile has synced to your CloudChromium account: history, bookmarks, passwords, open tabs, settings and the rest. It cannot be undone. This profile stops syncing here and on your other devices, and it is removed from "Profiles on your account". Each device keeps the history of the pages visited on it, but history that came from your other devices, and bookmarks, passwords and other items kept in your account storage, are removed from the devices that have this profile. You can turn sync on again later; it then starts from nothing.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_CONFIRM" desc="Cloud Chromium: Button in the confirmation dialog that deletes this profile's synced data from the account.">
++      Delete from account
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_DELETING" desc="Cloud Chromium: Shown on the delete button while the account is deleting this profile's synced data.">
++      Deleting...
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_FAILED" desc="Cloud Chromium: Shown when this profile's synced data could not be deleted from the account.">
++      Could not delete the synced data. Nothing was changed. Check your connection and try again.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_DONE" desc="Cloud Chromium: Shown after this profile's synced data was deleted from the account.">
++      This profile's synced data was deleted from your account. It no longer syncs.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SYNC_ENDED" desc="Cloud Chromium: Heading of the row shown instead of the sync settings after this profile's synced data was deleted from the account.">
++      Sync is off for this profile
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_SYNC_ENDED_DESCRIPTION" desc="Cloud Chromium: Explains that this profile no longer syncs after its synced data was deleted, and what turning sync on again does.">
++      This profile's synced data was deleted from your account, and it does not sync. If you turn sync on again, it starts from nothing and uploads what is on this device.
++    </message>
++    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_TURN_ON_PROFILE_SYNC" desc="Cloud Chromium: Button that turns sync on again for a profile whose synced data was deleted.">
++      Turn on sync
 +    </message>
 +    <message name="IDS_SETTINGS_CLOUD_ACCOUNT_PROFILES_ON_ACCOUNT" desc="Cloud Chromium: Heading of the list of profiles that belong to the CloudChromium account and are not on this device yet.">
 +      Profiles on your account
@@ -339,7 +375,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..38ac31f72a50f2a595f60b016d9c64f1
      "//chrome/app:generated_resources",
      "//chrome/app/vector_icons",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..396dd6746e284a096ec4d39256f2f255b696b05b 100644
+index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..1f3c022a3a807b2f8cf5f9b5f6c781aa2b7fbbe3 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -23,6 +23,7 @@
@@ -398,7 +434,7 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..396dd6746e284a096ec4d39256f2f255
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1386,6 +1421,44 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1386,6 +1421,56 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
        {"performanceGeneralPageTitle",
         IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
@@ -428,6 +464,18 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..396dd6746e284a096ec4d39256f2f255
 +      {"cloudAnalyticsBlocked", IDS_SETTINGS_CLOUD_ANALYTICS_BLOCKED},
 +      {"cloudAccountProfileSync", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC},
 +      {"cloudAccountProfileSyncDescription", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILE_SYNC_DESCRIPTION},
++      {"cloudAccountDeleteProfileData", IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA},
++      {"cloudAccountSyncEnded", IDS_SETTINGS_CLOUD_ACCOUNT_SYNC_ENDED},
++      {"cloudAccountSyncEndedDescription", IDS_SETTINGS_CLOUD_ACCOUNT_SYNC_ENDED_DESCRIPTION},
++      {"cloudAccountTurnOnProfileSync", IDS_SETTINGS_CLOUD_ACCOUNT_TURN_ON_PROFILE_SYNC},
++      {"cloudAccountDeleteProfileDataDescription", IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_DESCRIPTION},
++      {"cloudAccountDeleteProfileDataButton", IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_BUTTON},
++      {"cloudAccountDeleteProfileDataTitle", IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_TITLE},
++      {"cloudAccountDeleteProfileDataBody", IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_BODY},
++      {"cloudAccountDeleteProfileDataConfirm", IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_CONFIRM},
++      {"cloudAccountDeleteProfileDataDeleting", IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_DELETING},
++      {"cloudAccountDeleteProfileDataFailed", IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_FAILED},
++      {"cloudAccountDeleteProfileDataDone", IDS_SETTINGS_CLOUD_ACCOUNT_DELETE_PROFILE_DATA_DONE},
 +      {"cloudAccountProfilesOnAccount", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILES_ON_ACCOUNT},
 +      {"cloudAccountProfilesOnAccountDescription", IDS_SETTINGS_CLOUD_ACCOUNT_PROFILES_ON_ACCOUNT_DESCRIPTION},
 +      {"cloudAccountAddProfile", IDS_SETTINGS_CLOUD_ACCOUNT_ADD_PROFILE},
@@ -443,7 +491,7 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..396dd6746e284a096ec4d39256f2f255
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
        {"memorySaverModeLabel",
-@@ -1462,6 +1535,22 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1462,6 +1547,22 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"cpuPerformanceTierUltra", IDS_SETTINGS_CPU_PERFORMANCE_TIER_ULTRA},
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);

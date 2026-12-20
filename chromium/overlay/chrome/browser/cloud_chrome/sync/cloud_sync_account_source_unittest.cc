@@ -129,5 +129,24 @@ TEST_F(ProfileSyncIdTest, ATakenIdIsReplacedForThatAccountOnly) {
   EXPECT_EQ(bob, Resolve(kBob, /*create=*/false));
 }
 
+TEST_F(ProfileSyncIdTest, ForgettingTheIdLeavesNoneUntilANewOneIsMade) {
+  const std::string ada = Resolve(kAda, /*create=*/true);
+  const std::string bob = Resolve(kBob, /*create=*/true);
+  // Signing back in as Ada: Bob's ID is parked, Ada's is current again.
+  EXPECT_EQ(ada, Resolve(kAda, /*create=*/false));
+  ForgetProfileSyncId(&profile_prefs_, kAda);
+  EXPECT_EQ(std::string(), Resolve(kAda, /*create=*/false));
+  // The next time sync starts for Ada it gets an ID that was never used.
+  const std::string fresh = Resolve(kAda, /*create=*/true);
+  EXPECT_TRUE(IsValidProfileSyncId(fresh));
+  EXPECT_NE(ada, fresh);
+  EXPECT_NE(bob, fresh);
+  // Bob's ID is untouched.
+  EXPECT_EQ(bob, Resolve(kBob, /*create=*/false));
+  // Forgetting for an account that holds none is harmless.
+  ForgetProfileSyncId(&profile_prefs_, "someone-else");
+  EXPECT_EQ(fresh, Resolve(kAda, /*create=*/false));
+}
+
 }  // namespace
 }  // namespace cloud_chrome::tab_sync

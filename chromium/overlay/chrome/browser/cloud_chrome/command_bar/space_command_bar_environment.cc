@@ -20,6 +20,7 @@
 #include "chrome/browser/cloud_chrome/command_bar/autocomplete_suggestion_source.h"
 #include "chrome/browser/cloud_chrome/command_bar/command_bar_environment.h"
 #include "chrome/browser/cloud_chrome/command_bar/command_bar_features.h"
+#include "chrome/browser/cloud_chrome/command_bar/command_bar_suggestions.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 #include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 #include "chrome/browser/cloud_chrome/spaces/space_registry.h"
@@ -329,7 +330,9 @@ class SpaceCommandBarEnvironment : public CommandBarEnvironment {
     return std::make_unique<DisabledMoveTabSource>();
   }
 
-  bool OpenUrlInNewTab(std::string_view url, uint32_t transition) override {
+  bool OpenUrlInNewTab(std::string_view url,
+                       uint32_t transition,
+                       bool typed_internal_page) override {
     // Navigation sink: NavigateParams bound to this bar's own window, never the
     // Profile*-only form (which picks a window) or a last-active lookup. The
     // window must still be a registered Space window of the Space's own
@@ -340,7 +343,12 @@ class SpaceCommandBarEnvironment : public CommandBarEnvironment {
       return false;
     }
     const GURL destination(url);
-    if (!destination.is_valid() || !destination.SchemeIsHTTPOrHTTPS()) {
+    if (!destination.is_valid()) {
+      return false;
+    }
+    // http(s), or an allowlisted chrome:// page the person typed.
+    if (!destination.SchemeIsHTTPOrHTTPS() &&
+        !(typed_internal_page && IsAllowedTypedInternalUrl(url))) {
       return false;
     }
     NavigateParams params(window, destination,

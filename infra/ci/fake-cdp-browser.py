@@ -7,7 +7,10 @@ FAKE_MODE to one of: ok, p3 and generic (navy shifted by a colour profile), grey
 gpucrash, crashlog, dump, homedump, reset (dies and resets the
 DevTools sockets during a screenshot), closereset (resets the socket while
 quitting normally), exitcode, volume-abort (aborts when started
-from under FAKE_VOLUME_ROOT, like the macOS /Volumes crash).
+from under FAKE_VOLUME_ROOT, like the macOS /Volumes crash), translocated-abort
+(the same from under FAKE_TRANSLOCATION_ROOT), dies-late (starts and renders
+fine, then dies FAKE_DIE_AFTER seconds, default 3, after start, like a GPU
+process taking the browser down a moment after the first page).
 """
 import base64
 import socket
@@ -181,6 +184,11 @@ def main():
         with open(os.path.join(os.environ["FAKE_CRASH_DIR"], f"CloudChromium-{time.time()}.ips"), "w") as report:
             report.write("{}")
         sys.exit(134)
+    if MODE == "translocated-abort" and os.environ.get("FAKE_SELF", "").startswith(os.environ["FAKE_TRANSLOCATION_ROOT"]):
+        print("FATAL: base::apple::BundleFromPath aborted in Aperitif helper (translocated)", file=sys.stderr)
+        with open(os.path.join(os.environ["FAKE_CRASH_DIR"], f"CloudChromium-{time.time()}.ips"), "w") as report:
+            report.write("{}")
+        sys.exit(134)
     if any(name in os.environ for name in ("CLOUDCHROMIUM_UPDATE_SIGNING_KEY", "GH_TOKEN")):
         print("FATAL: a release secret leaked into the browser environment", file=sys.stderr)
         sys.exit(9)
@@ -206,6 +214,11 @@ def main():
     if MODE == "dump":
         os.makedirs(os.path.join(profile, "Crashpad", "completed"), exist_ok=True)
         open(os.path.join(profile, "Crashpad", "completed", "abc.dmp"), "wb").write(b"MDMP")
+    if MODE == "dies-late":
+        def die():
+            print("[1:1:ERROR:gpu_process_host.cc] GPU process exited unexpectedly: exit_code=139", file=sys.stderr, flush=True)
+            os._exit(139)
+        threading.Timer(float(os.environ.get("FAKE_DIE_AFTER", "3")), die).start()
     signal.signal(signal.SIGTERM, lambda *_: shutdown(0) if MODE != "hang" else None)
     while True:
         time.sleep(1)

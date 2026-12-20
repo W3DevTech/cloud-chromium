@@ -159,12 +159,20 @@ jobs:
         run: bash infra/ci/stamp-macos-release.sh "$RUNNER_TEMP/release-inputs/macos"
       # The exact zip that ships: unpack, verify the signature, run windowed
       # with the GPU on and an empty profile, then run again from a mounted
-      # disk image. The /Volumes run is reported but not blocking until the
-      # browser fix lands; the switch is VOLUMES_CHECK_BLOCKING in the script.
+      # disk image and from an emulated App Translocation mount. Those two
+      # runs are reported but not blocking until a Mac run has shown the
+      # browser change works (UNVERIFIED ON MAC); the switches are
+      # VOLUMES_CHECK_BLOCKING and TRANSLOCATION_CHECK_BLOCKING in the script.
       # Hosted macOS runners are virtual machines, so the GPU is Apple's
       # paravirtualized one, not real hardware.
+      # timeout-minutes is deliberately well above the script's own worst case:
+      # unpack 300 s + blocking unpacked run 600 s + all informational sections
+      # 1200 s together (a shared budget inside the script) + unmount clean-up
+      # 240 s + 110 s of TERM-to-KILL grace = 2450 s (41 min). A hang in an informational section therefore
+      # cannot fail a release that the blocking unpacked run passed.
+      # infra/ci/test-macos-release-fixes.py checks this arithmetic.
       - name: Test the shipped macOS package
-        timeout-minutes: 30
+        timeout-minutes: 55
         run: bash infra/ci/test-macos-package.sh "$RUNNER_TEMP/release-inputs/macos/CloudChromium-macOS-arm64.zip" "$RUNNER_TEMP/macos-package-reports"
       - name: Keep the packaged-app reports and crash reports
         if: ${{ always() }}

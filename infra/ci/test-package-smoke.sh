@@ -71,6 +71,23 @@ fake gpu-crash gpucrash fail 'GPU process was started 2 times'
 fake crash-report dump fail 'crash reports were created'
 fake crash-in-log crashlog fail 'browser log reports crashes'
 fake crash-in-default-dir homedump fail 'crash reports were created during the test: .*default-dir.dmp'
+# Stay-up window: a browser that dies a moment after the page rendered must fail the run.
+fake stays-up-dwell ok pass '"passed": true' --dwell 2
+grep -q '"stayedUp": 2' "$t/stays-up-dwell.json" && echo "ok   launcher/dwell-recorded" || { echo "FAIL launcher/dwell-recorded"; echo >> "$t/failed"; }
+FAKE_DIE_AFTER=2 fake dies-late-fails dies-late fail 'during the 6s stay-up window|exited with status 139' --dwell 6
+# A watchdog stops the launcher with SIGTERM: that must be a failed run (not a traceback), the
+# report must say so, and the browser and its helpers must not be left behind.
+fake_pkg "$t/pkg-sigterm"
+FAKE_MODE=ok "${launch[@]}" --exe "$t/pkg-sigterm/CloudChromium" --root "$t/pkg-sigterm" --label sigterm \
+  --report "$t/sigterm.json" --dwell 60 >"$t/sigterm.out" 2>&1 &
+launcher=$!
+for _ in $(seq 1 100); do pgrep -f -- "$t/pkg-sigterm/CloudChromium" >/dev/null && break; sleep 0.1; done
+sleep 3
+kill -TERM "$launcher" 2>/dev/null
+wait "$launcher" && status=0 || status=$?
+if [[ $status -ne 0 ]] && grep -q 'interrupted by signal 15' "$t/sigterm.json" && ! pgrep -f -- "$t/pkg-sigterm/" >/dev/null; then
+  echo "ok   launcher/sigterm-fails-the-run-and-stops-the-browser"
+else echo "FAIL launcher/sigterm-fails-the-run-and-stops-the-browser (exit $status)"; tail -5 "$t/sigterm.out"; echo >> "$t/failed"; fi
 fake reset-during-screenshot reset fail 'DevTools connection broke|DevTools websocket closed'
 fake reset-during-quit closereset pass '"passed": true'
 fake bad-exit-status exitcode fail 'exited with status 7'
@@ -157,6 +174,27 @@ case "$1" in
           rm -rf "$2"; echo detached >> "$STUB_DIR/detach.log";;
 esac
 STUB
+cat > "$stubs/sudo" <<'STUB'
+#!/bin/sh
+[ -z "$STUB_NO_SUDO" ] || { echo "sudo: a password is required" >&2; exit 1; }
+[ "$1" != -n ] || shift
+exec "$@"
+STUB
+cat > "$stubs/mount_nullfs" <<'STUB'
+#!/bin/sh
+# mount_nullfs -o rdonly SOURCE MOUNTPOINT : the mount point shows a copy of the source folder
+[ -z "$STUB_NULLFS_FAIL" ] || { echo "mount_nullfs: Operation not permitted" >&2; exit 1; }
+[ "$1" != -o ] || shift 2
+cp -a "$1/." "$2/"
+STUB
+cat > "$stubs/umount" <<'STUB'
+#!/bin/sh
+[ "$1" != -f ] || shift
+rm -rf "$1"/* "$1"/.[!.]* 2>/dev/null
+echo "$1" >> "$STUB_DIR/umount.log"
+STUB
+printf '#!/bin/sh\necho 0A1B2C3D-0000-4000-8000-%s\n' '000000000000' > "$stubs/uuidgen"
+printf '#!/bin/sh\necho "2026-12-20 Sandbox: (CloudChromium Helper) deny(1) file-read-data /Volumes/stub"\n' > "$stubs/log"
 chmod +x "$stubs"/*
 export STUB_HUNG_FILE="$t/hung.pids"   # survives the per-case stub-state reset
 mkdir -p "$t/zipsrc/CloudChromium.app/Contents/MacOS" "$t/zipsrc/CloudChromium.app/Contents/Resources" "$t/Volumes" "$t/DiagnosticReports"
@@ -167,11 +205,12 @@ echo '{"tag":"v2026-12-18"}' > "$t/zipsrc/CloudChromium.app/Contents/Resources/c
 mac() { # <name> <expect> <pattern> <mode> [env assignments...]
   local name="$1" expect="$2" pattern="$3" mode="$4"
   shift 4
-  rm -rf "$t/mac-reports-$name" "$t/stub-state" "$t/Volumes"/*
-  mkdir -p "$t/stub-state"
+  rm -rf "$t/mac-reports-$name" "$t/stub-state" "$t/Volumes"/* "$t/Trans"
+  mkdir -p "$t/stub-state" "$t/Trans"
   (
     export PATH="$stubs:$PATH" STUB_DIR="$t/stub-state" VOLUMES_ROOT="$t/Volumes" FAKE_VOLUME_ROOT="$t/Volumes" \
-      FAKE_CRASH_DIR="$t/DiagnosticReports" CLOUDCHROMIUM_CRASH_REPORT_DIRS="$t/DiagnosticReports" FAKE_MODE="$mode"
+      FAKE_CRASH_DIR="$t/DiagnosticReports" CLOUDCHROMIUM_CRASH_REPORT_DIRS="$t/DiagnosticReports" FAKE_MODE="$mode" \
+      TRANSLOCATION_ROOT="$t/Trans" FAKE_TRANSLOCATION_ROOT="$t/Trans" CLOUDCHROMIUM_DWELL_SECONDS=1
     [[ $# -eq 0 ]] || export "$@"
     run "macos/$name" "$expect" "$pattern" \
       bash "$ci/test-macos-package.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/mac-reports-$name"
@@ -210,12 +249,143 @@ else echo "FAIL macos/hung-hdiutil-killed ($n recorded, $alive alive)"; echo >> 
 mac blank-page-always-fails fail 'page background not rendered' blank
 mac bad-signature fail 'invalid signature' ok STUB_CODESIGN_FAIL=1
 
-# The informational wrapper the build workflow runs after the upload: it never fails.
+# The emulated App Translocation section (informational by default, like /Volumes).
+mac translocated-crash-not-blocking pass 'NOT BLOCKING: Translocated run: the app failed from an App Translocation mount' translocated-abort
+mac translocated-crash-blocking fail 'FAIL: translocation check is blocking' translocated-abort CLOUDCHROMIUM_TRANSLOCATION_CHECK_BLOCKING=1
+ls "$t/mac-reports-translocated-crash-blocking/crashes" 2>/dev/null | grep -q 'translocated-CloudChromium-.*\.ips' \
+  && echo "ok   macos/translocated-crash-reports-saved" || { echo "FAIL macos/translocated-crash-reports-saved"; echo >> "$t/failed"; }
+[[ -s "$t/mac-reports-translocated-crash-blocking/sandbox-denials-translocated.txt" && -s "$t/mac-reports-translocated-crash-blocking/path-spellings-translocated.json" ]] \
+  && echo "ok   macos/translocated-sandbox-denials-and-spellings-saved" || { echo "FAIL macos/translocated-sandbox-denials-and-spellings-saved"; echo >> "$t/failed"; }
+[[ -s "$t/stub-state/umount.log" ]] && echo "ok   macos/translocation-unmounted" || { echo "FAIL macos/translocation-unmounted"; echo >> "$t/failed"; }
+# No root, or a refused nullfs mount, is "could not run", never an app crash and never a pass.
+mac no-root-is-not-an-app-crash pass 'NOT BLOCKING: Translocated run: could not mount the emulated translocation' ok STUB_NO_SUDO=1
+mac nullfs-refused-blocking fail 'could not mount the emulated translocation \(blocking\)' ok STUB_NULLFS_FAIL=1 CLOUDCHROMIUM_TRANSLOCATION_CHECK_BLOCKING=1
+
+# The step time budget. Informational sections share CLOUDCHROMIUM_INFO_BUDGET_SECONDS, so
+# several hangs cannot add up to more than the budget (the release job's step has a
+# fixed timeout and no continue-on-error).
+mac info-budget-used-up-skips-sections pass 'SKIPPED: the translocation section, the informational time budget' ok CLOUDCHROMIUM_INFO_BUDGET_SECONDS=1
+mac info-budget-skip-reported pass 'macOS package check passed .*/Volumes check: failed, non-blocking\. Translocation check: failed, non-blocking\. Stay-up check: failed, non-blocking' ok CLOUDCHROMIUM_INFO_BUDGET_SECONDS=1
+# Blocking unpacked run is bounded and a timeout fails (as a hang ran into the step timeout before).
+mac unpacked-run-timeout-fails fail 'FAIL: the windowed run of the unpacked app failed \(status 124; 124 = timed out after 1s\)' ok CLOUDCHROMIUM_UNPACKED_RUN_TIMEOUT=1
+# The timed-out launcher gets GRACE seconds to stop the browser and its helpers: none may be left.
+sleep 1
+if pgrep -f -- "$t/" >/dev/null; then echo "FAIL macos/unpacked-run-timeout-leaves-nothing-running"; pgrep -af -- "$t/" | cut -c1-200; echo >> "$t/failed"
+else echo "ok   macos/unpacked-run-timeout-leaves-nothing-running"; fi
+# Hanging disk image creation plus a small shared budget: the /Volumes section is cut to what is
+# left of the budget and the translocation section is skipped; the whole script ends inside
+# budget + the fixed parts, not at the sum of the per-section limits (here 100 + 100 + 100).
+start_budget=$SECONDS
+mac budget-bounds-hanging-sections pass 'TIMEOUT: the /Volumes section did not finish within ([0-9]|1[0-2])s' ok \
+  STUB_CREATE_HANG=1 CLOUDCHROMIUM_VOLUMES_TIMEOUT=100 CLOUDCHROMIUM_TRANSLOCATION_TIMEOUT=100 CLOUDCHROMIUM_DWELL_TIMEOUT=100 \
+  CLOUDCHROMIUM_INFO_BUDGET_SECONDS=12 CLOUDCHROMIUM_MIN_SECTION_SECONDS=3
+elapsed=$((SECONDS - start_budget))
+if (( elapsed < 60 )); then echo "ok   macos/budget-total-time-bounded (${elapsed}s for 3 sections limited to 100s each)"
+else echo "FAIL macos/budget-total-time-bounded (${elapsed}s)"; echo >> "$t/failed"; fi
+mac good-reports-spellings pass 'Translocation check: passed' ok
+[[ -s "$t/mac-reports-good-reports-spellings/path-spellings-volumes.json" ]] \
+  && echo "ok   macos/spellings-saved-for-volumes" || { echo "FAIL macos/spellings-saved-for-volumes"; echo >> "$t/failed"; }
+# A browser that dies a few seconds after its page rendered: the blocking unpacked run (no stay-up
+# window, exactly what the release job blocked on before) still passes, and only the informational
+# stay-up section reports it. Blocking only when its switch is turned on.
+mac dies-after-the-first-page pass 'NOT BLOCKING: Stay-up window: the unpacked app did not stay up' dies-late FAKE_DIE_AFTER=5 CLOUDCHROMIUM_DWELL_SECONDS=10
+mac dies-after-the-first-page-blocking fail 'FAIL: stay-up check is blocking' dies-late FAKE_DIE_AFTER=5 CLOUDCHROMIUM_DWELL_SECONDS=10 CLOUDCHROMIUM_DWELL_CHECK_BLOCKING=1
+mac stay-up-passes pass 'Stay-up check: passed' ok CLOUDCHROMIUM_DWELL_SECONDS=2
+ls "$t/mac-reports-stay-up-passes" | grep -q 'zip-stayup-report.json' && grep -q '"stayedUp": 2' "$t/mac-reports-stay-up-passes/zip-stayup-report.json" \
+  && echo "ok   macos/stay-up-report-saved" || { echo "FAIL macos/stay-up-report-saved"; echo >> "$t/failed"; }
+mac stay-up-off-skips-the-section pass 'Stay-up check: passed' ok CLOUDCHROMIUM_DWELL_SECONDS=0
+[[ ! -e "$t/mac-reports-stay-up-off-skips-the-section/zip-stayup-report.json" ]] && echo "ok   macos/stay-up-off-has-no-extra-run" \
+  || { echo "FAIL macos/stay-up-off-has-no-extra-run"; echo >> "$t/failed"; }
+
+# The informational wrapper the build workflow runs after the build: it never fails.
 printf '#!/bin/sh\nsleep 30\n' > "$t/slow-check.sh"; printf '#!/bin/sh\nexit 1\n' > "$t/failing-check.sh"
 CLOUDCHROMIUM_TEST_SCRIPT="$t/slow-check.sh" run "macos/informational-timeout-never-fails" pass 'stopped after 2s' \
   bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports" 2
 CLOUDCHROMIUM_TEST_SCRIPT="$t/failing-check.sh" run "macos/informational-failure-never-fails" pass 'did not pass' \
   bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports" 5
+
+# Process group: a checker that starts background children (like the browser launcher and hdiutil do)
+# must not leave them behind when the watchdog fires. The pids are recorded and must all be dead.
+cat > "$t/group-check.sh" <<'CHECK'
+#!/bin/bash
+# $1 zip, $2 reports. Children in the checker's group, one that ignores TERM, one in its own group.
+sleep 300 & echo $! >> "$GROUP_PIDS"
+( trap '' TERM; sleep 300 ) & echo $! >> "$GROUP_PIDS"
+set -m; sleep 300 & echo $! >> "$GROUP_PIDS"; set +m
+sleep 300 & echo $! >> "$GROUP_PIDS"
+wait
+CHECK
+export GROUP_PIDS="$t/group.pids"; : > "$GROUP_PIDS"
+CLOUDCHROMIUM_TEST_SCRIPT="$t/group-check.sh" CLOUDCHROMIUM_KILL_GRACE_SECONDS=2 run "macos/informational-timeout-kills-the-process-group" pass 'stopped after 3s' \
+  bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports-group" 3
+sleep 0.5
+alive=0 n=0
+while read -r p; do n=$((n + 1)); kill -0 "$p" 2>/dev/null && alive=$((alive + 1)); done < "$GROUP_PIDS"
+# The child that made its own group (set -m) is the checker's own business (its handler stops
+# those); the wrapper only guarantees the checker's group. Count that one separately.
+if [[ $n -ge 4 && $alive -le 1 ]]; then echo "ok   macos/watchdog-killed-the-group ($n children, $alive alive: the own-group one)"
+else echo "FAIL macos/watchdog-killed-the-group ($n recorded, $alive alive)"; echo >> "$t/failed"; fi
+while read -r p; do kill -KILL "$p" 2>/dev/null; done < "$GROUP_PIDS"
+
+# The real checker stopped by the watchdog: its handler stops the launcher and the browser, and
+# the disk image and the translocation mount it made are unmounted (stub hdiutil detach logs).
+(
+  export PATH="$stubs:$PATH" STUB_DIR="$t/stub-state" VOLUMES_ROOT="$t/Volumes" FAKE_VOLUME_ROOT="$t/Volumes" \
+    FAKE_CRASH_DIR="$t/DiagnosticReports" CLOUDCHROMIUM_CRASH_REPORT_DIRS="$t/DiagnosticReports" FAKE_MODE=ok \
+    TRANSLOCATION_ROOT="$t/Trans" FAKE_TRANSLOCATION_ROOT="$t/Trans" CLOUDCHROMIUM_DWELL_SECONDS=300 \
+    CLOUDCHROMIUM_KILL_GRACE_SECONDS=30
+  rm -rf "$t/stub-state" "$t/Volumes"/* "$t/Trans"; mkdir -p "$t/stub-state" "$t/Trans"
+  run "macos/real-checker-stopped-by-the-watchdog" pass 'stopped after 6s' \
+    bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports-real" 6
+)
+sleep 1
+# Only this test's own processes count: every path they use is under $t (TMPDIR is $t).
+if pgrep -f -- "$t/" >/dev/null; then
+  echo "FAIL macos/real-checker-leaves-nothing-running"; pgrep -af -- "$t/" | cut -c1-200; echo >> "$t/failed"
+else echo "ok   macos/real-checker-leaves-nothing-running"; fi
+
+# Mounts: a checker that is killed hard (ignores TERM) leaves its ledger; the wrapper unmounts from it.
+cat > "$t/mount-check.sh" <<'CHECK'
+#!/bin/bash
+mkdir -p "$STUB_DIR" "$VOLUMES_ROOT/Leftover" "$2"
+echo "dmg $VOLUMES_ROOT/Leftover" > "$2/mounts.ledger"
+trap '' TERM
+while :; do sleep 1; done
+CHECK
+(
+  export PATH="$stubs:$PATH" STUB_DIR="$t/stub-state2" VOLUMES_ROOT="$t/Volumes2"
+  rm -rf "$t/stub-state2" "$t/Volumes2"
+  CLOUDCHROMIUM_TEST_SCRIPT="$t/mount-check.sh" CLOUDCHROMIUM_KILL_GRACE_SECONDS=1 run "macos/killed-checker-mounts-are-unmounted" pass 'Unmounting what the packaged macOS app check left mounted' \
+    bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports-mount" 2
+)
+[[ ! -e "$t/Volumes2/Leftover" && -s "$t/stub-state2/detach.log" && ! -e "$t/info-reports-mount/mounts.ledger" ]] \
+  && echo "ok   macos/killed-checker-leftover-image-detached" || { echo "FAIL macos/killed-checker-leftover-image-detached"; echo >> "$t/failed"; }
+
+# The job time budget: a check that would run past the 360 minute job limit is skipped, not run.
+printf '#!/bin/sh\ntouch "%s/budget-ran"\n' "$t" > "$t/budget-check.sh"
+now="$(date +%s)"
+rm -f "$t/budget-ran"
+CLOUDCHROMIUM_TEST_SCRIPT="$t/budget-check.sh" CLOUD_CHROME_JOB_START_EPOCH=$((now - 21600 + 1000)) run "macos/budget-too-little-time-skips" pass 'SKIPPED: packaged macOS app check, not enough job time left' \
+  bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports-budget" 1800
+[[ ! -e "$t/budget-ran" ]] && echo "ok   macos/budget-skip-did-not-run-the-check" || { echo "FAIL macos/budget-skip-did-not-run-the-check"; echo >> "$t/failed"; }
+# a successful build that ended right at its 900 s reserve, plus the 600 s later steps need: skipped
+CLOUDCHROMIUM_TEST_SCRIPT="$t/budget-check.sh" CLOUD_CHROME_JOB_START_EPOCH=$((now - 21600 + 900)) CLOUDCHROMIUM_AFTER_RESERVE_SECONDS=600 \
+  run "macos/budget-build-ended-at-its-deadline-skips" pass 'SKIPPED: packaged macOS app check' \
+  bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports-budget" 1800
+# a failing job keeps 3900 s for checkpoint steps: 1 hour left is not enough
+CLOUDCHROMIUM_TEST_SCRIPT="$t/budget-check.sh" CLOUD_CHROME_JOB_START_EPOCH=$((now - 21600 + 3600 + 600)) CLOUDCHROMIUM_AFTER_RESERVE_SECONDS=3900 \
+  run "macos/budget-failing-job-keeps-checkpoint-reserve" pass 'SKIPPED: packaged macOS app check' \
+  bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports-budget" 1800
+[[ ! -e "$t/budget-ran" ]] && echo "ok   macos/budget-skips-did-not-run" || { echo "FAIL macos/budget-skips-did-not-run"; echo >> "$t/failed"; }
+# a typical 5 hour build leaves plenty: the check runs
+CLOUDCHROMIUM_TEST_SCRIPT="$t/budget-check.sh" CLOUD_CHROME_JOB_START_EPOCH=$((now - 18000)) run "macos/budget-typical-build-runs" pass 'Packaged macOS app check passed' \
+  bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports-budget" 1800
+[[ -e "$t/budget-ran" ]] && echo "ok   macos/budget-typical-build-ran-the-check" || { echo "FAIL macos/budget-typical-build-ran-the-check"; echo >> "$t/failed"; }
+# less time left than the limit: the limit is lowered to what is left (905 usable seconds here)
+CLOUDCHROMIUM_TEST_SCRIPT="$t/budget-check.sh" CLOUD_CHROME_JOB_START_EPOCH=$((now - 21600 + 600 + 300 + 240 + 905)) run "macos/budget-lowers-the-limit" pass 'limit lowered from 1800s to (9[0-9][0-9]|1[0-9]{3})s' \
+  bash "$ci/macos-package-check-informational.sh" "$t/CloudChromium-macOS-arm64.zip" "$t/info-reports-budget" 1800
+# no zip: nothing to check, no time spent
+run "macos/no-zip-skips" pass 'does not exist' bash "$ci/macos-package-check-informational.sh" "$t/missing.zip" "$t/info-reports-nozip" 1800
 
 # ---- 4. a real Linux package -------------------------------------------------
 if [[ -n "${CLOUDCHROMIUM_TEST_PACKAGE:-}" ]]; then

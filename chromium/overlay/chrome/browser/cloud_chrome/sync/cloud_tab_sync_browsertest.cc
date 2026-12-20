@@ -39,6 +39,7 @@
 #include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 #include "chrome/browser/cloud_chrome/spaces/space_registry.h"
+#include "chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h"
 #include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_model.h"
 #include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
 #include "chrome/browser/global_features.h"
@@ -57,7 +58,10 @@
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service_impl.h"
+#include "components/sync/service/sync_service.h"
+#include "components/sync/service/sync_user_settings.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -203,7 +207,11 @@ class CloudTabSyncBrowserTest : public InProcessBrowserTest {
       {
         base::AutoLock lock(lock_);
         recorded_.push_back(Recorded{
-            request.method == net::test_server::METHOD_PUT ? "PUT" : "GET",
+            request.method == net::test_server::METHOD_PUT
+                ? "PUT"
+                : (request.method == net::test_server::METHOD_DELETE
+                       ? "DELETE"
+                       : "GET"),
             request.relative_url, bearer, request.content});
       }
       // Sync speaks with the install's own token, which does not expire like
@@ -219,6 +227,19 @@ class CloudTabSyncBrowserTest : public InProcessBrowserTest {
         } else {
           base::AutoLock lock(lock_);
           response->set_content(devices_json_);
+        }
+      } else if (path.starts_with("/api/sync/profiles/") &&
+                 request.method == net::test_server::METHOD_DELETE) {
+        // DELETE /api/sync/profiles/<id>/ : the profile becomes a tombstone.
+        const std::string id = path.substr(
+            std::string_view("/api/sync/profiles/").size(),
+            path.size() - std::string_view("/api/sync/profiles//").size());
+        base::AutoLock lock(lock_);
+        const int status = delete_status_.load();
+        response->set_code(static_cast<net::HttpStatusCode>(status));
+        if (status == 200) {
+          MarkProfileDeletedLocked(id);
+          response->set_content("{\"status\":\"deleted\"}");
         }
       } else if (path == "/api/sync/profiles/") {
         base::AutoLock lock(lock_);
@@ -336,6 +357,23 @@ class CloudTabSyncBrowserTest : public InProcessBrowserTest {
   void SetDevicesJson(std::string json) {
     base::AutoLock lock(lock_);
     devices_json_ = std::move(json);
+  }
+
+  // What the account does when another device (or this one) deletes a profile:
+  // the row stays as a tombstone with nothing of the profile in it.
+  void MarkProfileDeletedLocked(const std::string& id) {
+    base::DictValue dict;
+    dict.Set("profileSyncId", id);
+    dict.Set("name", "Deleted profile");
+    dict.Set("avatarIndex", 0);
+    dict.Set("deleted", true);
+    dict.Set("hidden", false);
+    profiles_[id] = std::move(dict);
+  }
+
+  void DeleteAccountProfile(const std::string& id) {
+    base::AutoLock lock(lock_);
+    MarkProfileDeletedLocked(id);
   }
 
   void AddAccountProfile(const std::string& id,
@@ -482,6 +520,8 @@ class CloudTabSyncBrowserTest : public InProcessBrowserTest {
   base::Lock lock_;
   std::vector<Recorded> recorded_;
   std::atomic<int> session_lifetime_seconds_{24 * 3600};
+  // The status of DELETE /api/sync/profiles/<id>/.
+  std::atomic<int> delete_status_{200};
   std::string devices_json_ = "{\"devices\":[]}";
   std::map<std::string, base::DictValue> profiles_;
   base::test::ScopedFeatureList feature_list_;
@@ -821,7 +861,7 @@ IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest, ProfilesArePublishedAndListed) {
   EXPECT_EQ(other_id, available[0].profile_sync_id);
   EXPECT_EQ("Work laptop", available[0].name);
 
-  // Turning "Sync this profile" off hides it, under the same ID. It is never a
+  // Turning "Show this profile on my other devices" off hides it, under the same ID. It is never a
   // deletion: that would end the profile's sync data for every install of the
   // account.
   prefs->SetBoolean(prefs::kCloudChromeProfileSyncEnabled, false);
@@ -922,6 +962,170 @@ IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest, ProfilesArePublishedAndListed) {
   base::test::TestFuture<bool> unknown;
   sync()->CreateProfileForSyncId(NewProfileSyncId(), unknown.GetCallback());
   EXPECT_FALSE(unknown.Get());
+}
+
+// "Delete this profile's synced data": the account is asked to delete the
+// profile (with this install's token, once), and only after it has said yes
+// does this device stop syncing the profile.
+IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest, DeletingAProfilesDataDeletesItOnTheAccountThenStopsSyncHere) {
+  Profile* profile = GetProfile();
+  PrefService* prefs = profile->GetPrefs();
+  // Not signed in: nothing to delete from.
+  {
+    base::test::TestFuture<bool> refused;
+    sync()->DeleteProfileData(profile, refused.GetCallback());
+    EXPECT_FALSE(refused.Get());
+  }
+  ASSERT_TRUE(SignInAndWaitForLink());
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !prefs->GetString(prefs::kCloudChromeProfileSyncId).empty() &&
+           Count("PUT", "/api/sync/profiles/") >= 1;
+  }));
+  const std::string id = prefs->GetString(prefs::kCloudChromeProfileSyncId);
+  prefs->SetBoolean(prefs::kCloudChromeTabSyncEnabled, true);
+  syncer::SyncUserSettings* settings =
+      SyncServiceFactory::GetForProfile(profile)->GetUserSettings();
+  settings->SetSelectedType(syncer::UserSelectableType::kBookmarks, true);
+  settings->SetSelectedType(syncer::UserSelectableType::kHistory, true);
+  ASSERT_FALSE(settings->GetSelectedTypes().empty());
+
+  base::test::TestFuture<bool> deleted;
+  sync()->DeleteProfileData(profile, deleted.GetCallback());
+  // A second request while one runs is refused.
+  base::test::TestFuture<bool> second;
+  sync()->DeleteProfileData(profile, second.GetCallback());
+  EXPECT_FALSE(second.Get());
+  EXPECT_TRUE(deleted.Get());
+  const size_t puts_before_deletion =
+      Requests("PUT", "/api/sync/profiles/").size();
+
+  // One DELETE, to this profile's ID, with this install's token.
+  const std::vector<Recorded> requests = Requests("DELETE", "/api/sync/");
+  ASSERT_EQ(1u, requests.size());
+  EXPECT_EQ("/api/sync/profiles/" + id + "/", requests[0].path);
+  EXPECT_EQ(std::string("Bearer ") + kInstallToken, requests[0].bearer);
+  // Nothing of this profile stays on or is published again: sync is off here,
+  // the ID is forgotten, and the account lists a tombstone.
+  EXPECT_FALSE(prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled));
+  EXPECT_FALSE(prefs->GetBoolean(prefs::kCloudChromeTabSyncEnabled));
+  EXPECT_TRUE(prefs->GetString(prefs::kCloudChromeProfileSyncId).empty());
+  EXPECT_TRUE(IsProfileSyncEnded(prefs, kSubject));
+  // The profile's sync engine is stopped: the sync account source reports no
+  // account, so nothing more is sent, not even for a new profile.
+  syncer::SyncService* sync_service = SyncServiceFactory::GetForProfile(profile);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return sync_service->GetDisableReasons().Has(
+        syncer::SyncService::DISABLE_REASON_NOT_SIGNED_IN);
+  }));
+  // Nothing more goes to the old ID (the engine was stopped).
+  SpinFor(base::Milliseconds(500));
+  const size_t old_id_requests =
+      Requests("GET", "/api/sync/" + id + "/").size();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    for (const SyncedProfile& listed : sync()->account_profiles()) {
+      if (listed.profile_sync_id == id) {
+        return false;
+      }
+    }
+    return true;
+  }));
+  EXPECT_TRUE(sync()->AvailableAccountProfiles().empty());
+  // No upload says "deleted": that is only what the DELETE request does.
+  SpinFor(base::Seconds(1));
+  for (const Recorded& put : Requests("PUT", "/api/sync/profiles/")) {
+    const std::optional<base::DictValue> body = ParseBody(put);
+    ASSERT_TRUE(body);
+    for (const base::Value& entry : *body->FindList("profiles")) {
+      EXPECT_FALSE(*entry.GetDict().FindBool("deleted"));
+    }
+  }
+  // Uploads after the deletion never name the old ID.
+  const std::vector<Recorded> puts = Requests("PUT", "/api/sync/profiles/");
+  for (size_t i = puts_before_deletion; i < puts.size(); ++i) {
+    const std::optional<base::DictValue> body = ParseBody(puts[i]);
+    ASSERT_TRUE(body);
+    for (const base::Value& entry : *body->FindList("profiles")) {
+      EXPECT_NE(id, *entry.GetDict().FindString("profileSyncId"));
+    }
+  }
+  EXPECT_EQ(1u, Requests("DELETE", "/api/sync/").size());
+  SpinFor(base::Seconds(1));
+  EXPECT_EQ(old_id_requests, Requests("GET", "/api/sync/" + id + "/").size());
+
+  // Turning sync on again starts a new profile: a new ID, never the old one.
+  sync()->TurnProfileSyncBackOn(profile);
+  EXPECT_FALSE(IsProfileSyncEnded(prefs, kSubject));
+  EXPECT_TRUE(prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled));
+  EXPECT_TRUE(prefs->GetBoolean(prefs::kCloudChromeTabSyncEnabled));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !prefs->GetString(prefs::kCloudChromeProfileSyncId).empty();
+  }));
+  EXPECT_NE(id, prefs->GetString(prefs::kCloudChromeProfileSyncId));
+  EXPECT_FALSE(sync_service->GetDisableReasons().Has(
+      syncer::SyncService::DISABLE_REASON_NOT_SIGNED_IN));
+  const std::string fresh = prefs->GetString(prefs::kCloudChromeProfileSyncId);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return CommandIds().contains(fresh); }));
+  EXPECT_EQ(old_id_requests, Requests("GET", "/api/sync/" + id + "/").size());
+}
+
+// When the account does not say yes, nothing changes here: the profile keeps
+// syncing under the same ID.
+IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest, AFailedDeletionChangesNothingHere) {
+  Profile* profile = GetProfile();
+  PrefService* prefs = profile->GetPrefs();
+  ASSERT_TRUE(SignInAndWaitForLink());
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !prefs->GetString(prefs::kCloudChromeProfileSyncId).empty() &&
+           Count("PUT", "/api/sync/profiles/") >= 1;
+  }));
+  const std::string id = prefs->GetString(prefs::kCloudChromeProfileSyncId);
+  syncer::SyncUserSettings* settings =
+      SyncServiceFactory::GetForProfile(profile)->GetUserSettings();
+  settings->SetSelectedType(syncer::UserSelectableType::kBookmarks, true);
+  for (int status : {500, 403, 401}) {
+    delete_status_ = status;
+    base::test::TestFuture<bool> deleted;
+    sync()->DeleteProfileData(profile, deleted.GetCallback());
+    EXPECT_FALSE(deleted.Get()) << status;
+    EXPECT_TRUE(prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled));
+    EXPECT_EQ(id, prefs->GetString(prefs::kCloudChromeProfileSyncId));
+    EXPECT_TRUE(settings->GetSelectedTypes().Has(
+        syncer::UserSelectableType::kBookmarks));
+  }
+  EXPECT_EQ(3u, Requests("DELETE", "/api/sync/").size());
+  delete_status_ = 200;
+}
+
+// A profile that another device deleted from the account stops syncing here at
+// the next poll, and nothing else on this device is touched.
+IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest, AProfileDeletedOnAnotherDeviceStopsSyncingHere) {
+  Profile* profile = GetProfile();
+  PrefService* prefs = profile->GetPrefs();
+  ASSERT_TRUE(SignInAndWaitForLink());
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !prefs->GetString(prefs::kCloudChromeProfileSyncId).empty() &&
+           Count("PUT", "/api/sync/profiles/") >= 1;
+  }));
+  const std::string id = prefs->GetString(prefs::kCloudChromeProfileSyncId);
+  syncer::SyncUserSettings* settings =
+      SyncServiceFactory::GetForProfile(profile)->GetUserSettings();
+  settings->SetSelectedType(syncer::UserSelectableType::kBookmarks, true);
+  ASSERT_TRUE(settings->GetSelectedTypes().Has(
+      syncer::UserSelectableType::kBookmarks));
+
+  DeleteAccountProfile(id);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return prefs->GetString(prefs::kCloudChromeProfileSyncId).empty();
+  }));
+  EXPECT_FALSE(prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled));
+  EXPECT_TRUE(IsProfileSyncEnded(prefs, kSubject));
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return SyncServiceFactory::GetForProfile(profile)->GetDisableReasons().Has(
+        syncer::SyncService::DISABLE_REASON_NOT_SIGNED_IN);
+  }));
+  // This device did not ask the account to delete anything.
+  EXPECT_TRUE(Requests("DELETE", "/api/sync/").empty());
 }
 
 }  // namespace

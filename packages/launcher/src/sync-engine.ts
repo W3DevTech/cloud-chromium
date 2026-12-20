@@ -137,6 +137,15 @@ export class SyncProtocolServer {
     this.historyDirective = this.proto.entitySpecifics.fields.history_delete_directive!.id;
   }
 
+  /**
+   * Removes everything stored for a profile (entities, keystore keys, state), as
+   * `DELETE /api/sync/profiles/<id>` asks. The caller has already stopped the
+   * account from using the ID. Returns whether anything was stored.
+   */
+  deleteProfileData(profileSyncId: string): Promise<boolean> {
+    return this.backend.deleteProfile(profileSyncId);
+  }
+
   /** Handles one serialized ClientToServerMessage and returns the serialized response. */
   async handle(profileSyncId: string, body: Uint8Array): Promise<Uint8Array> {
     let message: Wire;

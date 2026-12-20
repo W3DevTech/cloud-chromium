@@ -1,0 +1,590 @@
+IMPORTANT DEBUGGING NOTE: each test is run inside its own process.
+For debugging a test inside a debugger, use the
+--gtest_filter=<your_test_name> flag along with either
+--single-process-tests (to run the test in one launcher/browser process) or
+--single-process (to do the above, and also run Chrome in single-process mode).
+Using sharding settings from environment. This is shard 0/1
+Using 1 parallel jobs.
+Note: Google Test filter = CloudAccountSettingsBrowserTest.SignedOutState
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudAccountSettingsBrowserTest, where TypeParam = 
+[ RUN      ] CloudAccountSettingsBrowserTest.SignedOutState
+[4135549:4135549:1220/064455.145802:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4135592:4135592:1220/064455.249382:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4135592:4135592:1220/064455.254713:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4135549:4135549:1220/064455.285613:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4135549:4135549:1220/064455.285671:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4135549:4135549:1220/064455.358702:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4135549:4135549:1220/064455.489801:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.AttachProcessesToUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: No such process
+[       OK ] CloudAccountSettingsBrowserTest.SignedOutState (883 ms)
+[----------] 1 test from CloudAccountSettingsBrowserTest (884 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (885 ms total)
+[  PASSED  ] 1 test.
+[1/19] CloudAccountSettingsBrowserTest.SignedOutState (1098 ms)
+Note: Google Test filter = CloudAccountSettingsBrowserTest.SignedInState
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudAccountSettingsBrowserTest, where TypeParam = 
+[ RUN      ] CloudAccountSettingsBrowserTest.SignedInState
+[4135707:4135707:1220/064456.233495:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4135752:4135752:1220/064456.339305:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4135752:4135752:1220/064456.345519:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4135707:4135707:1220/064456.370628:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4135707:4135707:1220/064456.370712:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4135707:4135707:1220/064456.437149:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4135707:4135726:1220/064456.529173:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 403 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4135707:4135726:1220/064456.529237:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (403)
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[       OK ] CloudAccountSettingsBrowserTest.SignedInState (959 ms)
+[----------] 1 test from CloudAccountSettingsBrowserTest (960 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (961 ms total)
+[  PASSED  ] 1 test.
+[2/19] CloudAccountSettingsBrowserTest.SignedInState (1162 ms)
+Note: Google Test filter = CloudAccountSettingsBrowserTest.FollowsSignIn
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudAccountSettingsBrowserTest, where TypeParam = 
+[ RUN      ] CloudAccountSettingsBrowserTest.FollowsSignIn
+[4135885:4135885:1220/064457.395230:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4135930:4135930:1220/064457.510564:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4135930:4135930:1220/064457.516715:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4135885:4135885:1220/064457.545982:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4135885:4135885:1220/064457.546052:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4135885:4135885:1220/064457.615383:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4135885:4135903:1220/064458.012031:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 403 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4135885:4135903:1220/064458.012101:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (403)
+[       OK ] CloudAccountSettingsBrowserTest.FollowsSignIn (888 ms)
+[----------] 1 test from CloudAccountSettingsBrowserTest (889 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (889 ms total)
+[  PASSED  ] 1 test.
+[3/19] CloudAccountSettingsBrowserTest.FollowsSignIn (1088 ms)
+Note: Google Test filter = CloudAccountSettingsBrowserTest.TabSyncToggleSaves
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudAccountSettingsBrowserTest, where TypeParam = 
+[ RUN      ] CloudAccountSettingsBrowserTest.TabSyncToggleSaves
+[4136042:4136042:1220/064458.508468:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4136132:4136132:1220/064458.621917:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4136132:4136132:1220/064458.627408:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4136042:4136042:1220/064458.667475:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4136042:4136042:1220/064458.667553:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4136042:4136042:1220/064458.733761:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[       OK ] CloudAccountSettingsBrowserTest.TabSyncToggleSaves (942 ms)
+[----------] 1 test from CloudAccountSettingsBrowserTest (943 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (944 ms total)
+[  PASSED  ] 1 test.
+[4/19] CloudAccountSettingsBrowserTest.TabSyncToggleSaves (1160 ms)
+Note: Google Test filter = CloudAccountSettingsBrowserTest.ProfileSwitchSaysItOnlyHidesTheProfile
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudAccountSettingsBrowserTest, where TypeParam = 
+[ RUN      ] CloudAccountSettingsBrowserTest.ProfileSwitchSaysItOnlyHidesTheProfile
+[4136262:4136262:1220/064459.659011:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4136307:4136307:1220/064459.765733:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4136307:4136307:1220/064459.771145:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4136262:4136262:1220/064459.806786:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4136262:4136262:1220/064459.806870:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4136262:4136262:1220/064459.878150:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[       OK ] CloudAccountSettingsBrowserTest.ProfileSwitchSaysItOnlyHidesTheProfile (917 ms)
+[----------] 1 test from CloudAccountSettingsBrowserTest (918 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (919 ms total)
+[  PASSED  ] 1 test.
+[5/19] CloudAccountSettingsBrowserTest.ProfileSwitchSaysItOnlyHidesTheProfile (1138 ms)
+Note: Google Test filter = CloudAccountSettingsBrowserTest.DeletingSyncedDataIsConfirmedFirst
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudAccountSettingsBrowserTest, where TypeParam = 
+[ RUN      ] CloudAccountSettingsBrowserTest.DeletingSyncedDataIsConfirmedFirst
+[4136429:4136429:1220/064500.793941:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4136473:4136473:1220/064500.895565:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4136473:4136473:1220/064500.901801:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4136429:4136429:1220/064500.932406:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4136429:4136429:1220/064500.932471:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4136429:4136429:1220/064500.999010:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4136429:4136429:1220/064501.140624:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.AttachProcessesToUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to attach processes to control group: No such process
+[4136429:4136448:1220/064501.443183:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 403 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4136429:4136448:1220/064501.443237:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (403)
+[4136429:4136447:1220/064501.639841:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 403 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4136429:4136447:1220/064501.639919:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (403)
+[       OK ] CloudAccountSettingsBrowserTest.DeletingSyncedDataIsConfirmedFirst (1147 ms)
+[----------] 1 test from CloudAccountSettingsBrowserTest (1148 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (1149 ms total)
+[  PASSED  ] 1 test.
+[6/19] CloudAccountSettingsBrowserTest.DeletingSyncedDataIsConfirmedFirst (1360 ms)
+Note: Google Test filter = CloudAccountSettingsBrowserTest.GoogleSigninIsNotOffered
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudAccountSettingsBrowserTest, where TypeParam = 
+[ RUN      ] CloudAccountSettingsBrowserTest.GoogleSigninIsNotOffered
+[4136598:4136598:1220/064502.156740:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4136640:4136640:1220/064502.260938:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4136640:4136640:1220/064502.266700:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4136598:4136598:1220/064502.295867:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4136598:4136598:1220/064502.295949:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4136598:4136598:1220/064502.364705:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[       OK ] CloudAccountSettingsBrowserTest.GoogleSigninIsNotOffered (874 ms)
+[----------] 1 test from CloudAccountSettingsBrowserTest (874 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (875 ms total)
+[  PASSED  ] 1 test.
+[7/19] CloudAccountSettingsBrowserTest.GoogleSigninIsNotOffered (1087 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.SignedOutSendsNothing
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.SignedOutSendsNothing
+[4136774:4136774:1220/064503.247541:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4136819:4136819:1220/064503.343242:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4136819:4136819:1220/064503.348948:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4136774:4136774:1220/064503.385659:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4136774:4136774:1220/064503.385744:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4136774:4136774:1220/064503.453897:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4136774:4136774:1220/064503.608101:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4136774:4136774:1220/064503.608177:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[       OK ] CloudTabSyncBrowserTest.SignedOutSendsNothing (2029 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (2030 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (2030 ms total)
+[  PASSED  ] 1 test.
+[8/19] CloudTabSyncBrowserTest.SignedOutSendsNothing (2245 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.UploadsOpenTabsOfLocalSpacesWhenTheyChange
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.UploadsOpenTabsOfLocalSpacesWhenTheyChange
+[4137032:4137032:1220/064505.493900:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4137090:4137090:1220/064505.595755:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4137090:4137090:1220/064505.600872:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4137032:4137032:1220/064505.630913:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137032:4137032:1220/064505.630996:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4137032:4137032:1220/064505.699024:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4137032:4137057:1220/064505.799310:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4137032:4137057:1220/064505.799402:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4137032:4137032:1220/064505.887563:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137032:4137032:1220/064505.887640:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137032:4137069:1220/064505.908953:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4137032:4137069:1220/064505.908993:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4137032:4137032:1220/064506.243930:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137032:4137032:1220/064506.244018:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[       OK ] CloudTabSyncBrowserTest.UploadsOpenTabsOfLocalSpacesWhenTheyChange (4084 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (4085 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (4087 ms total)
+[  PASSED  ] 1 test.
+[9/19] CloudTabSyncBrowserTest.UploadsOpenTabsOfLocalSpacesWhenTheyChange (4314 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.ToggleOffSendsNoTabsAndTakesOldOnesBack
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.ToggleOffSendsNoTabsAndTakesOldOnesBack
+[4137388:4137388:1220/064509.810102:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4137440:4137440:1220/064509.909823:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4137440:4137440:1220/064509.915288:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4137388:4137388:1220/064509.952307:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137388:4137388:1220/064509.952395:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4137388:4137388:1220/064510.025273:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4137388:4137388:1220/064510.177077:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137388:4137388:1220/064510.177146:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4137388:4137415:1220/064510.425907:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4137388:4137415:1220/064510.425951:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4137388:4137420:1220/064510.426261:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4137388:4137420:1220/064510.426303:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[       OK ] CloudTabSyncBrowserTest.ToggleOffSendsNoTabsAndTakesOldOnesBack (4433 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (4434 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (4435 ms total)
+[  PASSED  ] 1 test.
+[10/19] CloudTabSyncBrowserTest.ToggleOffSendsNoTabsAndTakesOldOnesBack (4645 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.SignOutStopsSyncAndClearsDevices
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.SignOutStopsSyncAndClearsDevices
+[4137623:4137623:1220/064514.455432:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4137693:4137693:1220/064514.558825:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4137693:4137693:1220/064514.563759:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4137623:4137623:1220/064514.603111:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137623:4137623:1220/064514.603200:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4137623:4137623:1220/064514.678807:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4137623:4137662:1220/064514.759271:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4137623:4137662:1220/064514.759322:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4137623:4137623:1220/064514.861140:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137623:4137623:1220/064514.861215:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4137623:4137801:1220/064514.884227:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4137623:4137801:1220/064514.884372:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[       OK ] CloudTabSyncBrowserTest.SignOutStopsSyncAndClearsDevices (2193 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (2194 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (2201 ms total)
+[  PASSED  ] 1 test.
+[11/19] CloudTabSyncBrowserTest.SignOutStopsSyncAndClearsDevices (2396 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.SyncContinuesAfterTheSessionExpires
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.SyncContinuesAfterTheSessionExpires
+[4137918:4137918:1220/064516.848843:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4137963:4137963:1220/064516.951507:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4137963:4137963:1220/064516.957699:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4137918:4137918:1220/064517.001437:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137918:4137918:1220/064517.001523:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4137918:4137918:1220/064517.089677:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4137918:4137939:1220/064517.147657:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4137918:4137939:1220/064517.147785:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4137918:4137918:1220/064519.245870:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137918:4137918:1220/064519.245947:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4137918:4137944:1220/064519.268011:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4137918:4137944:1220/064519.268071:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[       OK ] CloudTabSyncBrowserTest.SyncContinuesAfterTheSessionExpires (2959 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (2960 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (2961 ms total)
+[  PASSED  ] 1 test.
+[12/19] CloudTabSyncBrowserTest.SyncContinuesAfterTheSessionExpires (3171 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.OtherDevicesRowsInTheCommandBarOpenHere
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.OtherDevicesRowsInTheCommandBarOpenHere
+[4138137:4138137:1220/064520.023822:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4138182:4138182:1220/064520.129950:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4138182:4138182:1220/064520.135448:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4138137:4138137:1220/064520.164888:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4138137:4138137:1220/064520.164960:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4138137:4138137:1220/064520.232116:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4138137:4138154:1220/064520.306493:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4138137:4138154:1220/064520.306539:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4138137:4138137:1220/064520.406885:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4138137:4138137:1220/064520.406978:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4138137:4138155:1220/064520.428994:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4138137:4138155:1220/064520.429039:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4138137:4138137:1220/064520.489849:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4138137:4138137:1220/064520.489936:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4138185:4138256:1220/064520.710969:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadNelPoliciesAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1305 to client_task_runner_.
+[4138185:4138256:1220/064520.711547:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadReportingClientsAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1419 to client_task_runner_.
+[       OK ] CloudTabSyncBrowserTest.OtherDevicesRowsInTheCommandBarOpenHere (947 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (948 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (949 ms total)
+[  PASSED  ] 1 test.
+[13/19] CloudTabSyncBrowserTest.OtherDevicesRowsInTheCommandBarOpenHere (1161 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.NoOtherDevicesRowsWhenTabSyncIsOff
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.NoOtherDevicesRowsWhenTabSyncIsOff
+[4138336:4138336:1220/064521.186542:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4138387:4138387:1220/064521.280061:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4138387:4138387:1220/064521.289191:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4138336:4138336:1220/064521.326354:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4138336:4138336:1220/064521.326440:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4138336:4138336:1220/064521.390451:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4138336:4138356:1220/064521.478510:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4138336:4138356:1220/064521.478556:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4138336:4138336:1220/064521.566307:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4138336:4138336:1220/064521.566399:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4138336:4138489:1220/064521.587594:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4138336:4138489:1220/064521.587637:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4138390:4138468:1220/064521.780704:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FinishedLoadingCookies@net/extras/sqlite/sqlite_persistent_cookie_store.cc:1566 to client_task_runner_.
+[4138390:4138468:1220/064521.781018:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FinishedLoadingCookies@net/extras/sqlite/sqlite_persistent_cookie_store.cc:1566 to client_task_runner_.
+[4138390:4138468:1220/064521.781054:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FlushAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_store_backend_base.cc:232 to client_task_runner_.
+[4138390:4138470:1220/064521.854942:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadNelPoliciesAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1305 to client_task_runner_.
+[4138390:4138470:1220/064521.855145:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadReportingClientsAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1419 to client_task_runner_.
+[       OK ] CloudTabSyncBrowserTest.NoOtherDevicesRowsWhenTabSyncIsOff (888 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (888 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (889 ms total)
+[  PASSED  ] 1 test.
+[14/19] CloudTabSyncBrowserTest.NoOtherDevicesRowsWhenTabSyncIsOff (1104 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.MoveToCloudSpaceRowUsesTheExistingMoveFlow
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.MoveToCloudSpaceRowUsesTheExistingMoveFlow
+[4138549:4138549:1220/064522.276544:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4138593:4138593:1220/064522.379204:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4138593:4138593:1220/064522.385312:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4138549:4138549:1220/064522.421163:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4138549:4138549:1220/064522.421235:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4138549:4138549:1220/064522.486634:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4138549:4138566:1220/064522.566600:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4138549:4138566:1220/064522.566642:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4138549:4138549:1220/064522.664586:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4138549:4138549:1220/064522.664664:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4138549:4138573:1220/064522.689133:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4138549:4138573:1220/064522.689195:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4138597:4138671:1220/064522.906952:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FinishedLoadingCookies@net/extras/sqlite/sqlite_persistent_cookie_store.cc:1566 to client_task_runner_.
+[4138597:4138671:1220/064522.907351:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FinishedLoadingCookies@net/extras/sqlite/sqlite_persistent_cookie_store.cc:1566 to client_task_runner_.
+[4138597:4138671:1220/064522.907397:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FlushAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_store_backend_base.cc:232 to client_task_runner_.
+[4138597:4138676:1220/064522.957775:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadNelPoliciesAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1305 to client_task_runner_.
+[4138597:4138676:1220/064522.957983:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadReportingClientsAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1419 to client_task_runner_.
+[       OK ] CloudTabSyncBrowserTest.MoveToCloudSpaceRowUsesTheExistingMoveFlow (923 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (923 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (924 ms total)
+[  PASSED  ] 1 test.
+[15/19] CloudTabSyncBrowserTest.MoveToCloudSpaceRowUsesTheExistingMoveFlow (1125 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.ProfilesArePublishedAndListed
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.ProfilesArePublishedAndListed
+[4138776:4138776:1220/064523.406558:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4138856:4138856:1220/064523.513325:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4138856:4138856:1220/064523.519504:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4138776:4138776:1220/064523.550891:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4138776:4138776:1220/064523.550958:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4138776:4138776:1220/064523.618181:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4138776:4138816:1220/064523.697181:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4138776:4138816:1220/064523.697231:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4138776:4138776:1220/064524.205666:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4138776:4138776:1220/064524.205736:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4138776:4138811:1220/064524.259790:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4138776:4138811:1220/064524.259839:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4138859:4138941:1220/064524.463217:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FinishedLoadingCookies@net/extras/sqlite/sqlite_persistent_cookie_store.cc:1566 to client_task_runner_.
+[4138859:4138941:1220/064524.463689:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FinishedLoadingCookies@net/extras/sqlite/sqlite_persistent_cookie_store.cc:1566 to client_task_runner_.
+[4138859:4138941:1220/064524.463729:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FlushAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_store_backend_base.cc:232 to client_task_runner_.
+[4138859:4138943:1220/064524.509882:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadNelPoliciesAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1305 to client_task_runner_.
+[4138859:4138943:1220/064524.510089:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadReportingClientsAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1419 to client_task_runner_.
+[       OK ] CloudTabSyncBrowserTest.ProfilesArePublishedAndListed (1286 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (1287 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (1288 ms total)
+[  PASSED  ] 1 test.
+[16/19] CloudTabSyncBrowserTest.ProfilesArePublishedAndListed (1495 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.DeletingAProfilesDataDeletesItOnTheAccountThenStopsSyncHere
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.DeletingAProfilesDataDeletesItOnTheAccountThenStopsSyncHere
+[4139015:4139015:1220/064524.919009:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4139062:4139062:1220/064525.020100:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4139062:4139062:1220/064525.026890:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4139015:4139015:1220/064525.053995:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4139015:4139015:1220/064525.054074:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4139015:4139015:1220/064525.125083:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4139015:4139033:1220/064525.205096:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4139015:4139033:1220/064525.205151:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4139015:4139033:1220/064527.733120:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4139015:4139033:1220/064527.733179:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[       OK ] CloudTabSyncBrowserTest.DeletingAProfilesDataDeletesItOnTheAccountThenStopsSyncHere (3060 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (3061 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (3062 ms total)
+[  PASSED  ] 1 test.
+[17/19] CloudTabSyncBrowserTest.DeletingAProfilesDataDeletesItOnTheAccountThenStopsSyncHere (3273 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.AFailedDeletionChangesNothingHere
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.AFailedDeletionChangesNothingHere
+[4139186:4139186:1220/064528.185100:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4139233:4139233:1220/064528.296578:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4139233:4139233:1220/064528.301899:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4139186:4139186:1220/064528.319875:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4139186:4139186:1220/064528.319940:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4139186:4139186:1220/064528.387196:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4139186:4139206:1220/064528.468602:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4139186:4139206:1220/064528.468657:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[4139236:4139311:1220/064528.542050:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from operator()@net/extras/sqlite/sqlite_persistent_shared_dictionary_store.cc:265 to client_task_runner_.
+[4139236:4139316:1220/064528.607997:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FinishedLoadingCookies@net/extras/sqlite/sqlite_persistent_cookie_store.cc:1566 to client_task_runner_.
+[4139236:4139316:1220/064528.608259:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FinishedLoadingCookies@net/extras/sqlite/sqlite_persistent_cookie_store.cc:1566 to client_task_runner_.
+[4139236:4139316:1220/064528.608300:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from FlushAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_store_backend_base.cc:232 to client_task_runner_.
+[4139236:4139313:1220/064528.666662:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadReportingClientsAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1419 to client_task_runner_.
+[4139236:4139313:1220/064528.666828:WARNING:net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182] Failed to post task from LoadNelPoliciesAndNotifyInBackground@net/extras/sqlite/sqlite_persistent_reporting_and_nel_store.cc:1305 to client_task_runner_.
+[       OK ] CloudTabSyncBrowserTest.AFailedDeletionChangesNothingHere (631 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (632 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (633 ms total)
+[  PASSED  ] 1 test.
+[18/19] CloudTabSyncBrowserTest.AFailedDeletionChangesNothingHere (840 ms)
+Note: Google Test filter = CloudTabSyncBrowserTest.AProfileDeletedOnAnotherDeviceStopsSyncingHere
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CloudTabSyncBrowserTest, where TypeParam = 
+[ RUN      ] CloudTabSyncBrowserTest.AProfileDeletedOnAnotherDeviceStopsSyncingHere
+[4139329:4139329:1220/064529.029021:ERROR:ui/gfx/x/atom_cache.cc:239] Add _GTK_WORKAREAS to kAtomsToCache
+[4139371:4139371:1220/064529.131950:WARNING:sandbox/policy/linux/sandbox_linux.cc:406] InitializeSandbox() called with multiple threads in process gpu-process.
+[4139371:4139371:1220/064529.137619:WARNING:ui/gfx/linux/gbm_support_x11.cc:48] dri3 extension not supported.
+[4139329:4139329:1220/064529.175658:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+[4139329:4139329:1220/064529.175726:WARNING:ui/aura/window.cc:1519] StackChildLayerRelativeTo called with unmanaged layer(s). child=WebContentsViewAura child_managed=0 target=WebContentsViewAura target_managed=0
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+Error: unrecognized flag --scavenger_direct_old_allocation
+Try --help for options
+[4139329:4139329:1220/064529.245221:WARNING:ui/base/idle/idle_linux.cc:111] None of the known D-Bus ScreenSaver services could be used.
+[4139329:4139349:1220/064529.315186:WARNING:components/sync/engine/syncer_proto_util.cc:445] Error posting from syncer: Response Code (bogus on error): 404 Content-Length (bogus on error): 0 Server Status: SYNC_SERVER_ERROR
+[4139329:4139349:1220/064529.315235:ERROR:components/sync/engine/get_updates_processor.cc:268] PostClientToServerMessage() failed during GetUpdates with error HTTP error (404)
+[       OK ] CloudTabSyncBrowserTest.AProfileDeletedOnAnotherDeviceStopsSyncingHere (803 ms)
+[----------] 1 test from CloudTabSyncBrowserTest (804 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (805 ms total)
+[  PASSED  ] 1 test.
+[19/19] CloudTabSyncBrowserTest.AProfileDeletedOnAnotherDeviceStopsSyncingHere (1011 ms)
+SUCCESS: all tests passed.
+Tests took 35 seconds.

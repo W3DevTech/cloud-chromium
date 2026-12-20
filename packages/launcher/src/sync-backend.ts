@@ -90,6 +90,14 @@ export interface SyncTransaction {
 
 export interface SyncBackend {
   /**
+   * Removes everything the server holds for the profile: its entities, its
+   * keystore keys and its state. Waits for a request of the profile that is
+   * running (they are serial), so nothing half written is left. Returns
+   * whether the profile had any state. A later request starts the profile
+   * over, which is why the caller first stops the account from claiming it.
+   */
+  deleteProfile(profileSyncId: string): Promise<boolean>;
+  /**
    * Runs `fn` with the profile locked, so requests for one profile are serial.
    * `init` supplies the first state when the profile has none yet.
    */
@@ -116,6 +124,13 @@ export class MemorySyncBackend implements SyncBackend {
 
   profileState(profileSyncId: string): SyncProfileRow | undefined {
     return this.profiles.get(profileSyncId)?.profile;
+  }
+
+  async deleteProfile(profileSyncId: string): Promise<boolean> {
+    const previous = this.tails.get(profileSyncId) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(() => this.profiles.delete(profileSyncId));
+    this.tails.set(profileSyncId, run);
+    return run;
   }
 
   async transaction<T>(
@@ -179,6 +194,18 @@ function fromDatabase(row: typeof syncEntity.$inferSelect): SyncEntityRow {
 /** Postgres backend: one transaction per request, serialised per profile by a row lock. */
 export class DrizzleSyncBackend implements SyncBackend {
   constructor(private readonly db: AuthDatabase) {}
+
+  async deleteProfile(profileSyncId: string): Promise<boolean> {
+    return this.db.transaction(async (db: Transaction) => {
+      await db.execute(sql`select set_config('lock_timeout', ${String(SYNC_STATEMENT_TIMEOUT_MS)}, true)`);
+      // The same row lock a sync request takes first, so a running request finishes before the data goes. The
+      // entities go with the row (the foreign key cascades).
+      await db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, profileSyncId)).for("update");
+      const gone = await db.delete(syncProfileState).where(eq(syncProfileState.profileSyncId, profileSyncId))
+        .returning({ id: syncProfileState.profileSyncId });
+      return gone.length > 0;
+    });
+  }
 
   async transaction<T>(
     profileSyncId: string,

@@ -6,11 +6,13 @@
  * @fileoverview
  * 'settings-cloud-account-page' is the "CloudChromium account" section: the
  * signed-in email or a "Sign in" button, the system ID, the cloud sandbox
- * status, the "Sync open tabs" and "Sync this profile" toggles, "Profiles on
- * your account" and "Sign out". It replaces Chromium's
+ * status, the "Sync open tabs" and "Show this profile on my other devices"
+ * toggles, "Delete this profile's synced data", "Profiles on your account" and
+ * "Sign out". It replaces Chromium's
  * Google sign-in section.
  */
 import 'chrome://resources/cr_elements/cr_button/cr_button.js';
+import 'chrome://resources/cr_elements/cr_dialog/cr_dialog.js';
 import 'chrome://resources/cr_elements/cr_input/cr_input.js';
 import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
 import '../controls/settings_toggle_button.js';
@@ -61,6 +63,9 @@ export class SettingsCloudAccountPageElement extends
       syncPrefs_: {type: Object},
       existingPassphrase_: {type: String},
       passphraseFailed_: {type: Boolean},
+      showDeleteDialog_: {type: Boolean},
+      deleting_: {type: Boolean},
+      deleteResult_: {type: String},
     };
   }
 
@@ -69,6 +74,11 @@ export class SettingsCloudAccountPageElement extends
   protected accessor syncPrefs_: SyncPrefs|null = null;
   protected accessor existingPassphrase_: string = '';
   protected accessor passphraseFailed_: boolean = false;
+  // "Delete this profile's synced data": the confirmation dialog, whether the
+  // account is deleting, and how the last attempt ended ('' until one did).
+  protected accessor showDeleteDialog_: boolean = false;
+  protected accessor deleting_: boolean = false;
+  protected accessor deleteResult_: ''|'done'|'failed' = '';
 
   private syncBrowserProxy_ = SyncBrowserProxyImpl.getInstance();
 
@@ -119,7 +129,18 @@ export class SettingsCloudAccountPageElement extends
   }
 
   protected showSyncControls_(): boolean {
-    return this.isSignedIn_() && !!this.state_ && this.state_.linked;
+    return this.isSignedIn_() && !!this.state_ && this.state_.linked &&
+        !this.state_.syncEnded;
+  }
+
+  protected showSyncEnded_(): boolean {
+    return this.isSignedIn_() && !!this.state_ && this.state_.linked &&
+        this.state_.syncEnded;
+  }
+
+  protected onTurnOnProfileSyncClick_() {
+    this.deleteResult_ = '';
+    this.browserProxy_.turnOnProfileSync();
   }
 
   protected showExistingPassphrase_(): boolean {
@@ -225,6 +246,37 @@ export class SettingsCloudAccountPageElement extends
     if (id) {
       this.browserProxy_.createProfile(id);
     }
+  }
+
+  protected onDeleteProfileDataClick_() {
+    this.deleteResult_ = '';
+    this.showDeleteDialog_ = true;
+  }
+
+  protected onCancelDeleteClick_() {
+    if (!this.deleting_) {
+      this.showDeleteDialog_ = false;
+    }
+  }
+
+  protected onDeleteDialogClose_() {
+    // Escape or the close button; not while the account is deleting.
+    this.showDeleteDialog_ = false;
+  }
+
+  protected onConfirmDeleteClick_() {
+    if (this.deleting_) {
+      return;
+    }
+    this.deleting_ = true;
+    this.deleteResult_ = '';
+    this.browserProxy_.deleteProfileData().then((success) => {
+      this.deleting_ = false;
+      this.deleteResult_ = success ? 'done' : 'failed';
+      if (success) {
+        this.showDeleteDialog_ = false;
+      }
+    });
   }
 
   protected showAnalytics_(): boolean {

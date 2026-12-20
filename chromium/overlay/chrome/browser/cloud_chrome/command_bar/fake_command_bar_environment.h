@@ -20,6 +20,7 @@
 #include "chrome/browser/cloud_chrome/command_bar/command_bar_host_interface.h"
 #include "chrome/browser/cloud_chrome/command_bar/command_bar_service.h"
 #include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
+#include "url/url_util.h"
 
 namespace cloud_chrome::command_bar {
 
@@ -27,6 +28,18 @@ namespace cloud_chrome::command_bar {
 // and service tests.
 
 base::Time TestTime(int64_t seconds);
+
+// The production browser registers chrome:// as a standard scheme with a host
+// (content::RegisterContentSchemes); a plain unit test process does not. This
+// does the same for the lifetime of the object, so chrome:// URLs parse here as
+// they do in the browser.
+class ScopedChromeUiScheme {
+ public:
+  ScopedChromeUiScheme() { url::AddStandardScheme("chrome", url::SCHEME_WITH_HOST); }
+
+ private:
+  url::ScopedSchemeRegistryForTests registry_;
+};
 
 class FakeCommandBarHost : public CommandBarHostInterface {
  public:
@@ -171,7 +184,9 @@ class FakeCommandBarEnvironment : public CommandBarEnvironment {
   void CreateLocalSpace() override;
   std::unique_ptr<CommandBarSuggestionSource> CreateSuggestionSource() override;
   std::vector<RemoteDeviceTab> ListRemoteDeviceTabs() const override;
-  bool OpenUrlInNewTab(std::string_view url, uint32_t transition) override;
+  bool OpenUrlInNewTab(std::string_view url,
+                       uint32_t transition,
+                       bool typed_internal_page) override;
   bool CanListAllSpaces() const override;
   std::vector<OtherSpaceTab> ListOtherSpaceTabs() const override;
   bool HasOtherSpaceTab(std::string_view space_id,

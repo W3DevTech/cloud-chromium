@@ -1,0 +1,15 @@
+launcher http://127.0.0.1:41527, browser /data/chromium-160/src/out/Release/CloudChromium
+  ok  the switch is named for what it does, and its description says it only hides the profile and deletes nothing
+  ok  cancelling the confirmation deletes nothing and leaves sync on
+  ok  confirming: the server has no entity and no sync state for the profile, only a tombstone without its name
+  ok  this device stops syncing the profile, keeps the history of its own visits, drops the account's bookmarks as the dialog says, and does not upload it again
+(node:4145160) TimeoutNegativeWarning: -817.5287505202432 is a negative number.
+Timeout duration was set to 1.
+(Use `bun --trace-warnings ...` to show where the warning was created)
+  ok  a second device that had the profile stops syncing it and cannot bring the data back
+  ok  the account's other profile keeps its data and its place in the list
+  ok  an install that names the deleted profile gets none of its data and cannot bring it back
+  ok  turning sync on again starts a new profile on the account, from the defaults; the deleted one stays empty
+
+verified 8 checks
+exit 0

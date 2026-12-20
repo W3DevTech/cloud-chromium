@@ -1039,6 +1039,80 @@ describe.skipIf(databaseUrl === undefined && process.env.CI === undefined)("sync
     }
   });
 
+  test("deleting a profile removes its entities, keystore keys and state in the database, waits for a running request, and keeps the tombstone", async () => {
+    const accountId = "del-" + uuid();
+    await client.db.insert(user).values({ id: accountId, name: "D", email: accountId + "@example.test" });
+    try {
+      const store = new DrizzleSyncStore(client.db);
+      const backend = new DrizzleSyncBackend(client.db);
+      const server = new SyncProtocolServer({ backend, keystoreSecret: SECRET });
+      const gone = uuid();
+      const kept = uuid();
+      await store.upsertProfiles(accountId, [
+        { profileSyncId: gone, name: "Gone", avatarIndex: 3, deleted: false, hidden: true },
+        { profileSyncId: kept, name: "Kept", avatarIndex: 1, deleted: false }
+      ], Date.now());
+      for (const id of [gone, kept]) {
+        profiles.push(id);
+        const c = new FakeClient(server, id);
+        await c.commit([c.preference("a", "1"), c.preference("b", "2")]);
+      }
+      expect((await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, gone))).length).toBeGreaterThan(0);
+
+      expect(await store.deleteProfile("someone-else", gone, Date.now())).toBe("not_found");
+      expect(await store.deleteProfile(accountId, gone.toUpperCase(), Date.now())).toBe("deleted");
+      expect(await server.deleteProfileData(gone)).toBe(true);
+      expect(await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, gone))).toEqual([]);
+      expect(await client.db.select().from(syncProfileState).where(eq(syncProfileState.profileSyncId, gone))).toEqual([]);
+      expect((await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, kept))).length).toBeGreaterThan(0);
+      // A second deletion finds nothing to remove and is not an error.
+      expect(await server.deleteProfileData(gone)).toBe(false);
+      expect(await store.deleteProfile(accountId, gone, Date.now())).toBe("deleted");
+
+      // The tombstone has nothing of the profile and no upload changes it; the claim stays refused.
+      const [row] = (await store.listProfiles(accountId)).filter((entry) => entry.profileSyncId === gone);
+      expect(row).toMatchObject({ deleted: true, hidden: false, name: "Deleted profile", avatarIndex: 0 });
+      await store.upsertProfiles(accountId, [{ profileSyncId: gone, name: "Back", avatarIndex: 9, deleted: false, hidden: false }], Date.now());
+      expect((await store.listProfiles(accountId)).find((entry) => entry.profileSyncId === gone))
+        .toMatchObject({ deleted: true, name: "Deleted profile", avatarIndex: 0 });
+      expect(await store.claimProfile(accountId, gone, Date.now())).toBe("deleted");
+    } finally {
+      await client.db.delete(user).where(eq(user.id, accountId));
+    }
+  });
+
+  test("deleting a profile waits for the request that is running on it", async () => {
+    const backend = new DrizzleSyncBackend(client.db);
+    const profile = uuid();
+    profiles.push(profile);
+    const init = async () => ({ storeBirthday: "1", keystoreKeys: "k" });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let entered!: () => void;
+    const inside = new Promise<void>((resolve) => { entered = resolve; });
+    // The state row has to exist for a request to hold it; the first request creates it.
+    await backend.transaction(profile, init, async () => {});
+    const running = backend.transaction(profile, init, async (tx) => {
+      await tx.put({
+        idString: "a", dataType: PREFERENCES, parentId: null, version: 1, ctime: 0, mtime: 0, name: "n", clientTagHash: "t",
+        serverDefinedUniqueTag: null, originatorCacheGuid: null, originatorClientItemId: null, folder: false, deleted: false,
+        uniquePosition: null, specifics: new Uint8Array([1])
+      });
+      entered();
+      await held;
+    });
+    await inside;
+    let finished = false;
+    const deleting = backend.deleteProfile(profile).then((had) => { finished = true; return had; });
+    await Bun.sleep(300);
+    const finishedWhileRunning = finished;
+    release();
+    await running;
+    expect(finishedWhileRunning, "the deletion waits for the running request").toBe(false);
+    expect(await deleting).toBe(true);
+    expect(await client.db.select().from(syncEntity).where(eq(syncEntity.profileSyncId, profile))).toEqual([]);
+  });
+
   test("a request that fails rolls back everything it wrote, for a new and for an existing profile", async () => {
     const backend = new DrizzleSyncBackend(client.db);
     const init = async () => ({ storeBirthday: "1", keystoreKeys: "k" });
@@ -1086,7 +1160,7 @@ describe.skipIf(databaseUrl === undefined && process.env.CI === undefined)("sync
         let puts = 0;
         const result = fn({ ...tx, put: async (r) => { if (++puts === 2) throw new Error("disk full"); await tx.put(r); } });
         return result;
-      }) },
+      }), deleteProfile: (id) => new DrizzleSyncBackend(client.db).deleteProfile(id) },
       keystoreSecret: SECRET
     });
     const d = new FakeClient(failing, protocolProfile);
@@ -1347,6 +1421,7 @@ describe("sync command route", () => {
     const secretTitle = "private title for bookmark";
     const secretSpecifics = "SECRET-SPECIFICS-0123456789";
     const failing: SyncBackend = {
+      deleteProfile: async () => false,
       transaction: async () => {
         throw new DrizzleQueryError(
           "insert into \"sync_entity\" (name, specifics) values ($1, $2)", [secretTitle, secretSpecifics],
@@ -1423,6 +1498,64 @@ describe("sync command route", () => {
     expect((await put({ hidden: "yes" })).status).toBe(400);
     await put({ deleted: true });
     expect((await t.command(profile, alice, getUpdates)).status).toBe(403);
+  });
+
+  test("DELETE /api/sync/profiles/<id> removes the profile's sync data at once and no upload brings the profile back", async () => {
+    const t = httpHarness();
+    const alice = await t.signIn("del-" + uuid() + "@example.test");
+    const bob = await t.signIn("del-b-" + uuid() + "@example.test");
+    const profile = uuid();
+    const other = uuid();
+    await putProfile(t, alice, profile);
+    await putProfile(t, alice, other);
+    for (const id of [profile, other]) expect((await t.command(id, alice, getUpdates)).status).toBe(200);
+    expect(t.backend.entities(profile).length).toBeGreaterThan(0);
+    expect(t.backend.profileState(profile)).toBeDefined();
+
+    const del = (id: string, bearer: string | undefined, method = "DELETE") =>
+      t.json("/api/sync/profiles/" + id, { method, ...(bearer === undefined ? {} : { bearer }) });
+    // Nobody else can delete it, and an unknown ID is the same answer as another account's.
+    expect((await del(profile, bob)).status).toBe(404);
+    expect((await del(uuid(), alice)).status).toBe(404);
+    expect((await del(profile, undefined)).status).toBe(401);
+    expect((await del(profile, alice, "GET")).status).toBe(405);
+    expect((await del(profile, alice, "POST")).status).toBe(405);
+    expect(t.backend.entities(profile).length).toBeGreaterThan(0);
+
+    const deleted = await del(profile.toUpperCase(), alice);
+    expect(deleted.status).toBe(200);
+    expect(deleted.body).toEqual({ status: "deleted", profileSyncId: profile });
+    // The data is gone now, not after the grace period; the other profile is untouched.
+    expect(t.backend.entities(profile)).toEqual([]);
+    expect(t.backend.profileState(profile)).toBeUndefined();
+    expect(t.backend.entities(other).length).toBeGreaterThan(0);
+    // The row stays as a tombstone with nothing of the profile in it.
+    const listed = (await t.json("/api/sync/profiles", { bearer: alice })).body.profiles as any[];
+    expect(listed.find((entry) => entry.profileSyncId === profile)).toMatchObject({ deleted: true, hidden: false, name: "Deleted profile", avatarIndex: 0 });
+    expect(listed.find((entry) => entry.profileSyncId === other)).toMatchObject({ deleted: false, name: "Work" });
+    // Nothing more is accepted for it: not a sync request, not another account claiming it, not an upload that says it is alive.
+    expect((await t.command(profile, alice, getUpdates)).status).toBe(403);
+    expect(t.backend.entities(profile)).toEqual([]);
+    expect((await t.command(profile, bob, getUpdates)).status).toBe(403);
+    expect((await putProfile(t, bob, profile)).status).toBe(409);
+    expect((await t.json("/api/sync/profiles", { method: "PUT", bearer: alice, body: { profiles: [{ profileSyncId: profile, name: "Back", avatarIndex: 5, hidden: false, deleted: false }] } })).status).toBe(200);
+    const again = ((await t.json("/api/sync/profiles", { bearer: alice })).body.profiles as any[]).find((entry) => entry.profileSyncId === profile);
+    expect(again).toMatchObject({ deleted: true, name: "Deleted profile", avatarIndex: 0 });
+    expect((await t.command(profile, alice, getUpdates)).status).toBe(403);
+    // Deleting again is not an error.
+    expect((await del(profile, alice)).status).toBe(200);
+  });
+
+  test("a linked install may delete a profile of its account with its own token", async () => {
+    const t = httpHarness();
+    const alice = await t.signIn("del-i-" + uuid() + "@example.test");
+    const registered = (await t.json("/api/installs", { method: "POST", body: {} })).body as { installId: string; installToken: string };
+    expect((await t.json("/api/installs/link", { method: "POST", bearer: alice, body: { installToken: registered.installToken } })).status).toBe(200);
+    const profile = uuid();
+    await putProfile(t, registered.installToken, profile);
+    expect((await t.command(profile, registered.installToken, getUpdates)).status).toBe(200);
+    expect((await t.json("/api/sync/profiles/" + profile, { method: "DELETE", bearer: registered.installToken })).status).toBe(200);
+    expect(t.backend.entities(profile)).toEqual([]);
   });
 
   test("without the keystore secret the launcher has no sync protocol and answers 503", async () => {

@@ -16,6 +16,19 @@ sed -n '/^bounded() {/,/^}/p' "$here/test-macos-package.sh" > "$work/bounded.sh"
 grep -q '^}' "$work/bounded.sh" || { echo "FAIL: bounded() not found" >&2; exit 1; }
 # shellcheck disable=SC1090
 . "$work/bounded.sh"
+# bounded() reads variables the packaging script defines at top level, which this
+# test does not load. Under `set -u` an unset one silently stops the watcher
+# (case 4 then never gets its KILL and hangs), so define each one here, and fail
+# loudly if bounded() ever starts using one this test does not know about.
+GRACE=3 active_group="" active_watcher=""
+used="$(grep -o '\$[A-Za-z_][A-Za-z_0-9]*\|\${[A-Za-z_][A-Za-z_0-9]*' "$work/bounded.sh" | tr -d '${' | sort -u)"
+for v in $used; do
+  case "$v" in
+    secs|pid|watcher|status|claim|work|GRACE|active_group|active_watcher|RANDOM) ;;
+    [0-9@*?#]*) ;;
+    *) echo "FAIL: bounded() uses \$$v, which this test does not define" >&2; exit 1 ;;
+  esac
+done
 fails=0
 check() { # <name> <ok 0|1> [detail]
   if [[ "$2" == 0 ]]; then echo "ok   $1"; else echo "FAIL $1 ${3:-}"; fails=$((fails + 1)); fi
@@ -54,7 +67,7 @@ start=$SECONDS
 bounded 1 sh -c 'trap "" TERM; while :; do sleep 1; done' 2>/dev/null; rc=$?
 took=$((SECONDS - start))
 check "TERM-ignoring command: 124" "$([[ $rc == 124 ]] && echo 0 || echo 1)" "(rc $rc)"
-check "TERM-ignoring command killed by KILL (<= 8 s)" "$([[ $took -ge 3 && $took -le 8 ]] && echo 0 || echo 1)" "(took ${took}s)"
+check "TERM-ignoring command killed by KILL (GRACE $GRACE s, <= 8 s)" "$([[ $took -ge $GRACE && $took -le 8 ]] && echo 0 || echo 1)" "(took ${took}s)"
 
 # 5. A shell function, and a command with a child that outlives nothing.
 fn() { sleep 300 & echo $! >> "$work/fn.pids"; wait; }

@@ -80,6 +80,34 @@ std::string RotateProfileSyncId(PrefService* profile_prefs,
   return id;
 }
 
+bool IsProfileSyncEnded(PrefService* profile_prefs,
+                        const std::string& subject) {
+  return !subject.empty() &&
+         profile_prefs->GetString(prefs::kCloudChromeProfileSyncEnded) ==
+             subject;
+}
+
+void SetProfileSyncEnded(PrefService* profile_prefs,
+                         const std::string& subject) {
+  profile_prefs->SetString(prefs::kCloudChromeProfileSyncEnded, subject);
+}
+
+void ClearProfileSyncEnded(PrefService* profile_prefs) {
+  profile_prefs->ClearPref(prefs::kCloudChromeProfileSyncEnded);
+}
+
+void ForgetProfileSyncId(PrefService* profile_prefs,
+                         const std::string& subject) {
+  if (profile_prefs->GetString(prefs::kCloudChromeProfileSyncIdOwner) ==
+      subject) {
+    profile_prefs->ClearPref(prefs::kCloudChromeProfileSyncId);
+    profile_prefs->ClearPref(prefs::kCloudChromeProfileSyncIdOwner);
+  }
+  ScopedDictPrefUpdate update(profile_prefs,
+                              prefs::kCloudChromeProfileSyncIdsByAccount);
+  update->Remove(subject);
+}
+
 std::string ResolveProfileSyncId(PrefService* profile_prefs,
                                  PrefService* local_state,
                                  const base::FilePath& profile_path,
@@ -138,6 +166,11 @@ CloudSyncAccountSource::CloudSyncAccountSource(
     const base::FilePath& profile_path)
     : service_(service), prefs_(prefs), profile_path_(profile_path) {
   observation_.Observe(service_);
+  pref_registrar_.Init(prefs_);
+  pref_registrar_.Add(
+      prefs::kCloudChromeProfileSyncEnded,
+      base::BindRepeating(&CloudSyncAccountSource::OnCloudAccountChanged,
+                          base::Unretained(this)));
 }
 
 CloudSyncAccountSource::~CloudSyncAccountSource() = default;
@@ -172,6 +205,11 @@ std::optional<CoreAccountInfo> CloudSyncAccountSource::GetAccount() const {
   // before the unlink goes out.
   if (!service_->loaded() || !service_->signed_in() || !service_->linked() ||
       service_->sign_out_in_progress() || service_->subject_id().empty()) {
+    return std::nullopt;
+  }
+  // The profile's synced data was deleted: no account until sync is turned on
+  // again.
+  if (IsProfileSyncEnded(prefs_, service_->subject_id())) {
     return std::nullopt;
   }
   return MakeAccountInfo(service_->subject_id(), service_->email());

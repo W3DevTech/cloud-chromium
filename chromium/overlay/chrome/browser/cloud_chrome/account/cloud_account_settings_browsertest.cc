@@ -23,6 +23,7 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
+#include "chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/account_consistency_mode_manager.h"
 #include "chrome/browser/ui/accelerator_utils.h"
@@ -110,6 +111,21 @@ class CloudAccountSettingsBrowserTest : public InProcessBrowserTest {
       const net::test_server::HttpRequest& request) {
     auto response = std::make_unique<net::test_server::BasicHttpResponse>();
     response->set_content_type("application/json");
+    // "Delete this profile's synced data": DELETE /api/sync/profiles/<id>/
+    // with the install's token.
+    if (request.method == net::test_server::METHOD_DELETE &&
+        request.relative_url.starts_with("/api/sync/profiles/")) {
+      const auto auth = request.headers.find("Authorization");
+      if (auth == request.headers.end() ||
+          auth->second != std::string("Bearer ") + kInstallToken) {
+        response->set_code(net::HTTP_UNAUTHORIZED);
+        return response;
+      }
+      ++delete_calls_;
+      response->set_code(static_cast<net::HttpStatusCode>(delete_status_.load()));
+      response->set_content("{\"status\":\"deleted\"}");
+      return response;
+    }
     const auto origin = request.headers.find("Origin");
     if (request.method != net::test_server::METHOD_POST ||
         origin == request.headers.end() ||
@@ -239,6 +255,8 @@ class CloudAccountSettingsBrowserTest : public InProcessBrowserTest {
   std::unique_ptr<network::SimpleURLLoader> approval_loader_;
   std::atomic<int> unlink_calls_{0};
   std::atomic<int> revoke_calls_{0};
+  std::atomic<int> delete_calls_{0};
+  std::atomic<int> delete_status_{200};
 };
 
 // Before signing in the section offers "Sign in", has no email, and shows no
@@ -311,6 +329,97 @@ IN_PROC_BROWSER_TEST_F(CloudAccountSettingsBrowserTest, TabSyncToggleSaves) {
   ASSERT_TRUE(content::ExecJs(web_contents, click));
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return prefs->GetBoolean(prefs::kCloudChromeTabSyncEnabled); }));
+}
+
+// The "profile sync" switch says what it does: it shows or hides this profile
+// on the other devices, and nothing else.
+IN_PROC_BROWSER_TEST_F(CloudAccountSettingsBrowserTest,
+                       ProfileSwitchSaysItOnlyHidesTheProfile) {
+  content::WebContents* web_contents = OpenSection();
+  ASSERT_TRUE(WaitForExistence(web_contents, "#profileSync", true));
+  const std::string label =
+      content::EvalJs(web_contents, base::StrCat({kDeepQuery,
+                                                  "deepQuery('#profileSync').label"}))
+          .ExtractString();
+  const std::string sub_label =
+      content::EvalJs(web_contents,
+                      base::StrCat({kDeepQuery,
+                                    "deepQuery('#profileSync').subLabel"}))
+          .ExtractString();
+  EXPECT_EQ("Show this profile on my other devices", label);
+  EXPECT_NE(std::string::npos, sub_label.find("only hides"));
+  EXPECT_NE(std::string::npos, sub_label.find("does not stop this profile from syncing"));
+  EXPECT_NE(std::string::npos, sub_label.find("does not delete anything"));
+  EXPECT_NE(std::string::npos, sub_label.find("Delete synced data"));
+  // The old name suggested that the switch controls whether the profile syncs.
+  EXPECT_EQ(std::string::npos, label.find("Sync this profile"));
+}
+
+// "Delete this profile's synced data" is only offered while signed in, asks
+// for a confirmation, does nothing when cancelled, and asks the account to
+// delete the profile when confirmed.
+IN_PROC_BROWSER_TEST_F(CloudAccountSettingsBrowserTest,
+                       DeletingSyncedDataIsConfirmedFirst) {
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  content::WebContents* web_contents = OpenSection();
+  ASSERT_TRUE(WaitForExistence(web_contents, "#signIn", true));
+  EXPECT_FALSE(Exists(web_contents, "#deleteProfileData"));
+
+  ASSERT_TRUE(SignInAndWaitForLink());
+  ASSERT_TRUE(WaitForExistence(web_contents, "#deleteProfileData", true));
+  // The profile has its sync ID once it was first published.
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !prefs->GetString(prefs::kCloudChromeProfileSyncId).empty();
+  }));
+  const auto click = [&](const std::string& selector) {
+    ASSERT_TRUE(content::ExecJs(
+        web_contents,
+        base::StrCat({kDeepQuery, "deepQuery('", selector, "').click();"})));
+  };
+
+  // Cancel.
+  click("#deleteProfileData");
+  ASSERT_TRUE(WaitForExistence(web_contents, "#deleteProfileDataDialog", true));
+  EXPECT_NE(std::string::npos,
+            TextOf(web_contents, "#deleteProfileDataBody").find("permanently deletes"));
+  click("#cancelDeleteProfileData");
+  ASSERT_TRUE(WaitForExistence(web_contents, "#deleteProfileDataDialog", false));
+  EXPECT_EQ(0, delete_calls_.load());
+  EXPECT_TRUE(prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled));
+  EXPECT_FALSE(prefs->GetString(prefs::kCloudChromeProfileSyncId).empty());
+
+  // The account refuses: the dialog says so and nothing changed here.
+  delete_status_ = 500;
+  click("#deleteProfileData");
+  ASSERT_TRUE(WaitForExistence(web_contents, "#deleteProfileDataDialog", true));
+  click("#confirmDeleteProfileData");
+  ASSERT_TRUE(WaitForExistence(web_contents, "#deleteProfileDataFailed", true));
+  EXPECT_TRUE(Exists(web_contents, "#deleteProfileDataDialog"));
+  EXPECT_EQ(1, delete_calls_.load());
+  EXPECT_TRUE(prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled));
+  EXPECT_FALSE(prefs->GetString(prefs::kCloudChromeProfileSyncId).empty());
+
+  // The account deletes it: the page says so, and this profile stops syncing.
+  delete_status_ = 200;
+  click("#confirmDeleteProfileData");
+  ASSERT_TRUE(WaitForExistence(web_contents, "#deleteProfileDataDone", true));
+  EXPECT_FALSE(Exists(web_contents, "#deleteProfileDataDialog"));
+  EXPECT_EQ(2, delete_calls_.load());
+  EXPECT_FALSE(prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled));
+  EXPECT_TRUE(prefs->GetString(prefs::kCloudChromeProfileSyncId).empty());
+  EXPECT_TRUE(cloud_chrome::tab_sync::IsProfileSyncEnded(prefs, kSubject));
+
+  // The section now says that sync is off for this profile and offers to turn
+  // it on again; the delete button and the sync controls are gone.
+  ASSERT_TRUE(WaitForExistence(web_contents, "#turnOnProfileSync", true));
+  EXPECT_TRUE(Exists(web_contents, "#syncEndedRow"));
+  EXPECT_FALSE(Exists(web_contents, "#deleteProfileData"));
+  EXPECT_FALSE(Exists(web_contents, "settings-sync-controls"));
+  click("#turnOnProfileSync");
+  ASSERT_TRUE(WaitForExistence(web_contents, "#deleteProfileData", true));
+  EXPECT_FALSE(Exists(web_contents, "#syncEndedRow"));
+  EXPECT_FALSE(cloud_chrome::tab_sync::IsProfileSyncEnded(prefs, kSubject));
+  EXPECT_TRUE(prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled));
 }
 
 // Chromium's Google sign-in is not offered: the pref defaults to off, the

@@ -15,6 +15,7 @@
 #include "chrome/browser/cloud_chrome/command_bar/fake_command_bar_environment.h"
 #include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace cloud_chrome::command_bar {
 
@@ -56,6 +57,7 @@ const CommandBarItem* FindTitle(const CommandBarSnapshot& snapshot,
 
 class CommandBarServiceTest : public testing::Test {
  protected:
+  ScopedChromeUiScheme chrome_ui_scheme_;
   CommandBarServiceTest() {
     auto environment = std::make_unique<FakeCommandBarEnvironment>(&host_);
     env_ = environment.get();
@@ -851,6 +853,111 @@ TEST_F(CommandBarSuggestionsServiceTest, AnUnsafeDestinationIsRefusedAtExecute) 
             CommandBarErrorCode::kOk);
   ASSERT_EQ(env_->opened_urls.size(), 1u);
   EXPECT_EQ(env_->opened_urls[0].url, "https://ok.example/");
+}
+
+// A typed chrome:// address opens that page, and only that page: the row is
+// the autocomplete's what-you-typed match and its destination equals the text.
+TEST_F(CommandBarSuggestionsServiceTest, TypedInternalPageOpensWhenItIsWhatWasTyped) {
+  const CommandBarSnapshot snapshot = QueryWith(
+      "chrome://settings",
+      {MakeSuggestion("chrome://settings/", "chrome://settings"),
+       MakeSuggestion("https://search.example/?q=chrome%3A%2F%2Fsettings",
+                      "chrome://settings", "Search", /*is_search=*/true)});
+  const CommandBarItem* row =
+      FindKind(snapshot, CommandBarItemKind::kSuggestionUrl);
+  ASSERT_NE(row, nullptr) << "the typed page is offered, not only a search";
+  EXPECT_EQ(row->url, "chrome://settings/");
+  ASSERT_TRUE(row->enabled);
+  EXPECT_EQ(service_->Execute(snapshot.show_id, row->id).error,
+            CommandBarErrorCode::kOk);
+  ASSERT_EQ(env_->opened_urls.size(), 1u);
+  EXPECT_EQ(env_->opened_urls[0].url, "chrome://settings/");
+}
+
+TEST_F(CommandBarSuggestionsServiceTest, TypedDangerousPagesAreNeverOffered) {
+  for (const char* typed :
+       {"chrome://crash", "chrome://kill", "chrome://hang", "chrome://gpucrash",
+        "chrome://gpuhang", "chrome://inducebrowsercrashforrealz",
+        "chrome://quit", "chrome://restart", "chrome://dino",
+        "chrome://settings./", "chrome://user@settings/",
+        "chrome://settings:80/", "chrome-untrusted://terminal/",
+        "javascript:alert(1)", "view-source:https://example.com/",
+        "file:///etc/passwd", "data:text/html,hi"}) {
+    const GURL gurl(typed);
+    const CommandBarSnapshot snapshot =
+        QueryWith(typed, {MakeSuggestion(gurl.spec(), typed)});
+    EXPECT_EQ(FindKind(snapshot, CommandBarItemKind::kSuggestionUrl), nullptr)
+        << typed;
+    EXPECT_TRUE(env_->opened_urls.empty()) << typed;
+    service_->Hide();
+  }
+}
+
+TEST_F(CommandBarSuggestionsServiceTest, ACompletionOfWhatWasTypedIsNotOffered) {
+  // The Builtin provider completes "chrome://sett" to several pages; none of
+  // them is what the person typed.
+  const CommandBarSnapshot snapshot = QueryWith(
+      "chrome://sett",
+      {MakeSuggestion("chrome://settings/", "chrome://settings"),
+       MakeSuggestion("chrome://settings/syncSetup", "chrome://settings/sync")});
+  EXPECT_EQ(FindKind(snapshot, CommandBarItemKind::kSuggestionUrl), nullptr);
+}
+
+// The execute-time check does not trust the recorded flag or the recorded
+// destination: the destination must be allowlisted AND equal the current query.
+TEST_F(CommandBarSuggestionsServiceTest, AnInternalDestinationIsRefusedAtExecuteUnlessTyped) {
+  const CommandBarSnapshot snapshot = QueryWith(
+      "chrome://settings",
+      {MakeSuggestion("chrome://settings/", "chrome://settings")});
+  const CommandBarItem* row =
+      FindKind(snapshot, CommandBarItemKind::kSuggestionUrl);
+  ASSERT_NE(row, nullptr);
+
+  // Rewritten to a page that was not typed (allowlisted or not).
+  for (const char* other : {"chrome://crash/", "chrome://kill/",
+                            "chrome://inducebrowsercrashforrealz/",
+                            "chrome://history/", "chrome://settings/clearBrowserData",
+                            "javascript:alert(1)", "file:///etc/passwd"}) {
+    service_->OverrideTargetUrlForTesting(row->id, other);
+    EXPECT_EQ(service_->Execute(snapshot.show_id, row->id).error,
+              CommandBarErrorCode::kBlockedUrl)
+        << other;
+    EXPECT_TRUE(env_->opened_urls.empty()) << other << " was navigated to";
+    EXPECT_TRUE(service_->IsShowing());
+  }
+  // The flag cleared: an internal page needs it.
+  service_->OverrideTargetUrlForTesting(row->id, "chrome://settings/");
+  service_->OverrideTargetTypedDestinationForTesting(row->id, false);
+  EXPECT_EQ(service_->Execute(snapshot.show_id, row->id).error,
+            CommandBarErrorCode::kBlockedUrl);
+  EXPECT_TRUE(env_->opened_urls.empty());
+}
+
+TEST_F(CommandBarSuggestionsServiceTest, AWebRowCannotBeTurnedIntoAnInternalPage) {
+  const CommandBarSnapshot snapshot =
+      QueryWith("x", {MakeSuggestion("https://ok.example/", "ok", "Ok")});
+  const CommandBarItem* row = FindTitle(snapshot, "Ok");
+  ASSERT_NE(row, nullptr);
+  // Even with the flag forced on, the query is "x", not the address.
+  service_->OverrideTargetUrlForTesting(row->id, "chrome://settings/");
+  service_->OverrideTargetTypedDestinationForTesting(row->id, true);
+  EXPECT_EQ(service_->Execute(snapshot.show_id, row->id).error,
+            CommandBarErrorCode::kBlockedUrl);
+  EXPECT_TRUE(env_->opened_urls.empty());
+}
+
+// The navigation sink refuses on its own too.
+TEST_F(CommandBarSuggestionsServiceTest, TheSinkRefusesInternalPagesUnlessTyped) {
+  EXPECT_FALSE(env_->OpenUrlInNewTab("chrome://settings/", 1,
+                                     /*typed_internal_page=*/false));
+  EXPECT_FALSE(env_->OpenUrlInNewTab("chrome://crash/", 1,
+                                     /*typed_internal_page=*/true));
+  EXPECT_FALSE(env_->OpenUrlInNewTab("javascript:alert(1)", 1, true));
+  EXPECT_TRUE(env_->opened_urls.empty());
+  EXPECT_TRUE(env_->OpenUrlInNewTab("chrome://settings/", 1,
+                                    /*typed_internal_page=*/true));
+  EXPECT_TRUE(env_->OpenUrlInNewTab("https://example.com/", 1,
+                                    /*typed_internal_page=*/false));
 }
 
 TEST_F(CommandBarSuggestionsServiceTest, PostAndKeywordMatchesAreDropped) {

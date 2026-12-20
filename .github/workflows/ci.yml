@@ -64,7 +64,10 @@ jobs:
   # unzip and procps (pgrep), all present on ubuntu-24.04.
   ci-scripts:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # test-package-smoke.sh alone takes about 14 minutes (838 s measured on an idle 48-core
+    # machine: the macOS package cases wait for real timeouts), so 15 minutes for the job
+    # would cancel it. The step has its own, tighter bound.
+    timeout-minutes: 40
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -94,7 +97,10 @@ jobs:
       - name: Process-group watchdog (bounded) of the macOS package test
         run: bash infra/ci/test-bounded.sh 300
       - name: Shipped-package checks (launcher, glibc, macOS package script)
+        timeout-minutes: 30
         run: bash infra/ci/test-package-smoke.sh
+      - name: macOS packaged-app check wiring and the sandbox bundle-path patch (static)
+        run: python3 infra/ci/test-macos-release-fixes.py
       - name: Shell syntax of the CI scripts
         run: |
           for f in infra/ci/*.sh; do bash -n "$f"; done

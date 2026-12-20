@@ -128,6 +128,17 @@ class CommandBarService {
     }
   }
 
+  // Test only: rewrites the "this was typed" flag the service recorded for the
+  // row `item_id` (see OverrideTargetUrlForTesting). Production code must
+  // never call this.
+  void OverrideTargetTypedDestinationForTesting(std::string_view item_id,
+                                                bool typed_destination) {
+    auto it = targets_.find(item_id);
+    if (it != targets_.end()) {
+      it->second.typed_destination = typed_destination;
+    }
+  }
+
   // Executes the row `item_id` of the current snapshot of the current show.
   // See CommandBarErrorCode for rejection paths. On success the bar closes
   // before the effect runs, so activating another window cannot leave the bar
@@ -150,6 +161,9 @@ class CommandBarService {
     // Suggestion rows only; resolved here, never supplied by the page.
     std::string url;
     uint32_t transition = 0;
+    // `url` is an allowlisted chrome:// page that was exactly what the person
+    // typed when the row was built (checked again against the query at execute).
+    bool typed_destination = false;
     // kCloudTab rows only; resolved here, never supplied by the page.
     CloudViewerTarget cloud;
     // kMoveDestination rows only; resolved here, never supplied by the page.

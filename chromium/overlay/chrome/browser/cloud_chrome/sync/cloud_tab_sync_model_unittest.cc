@@ -9,6 +9,7 @@
 
 #include "base/json/json_reader.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -339,6 +340,41 @@ TEST(CloudTabSyncModelTest, ProfilesRoundTripTheServerShape) {
   ASSERT_TRUE(wild);
   ASSERT_EQ(1u, wild->size());
   EXPECT_EQ(kMaxAvatarIndex, (*wild)[0].avatar_index);
+}
+
+TEST(CloudTabSyncModelTest, DeletingAProfileHasItsOwnPathAndAnswers) {
+  const std::string id = NewProfileSyncId();
+  // The trailing slash is needed: requests do not follow redirects.
+  EXPECT_EQ("/api/sync/profiles/" + id + "/", BuildProfileDeletePath(id));
+  // Anything that is not a profile ID builds no path, so no request is made
+  // for it (and a name cannot add path segments).
+  EXPECT_EQ("", BuildProfileDeletePath(""));
+  EXPECT_EQ("", BuildProfileDeletePath("bad"));
+  EXPECT_EQ("", BuildProfileDeletePath(id + "/../spaces"));
+  EXPECT_EQ("", BuildProfileDeletePath("../" + id));
+  EXPECT_EQ("", BuildProfileDeletePath(base::ToUpperASCII(id)));
+
+  // The data is gone on 200 and when the account holds no such profile (404).
+  EXPECT_TRUE(IsProfileDeleteSuccess(200));
+  EXPECT_TRUE(IsProfileDeleteSuccess(404));
+  for (int status : {-1, 0, 201, 204, 301, 400, 401, 403, 409, 429, 500, 503}) {
+    EXPECT_FALSE(IsProfileDeleteSuccess(status)) << status;
+  }
+}
+
+TEST(CloudTabSyncModelTest, OnlyTombstonesCountAsDeletedOnTheAccount) {
+  const std::string gone = NewProfileSyncId();
+  const std::string hidden = NewProfileSyncId();
+  const std::string live = NewProfileSyncId();
+  EXPECT_TRUE(DeletedProfileIds({}).empty());
+  const std::vector<std::string> deleted = DeletedProfileIds({
+      {live, "Work", 1, false, false},
+      {gone, "Deleted profile", 0, true, false},
+      // Hidden is not deleted: that profile keeps syncing.
+      {hidden, "Home", 2, false, true},
+      {"not-an-id", "x", 0, true, false},
+  });
+  EXPECT_EQ(std::vector<std::string>{gone}, deleted);
 }
 
 }  // namespace

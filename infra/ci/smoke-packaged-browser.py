@@ -14,7 +14,7 @@ Exit status 0 means every check passed, 1 means a check failed (the JSON report
 lists them). Every wait is bounded; the launcher never hangs.
 
 Usage:
-  smoke-packaged-browser.py --exe PATH --root DIR [--xvfb] [--no-sandbox]
+  smoke-packaged-browser.py --exe PATH --root DIR [--xvfb] [--no-sandbox] [--dwell SECONDS]
       [--report FILE] [--save-crashes DIR] [--crash-dir DIR ...] [--label NAME]
 """
 import argparse
@@ -366,6 +366,19 @@ def run(opts):
         report["failures"].append(message)
         print("FAIL:", message, file=sys.stderr)
 
+    # A wrapper's watchdog stops this launcher with SIGTERM. The browser lives in
+    # its own session, so without this it would be left running into later steps.
+    # The signal becomes a failure of the run; the cleanup below then stops the
+    # browser, its helpers and the leftovers, and the report is still written.
+    in_run = [True]
+
+    def on_signal(signum, _frame):
+        if in_run[0]:
+            raise Failure(f"interrupted by signal {signum}")
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, on_signal)
+
     before = crash_files(crash_dirs, crash_names)
     started_at = time.time()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
@@ -458,6 +471,12 @@ def run(opts):
         except Failure as error:
             report["gpu"] = {"unavailable": str(error)}
 
+        # Stay up: a GPU or helper that dies a moment after the first page is
+        # the v2026-12-17 failure, which a check that quits at once never sees.
+        if opts.dwell > 0:
+            stay_up(opts, proc, page, evaluate)
+            report["checks"]["stayedUp"] = opts.dwell
+
         # A normal quit, the way closing the last window would.
         try:
             browser.call("Browser.close", timeout=10)
@@ -473,6 +492,7 @@ def run(opts):
         traceback.print_exc()
         fail(f"unexpected {type(error).__name__}: {error}")
     finally:
+        in_run[0] = False
         server.shutdown()
 
     # Each stage is guarded on its own so that one unexpected error cannot
@@ -488,6 +508,28 @@ def run(opts):
             fail(f"unexpected {type(error).__name__} while finishing: {error}")
     watcher.stop.set()
     return conclude(opts, report, work, log_path)
+
+
+def stay_up(opts, proc, page, evaluate):
+    """Keep the browser running for opts.dwell seconds and fail if it dies or stops answering."""
+    deadline = time.monotonic() + opts.dwell
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise Failure(f"browser exited with status {proc.returncode} during the {opts.dwell:g}s stay-up window")
+        try:
+            alive = evaluate("document.readyState === 'complete' && window.__smokeProbe") == NONCE
+            problem = "the page stopped answering during the stay-up window"
+        except Failure as error:
+            # A dying browser resets its DevTools sockets before its exit status is visible.
+            wait_until(lambda: proc.poll() is not None, 3)
+            alive, problem = False, f"the DevTools connection broke during the stay-up window ({error})"
+        if proc.poll() is not None:
+            raise Failure(f"browser exited with status {proc.returncode} during the {opts.dwell:g}s stay-up window")
+        if not alive:
+            raise Failure(problem)
+        time.sleep(min(1.0, max(0.05, deadline - time.monotonic())))
+    if proc.poll() is not None:
+        raise Failure(f"browser exited with status {proc.returncode} at the end of the {opts.dwell:g}s stay-up window")
 
 
 def cleanup(opts, report, proc, needles, fail):
@@ -577,6 +619,8 @@ def main():
     cli.add_argument("--no-sandbox", action="store_true", help="CI runners cannot always create the Linux sandbox")
     cli.add_argument("--xvfb", action="store_true", help="re-run under xvfb-run with a 24-bit screen")
     cli.add_argument("--extra-arg", action="append", default=[])
+    cli.add_argument("--dwell", type=float, default=0,
+                     help="after the page rendered, keep the browser running this many seconds and fail if it dies (0: quit at once)")
     cli.add_argument("--max-gpu-processes", type=int, default=1)
     cli.add_argument("--start-timeout", type=float, default=60)
     cli.add_argument("--step-timeout", type=float, default=30)

@@ -167,7 +167,8 @@ struct SyncedProfile {
   // explicit "delete from my account" sets it.
   bool deleted = false;
   // The profile is not listed under "Profiles on your account", but its sync
-  // data stays and keeps syncing. What turning "Sync this profile" off does.
+  // data stays and keeps syncing. What turning "Show on my other devices" off
+  // does (it is not a way to delete anything).
   bool hidden = false;
 
   bool operator==(const SyncedProfile&) const = default;
@@ -190,6 +191,21 @@ std::string ProfilesFingerprint(const std::vector<SyncedProfile>& profiles);
 // decide what to show.
 std::optional<std::vector<SyncedProfile>> ParseProfilesResponse(
     std::string_view body);
+
+// The path of DELETE for one profile's data on the account, with the trailing
+// slash the site needs (requests do not follow redirects), or the empty string
+// when `profile_sync_id` is not a valid ID.
+std::string BuildProfileDeletePath(std::string_view profile_sync_id);
+
+// The IDs the account lists as deleted. Another device (or this one) ended
+// those profiles' sync data, so no install may keep uploading to them.
+std::vector<std::string> DeletedProfileIds(
+    const std::vector<SyncedProfile>& profiles);
+
+// Whether a response to the delete request means the data is gone: 200, or 404
+// (the account holds no such profile, so there is nothing left to delete).
+// Anything else (a refusal, a server error, no answer) is not.
+bool IsProfileDeleteSuccess(int http_status);
 
 }  // namespace cloud_chrome::tab_sync
 

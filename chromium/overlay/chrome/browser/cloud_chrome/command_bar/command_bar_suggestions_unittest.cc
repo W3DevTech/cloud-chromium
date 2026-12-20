@@ -5,11 +5,13 @@
 #include "chrome/browser/cloud_chrome/command_bar/command_bar_suggestions.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "chrome/browser/cloud_chrome/command_bar/command_bar_matching.h"
 #include "chrome/browser/cloud_chrome/command_bar/fake_command_bar_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace cloud_chrome::command_bar {
 
@@ -45,21 +47,137 @@ TEST(CommandBarSuggestionUrlTest, RefusesEverythingElse) {
   }
 }
 
+// chrome:// pages: only an allowlist of ordinary pages, and only through the
+// separate typed-address check.
+class CommandBarTypedInternalUrlTest : public testing::Test {
+ protected:
+  ScopedChromeUiScheme chrome_ui_scheme_;
+};
+
+TEST_F(CommandBarTypedInternalUrlTest, AllowsOrdinaryPagesOnly) {
+  for (const char* url : {"chrome://settings", "chrome://settings/",
+                          "chrome://settings/clearBrowserData",
+                          "chrome://settings/?search=x", "chrome://history/",
+                          "chrome://downloads", "chrome://bookmarks",
+                          "chrome://extensions/", "chrome://version",
+                          "chrome://flags/#enable-x", "chrome://about",
+                          "chrome://newtab/", "CHROME://SETTINGS/",
+                          "chrome://cloud-chrome-status"}) {
+    EXPECT_TRUE(IsAllowedTypedInternalUrl(url)) << url;
+  }
+}
+
+TEST_F(CommandBarTypedInternalUrlTest, RefusesDebugCrashAndLookAlikePages) {
+  for (const char* url : {
+           // Debug and crash pages, and everything that ends the process.
+           "chrome://crash", "chrome://kill", "chrome://hang",
+           "chrome://gpucrash", "chrome://gpuhang", "chrome://gpuclean",
+           "chrome://inducebrowsercrashforrealz", "chrome://quit",
+           "chrome://restart", "chrome://memory-exhaust",
+           "chrome://ppapiflashcrash", "chrome://dino", "chrome://dino/?x",
+           "chrome://badcastcrash", "chrome://crashdump",
+           // Other internal pages that are not on the list.
+           "chrome://net-internals", "chrome://inspect", "chrome://sync-internals",
+           "chrome://cloud-chrome-command-bar", "chrome://cloud-chrome-remote",
+           "chrome://chrome-urls", "chrome://signin-error",
+           // Other schemes.
+           "chrome-untrusted://settings/", "chrome-untrusted://terminal/",
+           "chrome-extension://abc/page.html", "javascript:alert(1)",
+           "view-source:chrome://settings/", "view-source:https://example.com/",
+           "file:///etc/passwd", "data:text/html,hi", "about:blank",
+           "about:settings", "http://settings/", "https://history/",
+           // Look-alikes: trailing dot, other spelling, sub- and parent
+           // domain, non-ASCII hosts.
+           "chrome://settings./", "chrome://settings@crash/",
+           "chrome://settings.evil/", "chrome://evil.settings/",
+           "chrome://settingss/", "chrome://setting/", "chrome://sett%00ings/",
+           "chrome://s\u0435ttings/", "chrome://\xd1\x95" "ettings/",
+           "chrome://", "", "not a url"}) {
+    EXPECT_FALSE(IsAllowedTypedInternalUrl(url)) << url;
+  }
+}
+
+// Spellings that URL canonicalization turns into an allowlisted page (user
+// info and port dropped, escapes decoded, full-width letters folded, missing
+// slashes added). The destination of such a match is the clean address, but
+// the person did not type that address, so none of them counts as typed.
+TEST_F(CommandBarTypedInternalUrlTest, DisguisedSpellingsAreNotWhatWasTyped) {
+  for (const char* typed :
+       {"chrome:settings", "chrome:/settings", "chrome:///settings",
+        "chrome://settings:80/", "chrome://settings:0/",
+        "chrome://user@settings/", "chrome://user:pw@settings/",
+        "chrome://crash@settings/", "chrome://%73ettings/",
+        "chrome://settings\\@crash/", "chrome:\\\\settings",
+        "chrome://\xef\xbd\x93" "ettings/", "chrome://settings./",
+        "chrome://s\u0435ttings/", "chrome://\xd1\x95" "ettings/",
+        "chrome://sett\tings", "about:settings",
+        "chrome-untrusted://settings/", "http://settings/"}) {
+    EXPECT_FALSE(IsAllowedTypedInternalDestination("chrome://settings/", typed))
+        << typed;
+  }
+}
+
+TEST_F(CommandBarTypedInternalUrlTest, OnlyWhatWasTypedCounts) {
+  EXPECT_TRUE(IsWhatWasTyped("chrome://settings/", "chrome://settings"));
+  EXPECT_TRUE(IsWhatWasTyped("chrome://settings/", "  chrome://settings/  "));
+  EXPECT_TRUE(IsWhatWasTyped("chrome://settings/", "CHROME://Settings"));
+  EXPECT_TRUE(IsWhatWasTyped("chrome://settings/clearBrowserData",
+                             "chrome://settings/clearBrowserData"));
+
+  // A completion, a different page, a search, a rewrite: not typed.
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", "sett"));
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", "chrome://sett"));
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", "chrome://history"));
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", "settings"));
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", ""));
+  EXPECT_FALSE(IsWhatWasTyped("", "chrome://settings"));
+  EXPECT_FALSE(IsWhatWasTyped("chrome://crash/", "chrome://settings"));
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", "about:settings"));
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", "chrome://settings crash"));
+  // Text that only canonicalizes to the destination is not literally typed.
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", "chrome://set\ttings"));
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", "chrome://set\nttings"));
+  EXPECT_FALSE(
+      IsWhatWasTyped("chrome://settings/", "chrome://\xef\xbd\x93" "ettings"));
+  EXPECT_FALSE(IsWhatWasTyped("chrome://settings/", "chrome://s\xc3\x9f" "ettings"));
+}
+
+TEST_F(CommandBarTypedInternalUrlTest, BothChecksAreNeeded) {
+  EXPECT_TRUE(IsAllowedTypedInternalDestination("chrome://settings/",
+                                                "chrome://settings"));
+  // Typed, but not on the allowlist.
+  for (const char* page :
+       {"chrome://crash", "chrome://kill", "chrome://hang", "chrome://gpucrash",
+        "chrome://inducebrowsercrashforrealz", "chrome://quit",
+        "chrome://restart", "chrome://dino"}) {
+    const GURL gurl(page);
+    EXPECT_FALSE(IsAllowedTypedInternalDestination(gurl.spec(), page)) << page;
+  }
+  // On the allowlist, but another page than the one typed.
+  EXPECT_FALSE(IsAllowedTypedInternalDestination("chrome://settings/",
+                                                 "chrome://history"));
+  EXPECT_FALSE(IsAllowedTypedInternalDestination("chrome://settings/", ""));
+}
+
 namespace {
 
 class BuildSuggestionRowsTest : public testing::Test {
  protected:
+  ScopedChromeUiScheme chrome_ui_scheme_;
+
   std::vector<CommandBarRow> Build(
-      const std::vector<CommandBarSuggestion>& suggestions) {
+      const std::vector<CommandBarSuggestion>& suggestions,
+      std::string_view typed_text = "x") {
     const CommandBarLeaseFacts facts = env_.GetLeaseFacts();
     const std::string space = "space-a";
-    const CommandBarQuery query("x");
+    const CommandBarQuery query(typed_text);
     const CommandBarProviderContext context{
         .environment = &env_,
         .facts = &facts,
         .current_space_id = &space,
         .scope = CommandBarScope::kCurrentSpace,
         .query = &query,
+        .typed_text = typed_text,
     };
     return BuildSuggestionRows(suggestions, context);
   }
@@ -79,6 +197,60 @@ TEST_F(BuildSuggestionRowsTest, UrlRowShowsTitleAndUrl) {
   EXPECT_TRUE(rows[0].item.enabled);
   EXPECT_EQ(rows[0].url, "https://example.com/a");
   EXPECT_EQ(rows[0].transition, 1u);
+}
+
+TEST_F(BuildSuggestionRowsTest, TypedInternalPageBecomesAFlaggedRow) {
+  const std::vector<CommandBarRow> rows =
+      Build({MakeSuggestion("chrome://settings/", "chrome://settings")},
+            "chrome://settings");
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0].item.kind, CommandBarItemKind::kSuggestionUrl);
+  EXPECT_EQ(rows[0].url, "chrome://settings/");
+  EXPECT_TRUE(rows[0].typed_destination);
+  EXPECT_TRUE(rows[0].item.enabled);
+
+  // An http(s) row is never flagged.
+  const std::vector<CommandBarRow> web =
+      Build({MakeSuggestion("https://example.com/", "example.com")});
+  ASSERT_EQ(web.size(), 1u);
+  EXPECT_FALSE(web[0].typed_destination);
+}
+
+TEST_F(BuildSuggestionRowsTest, InternalPageThatWasNotTypedIsDropped) {
+  // A completion offered while typing, or a page the query merely mentions.
+  EXPECT_TRUE(Build({MakeSuggestion("chrome://settings/", "chrome://settings")},
+                    "chrome://sett")
+                  .empty());
+  EXPECT_TRUE(Build({MakeSuggestion("chrome://settings/", "chrome://settings")},
+                    "settings")
+                  .empty());
+  EXPECT_TRUE(Build({MakeSuggestion("chrome://settings/", "chrome://settings")},
+                    "chrome://history")
+                  .empty());
+  EXPECT_TRUE(Build({MakeSuggestion("chrome://settings/", "chrome://settings")},
+                    "")
+                  .empty());
+  // A search match never carries the flag, whatever its destination says.
+  EXPECT_TRUE(Build({MakeSuggestion("chrome://settings/", "chrome://settings",
+                                    "", /*is_search=*/true)},
+                    "chrome://settings")
+                  .empty());
+}
+
+TEST_F(BuildSuggestionRowsTest, TypedDangerousPagesAreDropped) {
+  for (const char* typed :
+       {"chrome://crash", "chrome://kill", "chrome://hang",
+        "chrome://gpucrash", "chrome://gpuhang",
+        "chrome://inducebrowsercrashforrealz", "chrome://quit",
+        "chrome://restart", "chrome://dino", "chrome://dino/?x",
+        "chrome://settings./", "chrome://user@settings/",
+        "chrome://settings:80/", "chrome-untrusted://terminal/",
+        "javascript:alert(1)", "view-source:https://example.com/",
+        "file:///etc/passwd", "data:text/html,hi", "about:blank"}) {
+    const GURL gurl(typed);
+    EXPECT_TRUE(Build({MakeSuggestion(gurl.spec(), typed)}, typed).empty())
+        << typed;
+  }
 }
 
 TEST_F(BuildSuggestionRowsTest, UrlRowWithoutTitleFallsBackToContents) {

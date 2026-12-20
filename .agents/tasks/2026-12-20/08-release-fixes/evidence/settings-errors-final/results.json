@@ -1,0 +1,150 @@
+[
+  {
+    "page": "",
+    "errors": []
+  },
+  {
+    "page": "cloudAccount",
+    "errors": []
+  },
+  {
+    "page": "labs",
+    "errors": []
+  },
+  {
+    "page": "appearance",
+    "errors": []
+  },
+  {
+    "page": "privacy",
+    "errors": []
+  },
+  {
+    "page": "privacy/clearBrowserData",
+    "errors": []
+  },
+  {
+    "page": "performance",
+    "errors": []
+  },
+  {
+    "page": "search",
+    "errors": []
+  },
+  {
+    "page": "onStartup",
+    "errors": []
+  },
+  {
+    "page": "languages",
+    "errors": []
+  },
+  {
+    "page": "downloads",
+    "errors": []
+  },
+  {
+    "page": "accessibility",
+    "errors": []
+  },
+  {
+    "page": "system",
+    "errors": []
+  },
+  {
+    "page": "reset",
+    "errors": []
+  },
+  {
+    "page": "autofill",
+    "errors": []
+  },
+  {
+    "page": "passwords",
+    "errors": []
+  },
+  {
+    "page": "payments",
+    "errors": []
+  },
+  {
+    "page": "addresses",
+    "errors": []
+  },
+  {
+    "page": "people",
+    "errors": []
+  },
+  {
+    "page": "syncSetup",
+    "errors": []
+  },
+  {
+    "page": "syncSetup/advanced",
+    "errors": []
+  },
+  {
+    "page": "manageProfile",
+    "errors": []
+  },
+  {
+    "page": "importData",
+    "errors": []
+  },
+  {
+    "page": "cookies",
+    "errors": []
+  },
+  {
+    "page": "security",
+    "errors": []
+  },
+  {
+    "page": "content",
+    "errors": []
+  },
+  {
+    "page": "content/all",
+    "errors": []
+  },
+  {
+    "page": "content/images",
+    "errors": []
+  },
+  {
+    "page": "content/javascript",
+    "errors": []
+  },
+  {
+    "page": "siteData",
+    "errors": []
+  },
+  {
+    "page": "defaultBrowser",
+    "errors": []
+  },
+  {
+    "page": "about",
+    "errors": []
+  },
+  {
+    "page": "clearBrowserData",
+    "errors": []
+  },
+  {
+    "page": "ai",
+    "errors": []
+  },
+  {
+    "page": "searchEngines",
+    "errors": []
+  },
+  {
+    "page": "help",
+    "errors": []
+  },
+  {
+    "page": "menu-walk",
+    "errors": []
+  }
+]

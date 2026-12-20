@@ -148,7 +148,9 @@ def identity(
         "depot_tools": run("git", "rev-parse", "HEAD", cwd=depot),
         "rustc_sha256": sha256_file(rustc),
         "rustc": run(str(rustc), "--version"),
-        "python": run(sys.executable, "--version"),
+        # Only major.minor: runner images update the patch release of the host Python between two
+        # resume runs, and that interpreter only runs this script, it never touches the build outputs.
+        "python": "Python %d.%d" % sys.version_info[:2],
         "os": run("uname", "-sm"),
     }
     if platform == "linux":
@@ -540,6 +542,20 @@ def extract_checkpoint(args: argparse.Namespace, manifest: dict, archive: Path, 
         raise RuntimeError("restored args.gn differs from the declared build arguments")
 
 
+def differing_identity_fields(old: dict, new: dict, prefix: str = "") -> list[str]:
+    """Names (never values) of the identity fields that differ, e.g. toolchain.python."""
+    fields: list[str] = []
+    for key in sorted(set(old) | set(new)):
+        a, b = old.get(key), new.get(key)
+        if a == b:
+            continue
+        if isinstance(a, dict) and isinstance(b, dict):
+            fields.extend(differing_identity_fields(a, b, prefix + key + "."))
+        else:
+            fields.append(prefix + key)
+    return fields
+
+
 def verified_transition_heads(manifest: dict) -> tuple[Path, str, str]:
     outer = Path(os.environ["GITHUB_WORKSPACE"])
     if os.environ.get("GITHUB_REPOSITORY") != "W3DevTech/cloud-chromium" or os.environ.get("GITHUB_REF") != "refs/heads/main":
@@ -641,7 +657,9 @@ def restore(args: argparse.Namespace) -> None:
             expected = compatible_transition_identity(
                 expected, checkpoint_identity, outer=outer, old_head=old_head, current_head=current_head)
             if checkpoint_identity != expected:
-                raise RuntimeError("checkpoint differs from the verified source or build recipe")
+                raise RuntimeError(
+                    "checkpoint differs from the verified source or build recipe (differing fields: "
+                    + (", ".join(differing_identity_fields(checkpoint_identity, expected)) or "none found") + ")")
 
         staged_output = Path(scratch) / "output"
         extract_checkpoint(args, manifest, archive, staged_output)

@@ -13,6 +13,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/identity_manager/account_info.h"
@@ -52,6 +53,22 @@ void BindProfileSyncId(PrefService* profile_prefs,
 // the server says another account owns the old one. Returns the new ID.
 std::string RotateProfileSyncId(PrefService* profile_prefs,
                                 const std::string& subject);
+
+// Forgets the ID that `profile_prefs` uses for `subject`, so the profile has
+// none for that account until sync is turned on again, which makes a new one:
+// the data under the old ID was deleted from the account. Another account's ID
+// on the profile is not touched.
+void ForgetProfileSyncId(PrefService* profile_prefs,
+                         const std::string& subject);
+
+// "Sync ended": the profile's synced data was deleted from the account, so the
+// profile does not sync until the person turns sync on again. While it is set
+// for `subject`, CloudSyncAccountSource reports no account, which stops the
+// profile's sync engine and keeps it stopped (nothing is sent, not even to
+// make a new profile).
+bool IsProfileSyncEnded(PrefService* profile_prefs, const std::string& subject);
+void SetProfileSyncEnded(PrefService* profile_prefs, const std::string& subject);
+void ClearProfileSyncEnded(PrefService* profile_prefs);
 
 // Records, before the profile exists, that the profile that will be created
 // in `profile_path` stands for `profile_sync_id` on the account `subject`.
@@ -108,6 +125,8 @@ class CloudSyncAccountSource : public syncer::SyncCustomAccountSource,
   const raw_ptr<PrefService> prefs_;
   const base::FilePath profile_path_;
   base::RepeatingClosure changed_callback_;
+  // Reports a change of the "sync ended" pref as an account change.
+  PrefChangeRegistrar pref_registrar_;
   base::ScopedObservation<account::CloudAccountService,
                           account::CloudAccountService::Observer>
       observation_{this};

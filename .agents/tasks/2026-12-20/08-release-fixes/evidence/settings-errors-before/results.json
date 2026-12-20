@@ -1,0 +1,168 @@
+[
+  {
+    "page": "",
+    "errors": []
+  },
+  {
+    "page": "cloudAccount",
+    "errors": []
+  },
+  {
+    "page": "labs",
+    "errors": [
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at SettingsLabsPageElement.connectedCallback (chrome://settings/shared.rollup.js:1243:6151)\n    at R.O (chrome://resources/lit/v3_0/lit.rollup.js:16:4376)\n    at R.T (chrome://resources/lit/v3_0/lit.rollup.js:16:4450)\n    at R.$ (chrome://resources/lit/v3_0/lit.rollup.js:16:4801)\n    at R._$AI (chrome://resources/lit/v3_0/lit.rollup.js:16:4281)\n    at M.p (chrome://resources/lit/v3_0/lit.rollup.js:16:3727)\n    at R.$ (chrome://resources/lit/v3_0/lit.rollup.js:16:4735) at chrome://settings/shared.rollup.js:4"
+    ]
+  },
+  {
+    "page": "appearance",
+    "errors": []
+  },
+  {
+    "page": "privacy",
+    "errors": []
+  },
+  {
+    "page": "privacy/clearBrowserData",
+    "errors": []
+  },
+  {
+    "page": "performance",
+    "errors": []
+  },
+  {
+    "page": "search",
+    "errors": []
+  },
+  {
+    "page": "onStartup",
+    "errors": []
+  },
+  {
+    "page": "languages",
+    "errors": []
+  },
+  {
+    "page": "downloads",
+    "errors": []
+  },
+  {
+    "page": "accessibility",
+    "errors": []
+  },
+  {
+    "page": "system",
+    "errors": []
+  },
+  {
+    "page": "reset",
+    "errors": []
+  },
+  {
+    "page": "autofill",
+    "errors": []
+  },
+  {
+    "page": "passwords",
+    "errors": []
+  },
+  {
+    "page": "payments",
+    "errors": []
+  },
+  {
+    "page": "addresses",
+    "errors": []
+  },
+  {
+    "page": "people",
+    "errors": []
+  },
+  {
+    "page": "syncSetup",
+    "errors": []
+  },
+  {
+    "page": "syncSetup/advanced",
+    "errors": []
+  },
+  {
+    "page": "manageProfile",
+    "errors": []
+  },
+  {
+    "page": "importData",
+    "errors": []
+  },
+  {
+    "page": "cookies",
+    "errors": []
+  },
+  {
+    "page": "security",
+    "errors": []
+  },
+  {
+    "page": "content",
+    "errors": []
+  },
+  {
+    "page": "content/all",
+    "errors": []
+  },
+  {
+    "page": "content/images",
+    "errors": []
+  },
+  {
+    "page": "content/javascript",
+    "errors": []
+  },
+  {
+    "page": "siteData",
+    "errors": []
+  },
+  {
+    "page": "defaultBrowser",
+    "errors": []
+  },
+  {
+    "page": "about",
+    "errors": []
+  },
+  {
+    "page": "clearBrowserData",
+    "errors": []
+  },
+  {
+    "page": "ai",
+    "errors": []
+  },
+  {
+    "page": "searchEngines",
+    "errors": []
+  },
+  {
+    "page": "help",
+    "errors": []
+  },
+  {
+    "page": "menu-walk",
+    "errors": [
+      "exception: Error: Assertion failed: settings-menu encountered invalid path '/people'\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3859)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592)\n    at CrMenuSelectorElement.onClick_ (chrome://settings/shared.rollup.js:5761:3886)\n    at CrMenuSelectorElement.<anonymous> (chrome://settings/shared.rollup.js:5761:1496)\n    at <anonymous>:7:22\n    at <anonymous>:7:33 at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at SettingsLabsPageElement.connectedCallback (chrome://settings/shared.rollup.js:1243:6151)\n    at R.O (chrome://resources/lit/v3_0/lit.rollup.js:16:4376)\n    at R.T (chrome://resources/lit/v3_0/lit.rollup.js:16:4450)\n    at R.$ (chrome://resources/lit/v3_0/lit.rollup.js:16:4801)\n    at R._$AI (chrome://resources/lit/v3_0/lit.rollup.js:16:4281)\n    at M.p (chrome://resources/lit/v3_0/lit.rollup.js:16:3727)\n    at R.$ (chrome://resources/lit/v3_0/lit.rollup.js:16:4735) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsMenuElement.onIronActivate_ (chrome://settings/shared.rollup.js:8788:3945)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrMenuSelectorElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at chrome://settings/shared.rollup.js:2024:13078 at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at chrome://settings/shared.rollup.js:2024:13078 at chrome://settings/shared.rollup.js:4",
+      "exception: Error: Assertion failed: Unreachable code hit\n    at assert (chrome://settings/shared.rollup.js:5:55)\n    at assertNotReached (chrome://settings/shared.rollup.js:5:325)\n    at SettingsLabsPageElement.currentRouteChanged (chrome://settings/shared.rollup.js:1243:6362)\n    at chrome://settings/shared.rollup.js:1243:2242\n    at Set.forEach (<anonymous>)\n    at Router.setCurrentRoute (chrome://settings/shared.rollup.js:1243:2213)\n    at Router.navigateTo (chrome://settings/shared.rollup.js:1243:4169)\n    at SettingsUiElement.onSearchChanged_ (chrome://settings/shared.rollup.js:8867:4189)\n    at L.handleEvent (chrome://resources/lit/v3_0/lit.rollup.js:16:6694)\n    at CrToolbarSearchFieldElement.fire (chrome://resources/lit/v3_0/lit.rollup.js:45:1592) at chrome://settings/shared.rollup.js:4"
+    ]
+  }
+]

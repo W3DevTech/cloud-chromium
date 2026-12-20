@@ -1,0 +1,13 @@
+launcher http://127.0.0.1:42281, browser /data/chromium-160/src/out/Release/CloudChromium
+  ok  the server and the second device have the three day old page and the two recent pages
+  ok  Last hour: the browser deleted the recent pages and kept the old one
+  ok  Last hour: the server has no live history row for the recent pages and still has the three day old one
+  ok  Last hour: the second device dropped the recent pages and kept the old one
+  ok  Last hour: the cleared pages do not come back on the second device or on a new install
+  ok  All time: the server holds no live history, and neither the second device nor a new install has any
+
+verified 6 checks
+(node:4150845) TimeoutNegativeWarning: -21937.980930746555 is a negative number.
+Timeout duration was set to 1.
+(Use `bun --trace-warnings ...` to show where the warning was created)
+exit 0

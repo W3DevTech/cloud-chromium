@@ -35,6 +35,10 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "components/signin/public/identity_manager/account_info.h"
+#include "google_apis/gaia/gaia_id.h"
+#include "components/sync/base/user_selectable_type.h"
+#include "components/sync/service/sync_prefs.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "net/base/load_flags.h"
@@ -224,6 +228,11 @@ void CloudTabSyncService::BecomeInactive() {
   profiles_up_loader_.reset();
   devices_loader_.reset();
   profiles_down_loader_.reset();
+  profile_delete_loader_.reset();
+  if (profile_delete_callback_) {
+    // The answer is dropped (generation_ moved on); the caller is told.
+    std::move(profile_delete_callback_).Run(false);
+  }
   spaces_in_flight_ = false;
   profiles_in_flight_ = false;
   spaces_tracker_.Reset();
@@ -394,6 +403,9 @@ std::vector<SyncedProfile> CloudTabSyncService::CollectProfiles(
       continue;
     }
     PrefService* prefs = profile->GetPrefs();
+    if (IsProfileSyncEnded(prefs, subject_id())) {
+      continue;  // Its data was deleted; nothing of it is published again.
+    }
     const bool enabled =
         prefs->GetBoolean(prefs::kCloudChromeProfileSyncEnabled);
     // The ID is the current account's: made once per account, and the one a
@@ -600,6 +612,7 @@ void CloudTabSyncService::OnProfilesPolled(std::optional<std::string> body,
     profile_id_conflict_ = false;
     ReplaceTakenProfileIds(*profiles);
   }
+  EndSyncOfDeletedProfiles(*profiles);
   // Deleted and hidden profiles are not offered.
   std::erase_if(*profiles, [](const SyncedProfile& profile) {
     return profile.deleted || profile.hidden;
@@ -612,6 +625,119 @@ void CloudTabSyncService::OnProfilesPolled(std::optional<std::string> body,
 }
 
 // --- Profiles on the account ---
+
+void CloudTabSyncService::DeleteProfileData(
+    Profile* profile,
+    base::OnceCallback<void(bool)> callback) {
+  if (!profile || !profile->GetPrefs() || !active() || install_token_.empty() ||
+      profile_delete_callback_ || g_browser_process == nullptr) {
+    std::move(callback).Run(false);
+    return;
+  }
+  const std::string id = ResolveProfileSyncId(
+      profile->GetPrefs(), g_browser_process->local_state(), profile->GetPath(),
+      subject_id(), /*create=*/false);
+  const std::string path = BuildProfileDeletePath(id);
+  if (path.empty()) {
+    // The profile never synced under this account: nothing is stored.
+    EndProfileSync(profile);
+    Notify();
+    std::move(callback).Run(true);
+    return;
+  }
+  profile_delete_callback_ = std::move(callback);
+  Send("DELETE", path, std::string(), &profile_delete_loader_,
+       base::BindOnce(&CloudTabSyncService::OnProfileDataDeleted,
+                      weak_factory_.GetWeakPtr(), profile->GetWeakPtr()));
+}
+
+void CloudTabSyncService::OnProfileDataDeleted(
+    base::WeakPtr<Profile> profile,
+    std::optional<std::string> body,
+    int status) {
+  base::OnceCallback<void(bool)> callback = std::move(profile_delete_callback_);
+  if (!IsProfileDeleteSuccess(status)) {
+    if (callback) {
+      std::move(callback).Run(false);
+    }
+    return;
+  }
+  if (profile) {
+    EndProfileSync(profile.get());
+  }
+  // Publish the remaining profiles again and look at the account's list soon.
+  profiles_tracker_ = UploadChangeTracker();
+  last_poll_ = base::TimeTicks();
+  Notify();
+  if (callback) {
+    std::move(callback).Run(true);
+  }
+}
+
+void CloudTabSyncService::EndProfileSync(Profile* profile) {
+  PrefService* prefs = profile->GetPrefs();
+  const std::string subject = subject_id();
+  prefs->SetBoolean(prefs::kCloudChromeProfileSyncEnabled, false);
+  prefs->SetBoolean(prefs::kCloudChromeTabSyncEnabled, false);
+  if (subject.empty()) {
+    return;
+  }
+  // The choices of data types go back to what a new sign-in starts with, so
+  // turning sync on again later starts from nothing, not from what was synced.
+  syncer::SyncPrefs sync_prefs(prefs);
+  const GaiaId gaia(subject);
+  sync_prefs.SetKeepEverythingSyncedForAccount(false, gaia);
+  for (syncer::UserSelectableType type : syncer::UserSelectableTypeSet::All()) {
+    sync_prefs.ResetSelectedTypeForAccount(type, gaia);
+  }
+  // The old ID names data that is gone; turning sync on again makes a new one.
+  ForgetProfileSyncId(prefs, subject);
+  // And the profile's sync engine stops now and stays stopped: it was started
+  // for the old ID and would keep sending to it until the browser restarts.
+  SetProfileSyncEnded(prefs, subject);
+}
+
+void CloudTabSyncService::TurnProfileSyncBackOn(Profile* profile) {
+  if (!profile || !profile->GetPrefs()) {
+    return;
+  }
+  PrefService* prefs = profile->GetPrefs();
+  ClearProfileSyncEnded(prefs);
+  // Back to the defaults of a profile that was just signed in: listed on the
+  // other devices, and its open tabs synced.
+  prefs->SetBoolean(prefs::kCloudChromeProfileSyncEnabled, true);
+  prefs->SetBoolean(prefs::kCloudChromeTabSyncEnabled, true);
+  profiles_tracker_ = UploadChangeTracker();
+  Notify();
+}
+
+void CloudTabSyncService::EndSyncOfDeletedProfiles(
+    const std::vector<SyncedProfile>& account_list) {
+  const std::vector<std::string> deleted = DeletedProfileIds(account_list);
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  const std::string subject = subject_id();
+  if (deleted.empty() || !manager || subject.empty()) {
+    return;
+  }
+  bool ended = false;
+  for (Profile* profile : manager->GetLoadedProfiles()) {
+    if (!IsPublishableProfile(profile) || !profile->GetPrefs()) {
+      continue;
+    }
+    const std::string id = ResolveProfileSyncId(
+        profile->GetPrefs(), g_browser_process->local_state(), profile->GetPath(),
+        subject, /*create=*/false);
+    if (IsValidProfileSyncId(id) && std::ranges::contains(deleted, id)) {
+      EndProfileSync(profile);
+      ended = true;
+    }
+  }
+  if (ended) {
+    profiles_tracker_ = UploadChangeTracker();
+    Notify();
+  }
+}
 
 void CloudTabSyncService::ReplaceTakenProfileIds(
     const std::vector<SyncedProfile>& account_list) {

@@ -1,0 +1,14 @@
+launcher http://127.0.0.1:41717, browser /data/chromium-160/src/out/Release/CloudChromium
+  ok  the server and the second device have the three day old page and the two recent pages
+  ok  Last hour: the browser deleted the recent pages and kept the old one
+
+FAILED: Error: Timed out: clear-a: the server forgets the recent pages
+    at waitFor (/data/code/cloud-chromium/tests/fixtures/native-cdp.ts:9:13)
+    at async eventually (unknown)
+    at unknown
+    at async runWithCleanup (unknown)
+    at processTicksAndRejections (native:7:39)
+(node:4029268) TimeoutNegativeWarning: -179793.98497425293 is a negative number.
+Timeout duration was set to 1.
+(Use `bun --trace-warnings ...` to show where the warning was created)
+exit 1

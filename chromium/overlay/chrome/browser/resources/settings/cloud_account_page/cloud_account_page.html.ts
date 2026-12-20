@@ -73,6 +73,63 @@ export function getHtml(this: SettingsCloudAccountPageElement) {
       label="$i18n{cloudAccountProfileSync}"
       sub-label="$i18n{cloudAccountProfileSyncDescription}">
   </settings-toggle-button>
+  ${this.showSyncEnded_() ? html`
+    <div class="cr-row hr" id="syncEndedRow">
+      <div class="flex cr-padded-text">
+        <div>$i18n{cloudAccountSyncEnded}</div>
+        <div class="secondary">$i18n{cloudAccountSyncEndedDescription}</div>
+        ${this.deleteResult_ === 'done' ? html`
+          <div class="secondary" id="deleteProfileDataDone" role="status">
+            $i18n{cloudAccountDeleteProfileDataDone}
+          </div>` : ''}
+      </div>
+      <cr-button class="action-button" id="turnOnProfileSync"
+          @click="${this.onTurnOnProfileSyncClick_}">
+        $i18n{cloudAccountTurnOnProfileSync}
+      </cr-button>
+    </div>
+  ` : ''}
+  ${this.showSyncControls_() ? html`
+    <div class="cr-row hr" id="deleteProfileDataRow">
+      <div class="flex cr-padded-text">
+        <div>$i18n{cloudAccountDeleteProfileData}</div>
+        <div class="secondary">$i18n{cloudAccountDeleteProfileDataDescription}</div>
+      </div>
+      <cr-button id="deleteProfileData"
+          @click="${this.onDeleteProfileDataClick_}">
+        $i18n{cloudAccountDeleteProfileDataButton}
+      </cr-button>
+    </div>
+  ` : ''}
+  ${this.showDeleteDialog_ ? html`
+    <cr-dialog id="deleteProfileDataDialog" show-on-attach
+        @close="${this.onDeleteDialogClose_}">
+      <div slot="title">$i18n{cloudAccountDeleteProfileDataTitle}</div>
+      <div slot="body">
+        <div id="deleteProfileDataBody">
+          $i18n{cloudAccountDeleteProfileDataBody}
+        </div>
+        ${this.deleteResult_ === 'failed' ? html`
+          <div id="deleteProfileDataFailed" role="alert">
+            $i18n{cloudAccountDeleteProfileDataFailed}
+          </div>` : ''}
+      </div>
+      <div slot="button-container">
+        <cr-button class="cancel-button" id="cancelDeleteProfileData"
+            ?disabled="${this.deleting_}"
+            @click="${this.onCancelDeleteClick_}">
+          $i18n{cancel}
+        </cr-button>
+        <cr-button class="action-button" id="confirmDeleteProfileData"
+            ?disabled="${this.deleting_}"
+            @click="${this.onConfirmDeleteClick_}">
+          ${this.deleting_ ?
+              html`$i18n{cloudAccountDeleteProfileDataDeleting}` :
+              html`$i18n{cloudAccountDeleteProfileDataConfirm}`}
+        </cr-button>
+      </div>
+    </cr-dialog>
+  ` : ''}
   ${this.showAnalytics_() ? html`
     <div class="cr-row hr" id="analyticsHeader">
       <div class="flex cr-padded-text">

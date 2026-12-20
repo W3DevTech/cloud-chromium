@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
@@ -30,6 +31,10 @@ struct CommandBarRow {
   // them, the service resolves them from its token table.
   std::string url;
   uint32_t transition = 0;
+  // Suggestion rows only: `url` is an allowlisted chrome:// page that is
+  // exactly what the person typed. The only way a chrome:// destination is
+  // ever executable; re-checked when the row runs.
+  bool typed_destination = false;
   // kCloudTab rows only: what activating the row opens. Resolved by the
   // service from its token table; the page never sees or supplies it.
   CloudViewerTarget cloud;
@@ -56,6 +61,9 @@ struct CommandBarProviderContext {
   raw_ptr<const CloudTabsResult> cloud_tabs = nullptr;
   // The Move state of this show, or null when there is no Move source.
   raw_ptr<const MoveSessionView> move = nullptr;
+  // What the person typed, unmodified. Only used to recognise a typed chrome://
+  // address (BuildSuggestionRows); empty when there is none.
+  std::string_view typed_text;
 };
 
 class CommandBarProvider {

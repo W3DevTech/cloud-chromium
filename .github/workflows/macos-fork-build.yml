@@ -216,6 +216,51 @@ jobs:
             --incomplete-marker "$RUNNER_TEMP/chromium-build-incomplete.json" -- \
             bash "$GITHUB_WORKSPACE/infra/ci/verify-macos-fork.sh"
 
+      # INFORMATIONAL, never fails the job: the script exits 0 and the step is
+      # continue-on-error. The only other launch above is the headless
+      # --disable-gpu smoke before signing; v2026-12-17 crashed in the GPU
+      # process and in the sandboxed Aperitif helper when it ran from /Volumes,
+      # and neither shows up there. This opens the signed, packaged app
+      # windowed with the GPU on and an empty profile, then again with a
+      # stay-up window, then from a mounted disk image under /Volumes and from
+      # an emulated App Translocation mount (infra/ci/test-macos-package.sh).
+      # The release job tests the stamped zip again and blocks on the plain
+      # unpacked run only.
+      # TIME BUDGET. A hosted runner kills a job at 360 minutes and marks it
+      # failed; continue-on-error cannot prevent that, and the build step above
+      # reserves only 900 s (build_only and main pushes) before that limit, and the
+      # verify step below is budgeted until 3600 s before it. So
+      # the script computes what is left of the 360 minutes from the job start
+      # recorded in the first step, keeps back what the later steps need
+      # (CLOUDCHROMIUM_AFTER_RESERVE_SECONDS: 600 s for the report upload, 3900 s
+      # when the job is already failing and may still save a checkpoint) and SKIPS the check when less than 900 s are usable. Its 1800 s
+      # limit is lowered to what is left. At the limit its whole process group
+      # is stopped and anything it mounted is unmounted.
+      # Hosted macOS runners are virtual machines: the GPU is Apple's
+      # paravirtualized one, so a crash that needs real GPU hardware is not
+      # caught here.
+      - name: Windowed GPU launch of the packaged app, also from /Volumes (informational)
+        id: package_check
+        # After the native verification, never before it: this step must not use up
+        # the time verify-macos-fork.sh is budgeted. It also runs when an earlier
+        # step failed (the script skips itself when the zip does not exist).
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 35
+        env:
+          # A failing job may still save and upload a checkpoint (up to 3600 s were
+          # reserved for that); otherwise only the report upload follows.
+          CLOUDCHROMIUM_AFTER_RESERVE_SECONDS: ${{ job.status == 'failure' && 3900 || 600 }}
+        run: bash "$GITHUB_WORKSPACE/infra/ci/macos-package-check-informational.sh" "$RUNNER_TEMP/CloudChromium-macOS-arm64.zip" "$RUNNER_TEMP/macos-package-reports" 1800
+      - name: Keep the packaged-app check reports and crash reports
+        if: ${{ always() && steps.package_check.conclusion != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-package-check-reports
+          path: ${{ runner.temp }}/macos-package-reports
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Save bounded in-progress macOS build checkpoint
         if: failure() && !cancelled() && github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main'
         id: save_macos_checkpoint

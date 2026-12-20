@@ -49,6 +49,7 @@ const MAX_BODY_BYTES = 16 * 1024;
 /** Sync protocol requests: under Vercel's 4.5 MB body limit, and the same after decompression. */
 const SYNC_COMMAND_MAX_BYTES = 4_500_000;
 const SYNC_COMMAND_PATH = /^\/api\/sync\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/command\/?$/;
+const SYNC_PROFILE_PATH = /^\/api\/sync\/profiles\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
 const ANALYTICS_PATH = /^\/api\/analytics\/events\/*$/;
 const INTROSPECT_CACHE_HINT_SECONDS = 30;
 const DEFAULT_INSTALL_DAILY_CAP = 50;
@@ -68,6 +69,9 @@ const INSTALL_TOKEN_CHECK_MS = 3600_000;
  * - `POST /api/installs/unlink`       unlink; bearer is the install token, or a session with body `installId`
  * - `PUT|GET /api/sync/spaces`       a linked install's Spaces and tabs, and the account's other installs'
  * - `PUT|GET /api/sync/profiles`      the account's synced profiles
+ * - `DELETE /api/sync/profiles/<profileSyncId>` deletes the profile now: its sync data is removed and the
+ *   profile becomes a tombstone that no upload undoes (200 `{ status: "deleted" }`, also when it already was;
+ *   404 when the account has no such profile)
  * - `POST /api/sync/<profileSyncId>/command/` Chromium sync protocol for one synced profile
  * - `GET  /api/sandbox`               the account's or install's sandbox state
  * - `POST /api/sandbox`               start that sandbox; poll until `running`
@@ -172,6 +176,18 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
   }
   if (options.cronSecret.length < 16) {
     throw new Error("cron_secret_too_short");
+  }
+  async function handleDeleteProfile(request: Request, profileSyncId: string, store: SyncStore): Promise<Response> {
+    const { userId } = await syncCaller(request, undefined);
+    checkCommandRate(userId);
+    const id = profileSyncId.toLowerCase();
+    // First the account stops using the ID (a request then gets 403 and no upload brings the profile back), then
+    // the data goes. A request that was already running finishes first (the backend waits for it).
+    if (await store.deleteProfile(userId, id, Date.now()) === "not_found") {
+      throw new LauncherError(404, "PROFILE_NOT_FOUND", "That profile is not on your account");
+    }
+    await options.syncProtocol?.deleteProfileData(id);
+    return json({ status: "deleted", profileSyncId: id });
   }
   async function handleSync(request: Request, path: string, store: SyncStore): Promise<Response> {
     const now = Date.now();
@@ -303,6 +319,14 @@ export function createLauncherHandler(options: LauncherHandlerOptions): Launcher
       const command = SYNC_COMMAND_PATH.exec(path);
       if (command !== null) {
         return await handleSyncCommand(request, command[1]!);
+      }
+      const profileRoute = SYNC_PROFILE_PATH.exec(path);
+      if (profileRoute !== null) {
+        if (sync === undefined) {
+          return json({ errorCode: "NOT_FOUND" }, 404);
+        }
+        requireMethod(request, "DELETE");
+        return await handleDeleteProfile(request, profileRoute[1]!, sync);
       }
       if (path === "/api/sync/spaces" || path === "/api/sync/profiles") {
         if (sync === undefined) {

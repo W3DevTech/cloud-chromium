@@ -88,6 +88,24 @@ def command(args: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.Co
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
+class IdentityDriftTest(unittest.TestCase):
+    """A resume must not fail because the runner image moved the host Python to a new patch release."""
+
+    def test_differing_fields_are_named_without_values(self) -> None:
+        old = {"a": 1, "toolchain": {"python": "Python 3.15", "xcode": "26.6"}, "only_old": 1}
+        new = {"a": 1, "toolchain": {"python": "Python 3.16", "xcode": "26.6"}, "only_new": 2}
+        self.assertEqual(
+            MODULE.differing_identity_fields(old, new),
+            ["only_new", "only_old", "toolchain.python"],
+        )
+        self.assertEqual(MODULE.differing_identity_fields(old, old), [])
+
+    def test_identity_records_only_major_and_minor_of_the_host_python(self) -> None:
+        source = Path(MODULE.__file__).read_text()
+        self.assertNotIn('run(sys.executable, "--version")', source)
+        self.assertIn('"Python %d.%d" % sys.version_info[:2]', source)
+
+
 class CheckpointPatchTransitionTest(unittest.TestCase):
     def test_checkpoint_retains_crashpad_build_products_only(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

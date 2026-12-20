@@ -147,8 +147,13 @@ class CommandBarEnvironment {
   // resolves the window itself (never a last-active-browser lookup). False
   // when the window is no longer a Space window or the URL is refused; no tab
   // is created then. The caller has already applied the scheme allowlist and
-  // the lease policy; this is the navigation sink only.
-  virtual bool OpenUrlInNewTab(std::string_view url, uint32_t transition) = 0;
+  // the lease policy; the sink still refuses what it must never open:
+  // anything but http(s), except an allowlisted chrome:// page
+  // (IsAllowedTypedInternalUrl) and only when `typed_internal_page` says the
+  // person typed exactly that address.
+  virtual bool OpenUrlInNewTab(std::string_view url,
+                               uint32_t transition,
+                               bool typed_internal_page) = 0;
 
   // A fresh cloud tab source for one show of the bar, or null when cloud rows
   // are off (the second feature flag) so the bar produces no cloud rows and no

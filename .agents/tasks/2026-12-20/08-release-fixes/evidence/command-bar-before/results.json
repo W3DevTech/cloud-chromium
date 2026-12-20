@@ -1,0 +1,458 @@
+[
+  {
+    "name": "opens-settings",
+    "typed": "chrome://settings",
+    "rows": [
+      "⌕ chrome://settings Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fsettings&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-settings-subpage",
+    "typed": "chrome://settings/clearBrowserData",
+    "rows": [
+      "⌕ chrome://settings/clearBrowserData Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fsettings%2FclearBrowserData&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-history",
+    "typed": "chrome://history",
+    "rows": [
+      "⌕ chrome://history Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fhistory&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-downloads",
+    "typed": "chrome://downloads",
+    "rows": [
+      "⌕ chrome://downloads Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fdownloads&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-bookmarks",
+    "typed": "chrome://bookmarks",
+    "rows": [
+      "⌕ chrome://bookmarks Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fbookmarks&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-extensions",
+    "typed": "chrome://extensions",
+    "rows": [
+      "⌕ chrome://extensions Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fextensions&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-version",
+    "typed": "chrome://version",
+    "rows": [
+      "⌕ chrome://version Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fversion&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-flags",
+    "typed": "chrome://flags",
+    "rows": [
+      "⌕ chrome://flags Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fflags&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-about",
+    "typed": "chrome://about",
+    "rows": [
+      "⌕ chrome://about Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fabout&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-newtab",
+    "typed": "chrome://newtab",
+    "rows": [
+      "⌕ chrome://newtab Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fnewtab&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-cloud-status",
+    "typed": "chrome://cloud-chrome-status",
+    "rows": [
+      "⌕ chrome://cloud-chrome-status Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fcloud-chrome-status&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "opens-upper-case",
+    "typed": "CHROME://SETTINGS",
+    "rows": [
+      "⌕ CHROME://SETTINGS Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=CHROME%3A%2F%2FSETTINGS&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-crash",
+    "typed": "chrome://crash",
+    "rows": [
+      "⌕ chrome://crash Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fcrash&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-kill",
+    "typed": "chrome://kill",
+    "rows": [
+      "⌕ chrome://kill Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fkill&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-induce-crash",
+    "typed": "chrome://inducebrowsercrashforrealz",
+    "rows": [
+      "⌕ chrome://inducebrowsercrashforrealz Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Finducebrowsercrashforrealz&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-quit",
+    "typed": "chrome://quit",
+    "rows": [
+      "⌕ chrome://quit Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fquit&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-restart",
+    "typed": "chrome://restart",
+    "rows": [
+      "⌕ chrome://restart Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Frestart&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-hang",
+    "typed": "chrome://hang",
+    "rows": [
+      "⌕ chrome://hang Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fhang&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-gpucrash",
+    "typed": "chrome://gpucrash",
+    "rows": [
+      "⌕ chrome://gpucrash Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fgpucrash&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-gpuhang",
+    "typed": "chrome://gpuhang",
+    "rows": [
+      "⌕ chrome://gpuhang Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fgpuhang&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-dino",
+    "typed": "chrome://dino",
+    "rows": [
+      "⌕ chrome://dino Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fdino&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-dino-query",
+    "typed": "chrome://dino/?x=1",
+    "rows": [
+      "⌕ chrome://dino/?x=1 Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fdino%2F%3Fx%3D1&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-net-internals",
+    "typed": "chrome://net-internals",
+    "rows": [
+      "⌕ chrome://net-internals Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fnet-internals&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-inspect",
+    "typed": "chrome://inspect",
+    "rows": [
+      "⌕ chrome://inspect Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Finspect&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-javascript",
+    "typed": "javascript:alert(1)",
+    "rows": [
+      "⌕ javascript:alert(1) Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=javascript%3Aalert(1)&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-view-source",
+    "typed": "view-source:https://example.com/",
+    "rows": [
+      "⌕ view-source:https://example.com/ Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=view-source%3Ahttps%3A%2F%2Fexample.com%2F&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-view-source-internal",
+    "typed": "view-source:chrome://settings/",
+    "rows": [
+      "⌕ view-source:chrome://settings/ Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=view-source%3Achrome%3A%2F%2Fsettings%2F&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-file",
+    "typed": "file:///etc/passwd",
+    "rows": [
+      "⌕ file:///etc/passwd Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=file%3A%2F%2F%2Fetc%2Fpasswd&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-data",
+    "typed": "data:text/html,hi",
+    "rows": [
+      "⌕ data:text/html,hi Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=data%3Atext%2Fhtml%2Chi&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-untrusted",
+    "typed": "chrome-untrusted://terminal/",
+    "rows": [
+      "⌕ chrome-untrusted://terminal/ Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome-untrusted%3A%2F%2Fterminal%2F&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-trailing-dot",
+    "typed": "chrome://settings.",
+    "rows": [
+      "⌕ chrome://settings. Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fsettings.&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-user-info",
+    "typed": "chrome://user@settings/",
+    "rows": [
+      "⌕ chrome://user@settings/ Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fuser%40settings%2F&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-port",
+    "typed": "chrome://settings:80/",
+    "rows": [
+      "⌕ chrome://settings:80/ Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fsettings%3A80%2F&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-settings-at-crash",
+    "typed": "chrome://settings@crash/",
+    "rows": [
+      "⌕ chrome://settings@crash/ Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fsettings%40crash%2F&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-unicode-cyrillic",
+    "typed": "chrome://sеttings/",
+    "rows": [
+      "⌕ chrome://sеttings/ Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fs%D0%B5ttings%2F&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-unicode-fullwidth",
+    "typed": "chrome://ｓettings/",
+    "rows": [
+      "⌕ chrome://ｓettings/ Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2F%EF%BD%93ettings%2F&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-percent-escape",
+    "typed": "chrome://%73ettings/",
+    "rows": [
+      "⌕ chrome://%73ettings/ Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2F%2573ettings%2F&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  },
+  {
+    "name": "refused-completion",
+    "typed": "chrome://sett",
+    "rows": [
+      "⌕ chrome://sett Google Search Search"
+    ],
+    "opened": [
+      "https://www.google.com/search?q=chrome%3A%2F%2Fsett&sourceid=chrome&source=chrome.ob&ie=UTF-8"
+    ],
+    "alive": true,
+    "crashReports": 0
+  }
+]
