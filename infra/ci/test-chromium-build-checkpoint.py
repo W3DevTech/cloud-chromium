@@ -106,6 +106,87 @@ class IdentityDriftTest(unittest.TestCase):
         self.assertIn('"Python %d.%d" % sys.version_info[:2]', source)
 
 
+class UnhashedInputRetimeTest(unittest.TestCase):
+    """Files Siso knows only by size and time must get their recorded time back on a plain resume."""
+
+    def entry(self, path: Path, mod_time: int, **fields) -> dict:
+        return {"name": str(path), "id": {"mod_time": mod_time}, "kind": 1,
+                "size": path.stat().st_size, **fields}
+
+    def test_only_older_regular_files_of_the_recorded_size_inside_the_checkout_move(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="checkpoint-unhashed-") as temp:
+            root = Path(temp).resolve()
+            source, output, elsewhere = root / "src", root / "src/out/Release", root / "elsewhere"
+            for directory in (source / "build", output, elsewhere):
+                directory.mkdir(parents=True, exist_ok=True)
+            tool = source / "build/tool.py"
+            tool.write_text("print(1)\n")
+            changed = source / "build/changed.py"
+            changed.write_text("print(2)\n")
+            hashed = source / "build/hashed.py"
+            hashed.write_text("print(3)\n")
+            generated = output / "generated.txt"
+            generated.write_text("generated\n")
+            outside = elsewhere / "outside.txt"
+            outside.write_text("outside\n")
+            newer = source / "build/newer.py"
+            newer.write_text("print(4)\n")
+            link = source / "build/link.py"
+            link.symlink_to(tool)
+            recorded = 1_700_000_000_000_000_123
+            current = recorded + 7 * 3600 * 1_000_000_000
+            for path in (tool, changed, hashed, generated, outside):
+                os.utime(path, ns=(current, current))
+            os.utime(newer, ns=(recorded - 1000, recorded - 1000))
+            entries = [
+                self.entry(tool, recorded),
+                self.entry(changed, recorded) | {"size": changed.stat().st_size + 1},
+                self.entry(hashed, recorded, digest={"hash": "x", "size_bytes": 9}),
+                self.entry(generated, recorded),
+                self.entry(outside, recorded),
+                self.entry(newer, recorded),
+                self.entry(tool, recorded) | {"name": str(link)},
+                self.entry(tool, recorded) | {"name": "relative/path.py"},
+                self.entry(tool, recorded) | {"name": str(source / "gone.py")},
+                self.entry(tool, recorded) | {"cmd_hash": "output"},
+            ]
+            restored, skipped = MODULE.retime_unhashed_inputs(source, output, entries)
+            self.assertEqual(tool.stat().st_mtime_ns, recorded)
+            self.assertEqual(changed.stat().st_mtime_ns, current, "a different size means different bytes")
+            self.assertEqual(hashed.stat().st_mtime_ns, current, "hashed files are handled by their hash")
+            self.assertEqual(generated.stat().st_mtime_ns, current, "build output is never retimed here")
+            self.assertEqual(outside.stat().st_mtime_ns, current, "only the checkout is retimed")
+            self.assertEqual(newer.stat().st_mtime_ns, recorded - 1000, "a time is never moved forward")
+            self.assertEqual((restored, skipped), (1, 6))
+
+    def test_a_plain_resume_is_required(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="checkpoint-unhashed-gate-") as temp:
+            checkpoint = Path(temp)
+            manifest = {"version": MODULE.VERSION, "state": "in_progress", "run_id": 7, "outer_head": "o" * 40,
+                        "identity": {"fork_head": "f" * 40, "layout_fingerprint": "layout-a"}}
+            (checkpoint / "checkpoint-manifest.json").write_text(json.dumps(manifest))
+            fingerprints = {None: "layout-a", "old": "layout-a", "new": "layout-a"}
+            outer = Path("/outer")
+
+            def gate(fork_head: str, layouts: dict, state: str = "in_progress") -> bool:
+                (checkpoint / "checkpoint-manifest.json").write_text(
+                    json.dumps(manifest | {"state": state}))
+                with mock.patch.object(MODULE, "run", return_value=fork_head), \
+                        mock.patch.object(MODULE, "verified_transition_heads",
+                                          return_value=(outer, "old", "new")), \
+                        mock.patch.object(MODULE, "layout_fingerprint",
+                                          side_effect=lambda _outer, revision=None: layouts[revision]):
+                    return MODULE.checkpoint_matches_current_source(Path("/src"), str(checkpoint))
+
+            self.assertTrue(gate("f" * 40, fingerprints))
+            self.assertFalse(gate("e" * 40, fingerprints), "another fork commit")
+            self.assertFalse(gate("f" * 40, fingerprints | {"new": "layout-b"}), "a source transition")
+            self.assertFalse(gate("f" * 40, fingerprints | {"old": "layout-b"}), "a tampered manifest")
+            self.assertFalse(gate("f" * 40, fingerprints | {None: "layout-b"}), "a dirty layout folder")
+            self.assertFalse(gate("f" * 40, fingerprints, state="complete"))
+            self.assertFalse(MODULE.checkpoint_matches_current_source(Path("/src"), None))
+
+
 class CheckpointPatchTransitionTest(unittest.TestCase):
     def test_checkpoint_retains_crashpad_build_products_only(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -408,6 +489,27 @@ class CheckpointPatchTransitionTest(unittest.TestCase):
                 self.assertTrue((output / required).exists(), f"restored checkpoint is missing {required}")
             self.assertEqual(MODULE.sha256_file(unrelated_object), unrelated_hash)
             self.assertEqual((output / "mini-browser").is_file(), True)
+            # Siso records no hash for a file it never needed one for, only its size and time.
+            # A fresh checkout then makes everything built from that file look out of date.
+            exported_state = json.loads(subprocess.check_output(
+                [siso, "fs", "export", "-C", str(output)], cwd=source, text=True))
+            unhashed_name = str((source / "unrelated.cc").resolve())
+            for entry in exported_state["entries"]:
+                if entry.get("name") == unhashed_name:
+                    entry.pop("digest")
+                    entry["size"] = (source / "unrelated.cc").stat().st_size
+            imported_state = subprocess.run(
+                [siso, "fs", "import", "-C", str(output)], cwd=source, env=env,
+                input=json.dumps(exported_state), text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT)
+            self.assertEqual(imported_state.returncode, 0, imported_state.stdout)
+            os.utime(source / "unrelated.cc", None)
+            env["CLOUD_CHROME_BUILD_CHECKPOINT_DIR"] = str(same_patch_checkpoint)
+            retime_unhashed = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "retime",
+                                       "--source", str(source), "--output", str(output)], cwd=outer, env=env)
+            del env["CLOUD_CHROME_BUILD_CHECKPOINT_DIR"]
+            self.assertEqual(retime_unhashed.returncode, 0, retime_unhashed.stdout)
+            self.assertIn("unhashed_inputs_restored=1", retime_unhashed.stdout)
             retime_noop = command([sys.executable, str(HERE / "chromium-build-checkpoint.py"), "retime",
                                    "--source", str(source), "--output", str(output)], cwd=outer, env=env)
             self.assertEqual(retime_noop.returncode, 0, retime_noop.stdout)

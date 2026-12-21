@@ -13,6 +13,7 @@ import posixpath
 import re
 import shutil
 import shlex
+from stat import S_ISREG
 import subprocess
 import sys
 import tarfile
@@ -36,6 +37,7 @@ CHECKPOINT_READER = "infra/ci/chromium-build-checkpoint.py"
 GN_ARGS_READER = "infra/ci/gn-args.py"
 SIDEBAR_VERIFIER = "scripts/verify-sidebar-results.py"
 KNOWN_OLD_READER_DIGESTS = {
+    "c9f5039e7beb6d6365f440d7872cedde8cac187dee07070c47485352fc7859ff",
     "8614222792fae794f82b4e303dac736384621a5c79504889e15d842230dc72cd",
     "d32088fcaa8462611712ea80a0223d391dfb4bb0f6d360057dd72ae2302520b3",
     "fc8188eda1abd35cb0c856c88943643be89c6b3c5baeaf179c67fddc8a1b3993",
@@ -803,6 +805,91 @@ def retime_missing_generator_inputs(
     return restored, skipped
 
 
+def checkpoint_matches_current_source(source: Path, checkpoint_value: str | None) -> bool:
+    """True when the checkpoint was made from this very fork commit and this very source layout.
+
+    Then a file the build only read from the checkout holds the bytes it held when the saved
+    objects were made: the fork commit pins the tree and the tools downloaded for it, and the
+    layout fingerprint pins our own changes. A transition between two layouts never qualifies."""
+    if not checkpoint_value:
+        return False
+    manifest = json.loads((Path(checkpoint_value).resolve() / "checkpoint-manifest.json").read_text())
+    recorded_identity = manifest.get("identity", {})
+    if manifest.get("version") != VERSION or manifest.get("state") != "in_progress":
+        return False
+    if run("git", "rev-parse", "HEAD", cwd=source) != recorded_identity.get("fork_head"):
+        return False
+    outer, old_head, current_head = verified_transition_heads(manifest)
+    recorded = recorded_identity.get("layout_fingerprint")
+    return bool(recorded) and (recorded == layout_fingerprint(outer, old_head)
+                               == layout_fingerprint(outer, current_head) == layout_fingerprint(outer))
+
+
+def retime_unhashed_inputs(source: Path, output: Path, entries: list) -> tuple[int, int]:
+    """Give the files Siso only looked at back the times it recorded for them.
+
+    Siso records a content hash only for files it needed one for. The rest (generator scripts,
+    warning lists, downloaded tools) are known by size and time alone, so a fresh checkout makes
+    every object built from them look out of date, even though nothing changed. Only call this
+    after checkpoint_matches_current_source. A file is moved only to an OLDER time, only when it
+    is a regular file of the recorded size, and never inside the build output."""
+    restored = skipped = 0
+    for entry in entries:
+        if not isinstance(entry, dict) or "digest" in entry or "cmd_hash" in entry or entry.get("kind") != 1:
+            continue
+        name = entry.get("name")
+        mod_time = entry.get("id", {}).get("mod_time")
+        # Siso omits zero-valued protobuf fields when exporting its JSON state.
+        size = entry.get("size", 0)
+        if not isinstance(name, str) or not isinstance(mod_time, int) or not isinstance(size, int):
+            skipped += 1
+            continue
+        path = Path(name)
+        if not path.is_absolute():
+            skipped += 1
+            continue
+        try:
+            located = path.parent.resolve() / path.name
+            if not located.is_relative_to(source) or located.is_relative_to(output):
+                skipped += 1
+                continue
+            info = os.lstat(located)
+        except OSError:
+            skipped += 1
+            continue
+        if not S_ISREG(info.st_mode) or info.st_size != size:
+            skipped += 1
+            continue
+        if info.st_mtime_ns <= mod_time:
+            continue
+        try:
+            os.utime(located, ns=(info.st_atime_ns, mod_time))
+        except OSError:
+            skipped += 1
+            continue
+        restored += 1
+    return restored, skipped
+
+
+def regenerate_toolchain_versions(source: Path, output: Path) -> bool:
+    """Apple's GN toolchain writes the times of its helper scripts into the build commands.
+
+    `gn gen` ran before the times were restored, so those commands name today's times and every
+    Rust, link and asset step looks changed. Generate again now that the times are back."""
+    graph = output / "toolchain.ninja"
+    if not graph.is_file() or graph.is_symlink():
+        return False
+    with graph.open("rb") as lines:
+        if b"TOOL_VERSION=" not in lines.read(256 * 1024):
+            return False
+    gn = shutil.which("gn")
+    if not gn:
+        print("gn is not on PATH; leaving the tool versions as generated")
+        return False
+    run(gn, "gen", str(output), cwd=source)
+    return True
+
+
 def retime(args: argparse.Namespace) -> None:
     source, output = args.source.resolve(), args.output.resolve()
     checkpoint_value = args.checkpoint or os.environ.get("CLOUD_CHROME_BUILD_CHECKPOINT_DIR")
@@ -853,6 +940,11 @@ def retime(args: argparse.Namespace) -> None:
             continue
         restored += 1
         matched += 1
+    unhashed_restored = unhashed_skipped = 0
+    if checkpoint_matches_current_source(source, checkpoint_value):
+        unhashed_restored, unhashed_skipped = retime_unhashed_inputs(source, output, state.get("entries", []))
+        if unhashed_restored and regenerate_toolchain_versions(source, output):
+            print("Regenerated the toolchain graph with the restored helper script times")
     generator_restored = generator_skipped = 0
     entries = {
         entry.get("name") for entry in state.get("entries", [])
@@ -886,6 +978,7 @@ def retime(args: argparse.Namespace) -> None:
     if not matched:
         raise RuntimeError("Siso exported no matching file timestamps; refusing to continue")
     print(f"Siso state matches {matched} files; restored {restored} timestamps; "
+          f"unhashed_inputs_restored={unhashed_restored}, unhashed_inputs_skipped={unhashed_skipped}; "
           f"restored_missing_generators={generator_restored}; "
           f"skipped={skipped}, missing={missing}, skipped_missing_generators={generator_skipped}")
 
