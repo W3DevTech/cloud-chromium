@@ -3,11 +3,21 @@ import { ANALYTICS_PATH, launcherFromEnvironment, type LauncherService } from "@
 let service: LauncherService | undefined;
 let failure: string | undefined;
 
-/** Build the launcher once per function instance from the Vercel environment. */
+/**
+ * Database connections per function instance. One instance serves many requests at
+ * once, and a sync request holds its connection for a whole transaction, so with a
+ * single connection every other request (a sandbox start too) waits behind sync.
+ */
+const DATABASE_CONNECTIONS = 5;
+
+/**
+ * Build the launcher once per function instance from the Vercel environment. The
+ * functions run next to the database (`regions` in `vercel.json`).
+ */
 function launcher(): LauncherService | undefined {
   if (service === undefined && failure === undefined) {
     try {
-      service = launcherFromEnvironment(process.env, { maxConnections: 1 });
+      service = launcherFromEnvironment(process.env, { maxConnections: DATABASE_CONNECTIONS });
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
       console.error(JSON.stringify({ service: "cloudchromium-launcher", configuration: failure }));
