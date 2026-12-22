@@ -151,6 +151,7 @@ export const VIEWER_COMMAND_METHODS: ReadonlySet<string> = new Set([
   "page.viewer_state",
   "page.viewer_navigate",
   "page.viewer_input",
+  "page.viewer_dialog",
   "page.viewer_resize",
   "page.viewer_clipboard",
   "page.viewer_file_upload",
@@ -212,6 +213,10 @@ export class LocalCommandTransport {
         "operation" in command.params && command.params.operation === "copy")) {
       return this.queryCurrent(command);
     }
+    if (command.method === "page.viewer_resize" || (command.method === "page.viewer_input" &&
+      (command.params as { type?: unknown } | undefined)?.type === "events")) {
+      return this.applyUnrecorded(command);
+    }
     if (isFileDownload(command.method)) {
       const authority = this.validateCurrentCommand(command);
       if (authority.status !== "applied") {
@@ -265,6 +270,26 @@ export class LocalCommandTransport {
       };
     } catch (error) {
       return failedReceipt(command, errorCode(error), authority.runtimeGeneration);
+    }
+  }
+
+  /**
+   * Viewer input and sizing come many times a second. They are not kept as
+   * receipts or in `appliedCommands`; input has its own `seq` against replays.
+   */
+  private async applyUnrecorded(command: CommandEnvelope): Promise<Receipt> {
+    const authority = this.validateCurrentCommand(command);
+    if (authority.status !== "applied") {
+      return authority;
+    }
+    try {
+      const { result } = await this.apply(command, this.nowMs());
+      return result === undefined ? authority : { ...authority, result };
+    } catch (error) {
+      const code = errorCode(error);
+      return code === "OUTCOME_UNKNOWN"
+        ? { ...failedReceipt(command, code, authority.runtimeGeneration), status: "unknown" }
+        : failedReceipt(command, code, authority.runtimeGeneration);
     }
   }
 
@@ -980,6 +1005,7 @@ function cloneCommand<TParams>(command: CommandEnvelope<TParams>): CommandEnvelo
   return {
     ...command,
     params: command.method === "page.viewer_input" || command.method === "page.viewer_clipboard" ||
+      command.method === "page.viewer_dialog" ||
       command.method === "page.file_upload" || command.method === "page.file_download" ||
       command.method === "page.viewer_file_upload" || command.method === "page.viewer_file_download" ||
       command.method === "page.dialog.accept" || command.method === "page.frame_fill"

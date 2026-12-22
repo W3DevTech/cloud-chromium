@@ -10,6 +10,8 @@ import {
   ContractErrorException,
   type AccessibilitySnapshot,
   type AccessibilitySnapshotNode,
+  VIEWER_MAX_STATE_WAIT_MS,
+  VIEWER_PROTOCOL,
   type CommandEnvelope,
   type TransferRecord,
   type PageSummary
@@ -20,8 +22,17 @@ import { join } from "node:path";
 import { launchGuardedChromium } from "./posix-chromium-launcher";
 import { framePhaseTimingEnabled, recordFramePhaseEvent } from "./frame-phase-timing";
 import {
-  documentJpegSize, encodeDocumentJpeg, ViewerFrameSamplers, type ViewerCaptureScheduler
+  documentJpegSize, encodeDocumentJpeg, ViewerFrameSamplers, type ViewerCaptureScheduler,
+  type ViewerFrameKind
 } from "./viewer-frame-scope";
+import {
+  hasPointerEvents, openGesture, parseViewerInputEvents, ViewerPageInput, type CdpSend
+} from "./viewer-input";
+import { viewerFocusProbe, viewerHistoryWindow, ViewerPageState } from "./viewer-state";
+
+/** The largest frame the worker renders; a bigger page gets a lower scale. */
+const VIEWER_MAX_PIXELS = 9_200_000;
+const VIEWER_TITLE_CHECK_MS = 500;
 
 export interface ChromiumRuntimeConfig {
   executablePath: string;
@@ -146,6 +157,13 @@ interface ChromiumPageTarget {
   loading?: boolean;
   viewportRevision?: number;
   viewerSize?: { width: number; height: number };
+  deviceScaleFactor?: number;
+  viewer: ViewerPageState;
+  input: ViewerPageInput;
+  openerPageId?: string;
+  focusEmulated?: boolean;
+  /** Last pointer position, in CSS pixels, for the cursor shape. */
+  pointer?: { x: number; y: number };
   viewerCaptureContext?: { frameId: string; loaderId: string; executionContextId: number };
   /** Transfer fencing also counts same-document URL changes. */
   transferNavigationGeneration?: number;
@@ -189,6 +207,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   private readonly eventUnsubscribe: () => void;
   private nextRecordingId = 1;
   private nextPageNumber = 1;
+  private readonly creatingTargets = new Set<Promise<unknown>>();
+  private readonly ownTargets = new Set<string>();
+  private readonly navigationListeners = new Set<() => void>();
   private activePageId: string | undefined;
   private stopPromise: Promise<void> | undefined;
   private constructor(
@@ -317,6 +338,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         title: typeof initialAssignment.info.title === "string" ? initialAssignment.info.title : "",
         documentGeneration: 0,
         ...mainFrameIdentity(frameTree),
+        viewer: new ViewerPageState(),
+        input: new ViewerPageInput(),
         lifecycleState: "open",
         screencastStarted: false
       };
@@ -392,7 +415,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     const allocation = (async () => {
       try {
         fence();
-        const created = await this.connection.send("Target.createTarget", { url: "about:blank" });
+        const created = await this.createTarget("about:blank");
         const targetId = requireString(created.result?.targetId, "created targetId");
         const page = await this.attachPageTarget({ targetId, type: "page", url: "about:blank" });
         this.transferNavigations.set(transferId, { pageId: page.pageId, started: false });
@@ -511,7 +534,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       // Keep the Space browser alive when moving its only tab. Opening in the
       // background preserves source selection until the conditional close.
       fence();
-      const spare = await this.connection.send("Target.createTarget", { url: "about:blank", background: true });
+      const spare = await this.createTarget("about:blank", { background: true });
       const spareId = requireString(spare.result?.targetId, "source window placeholder");
       await this.attachPageTarget({ targetId: spareId, type: "page", url: "about:blank" });
     }
@@ -731,7 +754,15 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         this.viewerFrameSamplers.refresh(page.pageId);
         return {};
       case "page.viewer_input":
+        if (asRecord(command.params).type === "events") {
+          await this.viewerEvents(command, page, assertAuthority);
+          return {};
+        }
         await this.viewerInput(command, page, assertAuthority);
+        this.viewerFrameSamplers.refresh(page.pageId);
+        return {};
+      case "page.viewer_dialog":
+        await this.viewerDialog(command, page, assertAuthority);
         this.viewerFrameSamplers.refresh(page.pageId);
         return {};
       case "page.viewer_file_upload":
@@ -758,9 +789,12 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
           this.connection, page.sessionId, page.url, params, command.deadlineMs, fence, point
         ) };
       }
-      case "page.viewer_resize":
-        await this.viewerResize(command, page, assertAuthority);
-        return {};
+      case "page.viewer_resize": {
+        // In the input order, so a size never changes in the middle of a batch.
+        const result = await page.input.run(() => this.viewerResize(command, page, assertAuthority));
+        this.viewerFrameSamplers.refresh(page.pageId);
+        return { result };
+      }
       case "page.viewer_clipboard":
         return { result: await this.viewerClipboard(command, page, assertAuthority) };
       case "page.recording.start":
@@ -823,14 +857,35 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     if (page?.lifecycleState !== "open" || this.stopPromise !== undefined) {
       return undefined;
     }
-    return this.viewerFrameSamplers.open(pageId, () =>
-      scheduleCapture(() => this.captureTaggedViewerFrame(page)));
+    return this.viewerFrameSamplers.open(pageId,
+      (kind) => scheduleCapture(() => this.captureTaggedViewerFrame(page, kind)),
+      () => (page.deviceScaleFactor ?? 1) > 1);
   }
 
-  private async captureTaggedViewerFrame(page: ChromiumPageTarget): Promise<Uint8Array | undefined> {
+  /** Called after a main frame commits or a page opens a tab, so open tabs can be saved. */
+  onNavigation(listener: () => void): () => void {
+    this.navigationListeners.add(listener);
+    return () => { this.navigationListeners.delete(listener); };
+  }
+
+  /**
+   * The lease changed: let go of input held under another epoch, or all of it
+   * when no lease is left, and make long polls check their authority now.
+   */
+  releaseViewerInput(leaseEpoch?: number): void {
+    for (const page of this.pages.values()) {
+      page.viewer.wake();
+      if (page.input.holding && page.input.epoch !== leaseEpoch) this.releaseHeld(page);
+    }
+  }
+
+  private async captureTaggedViewerFrame(
+    page: ChromiumPageTarget, kind: ViewerFrameKind = "sharp"
+  ): Promise<Uint8Array | undefined> {
     const documentGeneration = page.documentGeneration;
     const surfaceRevision = viewerSurfaceRevision(page);
-    const current = () => page.lifecycleState === "open" && page.loading !== true &&
+    // Frames flow while a committed document loads. A dialog blocks capture.
+    const current = () => page.lifecycleState === "open" && this.pageEvents.current(page.pageId) === null &&
       page.documentGeneration === documentGeneration && viewerSurfaceRevision(page) === surfaceRevision;
     if (!current()) {
       return undefined;
@@ -839,7 +894,11 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     // Do not label frames previously queued by Page.screencastFrame. Sample
     // the selected page after a renderer paint opportunity, while checking
     // browser-observed frame/loader identity and viewport around the capture.
-    const deadline = performance.now() + 750;
+    const scale = page.deviceScaleFactor ?? 1;
+    // Software capture takes a few hundred ms per million pixels; allow for a busy machine.
+    const megapixels = page.viewerSize === undefined ? 0
+      : page.viewerSize.width * page.viewerSize.height * scale * scale / 1_000_000;
+    const deadline = performance.now() + 750 + 1_500 * megapixels;
     const send = (method: string, params: Record<string, unknown> = {}) =>
       this.connection.send(method, params, page.sessionId, deadline - performance.now());
     const boundary = async () => {
@@ -859,10 +918,12 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
           width <= 0 || height <= 0 || width * height > 8192 * 4096) {
         return undefined;
       }
-      return { frameId: frame.id, fingerprint: JSON.stringify([
-        frame.id, frame.loaderId, frame.url, width, height,
-        viewport.pageX, viewport.pageY, viewport.offsetX, viewport.offsetY, viewport.scale
-      ]) };
+      // Scroll position is left out: a frame taken while scrolling is still a
+      // true picture of this document.
+      return {
+        frameId: frame.id, pageX: Number(viewport.pageX) || 0, pageY: Number(viewport.pageY) || 0,
+        fingerprint: JSON.stringify([frame.id, frame.loaderId, width, height, viewport.scale])
+      };
     };
     const before = await boundary();
     if (before === undefined || !current()) {
@@ -910,7 +971,10 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     const captureStartedAtEpochMs = phaseTiming ? Date.now() : 0;
     const screenshot = await send("Page.captureScreenshot", {
       format: "jpeg", quality: 75, fromSurface: true, captureBeyondViewport: false,
-      optimizeForSpeed: true
+      optimizeForSpeed: true,
+      ...(kind === "fast" && scale > 1 && page.viewerSize !== undefined ? {
+        clip: { x: before.pageX, y: before.pageY, ...page.viewerSize, scale: 1 / scale }
+      } : {})
     });
     const captureReturnedAt = phaseTiming ? performance.now() : 0;
     const captureReturnedAtEpochMs = phaseTiming ? Date.now() : 0;
@@ -925,8 +989,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     const jpegDecodeMs = phaseTiming ? performance.now() - jpegDecodeStartedAt : 0;
     const size = documentJpegSize(jpeg);
     if (!size || size.width <= 0 || size.height <= 0 || size.width * size.height > 8192 * 4096 ||
-        (page.viewerSize !== undefined &&
-          (size.width !== page.viewerSize.width || size.height !== page.viewerSize.height))) {
+        (page.viewerSize !== undefined && ![1, scale].some((factor) =>
+          Math.abs(size.width - page.viewerSize!.width * factor) <= 1 &&
+          Math.abs(size.height - page.viewerSize!.height * factor) <= 1))) {
       return undefined;
     }
     const packetWrapStartedAt = phaseTiming ? performance.now() : 0;
@@ -1019,6 +1084,11 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   private async stopRuntime(): Promise<void> {
     this.eventUnsubscribe();
     this.viewerFrameSamplers.stop();
+    this.navigationListeners.clear();
+    for (const page of this.pages.values()) {
+      page.input.disarm();
+      page.viewer.wake();
+    }
     for (const sink of this.streamSinks) {
       sink.controller.close();
     }
@@ -1078,14 +1148,22 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       }
     }
     const openPages = [...this.pages.values()].filter((page) => page.lifecycleState === "open");
+    const previousActive = this.activePageId;
     this.activePageId = undefined;
     if (openPages.length > 0 && openPages.length <= MAX_ACTIVE_TAB_SCAN) {
       const states = await Promise.all(openPages.map(async (page) => ({
         page, visible: await this.isBrowserSelectedPage(page)
       })));
       const selected = states.filter((entry) => entry.visible === true);
-      if (states.every((entry) => entry.visible !== undefined) && selected.length === 1) {
-        this.activePageId = selected[0]!.page.pageId;
+      if (states.every((entry) => entry.visible !== undefined)) {
+        // A page with emulated focus (a cloud tab) reports visible without
+        // being the selected one, so another visible page outranks it.
+        const real = selected.filter((entry) => !entry.page.focusEmulated);
+        const chosen = real.length === 1 ? real[0]
+          : real.length > 0 ? undefined
+            : selected.length === 1 ? selected[0]
+              : selected.find((entry) => entry.page.pageId === previousActive);
+        this.activePageId = chosen?.page.pageId;
       }
     }
 
@@ -1123,8 +1201,23 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     }
   }
 
+  /** Creates a tab of our own, remembered so it is never taken for one a page opened. */
+  private async createTarget(url: string, options: Record<string, unknown> = {}): Promise<CdpMessage> {
+    const creating = this.connection.send("Target.createTarget", { url, ...options }).then((created) => {
+      const targetId = created.result?.targetId;
+      if (typeof targetId === "string") this.ownTargets.add(targetId);
+      return created;
+    });
+    this.creatingTargets.add(creating);
+    try {
+      return await creating;
+    } finally {
+      this.creatingTargets.delete(creating);
+    }
+  }
+
   private async createPage(url: string): Promise<ChromiumPageTarget> {
-    const created = await this.connection.send("Target.createTarget", { url });
+    const created = await this.createTarget(url);
     const targetId = requireString(created.result?.targetId, "created targetId");
     const page = await this.attachPageTarget({ targetId, type: "page", url });
     await this.connection.send("Target.activateTarget", { targetId });
@@ -1176,6 +1269,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       title: typeof info.title === "string" ? info.title : "",
       documentGeneration: 0,
       ...mainFrameIdentity(frameTree),
+      viewer: new ViewerPageState(),
+      input: new ViewerPageInput(),
       lifecycleState: "open",
       screencastStarted: false
     };
@@ -1203,10 +1298,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   ): Promise<PageSummary> {
     const pageList = await this.listPages(spaceId, runtimeGeneration);
     if (pageList.pages.length <= 1) {
-      throw new ContractErrorException(
-        "INVALID_ARGUMENT",
-        "The last open page cannot be closed; create another page first"
-      );
+      await this.createPage("about:blank");
     }
     const currentPage = this.requireOpenPage(page.pageId);
     const wasActive = this.activePageId === currentPage.pageId;
@@ -1259,6 +1351,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     // recording cleanup can await DevTools or ffmpeg teardown and must not
     // delay the page's closed state.
     page.lifecycleState = "closed";
+    page.input.disarm();
+    page.viewer.wake();
+    if (page.openerPageId !== undefined) this.pages.get(page.openerPageId)?.viewer.bump();
     page.closeCleanup = this.closePageStreams(page);
     await page.closeCleanup;
     if (this.activePageId === page.pageId) {
@@ -1279,12 +1374,22 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   }
 
   private updatePageInfo(page: ChromiumPageTarget, info: CdpTargetInfo): void {
-    if (typeof info.url === "string") {
-      page.url = info.url;
+    const url = typeof info.url === "string" ? info.url : page.url;
+    const title = typeof info.title === "string" ? info.title : page.title;
+    if (url !== page.url || title !== page.title) {
+      page.url = url;
+      page.title = title;
+      this.changed(page);
     }
-    if (typeof info.title === "string") {
-      page.title = info.title;
-    }
+  }
+
+  private changed(page: ChromiumPageTarget): void {
+    page.viewer.bump();
+    if (page.openerPageId !== undefined) this.pages.get(page.openerPageId)?.viewer.bump();
+  }
+
+  private notifyNavigation(): void {
+    for (const listener of this.navigationListeners) listener();
   }
 
   private pageSummary(
@@ -1406,30 +1511,210 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     assertAuthority?: () => void
   ): Promise<unknown> {
     requireViewerAuthority(page, assertAuthority);
-    const revision = viewerSurfaceRevision(page);
-    const [history, viewport, , documentIdentity] = await Promise.all([
-      this.viewerHistory(command, page),
-      this.viewerViewport(command, page),
-      this.refreshPageInfo(page),
-      this.browserDocumentIdentity(page.targetId)
-    ]);
-    requireViewerAuthority(page, assertAuthority);
-    if (revision !== viewerSurfaceRevision(page)) {
-      throw new ContractErrorException("REF_STALE", "Viewer surface changed during observation");
+    const params = command.params === undefined ? {} : asRecord(command.params);
+    page.viewer.acknowledge(params.ackOpenIds);
+    if (typeof params.sinceRevision === "number" && typeof params.waitMs === "number") {
+      // Leave time to observe and answer before the command's deadline.
+      // DevTools announces no event for a script changing the title, so look for one.
+      const titleWatch = setInterval(() => void this.refreshPageInfo(page).catch(() => undefined),
+        VIEWER_TITLE_CHECK_MS);
+      try {
+        await page.viewer.changedSince(params.sinceRevision, Math.min(
+          params.waitMs, VIEWER_MAX_STATE_WAIT_MS, command.deadlineMs - Date.now() - 1_000));
+      } finally {
+        clearInterval(titleWatch);
+      }
+      requireViewerAuthority(page, assertAuthority);
     }
-    return {
-      url: visibleViewerUrl(page.url),
-      title: page.title.slice(0, 512),
-      loading: page.loading ?? false,
-      canGoBack: history.index > 0,
-      canGoForward: history.index < history.entries.length - 1,
-      documentGeneration: page.documentGeneration,
-      surfaceRevision: revision,
-      transferGeneration: page.documentGeneration + (page.transferNavigationGeneration ?? 0),
-      ...(documentIdentity === undefined ? {} : { documentIdentity }),
-      viewportWidth: viewport.width,
-      viewportHeight: viewport.height
+    // A surface change during an observation makes it inconsistent; look again.
+    for (let attempt = 1; ; attempt += 1) {
+      const revision = viewerSurfaceRevision(page);
+      const blocked = () => this.pageEvents.current(page.pageId) !== null;
+      await this.refreshPageInfo(page);
+      if (!blocked()) await this.probeFocus(page);
+      const stateRevision = page.viewer.revision;
+      const [history, viewport, documentIdentity] = await Promise.all([
+        this.viewerHistory(command, page),
+        // Layout cannot be measured while a dialog blocks the page.
+        blocked() ? Promise.resolve(page.viewer.viewport ?? page.viewerSize ??
+          { width: this.config.viewportWidth, height: this.config.viewportHeight })
+          : this.viewerViewport(command, page).catch((error: unknown) => {
+            if (blocked() && page.viewer.viewport !== undefined) return page.viewer.viewport;
+            throw error;
+          }),
+        this.browserDocumentIdentity(page.targetId)
+      ]);
+      requireViewerAuthority(page, assertAuthority);
+      if (revision !== viewerSurfaceRevision(page)) {
+        if (attempt < 3) continue;
+        throw new ContractErrorException("REF_STALE", "Viewer surface changed during observation");
+      }
+      page.viewer.viewport = viewport;
+      return {
+        url: visibleViewerUrl(page.url),
+        title: page.title.slice(0, 512),
+        loading: page.loading ?? false,
+        canGoBack: history.index > 0,
+        canGoForward: history.index < history.entries.length - 1,
+        documentGeneration: page.documentGeneration,
+        surfaceRevision: revision,
+        transferGeneration: page.documentGeneration + (page.transferNavigationGeneration ?? 0),
+        ...(documentIdentity === undefined ? {} : { documentIdentity }),
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+        viewerProtocol: VIEWER_PROTOCOL,
+        stateRevision,
+        viewportRevision: page.viewportRevision ?? 0,
+        inputSeq: Math.max(0, page.input.lastSeq),
+        history: viewerHistoryWindow(history.index, history.entries, visibleViewerUrl),
+        opened: this.openedPages(page),
+        dialog: this.pageEvents.current(page.pageId),
+        cursor: page.viewer.cursor,
+        editable: page.viewer.editable,
+        deviceScaleFactor: page.deviceScaleFactor ?? 1
+      };
+    }
+  }
+
+  /** Tabs this page opened that the watcher has not acknowledged, once they have a web address. */
+  private openedPages(page: ChromiumPageTarget): Array<{
+    openId: string; pageId: string; url: string; foreground: boolean;
+  }> {
+    return page.viewer.opened().flatMap((entry) => {
+      const popup = this.pages.get(entry.pageId);
+      if (popup?.lifecycleState !== "open") {
+        page.viewer.forget(entry.openId);
+        return [];
+      }
+      const url = visibleViewerUrl(popup.url);
+      return /^https?:/.test(url) && url.includes("//") ? [{ ...entry, url }] : [];
+    });
+  }
+
+  /** Read the cursor and typing target; a change wakes the watcher. */
+  private async probeFocus(page: ChromiumPageTarget, point = page.pointer): Promise<void> {
+    if (!page.mainFrameId) return;
+    try {
+      const world = await this.connection.send("Page.createIsolatedWorld", {
+        frameId: page.mainFrameId, worldName: "CloudChromeViewerFocus"
+      }, page.sessionId, 500);
+      const evaluated = await this.connection.send("Runtime.evaluate", {
+        expression: viewerFocusProbe(point?.x ?? -1, point?.y ?? -1),
+        contextId: world.result?.executionContextId, returnByValue: true
+      }, page.sessionId, 500);
+      const value = isRecord(evaluated.result?.result) ? evaluated.result.result.value : undefined;
+      if (isRecord(value) && typeof value.cursor === "string" && typeof value.editable === "boolean" &&
+          (value.cursor !== page.viewer.cursor || value.editable !== page.viewer.editable)) {
+        page.viewer.cursor = value.cursor;
+        page.viewer.editable = value.editable;
+        page.viewer.bump();
+      }
+    } catch {
+      // The document is being replaced; the next observation reads it.
+    }
+  }
+
+  /** Carets, focus rings and timers behave as on a page in front of its user. */
+  private emulateFocus(page: ChromiumPageTarget): void {
+    if (page.focusEmulated) return;
+    page.focusEmulated = true;
+    void this.connection.send("Emulation.setFocusEmulationEnabled", { enabled: true }, page.sessionId)
+      .catch(() => { page.focusEmulated = false; });
+  }
+
+  private inputSender(page: ChromiumPageTarget, timeoutMs = 5_000): CdpSend {
+    return (method, params) => this.connection.send(method, params, page.sessionId, timeoutMs);
+  }
+
+  private releaseHeld(page: ChromiumPageTarget): void {
+    void page.input.run(() => page.lifecycleState === "open"
+      ? page.input.release(this.inputSender(page)) : Promise.resolve());
+  }
+
+  /** `page.viewer_input {type:"events"}`: ordered real input, also while the document loads. */
+  private viewerEvents(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    assertAuthority?: () => void
+  ): Promise<void> {
+    const params = asRecord(command.params);
+    const events = parseViewerInputEvents(params.events);
+    const seq = requireFiniteNumber(params.seq, "seq");
+    if (!Number.isSafeInteger(seq) || seq < 0) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "seq must be a non-negative integer");
+    }
+    const fence = () => {
+      requireViewerAuthority(page, assertAuthority);
+      if (command.expectedDocumentGeneration !== page.documentGeneration) {
+        throw new ContractErrorException("REF_STALE", "Viewer document changed");
+      }
     };
+    return page.input.run(async () => {
+      fence();
+      if (seq <= page.input.lastSeq) {
+        throw new ContractErrorException("INVALID_ARGUMENT", "Input seq was already used");
+      }
+      if (hasPointerEvents(events) && params.viewportRevision !== (page.viewportRevision ?? 0)) {
+        await page.input.release(this.inputSender(page));
+        throw new ContractErrorException("REF_STALE", "Viewer viewport changed");
+      }
+      if (this.pageEvents.current(page.pageId) !== null) {
+        throw new ContractErrorException("REF_STALE", "A dialog is blocking the page");
+      }
+      if (page.input.holding && page.input.epoch !== command.expectedEpoch) {
+        await page.input.release(this.inputSender(page));
+      }
+      page.input.epoch = command.expectedEpoch;
+      page.input.lastSeq = seq;
+      this.emulateFocus(page);
+      // Coordinates are fractions of the frame picture, which is the whole window.
+      const surface = page.viewerSize ?? (hasPointerEvents(events)
+        ? await this.viewerViewport(command, page) : { width: 0, height: 0 });
+      for (const event of events) {
+        const gesture = openGesture(event);
+        if (gesture !== undefined) page.viewer.noteGesture(gesture);
+        if (event.type === "mouse" || event.type === "wheel") {
+          page.pointer = { x: event.x * surface.width, y: event.y * surface.height };
+        }
+      }
+      const dialog = page.viewer.nextDialog();
+      try {
+        await page.input.dispatch(events, surface,
+          this.inputSender(page, Math.max(1, command.deadlineMs - Date.now())), dialog.promise, fence);
+      } catch (error) {
+        await page.input.release(this.inputSender(page));
+        if (error instanceof ContractErrorException && error.code !== "DEADLINE_EXCEEDED") throw error;
+        throw new ContractErrorException("OUTCOME_UNKNOWN", "Chromium may have received part of the input");
+      } finally {
+        dialog.cancel();
+        page.input.arm(() => this.releaseHeld(page));
+        if (events.length > 0) {
+          this.viewerFrameSamplers.refresh(page.pageId);
+          if (this.pageEvents.current(page.pageId) === null) void this.probeFocus(page);
+        }
+      }
+    });
+  }
+
+  private async viewerDialog(
+    command: CommandEnvelope,
+    page: ChromiumPageTarget,
+    assertAuthority?: () => void
+  ): Promise<void> {
+    const params = asRecord(command.params);
+    if (typeof params.accept !== "boolean") {
+      throw new ContractErrorException("INVALID_ARGUMENT", "accept must be true or false");
+    }
+    const fence = () => requireViewerAuthority(page, assertAuthority);
+    fence();
+    await this.pageEvents.respond(
+      page,
+      params.accept ? "accept" : "dismiss",
+      { dialogId: params.dialogId, ...(params.text === undefined ? {} : { promptText: params.text }) },
+      fence,
+      (fields) => this.connection.send("Page.handleJavaScriptDialog", fields,
+        page.sessionId, command.deadlineMs - Date.now())
+    );
   }
 
   private async browserDocumentIdentity(targetId: string): Promise<string | undefined> {
@@ -1458,9 +1743,31 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     assertAuthority?: () => void
   ): Promise<void> {
     const params = asRecord(command.params);
-    assertViewerEffect(command, page, params, assertAuthority);
+    // Stopping, and going to a named history entry, must work during a load.
+    const fence = () => {
+      if (params.action === "stop" || params.action === "entry" || params.surfaceRevision === undefined) {
+        requireViewerAuthority(page, assertAuthority);
+      } else {
+        assertViewerEffect(command, page, params, assertAuthority);
+      }
+    };
+    fence();
     const timeout = () => command.deadlineMs - Date.now();
     switch (params.action) {
+      case "stop":
+        await this.connection.send("Page.stopLoading", {}, page.sessionId, timeout());
+        return;
+      case "entry": {
+        const { entries } = await this.viewerHistory(command, page);
+        const entry = entries.find((candidate) => isRecord(candidate) && candidate.id === params.entryId);
+        if (!isRecord(entry)) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "That viewer history entry is gone");
+        }
+        requireViewerNavigationUrl(entry.url, true);
+        fence();
+        await this.connection.send("Page.navigateToHistoryEntry", { entryId: entry.id }, page.sessionId, timeout());
+        return;
+      }
       case "goto": {
         const url = requireViewerNavigationUrl(params.url);
         const reply = await this.connection.send("Page.navigate", { url }, page.sessionId, timeout());
@@ -1481,7 +1788,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
           throw new ContractErrorException("INVALID_ARGUMENT", "No viewer history entry in that direction");
         }
         requireViewerNavigationUrl(entry.url, true);
-        assertViewerEffect(command, page, params, assertAuthority);
+        fence();
         await this.connection.send("Page.navigateToHistoryEntry", { entryId: entry.id }, page.sessionId, timeout());
         return;
       }
@@ -1543,16 +1850,33 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     command: CommandEnvelope,
     page: ChromiumPageTarget,
     assertAuthority?: () => void
-  ): Promise<void> {
+  ): Promise<{ width: number; height: number; deviceScaleFactor: number; viewportRevision: number }> {
     const params = asRecord(command.params);
-    const width = viewerDimension(params.width, "width", 240, 1920);
-    const height = viewerDimension(params.height, "height", 160, 1080);
-    assertViewerEffect(command, page, params, assertAuthority);
-    await this.connection.send("Emulation.setDeviceMetricsOverride", {
-      width, height, deviceScaleFactor: 1, mobile: false
-    }, page.sessionId, command.deadlineMs - Date.now());
-    page.viewerSize = { width, height };
-    page.viewportRevision = (page.viewportRevision ?? 0) + 1;
+    const width = viewerDimension(params.width, "width", 240, 3840);
+    const height = viewerDimension(params.height, "height", 160, 2160);
+    const requested = params.deviceScaleFactor === undefined
+      ? 1 : requireFiniteNumber(params.deviceScaleFactor, "deviceScaleFactor");
+    if (requested < 1 || requested > 2) {
+      throw new ContractErrorException("INVALID_ARGUMENT", "deviceScaleFactor must be from 1 to 2");
+    }
+    const deviceScaleFactor = Math.max(1, Math.min(requested,
+      Math.floor(Math.sqrt(VIEWER_MAX_PIXELS / (width * height)) * 100) / 100));
+    // Version 2 clients size the tab while it still loads and name no surface.
+    if (params.surfaceRevision === undefined) requireViewerAuthority(page, assertAuthority);
+    else assertViewerEffect(command, page, params, assertAuthority);
+    if (page.viewerSize?.width !== width || page.viewerSize.height !== height ||
+        (page.deviceScaleFactor ?? 1) !== deviceScaleFactor) {
+      await this.connection.send("Emulation.setDeviceMetricsOverride", {
+        width, height, deviceScaleFactor, mobile: false
+      }, page.sessionId, command.deadlineMs - Date.now());
+      page.viewerSize = { width, height };
+      page.deviceScaleFactor = deviceScaleFactor;
+      page.viewer.viewport = undefined;
+      page.viewportRevision = (page.viewportRevision ?? 0) + 1;
+      page.viewer.bump();
+    }
+    if (params.deviceScaleFactor !== undefined) this.emulateFocus(page);
+    return { width, height, deviceScaleFactor, viewportRevision: page.viewportRevision ?? 0 };
   }
 
   private async viewerClipboard(
@@ -1905,22 +2229,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   private handleEvent(message: CdpMessage): void {
     if (message.method === "Target.targetCreated") {
       const info = message.params?.targetInfo;
-      if (this.config.eventScope !== undefined && isRecord(info) && info.type === "page" &&
-        typeof info.targetId === "string" && typeof info.openerId === "string") {
-        const openerId = this.pageIdsByTarget.get(info.openerId);
-        const opener = openerId === undefined ? undefined : this.pages.get(openerId);
-        if (opener !== undefined && opener.lifecycleState === "open") {
-          const openerAtCreation = {
-            pageId: opener.pageId,
-            sessionId: opener.sessionId,
-            documentGeneration: opener.documentGeneration
-          };
-          void this.attachPageTarget(info).then((popup) => {
-            if (popup.lifecycleState === "open") {
-              this.pageEvents.popup(openerAtCreation, popup.pageId, popup.url);
-            }
-          }).catch(() => undefined);
-        }
+      if (isRecord(info) && info.type === "page" && typeof info.targetId === "string") {
+        void this.adoptOpenedPage(info as CdpTargetInfo).catch(() => undefined);
       }
       return;
     }
@@ -1931,14 +2241,17 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       if (page?.lifecycleState === "open") {
         if (message.method === "Page.javascriptDialogOpening") {
           this.pageEvents.opened(page, message.params);
+          page.viewer.dialogOpened();
         } else {
           this.pageEvents.closed(page, message.params);
+          page.viewer.bump();
         }
       }
       return;
     }
     if (message.method === "Target.targetDestroyed") {
       const targetId = message.params?.targetId;
+      if (typeof targetId === "string") this.ownTargets.delete(targetId);
       const pageId = typeof targetId === "string"
         ? this.pageIdsByTarget.get(targetId)
         : undefined;
@@ -1976,7 +2289,11 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
           this.pageEvents.invalidate(page.pageId);
           page.loaderId = loaderId;
           page.documentGeneration += 1;
+          if (page.input.holding) this.releaseHeld(page);
         }
+        this.changed(page);
+        this.viewerFrameSamplers.refresh(page.pageId);
+        this.notifyNavigation();
       }
       return;
     }
@@ -1987,6 +2304,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       const page = pageId === undefined ? undefined : this.pages.get(pageId);
       if (page?.mainFrameId !== undefined && page.mainFrameId === message.params?.frameId) {
         page.loading = message.method === "Page.frameStartedLoading";
+        page.viewer.bump();
       }
       return;
     }
@@ -2001,6 +2319,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       if (page !== undefined && url !== undefined) {
         page.transferNavigationGeneration = (page.transferNavigationGeneration ?? 0) + 1;
         page.url = url;
+        this.changed(page);
+        this.viewerFrameSamplers.refresh(page.pageId);
+        this.notifyNavigation();
       }
       return;
     }
@@ -2040,6 +2361,43 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         recording.sink.push(frame);
       }
     }
+  }
+
+  /**
+   * A new tab. One with a known opener is that page's popup. Ctrl, Cmd and
+   * middle clicks report no opener, so such a tab goes to the page that just
+   * received one of those, unless we created the tab ourselves.
+   */
+  private async adoptOpenedPage(info: CdpTargetInfo): Promise<void> {
+    const targetId = info.targetId!;
+    let opener: ChromiumPageTarget | undefined;
+    let foreground = true;
+    if (typeof info.openerId === "string") {
+      const openerId = this.pageIdsByTarget.get(info.openerId);
+      opener = openerId === undefined ? undefined : this.pages.get(openerId);
+      foreground = !opener?.viewer.recentGesture()?.background;
+    } else {
+      opener = [...this.pages.values()]
+        .filter((page) => page.lifecycleState === "open" && page.viewer.recentGesture() !== undefined)
+        .sort((a, b) => b.viewer.recentGesture()!.atMs - a.viewer.recentGesture()!.atMs)[0];
+      if (opener === undefined) return;
+      foreground = !opener.viewer.recentGesture()!.background;
+      await Promise.allSettled(this.creatingTargets);
+      if (this.ownTargets.has(targetId)) return;
+    }
+    if (opener === undefined || opener.lifecycleState !== "open") return;
+    const openerAtCreation = {
+      pageId: opener.pageId,
+      sessionId: opener.sessionId,
+      documentGeneration: opener.documentGeneration
+    };
+    const popup = await this.attachPageTarget(info);
+    if (popup.lifecycleState !== "open") return;
+    popup.openerPageId = opener.pageId;
+    this.pageEvents.popup(openerAtCreation, popup.pageId, popup.url);
+    await this.refreshPageInfo(popup).catch(() => undefined);
+    opener.viewer.addOpened(popup.pageId, foreground);
+    this.notifyNavigation();
   }
 
   private async startRecording(

@@ -139,8 +139,11 @@ if (executablePath !== undefined) {
         activePageId: "page-1",
         pages: [{ pageId: "page-1", active: true }]
       });
-      await expect(runtime.apply(command("page.close", "page-1", {}, "close-last")))
-        .rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+      // Closing the last page leaves a blank one in its place.
+      await runtime.apply(command("page.close", "page-1", {}, "close-last"));
+      const blank = await runtime.apply(command("pages.list", undefined, {}, "list-after-last-close"));
+      expect(pageList(blank.result).pages).toMatchObject([{ url: "about:blank", active: true }]);
+      expect(pageList(blank.result).pages[0]!.pageId).not.toBe("page-1");
     } finally {
       try {
         await runtime?.stop();

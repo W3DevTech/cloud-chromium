@@ -24,7 +24,12 @@ export interface ManagedChromiumRuntime extends NativeCommandRuntime {
   captureTabCheckpoint?(
     spaceId: string, runtimeGeneration: number, profileRef: string
   ): Promise<SpaceTabCheckpoint>;
+  onNavigation?(listener: () => void): () => void;
+  releaseViewerInput?(leaseEpoch?: number): void;
 }
+
+/** Tabs are saved after navigations at most this often. */
+const NAVIGATION_CHECKPOINT_INTERVAL_MS = 2_000;
 
 export type ChromiumRuntimeFactory = (
   config: ChromiumRuntimeConfig
@@ -51,6 +56,8 @@ interface RuntimeEntry {
   runtime: ManagedChromiumRuntime;
   generation: number;
   profileRef: string;
+  checkpointTimer?: ReturnType<typeof setTimeout>;
+  checkpointedAt?: number;
 }
 
 interface PendingRuntime {
@@ -147,6 +154,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       const entry = { runtime, generation: space.runtimeGeneration, profileRef: space.profileRef };
       this.runtimes.set(space.id, entry);
       this.observeExit(space.id, entry);
+      this.observeNavigation(space.id, entry);
       return runtime;
     }).finally(() => {
       const current = this.starting.get(space.id);
@@ -255,7 +263,8 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       fence();
       const result = await entry.runtime.apply(
         command, assertAuthority === undefined ? undefined : fence, observer);
-      if (this.config.onTabCheckpointChanged !== undefined && entry.runtime.captureTabCheckpoint !== undefined) {
+      if (!skipsCheckpoint(command) && this.config.onTabCheckpointChanged !== undefined &&
+        entry.runtime.captureTabCheckpoint !== undefined) {
         try {
           await this.persistTabCheckpoint(command.spaceId, entry);
         } catch {
@@ -271,9 +280,11 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       return result;
     };
     // A modal can block the action that triggered it. Only the fenced event
-    // read and dialog response may bypass that in-flight action's queue.
+    // read and dialog responses may bypass that in-flight action's queue, with
+    // the viewer's own traffic: state long polls, input (ordered per page),
+    // sizing, and stopping a load that is what holds the queue.
     return command.method === "browser.events.read" || command.method === "page.dialog.accept" ||
-      command.method === "page.dialog.dismiss"
+      command.method === "page.dialog.dismiss" || skipsCheckpoint(command)
       ? applyToCurrentRuntime()
       : this.withSpaceOperation(command.spaceId, applyToCurrentRuntime);
   }
@@ -414,6 +425,14 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
     });
   }
 
+  /**
+   * A lease changed hands: whatever its former holder still pressed is let go.
+   * Without `leaseEpoch` the lease ended, and nobody may hold anything.
+   */
+  releaseViewerInput(spaceId: string, leaseEpoch?: number): void {
+    this.runtimes.get(spaceId)?.runtime.releaseViewerInput?.(leaseEpoch);
+  }
+
   runtimeGenerationFor(spaceId: string): number | undefined {
     if (this.stoppingSpaces.has(spaceId)) {
       return undefined;
@@ -431,6 +450,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       if (entry === undefined) {
         return;
       }
+      clearTimeout(entry.checkpointTimer);
       if (this.config.onTabCheckpointChanged !== undefined && entry.runtime.captureTabCheckpoint !== undefined) {
         await this.persistTabCheckpoint(spaceId, entry, true).catch(() => {
           console.error("standalone_tab_checkpoint_save_before_stop_failed");
@@ -534,6 +554,25 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
         "The transfer may have applied, but its tab checkpoints were not saved"
       );
     }
+  }
+
+  private observeNavigation(spaceId: string, entry: RuntimeEntry): void {
+    if (this.config.onTabCheckpointChanged === undefined || entry.runtime.captureTabCheckpoint === undefined) {
+      return;
+    }
+    entry.runtime.onNavigation?.(() => {
+      if (entry.checkpointTimer !== undefined) return;
+      const wait = Math.max(0, (entry.checkpointedAt ?? 0) + NAVIGATION_CHECKPOINT_INTERVAL_MS - performance.now());
+      entry.checkpointTimer = setTimeout(() => {
+        entry.checkpointTimer = undefined;
+        entry.checkpointedAt = performance.now();
+        void this.withSpaceOperation(spaceId, async () => {
+          if (this.runtimes.get(spaceId) === entry && !this.stoppingSpaces.has(spaceId)) {
+            await this.persistTabCheckpoint(spaceId, entry);
+          }
+        }).catch(() => console.error("standalone_tab_checkpoint_save_failed"));
+      }, wait);
+    });
   }
 
   private observeExit(spaceId: string, entry: RuntimeEntry): void {
@@ -659,6 +698,21 @@ function isWithin(root: string, candidate: string): boolean {
     pathFromRoot !== ".." &&
     !pathFromRoot.startsWith(".." + sep) &&
     !isAbsolute(pathFromRoot);
+}
+
+/**
+ * Viewer traffic that runs beside the Space queue, where a save could race a
+ * queued one. The navigations it causes are saved on their own.
+ */
+function skipsCheckpoint(command: CommandEnvelope): boolean {
+  return command.method === "page.viewer_state" || command.method === "page.viewer_resize" ||
+    command.method === "page.viewer_dialog" ||
+    (command.method === "page.viewer_navigate" && param(command, "action") === "stop") ||
+    (command.method === "page.viewer_input" && param(command, "type") === "events");
+}
+
+function param(command: CommandEnvelope, name: string): unknown {
+  return (command.params as Record<string, unknown> | undefined)?.[name];
 }
 
 function isReadOnlyCommand(method: string): boolean {

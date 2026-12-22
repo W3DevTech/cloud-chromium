@@ -108,9 +108,11 @@ test.skipIf(executablePath === undefined)("real Linux Chromium URL transfer: rea
         await expect(source.closeTransferSource(
           { ...delayedTransfer, url: new URL("/page", server.url).href }, () => {}
         )).rejects.toMatchObject({ code: "REF_STALE" });
-        // The stream queues at most one frame. A second read proves the
-        // original subscriber still receives newly captured source frames.
-        expect((await reader.read()).done).toBe(false);
+        // Unchanged frames are not sent again, so change the page: a new frame
+        // proves the original subscriber still receives captures.
+        await source.apply(command("source", "page.evaluate", "page-1", {
+          expression: "document.body.style.background = 'black'"
+        }));
         expect((await reader.read()).done).toBe(false);
       } finally {
         await reader.cancel();

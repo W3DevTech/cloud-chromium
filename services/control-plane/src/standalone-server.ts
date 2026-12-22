@@ -362,6 +362,10 @@ function createStandaloneControlPlaneWithRuntime(
   const persistState = stateFile === undefined
     ? undefined
     : () => saveStandaloneState(services, stateFile);
+  if (runtimeManager !== undefined) {
+    leases.onChange((lease) => runtimeManager.releaseViewerInput(
+      lease.spaceId, lease.expiresAtMs > nowMs() ? lease.epoch : undefined));
+  }
   const transferRuntime = transferRuntimes ?? runtimeManager;
   const transfers = new TransferService(services.store, services.spaces, services.authorization);
   const transferControl = transferRuntime === undefined ? undefined
@@ -399,7 +403,7 @@ function createStandaloneControlPlaneWithRuntime(
       ? undefined : new ProductGateway(config.productIdentityProvider,
         new SpaceAclService(services.authorization), leases, nativeRuntime, nowMs, {
           memberships: services.authorization, leaseTtlMs: services.leaseTtlMs, tasks: services.tasks,
-          owner: principal, persist: persistState,
+          owner: principal, persist: persistState, defaultSpaceId: spaceId,
           controlViews: new ControlViewService({
             leases, views: services.store.controlViews, tasks: services.tasks, nowMs
           }),

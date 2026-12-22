@@ -5,7 +5,8 @@ import {
   type BrowserEventType,
   type DialogAction,
   type DialogKind,
-  type EventReplayResult
+  type EventReplayResult,
+  type ViewerDialog
 } from "@cloud-chrome/contracts";
 
 type Payload = BrowserEventPayloadMap[BrowserEventType];
@@ -26,6 +27,8 @@ interface PendingDialog {
   sessionId: string;
   documentGeneration: number;
   kind: DialogKind;
+  message: string;
+  defaultPrompt: string;
   responding: boolean;
 }
 
@@ -74,6 +77,8 @@ export class ChromiumPageEvents {
       sessionId: page.sessionId,
       documentGeneration: page.documentGeneration,
       kind: type,
+      message: typeof params?.message === "string" ? params.message.slice(0, 4_096) : "",
+      defaultPrompt: typeof params?.defaultPrompt === "string" ? params.defaultPrompt.slice(0, 1_024) : "",
       responding: false
     };
     this.pending.set(page.pageId, dialog);
@@ -101,6 +106,14 @@ export class ChromiumPageEvents {
       dialogId: dialog.id,
       action: params?.result === true ? "accept" : "dismiss"
     });
+  }
+
+  /** The dialog open on a page now, if any. */
+  current(pageId: string): ViewerDialog | null {
+    const dialog = this.pending.get(pageId);
+    return dialog === undefined ? null : {
+      dialogId: dialog.id, kind: dialog.kind, message: dialog.message, defaultPrompt: dialog.defaultPrompt
+    };
   }
 
   invalidate(pageId: string): void {

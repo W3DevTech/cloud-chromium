@@ -696,11 +696,8 @@ export class BunCommandServer {
     this.server = bun.serve({
       hostname: this.options.hostname,
       port: this.options.port ?? 0,
-      fetch: async (request, websocketServer) => {
+      fetch: this.touchingActivity(healthPath, async (request, websocketServer) => {
         const requestPath = new URL(request.url).pathname;
-        if (requestPath !== healthPath) {
-          this.options.activity?.touch();
-        }
         if (authPrefix !== undefined &&
           (requestPath === authPrefix || requestPath.startsWith(authPrefix + "/"))) {
           try {
@@ -913,6 +910,8 @@ export class BunCommandServer {
           if (origin !== null && !isNativeViewerSession) {
             return jsonResponse({ errorCode: "NOT_AUTHORIZED" }, 403);
           }
+          // A viewer_state long poll outlasts Bun's default idle timeout.
+          websocketServer.timeout(request, 30);
           const response = await this.endpoint.handleViewerCommand(request, productViewer);
           return nativeViewerResponse(response, isNativeViewerSession);
         }
@@ -964,7 +963,7 @@ export class BunCommandServer {
           return this.endpoint.handleArtifact(request, artifactId);
         }
         return this.endpoint.handle(request);
-      },
+      }),
       websocket: {
         data: {} as BunViewerSocketData,
         maxPayloadLength: 1_024,
@@ -1016,6 +1015,24 @@ export class BunCommandServer {
       this.closeViewerSockets();
       await server.stop(true);
     }
+  }
+
+  /**
+   * Requests count as use of the worker, except refused ones: strangers, and a
+   * browser that keeps polling after its session ended, must not keep it running.
+   */
+  private touchingActivity(
+    healthPath: string,
+    handle: (request: Request, server: BunServer) => Promise<Response | undefined>
+  ): (request: Request, server: BunServer) => Promise<Response | undefined> {
+    return async (request, server) => {
+      const response = await handle(request, server);
+      if (new URL(request.url).pathname !== healthPath &&
+          (response === undefined || ![401, 403, 404].includes(response.status))) {
+        this.options.activity?.touch();
+      }
+      return response;
+    };
   }
 
   private async startViewerSocket(socket: BunViewerSocket): Promise<void> {

@@ -78,6 +78,8 @@ export class ProductGateway {
       leaseTtlMs: number;
       tasks: TaskRegistry;
       owner: AuthorizationActor;
+      /** The worker's own Space, which `/product/spaces` marks `isDefault`. */
+      defaultSpaceId?: string;
       createSpace?: (runtimeHost?: "native-client") => unknown;
       setRuntime?: (
         spaceId: string, action: "open" | "stop", assertAuthority: () => void,
@@ -440,6 +442,7 @@ export class ProductGateway {
             // Space currently has no user-defined display label. Provide a
             // stable picker label without changing the identity field.
             name: space.id,
+            ...(space.id === this.management?.defaultSpaceId ? { isDefault: true } : {}),
             lease: lease === undefined ? undefined : {
               holder: lease.holder, epoch: lease.epoch, runtimeGeneration: lease.runtimeGeneration,
               expiresAtMs: lease.expiresAtMs, heldByYou: lease.principalId === session.session.subjectId,

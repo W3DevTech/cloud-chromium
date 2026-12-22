@@ -13,3 +13,4 @@ export * from "./space";
 export * from "./stream";
 export * from "./task";
 export * from "./transfer";
+export * from "./viewer";
