@@ -33,6 +33,11 @@ describe.skipIf(!enabled)("viewer v2 input with real Chromium", () => {
       }
       if (url.pathname === "/loading") return html(`<title>loading</title>${PAGE}<img src="/slow-image">`);
       if (url.pathname === "/next") return html("<title>next</title>next");
+      if (url.pathname === "/file") {
+        return new Response("file", { headers: {
+          "content-type": "application/octet-stream", "content-disposition": "attachment; filename=a.bin"
+        } });
+      }
       if (url.pathname === "/popup") return html("<title>popup</title>popup");
       return html(PAGE);
     });
@@ -232,6 +237,15 @@ describe.skipIf(!enabled)("viewer v2 input with real Chromium", () => {
     await world.first.until((state) => state.title === "input" && state.history.index === next.history.index - 1);
     expect(await world.first.viewer("page.viewer_navigate", { action: "entry", entryId: 999_999 }))
       .toMatchObject({ errorCode: "INVALID_ARGUMENT" });
+  }, 60_000);
+
+  test("counts the downloads a page starts", async () => {
+    await open("/");
+    const before = await world.first.state();
+    await value("location.href = '/file'");
+    const after = await world.first.until((state) => state.downloads === before.downloads + 1);
+    expect(after.stateRevision).toBeGreaterThan(before.stateRevision);
+    expect(after.url).toBe(before.url);
   }, 60_000);
 
   test("reports tabs the page opens until they are acknowledged", async () => {

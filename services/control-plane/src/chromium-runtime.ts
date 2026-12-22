@@ -1569,6 +1569,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         history: viewerHistoryWindow(history.index, history.entries, visibleViewerUrl),
         opened: this.openedPages(page),
         dialog: this.pageEvents.current(page.pageId),
+        downloads: page.viewer.downloads,
         cursor: page.viewer.cursor,
         editable: page.viewer.editable,
         deviceScaleFactor: page.deviceScaleFactor ?? 1
@@ -2247,6 +2248,11 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
           page.viewer.bump();
         }
       }
+      return;
+    }
+    if (message.method === "Page.downloadWillBegin") {
+      const pageId = message.sessionId === undefined ? undefined : this.pageIdsBySession.get(message.sessionId);
+      if (pageId !== undefined) this.pages.get(pageId)?.viewer.downloadStarted();
       return;
     }
     if (message.method === "Target.targetDestroyed") {

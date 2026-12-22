@@ -53,6 +53,11 @@ interface Sandbox {
   principal?: string;
 }
 
+/** A killed process has a signal and no exit code. */
+function alive(worker: Sandbox["worker"]): boolean {
+  return worker !== undefined && worker.exitCode === null && worker.signalCode === null;
+}
+
 class LocalBoat implements BoatApi {
   readonly sandboxes = new Map<string, Sandbox>();
   private count = 0;
@@ -107,7 +112,7 @@ class LocalBoat implements BoatApi {
     const sandbox = this.require(id);
     const env = command.env!;
     const principal = env.CLOUD_CHROME_PRINCIPAL_ID!;
-    if (sandbox.worker?.exitCode === null) {
+    if (alive(sandbox.worker)) {
       if (sandbox.principal === principal) return;
       await this.stopWorker(sandbox, "SIGTERM");
     }
@@ -152,7 +157,7 @@ class LocalBoat implements BoatApi {
 
   async stopWorker(sandbox: Sandbox, signal: "SIGTERM" | "SIGKILL"): Promise<void> {
     const worker = sandbox.worker;
-    if (worker === undefined || worker.exitCode !== null) return;
+    if (worker === undefined || !alive(worker)) return;
     worker.kill(signal);
     const forced = setTimeout(() => worker.kill("SIGKILL"), 15_000);
     await worker.exited;
@@ -201,6 +206,8 @@ export async function startLocalCloud(options: {
 
   async function answer(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
     const url = new URL(incoming.url ?? "/", origin);
+    // The deployed site serves each route with a trailing slash, as the browser asks.
+    url.pathname = url.pathname.replace(/(?<=.)\/$/, "");
     // Workers' own calls are never disturbed; the switches are about the browser's.
     const worker = url.pathname === "/api/sessions/introspect" || url.pathname === "/api/sandboxes/heartbeat";
     const chunks: Buffer[] = [];

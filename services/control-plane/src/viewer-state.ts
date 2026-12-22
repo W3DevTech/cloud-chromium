@@ -16,6 +16,7 @@ export class ViewerPageState {
   revision = 1;
   cursor = "default";
   editable = false;
+  downloads = 0;
   /** Last measured CSS viewport, used while a dialog blocks the page. */
   viewport?: { width: number; height: number };
   private readonly waiters = new Set<() => void>();
@@ -45,6 +46,11 @@ export class ViewerPageState {
       const timer = setTimeout(done, waitMs);
       this.waiters.add(done);
     });
+  }
+
+  downloadStarted(): void {
+    this.downloads += 1;
+    this.bump();
   }
 
   dialogOpened(): void {

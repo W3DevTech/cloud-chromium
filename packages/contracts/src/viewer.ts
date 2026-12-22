@@ -45,6 +45,8 @@ export interface ViewerStateV2 {
   history: { index: number; entries: ViewerHistoryEntry[] };
   opened: ViewerOpenedPage[];
   dialog: ViewerDialog | null;
+  /** Downloads the page started in this runtime; a viewer says that it cannot show them. */
+  downloads: number;
   cursor: string;
   editable: boolean;
   deviceScaleFactor: number;
