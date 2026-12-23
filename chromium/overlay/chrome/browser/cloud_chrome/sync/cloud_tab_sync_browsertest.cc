@@ -779,11 +779,10 @@ IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest,
   bar->Hide();
 }
 
-// In a Space paired with a Cloud Space the section also offers "Move to Cloud
-// Space", through the existing Move flow. This build has no Move transport for
-// the bar yet, so the row says so and opens nothing.
+// The bar cannot move a tab to a Cloud Space yet, so even a paired Space offers
+// no Move row beside another device's tab.
 IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest,
-                       MoveToCloudSpaceRowUsesTheExistingMoveFlow) {
+                       APairedSpaceOffersNoMoveRow) {
   SetDevicesJson(RemoteDevicesJson());
   ASSERT_TRUE(SignInAndWaitForLink());
   const std::string space_id = CreateLocalSpace();
@@ -802,16 +801,9 @@ IN_PROC_BROWSER_TEST_F(CloudTabSyncBrowserTest,
   ASSERT_TRUE(bar->Query(bar->show_id(), 2'000'000, ""));
   const CommandBarSnapshot& snapshot = recorder.snapshots().back();
   const auto moves = RowsOfKind(snapshot, CommandBarItemKind::kRemoteTabMove);
-  ASSERT_EQ(1u, moves.size());
-  EXPECT_EQ(kRemoteTitle, moves[0]->title);
-  EXPECT_FALSE(moves[0]->enabled);
-  EXPECT_EQ("MOVE_UNAVAILABLE", moves[0]->disabled_reason == command_bar::CommandBarDisabledReason::kMoveUnavailable ? "MOVE_UNAVAILABLE" : "other");
-
-  TabStripModel* tabs = window->GetTabStripModel();
-  const int before = tabs->count();
-  EXPECT_EQ(command_bar::CommandBarErrorCode::kRowDisabled,
-            bar->Execute(bar->show_id(), moves[0]->id).error);
-  EXPECT_EQ(before, tabs->count());
+  EXPECT_TRUE(moves.empty());
+  EXPECT_FALSE(
+      RowsOfKind(snapshot, CommandBarItemKind::kRemoteTab).empty());
   bar->Hide();
 }
 

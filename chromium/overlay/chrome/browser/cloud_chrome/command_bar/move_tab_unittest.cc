@@ -487,21 +487,12 @@ TEST_F(MoveTabTest, EntryRowMatchesItsQuery) {
   EXPECT_EQ(FindByTitle(Query("zzz"), kMoveTitle), nullptr);
 }
 
-TEST_F(MoveTabTest, EntryRowIsDisabledWhenNoMoveTransportExists) {
+TEST_F(MoveTabTest, ThereIsNoEntryRowWhenNoMoveTransportExists) {
   env_->move_source_available = false;
   Show();
-  const CommandBarItem* entry = FindByTitle(Query(), kMoveTitle);
-  ASSERT_NE(entry, nullptr);
-  EXPECT_FALSE(entry->enabled);
-  EXPECT_EQ(entry->disabled_reason, CommandBarDisabledReason::kMoveUnavailable);
-  EXPECT_FALSE(entry->disabled_explanation.empty());
-
-  // Execute has no effect and says why; the bar stays in the list.
-  const CommandBarService::ExecuteResult result = Execute(entry);
-  EXPECT_EQ(result.error, CommandBarErrorCode::kRowDisabled);
-  EXPECT_EQ(result.disabled_reason, CommandBarDisabledReason::kMoveUnavailable);
+  EXPECT_EQ(FindByTitle(Query(), kMoveTitle), nullptr);
+  EXPECT_EQ(FindByTitle(Query("move"), kMoveTitle), nullptr);
   EXPECT_TRUE(env_->move_source->list_requests.empty());
-  EXPECT_EQ(Latest().mode, CommandBarMode::kList);
 }
 
 TEST_F(MoveTabTest, EntryRowIsDisabledForATabThatCannotMove) {

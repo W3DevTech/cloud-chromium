@@ -30,12 +30,14 @@
     "chrome/browser/resources/cloud_chrome_command_bar/",
     "chrome/browser/resources/cloud_chrome_remote/",
     "chrome/browser/resources/cloud_chrome_status/",
+    "chrome/browser/resources/cloud_tab/",
     "chrome/browser/resources/settings/cloud_account_page/",
     "chrome/browser/resources/settings/labs_page/",
     "chrome/browser/ui/views/cloud_chrome/",
     "chrome/browser/ui/webui/cloud_chrome_command_bar/",
     "chrome/browser/ui/webui/cloud_chrome_remote/",
     "chrome/browser/ui/webui/cloud_chrome_status/",
+    "chrome/browser/ui/webui/cloud_tab/",
     "chrome/browser/ui/webui/settings/cloud_account_handler.*",
     "chrome/browser/ui/webui/signin/cloud_account_profiles_handler.*",
     "components/sync/service/sync_custom_account_source.h"
@@ -177,6 +179,29 @@
         "chrome/app/generated_resources.grd",
         "chrome/test/BUILD.gn",
         "chrome/test/base/test_launcher_utils.cc"
+      ]
+    },
+    {
+      "name": "0850-cloud-tabs.patch",
+      "description": "Cloud tabs: the page registration, the address bar chip, the tab icon, the navigation throttle and the security state. Their other registrations share files with patches 0500, 0600 and 0800 and stay there.",
+      "paths": [
+        "chrome/browser/chrome_content_browser_client_navigation_throttles.cc",
+        "chrome/browser/ssl/BUILD.gn",
+        "chrome/browser/ssl/chrome_security_state_util.cc",
+        "chrome/browser/ui/browser_element_identifiers.cc",
+        "chrome/browser/ui/browser_element_identifiers.h",
+        "chrome/browser/ui/page_action/action_ids.h",
+        "chrome/browser/ui/page_action/page_action_icon_type.h",
+        "chrome/browser/ui/page_action/page_action_properties_provider.cc",
+        "chrome/browser/ui/tab_ui_helper.cc",
+        "chrome/browser/ui/tabs/public/tab_features.h",
+        "chrome/browser/ui/tabs/tab_features.cc",
+        "chrome/browser/ui/views/location_bar/BUILD.gn",
+        "chrome/browser/ui/views/location_bar/location_bar_view.cc",
+        "chrome/browser/ui/views/tabs/tab/BUILD.gn",
+        "chrome/browser/ui/webui/chrome_untrusted_web_ui_configs.cc",
+        "chrome/browser/ui/webui/webui_toolbar/utils/toolbar_button_utils.cc",
+        "components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom"
       ]
     }
   ]

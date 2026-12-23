@@ -26,7 +26,7 @@ index c0914fd561e7de9bef0771d87d9562128eead200..f002030431032c807b4b28986a1c3638
  // Omnibox Everywhere status tray icon menu
  #define IDC_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE                      54030
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
-index abee8d241a993c49deb55c27054ccdf465261a44..3086bc5c7570c25ba88199ecbcc0b07d48e028b5 100644
+index abee8d241a993c49deb55c27054ccdf465261a44..aa432776dd68f5d9f8738b374de7772cf83f8155 100644
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
 @@ -651,6 +651,18 @@ are declared in tools/grit/grit_args.gni.
@@ -48,40 +48,77 @@ index abee8d241a993c49deb55c27054ccdf465261a44..3086bc5c7570c25ba88199ecbcc0b07d
          <message name="IDS_NEW_INCOGNITO_WINDOW" desc="The text label of a menu item for opening a new Incognito window">
            New &amp;Incognito window
          </message>
-@@ -11467,6 +11479,9 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -11467,6 +11479,22 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            =1 {Move tab to new window}
            other {Move tabs to new window}}
          </message>
-+        <message name="IDS_TAB_CXMENU_MOVE_TO_CLOUD_SPACE" desc="The label of the CloudChromium tab context menu item that opens the Cloud page to move this tab into a Cloud Space.">
-+          Move tab to Cloud Space…
++        <message name="IDS_TAB_CXMENU_MOVE_TO_CLOUD_SPACE" desc="The label of the CloudChromium tab context menu item that moves this tab to the cloud.">
++          Move tab to Cloud
 +        </message>
++        <message name="IDS_TAB_CXMENU_CANCEL_MOVE_TO_CLOUD" desc="CloudChromium tab context menu item that stops moving this tab to the cloud.">
++          Cancel move to Cloud
++        </message>
++        <if expr="is_macosx">
++        <message name="IDS_TAB_CXMENU_BRING_BACK_FROM_CLOUD" desc="CloudChromium tab context menu item that opens a cloud tab's address on this computer again.">
++          Bring tab back to this Mac
++        </message>
++        </if>
++        <if expr="not is_macosx">
++        <message name="IDS_TAB_CXMENU_BRING_BACK_FROM_CLOUD" desc="CloudChromium tab context menu item that opens a cloud tab's address on this computer again.">
++          Bring tab back to this computer
++        </message>
++        </if>
          <message name="IDS_TAB_CXMENU_MOVETOANOTHERWINDOW" desc="The label of the 'Move tabs to another window' Tab context menu item. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
            {NUM_TABS, plural,
            =1 {Move tab to another window}
-@@ -11589,6 +11604,9 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -11589,6 +11617,22 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            =1 {Move Tab to New Window}
            other {Move Tabs to New Window}}
          </message>
-+        <message name="IDS_TAB_CXMENU_MOVE_TO_CLOUD_SPACE" desc="In Title Case: The label of the CloudChromium tab context menu item that opens the Cloud page to move this tab into a Cloud Space.">
-+          Move Tab to Cloud Space…
++        <message name="IDS_TAB_CXMENU_MOVE_TO_CLOUD_SPACE" desc="In Title Case: The label of the CloudChromium tab context menu item that moves this tab to the cloud.">
++          Move Tab to Cloud
 +        </message>
++        <message name="IDS_TAB_CXMENU_CANCEL_MOVE_TO_CLOUD" desc="In Title Case: CloudChromium tab context menu item that stops moving this tab to the cloud.">
++          Cancel Move to Cloud
++        </message>
++        <if expr="is_macosx">
++        <message name="IDS_TAB_CXMENU_BRING_BACK_FROM_CLOUD" desc="In Title Case: CloudChromium tab context menu item that opens a cloud tab's address on this computer again.">
++          Bring Tab Back to This Mac
++        </message>
++        </if>
++        <if expr="not is_macosx">
++        <message name="IDS_TAB_CXMENU_BRING_BACK_FROM_CLOUD" desc="In Title Case: CloudChromium tab context menu item that opens a cloud tab's address on this computer again.">
++          Bring Tab Back to This Computer
++        </message>
++        </if>
          <message name="IDS_TAB_CXMENU_MOVETOANOTHERWINDOW" desc="In Title Case: The label of the 'Move tabs to another window' Tab context menu item. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
            {NUM_TABS, plural,
            =1 {Move Tab to Another Window}
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 24b6bb06717957bece5a2cb75d2d82106de43b9f..261b8ed09986681874283dda4272b6ed0887ba20 100644
+index 24b6bb06717957bece5a2cb75d2d82106de43b9f..3a6f04dffc188d0c56f9404cde1da5960e489016 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -510,6 +510,8 @@ if (!is_android) {
+@@ -510,6 +510,10 @@ if (!is_android) {
    source_set("chrome_browser_interface_binders_webui_parts_desktop") {
      sources = [ "chrome_browser_interface_binders_webui_parts_desktop.cc" ]
      deps = [
 +      "//chrome/browser/ui/webui/cloud_chrome_command_bar:cloud_chrome_command_bar",
 +      "//chrome/browser/ui/webui/cloud_chrome_command_bar:mojo_bindings",
++      "//chrome/browser/ui/webui/cloud_tab",
++      "//chrome/browser/ui/webui/cloud_tab:mojo_bindings",
        ":chrome_browser_interface_binders_webui_parts",
        "//base",
        "//chrome/browser/actor/ui:actor_overlay",
-@@ -1048,6 +1050,8 @@ source_set("core") {
+@@ -545,6 +549,8 @@ if (!is_android) {
+       "//chrome/browser/ui/webui/drive_picker_host:mojo_bindings",
+       "//chrome/browser/ui/webui/drive_picker_host/untrusted",
+       "//chrome/browser/ui/webui/drive_picker_host/untrusted:mojo_bindings",
++      "//chrome/browser/ui/webui/cloud_tab",
++      "//chrome/browser/ui/webui/cloud_tab:mojo_bindings",
+       "//chrome/browser/ui/webui/feedback",
+       "//chrome/browser/ui/webui/feedback/report_unsafe_site:mojo_bindings",
+       "//chrome/browser/ui/webui/history",
+@@ -1048,6 +1054,8 @@ source_set("core") {
    }
  
    deps = [
@@ -90,12 +127,13 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..261b8ed09986681874283dda4272b6ed
      ":active_use_util",
      ":after_startup_task_utils",
      ":bad_message",
-@@ -1108,6 +1112,12 @@ source_set("core") {
+@@ -1108,6 +1116,13 @@ source_set("core") {
      "//chrome/browser/browsing_data:constants",
      "//chrome/browser/btm",
      "//chrome/browser/component_updater",
 +    "//chrome/browser/cloud_chrome:account",
 +    "//chrome/browser/cloud_chrome:analytics",
++    "//chrome/browser/cloud_chrome:cloud_tabs",
 +    "//chrome/browser/cloud_chrome:spaces",
 +    "//chrome/browser/cloud_chrome:launcher",
 +    "//chrome/browser/cloud_chrome:tab_sync",
@@ -103,7 +141,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..261b8ed09986681874283dda4272b6ed
      "//chrome/browser/content_settings",
      "//chrome/browser/content_settings:content_settings_factory",
      "//chrome/browser/context_hub",
-@@ -1478,6 +1488,13 @@ source_set("core") {
+@@ -1478,6 +1493,13 @@ source_set("core") {
      ]
    }
  
@@ -117,7 +155,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..261b8ed09986681874283dda4272b6ed
    if (is_android) {
      sources += [
        "after_startup_task_utils_android.cc",
-@@ -2349,6 +2366,7 @@ source_set("browser") {
+@@ -2349,6 +2371,7 @@ source_set("browser") {
      "//chrome/browser/btm",
      "//chrome/browser/btm:impl",
      "//chrome/browser/client_hints",
@@ -125,7 +163,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..261b8ed09986681874283dda4272b6ed
      "//chrome/browser/collaboration:impl",
      "//chrome/browser/collaboration/comments:impl",
      "//chrome/browser/collaboration/messaging:impl",
-@@ -3181,6 +3199,7 @@ source_set("browser") {
+@@ -3181,6 +3204,7 @@ source_set("browser") {
        "//chrome/browser/ui/views:tab_modal_confirm_dialog_views",
        "//chrome/browser/ui/views/app_menu",
        "//chrome/browser/ui/views/app_menu:impl",
@@ -133,6 +171,14 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..261b8ed09986681874283dda4272b6ed
        "//chrome/browser/ui/views/contextual_tasks",
        "//chrome/browser/ui/views/contextual_tasks:impl",
        "//chrome/browser/ui/views/data_sharing",
+@@ -3251,6 +3275,7 @@ source_set("browser") {
+       "//chrome/browser/ui/webui/downloads",
+       "//chrome/browser/ui/webui/drive_picker_host",
+       "//chrome/browser/ui/webui/drive_picker_host/untrusted",
++      "//chrome/browser/ui/webui/cloud_tab",
+       "//chrome/browser/ui/webui/feedback",
+       "//chrome/browser/ui/webui/feedback:impl",
+       "//chrome/browser/ui/webui/indigo_internals",
 diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
 index 728f1ed50165c4ef399ac0ff1ffbc46c13ecdf68..0a376ff310add1d56f049c80deefdd305e059d7a 100644
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
@@ -156,10 +202,10 @@ index 728f1ed50165c4ef399ac0ff1ffbc46c13ecdf68..0a376ff310add1d56f049c80deefdd30
        settings_api::PrefType::kNumber;
    (*s_allowlist)[::prefs::kShowForwardButton] =
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
-index aad03374f70a72672bcc39762a919c305c78acc5..804636cc482a18d2a6dc151b629b3b3f0c3b38cf 100644
+index aad03374f70a72672bcc39762a919c305c78acc5..f7e42eb61f210c1dfa53fba2e4fb9b4738df67a0 100644
 --- a/chrome/browser/global_features.cc
 +++ b/chrome/browser/global_features.cc
-@@ -14,6 +14,15 @@
+@@ -14,6 +14,16 @@
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
  #include "chrome/browser/browser_process.h"
@@ -167,6 +213,7 @@ index aad03374f70a72672bcc39762a919c305c78acc5..804636cc482a18d2a6dc151b629b3b3f
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
 +#include "chrome/browser/cloud_chrome/analytics/analytics_service.h"
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_session.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
@@ -175,7 +222,7 @@ index aad03374f70a72672bcc39762a919c305c78acc5..804636cc482a18d2a6dc151b629b3b3f
  #include "chrome/browser/enterprise/reporting/browser_histogram/browser_histogram_reporting_coordinator.h"
  #include "chrome/browser/glic/glic_profile_manager.h"
  #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"
-@@ -280,10 +289,30 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
+@@ -280,10 +290,31 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
  
  void GlobalFeatures::Init() {
    global_browser_collection_ = CreateGlobalBrowserCollection();
@@ -186,6 +233,7 @@ index aad03374f70a72672bcc39762a919c305c78acc5..804636cc482a18d2a6dc151b629b3b3f
 +      std::make_unique<cloud_chrome::update::CloudUpdateService>();
 +  cloud_launcher_client_ =
 +      std::make_unique<cloud_chrome::launcher::CloudLauncherClient>();
++  cloud_session_ = std::make_unique<cloud_chrome::cloud_tabs::CloudSession>();
 +  cloud_analytics_service_ =
 +      std::make_unique<cloud_chrome::analytics::AnalyticsService>();
 +  cloud_account_service_ =
@@ -206,7 +254,7 @@ index aad03374f70a72672bcc39762a919c305c78acc5..804636cc482a18d2a6dc151b629b3b3f
    // Custom form control scripts are only supported on desktop. Component
    // Updater populates the index once ready;
    // `--autofill-custom-form-control-scripts-dir` can also initialize it from a
-@@ -307,7 +336,6 @@ void GlobalFeatures::PreMainMessageLoopRun() {
+@@ -307,7 +338,6 @@ void GlobalFeatures::PreMainMessageLoopRun() {
          *g_browser_process->local_state());
    }
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -214,7 +262,7 @@ index aad03374f70a72672bcc39762a919c305c78acc5..804636cc482a18d2a6dc151b629b3b3f
  #if BUILDFLAG(IS_MAC)
    if (features::IsGlassFrameEnabled()) {
      glass_frame_service_ =
-@@ -328,6 +356,15 @@ void GlobalFeatures::PreMainMessageLoopRun() {
+@@ -328,6 +358,17 @@ void GlobalFeatures::PreMainMessageLoopRun() {
  void GlobalFeatures::PostMainMessageLoopRun() {
    browser_histogram_reporting_coordinator_.reset();
  
@@ -226,15 +274,17 @@ index aad03374f70a72672bcc39762a919c305c78acc5..804636cc482a18d2a6dc151b629b3b3f
 +  space_browser_service_.reset();
 +  // Its prompt observes the browser collection; both go before the profiles.
 +  cloud_analytics_service_.reset();
++  // Its requests end while the network is still there.
++  cloud_session_.reset();
 +#endif
  #if !BUILDFLAG(IS_ANDROID)
    smart_restart_manager_.reset();
    smart_restart_metrics_observer_.reset();
 diff --git a/chrome/browser/global_features.h b/chrome/browser/global_features.h
-index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..6214b4cf91651e9749378c6ac98086f005110fac 100644
+index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..2bdbe3dca841f3804981e633c0c703fac093db6b 100644
 --- a/chrome/browser/global_features.h
 +++ b/chrome/browser/global_features.h
-@@ -49,6 +49,29 @@ class GlicProfileManager;
+@@ -49,6 +49,33 @@ class GlicProfileManager;
  class GlicSyntheticTrialManager;
  }  // namespace glic
  
@@ -246,6 +296,10 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..6214b4cf91651e9749378c6ac98086f0
 +namespace cloud_chrome::analytics {
 +class AnalyticsService;
 +}  // namespace cloud_chrome::analytics
++
++namespace cloud_chrome::cloud_tabs {
++class CloudSession;
++}  // namespace cloud_chrome::cloud_tabs
 +
 +namespace cloud_chrome::launcher {
 +class CloudLauncherClient;
@@ -264,7 +318,7 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..6214b4cf91651e9749378c6ac98086f0
  namespace omnibox_everywhere {
  class OmniboxEverywhereController;
  }
-@@ -240,6 +263,24 @@ class GlobalFeatures {
+@@ -240,6 +267,27 @@ class GlobalFeatures {
    }
  
  #if !BUILDFLAG(IS_ANDROID)
@@ -283,13 +337,16 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..6214b4cf91651e9749378c6ac98086f0
 +  cloud_chrome::launcher::CloudLauncherClient* cloud_launcher_client() {
 +    return cloud_launcher_client_.get();
 +  }
++  cloud_chrome::cloud_tabs::CloudSession* cloud_session() {
++    return cloud_session_.get();
++  }
 +  cloud_chrome::analytics::AnalyticsService* cloud_analytics_service() {
 +    return cloud_analytics_service_.get();
 +  }
    // Null unless `autofill::features::kAutofillCustomFormControlScripts` is
    // enabled. Desktop only.
    autofill::CustomFormControlScriptIndex* custom_form_control_script_index() {
-@@ -330,6 +371,20 @@ class GlobalFeatures {
+@@ -330,6 +378,22 @@ class GlobalFeatures {
    std::unique_ptr<GlobalBrowserCollection> global_browser_collection_;
  
  #if !BUILDFLAG(IS_ANDROID)
@@ -299,6 +356,8 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..6214b4cf91651e9749378c6ac98086f0
 +      cloud_update_service_;
 +  std::unique_ptr<cloud_chrome::launcher::CloudLauncherClient>
 +      cloud_launcher_client_;
++  // After the launcher client, which it asks for the sandbox.
++  std::unique_ptr<cloud_chrome::cloud_tabs::CloudSession> cloud_session_;
 +  // Opt-in usage statistics. After the launcher client, whose origin it uses.
 +  std::unique_ptr<cloud_chrome::analytics::AnalyticsService>
 +      cloud_analytics_service_;
@@ -311,13 +370,14 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..6214b4cf91651e9749378c6ac98086f0
        custom_form_control_script_index_;
  #endif  // !BUILDFLAG(IS_ANDROID)
 diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
-index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..b073de794f8bf0d5d543a84aa1cf62df32101b2f 100644
+index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..4fc7a02ae43491aa04754f7fe19cf17847206097 100644
 --- a/chrome/browser/prefs/BUILD.gn
 +++ b/chrome/browser/prefs/BUILD.gn
-@@ -57,10 +57,14 @@ source_set("impl") {
+@@ -57,10 +57,15 @@ source_set("impl") {
    ]
  
    deps = [
++    "//chrome/browser/ui/webui/cloud_tab:mojo_bindings",
 +    "//chrome/browser/cloud_chrome:tab_sync",
      ":prefs",
      ":util",
@@ -330,16 +390,17 @@ index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..b073de794f8bf0d5d543a84aa1cf62df
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 9a3e612b5203b112d7aa874489940a4b32c2bce7..7e56a46ae556e0fdcf3d8be4fc2def6ae5ac75b1 100644
+index 9a3e612b5203b112d7aa874489940a4b32c2bce7..0d90dc96aafd24d41e2e55251e429f1d84b2f686 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -26,6 +26,14 @@
+@@ -26,6 +26,15 @@
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/accessibility/prefers_default_scrollbar_styles_prefs.h"
  #include "chrome/browser/browser_process_impl.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
@@ -348,7 +409,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..7e56a46ae556e0fdcf3d8be4fc2def6a
  #include "chrome/browser/chrome_content_browser_client.h"
  #include "chrome/browser/component_updater/component_updater_prefs.h"
  #include "chrome/browser/context_hub/prefs.h"
-@@ -1835,6 +1843,18 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1835,6 +1844,18 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    autofill::prefs::RegisterLocalStatePrefs(registry);
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
@@ -367,9 +428,13 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..7e56a46ae556e0fdcf3d8be4fc2def6a
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -2151,6 +2171,19 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -2150,7 +2171,23 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+ // Register prefs applicable to all profiles.
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
++#if !BUILDFLAG(IS_ANDROID)
++  cloud_chrome::cloud_tabs::CloudTabService::RegisterProfilePrefs(registry);
++#endif
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
 +  // Cloud Chromium: Spaces are on by default; the experimental cloud browsing
 +  // features stay off until enabled in Labs.
@@ -388,10 +453,27 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..7e56a46ae556e0fdcf3d8be4fc2def6a
    AccessibilityLabelsService::RegisterProfilePrefs(registry);
    registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 3dacee3a721f7ea5be4066512a77c91a52cdec2b..122967d2ef1fa4c41669ba857b4452c3def659b4 100644
+index 3dacee3a721f7ea5be4066512a77c91a52cdec2b..d4e1736744efb513b5d209c3a073660208a2069f 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -298,6 +298,8 @@ if (!is_android) {
+@@ -221,6 +221,8 @@ if (!is_android) {
+       "//ui/base/unowned_user_data",
+     ]
+     deps = [
++      "//chrome/browser/ui/webui/cloud_tab:mojo_bindings",
++      "//chrome/browser/cloud_chrome/vector_icons",
+       "//chrome/app:generated_resources",
+       "//chrome/browser/favicon",
+       "//chrome/browser/profiles:profile",
+@@ -281,6 +283,7 @@ if (!is_android) {
+     sources = [ "browser_actions.cc" ]
+     public_deps = [ "//base" ]
+     deps = [
++      "//chrome/browser/cloud_chrome/vector_icons",
+       ":accelerator_table",
+       ":browser_actions",
+       ":browser_command_controller",
+@@ -298,6 +301,8 @@ if (!is_android) {
        "//chrome/app/vector_icons",
        "//chrome/browser/ai",
        "//chrome/browser/browsing_data",
@@ -400,7 +482,7 @@ index 3dacee3a721f7ea5be4066512a77c91a52cdec2b..122967d2ef1fa4c41669ba857b4452c3
        "//chrome/browser/contextual_cueing",
        "//chrome/browser/contextual_tasks:ui",
        "//chrome/browser/devtools",
-@@ -536,6 +538,8 @@ if (!is_android) {
+@@ -536,6 +541,8 @@ if (!is_android) {
      sources = [ "browser_live_tab_context.cc" ]
      public_deps = [ ":browser_live_tab_context" ]
      deps = [
@@ -409,17 +491,18 @@ index 3dacee3a721f7ea5be4066512a77c91a52cdec2b..122967d2ef1fa4c41669ba857b4452c3
        ":browser_commands",
        ":browser_init_state",
        ":browser_tab_strip",
-@@ -776,6 +780,8 @@ if (!is_android) {
+@@ -776,6 +783,9 @@ if (!is_android) {
      sources = [ "browser_commands.cc" ]
      public_deps = [ ":browser_commands" ]
      deps = [
++      "//chrome/browser/ui/webui/cloud_tab:mojo_bindings",
 +      "//chrome/browser/cloud_chrome:cloud_browsing",
 +      "//chrome/browser/cloud_chrome:spaces",
        ":accelerator_utils_headers",
        ":browser_command_controller",
        ":browser_element_identifiers",
 diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
-index 9598e87ed0caa94e1673059f5c99ffc66c56de0b..aaba0550b7b7b90a775952f6ea3ab773dd3811e9 100644
+index 9598e87ed0caa94e1673059f5c99ffc66c56de0b..9788427c6cbb10c792407dbd9feab90fcfcd7506 100644
 --- a/chrome/browser/ui/actions/chrome_action_id.h
 +++ b/chrome/browser/ui/actions/chrome_action_id.h
 @@ -178,6 +178,7 @@
@@ -430,8 +513,16 @@ index 9598e87ed0caa94e1673059f5c99ffc66c56de0b..aaba0550b7b7b90a775952f6ea3ab773
    E(kActionSetBrowserAsDefault, IDC_SET_BROWSER_AS_DEFAULT) \
    E(kActionProfilingEnabled, IDC_PROFILING_ENABLED) \
    E(kActionExtensionErrors, IDC_EXTENSION_ERRORS) \
+@@ -402,6 +403,7 @@
+   E(kActionGmailOtpOptIn) \
+   E(kActionTtcToolbar) \
+   E(kActionOnDeviceAi) \
++  E(kActionCloudTab) \
+ 
+ #define SUBMENU_ACTION_IDS                                                     \
+   E(kActionAppMenuRoot)                                                        \
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
-index 120fdf2b9c85c0dceb938f00f4ef53b73d668fe4..8169746d5e82092f8c3a78cad8803d1ff7c61174 100644
+index 120fdf2b9c85c0dceb938f00f4ef53b73d668fe4..689d0873829423e54f2a391511d0ee700c69ed21 100644
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
 @@ -26,6 +26,8 @@
@@ -443,7 +534,17 @@ index 120fdf2b9c85c0dceb938f00f4ef53b73d668fe4..8169746d5e82092f8c3a78cad8803d1f
  #include "chrome/browser/contextual_cueing/contextual_cueing_controller.h"
  #include "chrome/browser/contextual_cueing/features.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
-@@ -1405,6 +1407,11 @@ void BrowserActions::InitializeChromeMenuActions() {
+@@ -118,7 +120,9 @@
+ #include "chrome/browser/ui/autofill/payments/wallet_reminder_notice_bubble_controller.h"
+ #include "chrome/browser/ui/bookmarks/bookmark_utils.h"
+ #include "chrome/browser/ui/browser_command_controller.h"
++#include "chrome/browser/cloud_chrome/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/views/cloud_chrome/cloud_tab_chip.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_select_file_dialog_controller.h"
+ #include "chrome/browser/ui/browser_window.h"
+@@ -1405,6 +1409,11 @@ void BrowserActions::InitializeChromeMenuActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -455,7 +556,7 @@ index 120fdf2b9c85c0dceb938f00f4ef53b73d668fe4..8169746d5e82092f8c3a78cad8803d1f
                  const NewTabTypes new_tab_type =
                      context.GetProperty(chrome::kActionInvocationSourceKey) ==
                              chrome::ActionInvocationSource::kViewButton
-@@ -3060,6 +3067,12 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -3060,6 +3069,12 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
                  base::RecordAction(base::UserMetricsAction("CloseWindowByKey"));
@@ -468,7 +569,7 @@ index 120fdf2b9c85c0dceb938f00f4ef53b73d668fe4..8169746d5e82092f8c3a78cad8803d1f
                  chrome::CloseWindow(bwi);
                },
                bwi))
-@@ -5186,6 +5199,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -5186,6 +5201,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
            .SetVisible(false)
            .Build());
  
@@ -491,6 +592,28 @@ index 120fdf2b9c85c0dceb938f00f4ef53b73d668fe4..8169746d5e82092f8c3a78cad8803d1f
    root_action_item_->AddChild(
        actions::ActionItem::Builder(
            base::BindRepeating(
+@@ -5491,6 +5522,21 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+   }
+ #endif
+ #endif  // !BUILDFLAG(IS_ANDROID)
++
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext) {
++                cloud_chrome::CloudTabChip::Activate(bwi);
++              },
++              bwi))
++          .SetActionId(kActionCloudTab)
++          .SetText(u"Cloud")
++          .SetTooltipText(u"Cloud")
++          .SetImage(ui::ImageModel::FromVectorIcon(kCloudTabIcon,
++                                                   ui::kColorIcon))
++          .Build());
+ }
+ 
+ void BrowserActions::InitializeNavigationActions() {
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
 index d9c2776a57968cffbb0c73a3412f603fe8dab504..5904599581ed29bf7cc1e12cf426def1b3d4baa2 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
@@ -532,20 +655,21 @@ index 56f0ad63d1cb9903eee72f75fefd8ca4cc570d41..43cb7be1c72bb4a1b0075a6f1c3861e1
  
  IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTestRefreshOnly,
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index 9d29638d02116480699362140d96b3a911f6401a..c2468249fec41d4a69444a06b31d91811232022f 100644
+index 9d29638d02116480699362140d96b3a911f6401a..ab4df8914df90d557cc7b0a3dbea896eb1913684 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
-@@ -37,6 +37,9 @@
+@@ -37,6 +37,10 @@
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/browsing_data/chrome_browsing_data_remover_delegate.h"
  #include "chrome/browser/chained_back_navigation_tracker.h"
 +#include "chrome/browser/cloud_chrome/cloud_browsing.h"
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
  #include "chrome/browser/devtools/devtools_window.h"
-@@ -44,6 +47,7 @@
+@@ -44,6 +48,7 @@
  #include "chrome/browser/dino/dino_bookmark_iph_controller.h"
  #endif
  #include "chrome/browser/download/download_prefs.h"
@@ -553,7 +677,7 @@ index 9d29638d02116480699362140d96b3a911f6401a..c2468249fec41d4a69444a06b31d9181
  #include "chrome/browser/favicon/favicon_utils.h"
  #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
  #include "chrome/browser/feedback/show_feedback_page.h"
-@@ -1400,6 +1404,25 @@ void CloseWindow(BrowserWindowInterface* browser) {
+@@ -1400,6 +1405,25 @@ void CloseWindow(BrowserWindowInterface* browser) {
    browser->GetWindow()->Close();
  }
  
@@ -579,38 +703,20 @@ index 9d29638d02116480699362140d96b3a911f6401a..c2468249fec41d4a69444a06b31d9181
  #if BUILDFLAG(IS_WIN)
  void OpenMoveWindow(BrowserWindowInterface* browser) {
    HWND hwnd = BrowserView::GetBrowserViewForBrowser(browser)
-@@ -1443,16 +1466,28 @@ content::WebContents& NewTab(BrowserWindowInterface* browser,
-           ? NavigateParams::WindowAction::kNoAction
-           : NavigateParams::WindowAction::kShowWindow;
+@@ -3074,6 +3098,13 @@ bool CanViewSource(BrowserWindowInterface* browser) {
+   WebContents* web_contents =
+       browser->GetTabStripModel()->GetActiveWebContents();
  
-+  // Cloud Chromium Space layout: a new tab opens at the top of the unpinned
-+  // tab list, right after the pinned grid (spaces layout spec §1). Stock
-+  // Chromium keeps the upstream insertion index.
-+  int insert_index = -1;
-+#if !BUILDFLAG(IS_ANDROID)
-+  if (BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
-+      browser_view && browser_view->IsSpaceLayout()) {
-+    insert_index = browser->GetTabStripModel()->IndexOfFirstNonPinnedTab();
++  // CloudChromium: it would fetch the cloud page's address from this computer.
++  if (auto* cloud = cloud_chrome::cloud_tabs::CloudTabHelper::FromWebContents(
++          web_contents);
++      cloud && cloud->showing_cloud()) {
++    return false;
 +  }
-+#endif
 +
-   if (WindowFeatureController::From(browser)->SupportsWindowFeature(
-           WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
--    return *AddAndReturnTabAt(browser, GURL(), -1, /*foreground=*/true,
--                              std::nullopt, /*pinned=*/false, window_action);
-+    return *AddAndReturnTabAt(browser, GURL(), insert_index,
-+                              /*foreground=*/true, std::nullopt,
-+                              /*pinned=*/false, window_action);
-   }
+   return web_contents->GetController().CanViewSource();
+ }
  
-   ScopedTabbedBrowserDisplayer displayer(browser->GetProfile());
-   BrowserWindowInterface* displayer_browser =
-       displayer.browser_window_interface();
--  auto* contents = AddAndReturnTabAt(displayer_browser, GURL(), -1,
-+  auto* contents = AddAndReturnTabAt(displayer_browser, GURL(), insert_index,
-                                      /*foreground=*/true, std::nullopt,
-                                      /*pinned=*/false, window_action);
-   displayer_browser->GetWindow()->Show();
 diff --git a/chrome/browser/ui/browser_commands.h b/chrome/browser/ui/browser_commands.h
 index f2b0eab4ce48d39cc560247eb74cf8d2f1e20485..a76823689487e5ab7e3a8cfaa0680089d08a6c02 100644
 --- a/chrome/browser/ui/browser_commands.h
@@ -806,22 +912,45 @@ index 67af5a42c04eec3fec5364b13d7715fac7bf5e68..660204597c7859b9721888a3bb65f204
  
  #endif  // CHROME_BROWSER_UI_BROWSER_WINDOW_PUBLIC_EMBEDDER_BROWSER_WINDOW_FEATURES_H_
 diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
-index 858b0716678bf3e46546f8f4163c5b456ab32879..ee3eb09b26199b74a2f03a68c5ceb46578014a45 100644
+index 858b0716678bf3e46546f8f4163c5b456ab32879..47960cd875f760d25c2567d20e560f21c7b4f928 100644
 --- a/chrome/browser/ui/tabs/BUILD.gn
 +++ b/chrome/browser/ui/tabs/BUILD.gn
-@@ -179,6 +179,7 @@ if (!is_android) {
+@@ -174,11 +174,14 @@ if (!is_android) {
+     ]
+ 
+     deps = [
++      "//chrome/browser/cloud_chrome/vector_icons",
+       ":tab_menu",
+       ":tab_model",
        ":tab_strip",
        ":tabs",
        "//chrome/app/vector_icons",
 +      "//chrome/browser/cloud_chrome:cloud_browsing",
++      "//chrome/browser/cloud_chrome:cloud_tabs",
        "//chrome/browser/commerce",
        "//chrome/browser/contextual_tasks",
        "//chrome/browser/extensions",
+@@ -387,6 +390,7 @@ if (!is_android) {
+     ]
+ 
+     deps = [
++      "//chrome/browser/ui/webui/cloud_tab:mojo_bindings",
+       ":tab_group",
+       ":tab_model",
+       ":tab_strip",
+@@ -549,6 +553,7 @@ if (!is_android) {
+     }
+ 
+     deps = [
++      "//chrome/browser/ui/webui/cloud_tab:mojo_bindings",
+       ":tab_group",
+       ":tab_model",
+       ":tab_strip",
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
-index c8c2b057b154e7c31cb04b627750198084647c0c..9d0239c50881aa9963cd4308ff6ce70a5dd3ace4 100644
+index c8c2b057b154e7c31cb04b627750198084647c0c..b1cb4f26b604e8c4be6db4c25e55256b338c2b52 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
-@@ -36,6 +36,8 @@
+@@ -36,10 +36,15 @@
  #include "base/notimplemented.h"
  #include "base/notreached.h"
  #include "base/observer_list.h"
@@ -830,7 +959,14 @@ index c8c2b057b154e7c31cb04b627750198084647c0c..9d0239c50881aa9963cd4308ff6ce70a
  #include "base/trace_event/common/trace_event_common.h"
  #include "base/trace_event/trace_event.h"
  #include "base/types/pass_key.h"
-@@ -136,6 +138,19 @@ using content::WebContents;
+ #include "build/build_config.h"
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service_factory.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
+@@ -136,6 +141,19 @@ using content::WebContents;
  namespace {
  
  TabGroupModelFactory* factory_instance = nullptr;
@@ -850,7 +986,7 @@ index c8c2b057b154e7c31cb04b627750198084647c0c..9d0239c50881aa9963cd4308ff6ce70a
  
  // Works similarly to base::AutoReset but checks for access from the wrong
  // thread as well as ensuring that the previous value of the re-entrancy guard
-@@ -273,6 +288,7 @@ bool ShouldActivateWindowForContextMenuCommand(
+@@ -273,6 +291,7 @@ bool ShouldActivateWindowForContextMenuCommand(
      case TabStripModel::CommandAiModeUnshare:
      case TabStripModel::CommandToggleFocusGroup:
      case TabStripModel::CommandCopyLinks:
@@ -858,7 +994,7 @@ index c8c2b057b154e7c31cb04b627750198084647c0c..9d0239c50881aa9963cd4308ff6ce70a
        return true;
    }
  }
-@@ -1608,6 +1624,38 @@ void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
+@@ -1608,6 +1627,38 @@ void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
    CloseWebContents(GetWebContentsAt(index), close_types);
  }
  
@@ -897,36 +1033,53 @@ index c8c2b057b154e7c31cb04b627750198084647c0c..9d0239c50881aa9963cd4308ff6ce70a
  bool TabStripModel::TabsNeedLoadingUI() const {
    for (const tabs::TabInterface* tab : *this) {
      if (tab->GetContents()->ShouldShowLoadingUI()) {
-@@ -3413,6 +3461,13 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+@@ -3413,6 +3464,19 @@ bool TabStripModel::IsContextMenuCommandEnabled(
  
      case CommandToggleVertical:
        return true;
 +
 +    case CommandMoveToCloudSpace: {
-+      return context_tab_ptr &&
-+             context_tab_ptr->GetContents()
-+                 ->GetLastCommittedURL()
-+                 .SchemeIsHTTPOrHTTPS();
++      if (!context_tab_ptr) {
++        return false;
++      }
++      content::WebContents* contents = context_tab_ptr->GetContents();
++      auto* cloud =
++          cloud_chrome::cloud_tabs::CloudTabHelper::FromWebContents(contents);
++      // Greyed out for addresses only this computer can reach.
++      return (cloud && (cloud->showing_cloud() || cloud->moving())) ||
++             cloud_chrome::cloud_tabs::CloudTabHelper::CanMove(
++                 profile(), contents->GetLastCommittedURL());
 +    }
    }
    SCOPED_CRASH_KEY_NUMBER("TabStripModel", "command_id", command_id);
    NOTREACHED() << "Unsupported command: " << command_id;
-@@ -3834,6 +3889,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3834,6 +3898,31 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
        controller->UnshareTabs(GetTabsForCommand(context_tab));
        break;
      }
 +
 +    case CommandMoveToCloudSpace: {
-+      // The cloud page lists this Space's website tabs and preselects the one
-+      // whose URL matches; the move itself stays on that page.
-+      const GURL tab_url = context_tab_ptr->GetContents()->GetLastCommittedURL();
-+      if (!tab_url.SchemeIsHTTPOrHTTPS()) {
++      using CloudTabHelper = cloud_chrome::cloud_tabs::CloudTabHelper;
++      content::WebContents* contents = context_tab_ptr->GetContents();
++      auto* service =
++          cloud_chrome::cloud_tabs::CloudTabServiceFactory::GetForProfile(
++              profile());
++      if (!service) {
 +        break;
 +      }
-+      delegate()->AddTabAt(
-+          GURL("chrome://cloud-chrome-remote/?move=" +
-+               base::EscapeQueryParamValue(tab_url.spec(), /*use_plus=*/false)),
-+          -1, /*foreground=*/true);
++      auto* cloud = CloudTabHelper::FromWebContents(contents);
++      if (cloud && (cloud->moving() ||
++                    cloud->state() == CloudTabHelper::State::kAsking)) {
++        cloud->CancelMove();
++        break;
++      }
++      // The person follows the tab, and sees a question it may ask.
++      ActivateTabAt(GetIndexOfTab(context_tab_ptr));
++      if (cloud && cloud->showing_cloud()) {
++        cloud->BringBack();
++      } else {
++        service->MoveTab(contents, base::DoNothing());
++      }
 +      break;
 +    }
      case CommandGlicUnshare: {

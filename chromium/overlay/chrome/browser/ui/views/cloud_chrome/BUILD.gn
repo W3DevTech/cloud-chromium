@@ -9,6 +9,7 @@ source_set("cloud_chrome") {
     "agent_control_overlay_view.h",
     "agent_control_window_controller.h",
     "analytics_prompt.h",
+    "cloud_tab_chip.h",
     "command_bar_host.h",
     "space_control_indicator.h",
     "space_sidebar_host_view.h",
@@ -23,6 +24,8 @@ source_set("cloud_chrome") {
     "agent_control_window_controller.h",
     "analytics_prompt.cc",
     "analytics_prompt.h",
+    "cloud_tab_chip.cc",
+    "cloud_tab_chip.h",
     "command_bar_host.cc",
     "command_bar_host.h",
     "space_control_indicator.cc",
@@ -50,7 +53,10 @@ source_set("cloud_chrome") {
   ]
 
   deps = [
+    "//chrome/browser/cloud_chrome:cloud_tabs",
     "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/ui/page_action",
+    "//components/constrained_window",
     "//chrome/app:generated_resources",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/webui/top_chrome",

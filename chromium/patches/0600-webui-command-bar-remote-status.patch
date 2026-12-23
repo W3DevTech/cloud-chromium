@@ -38,21 +38,23 @@ index ca3b93e42591d9378169e178e0fd2f8c7ef87726..f3a02c838aaaae93936014b808002184
                                           BluetoothInternalsUI>(map);
  
 diff --git a/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc b/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc
-index 439abdc68229f5e7df3af77777409542325361a7..6d610675362ab461885ef646635bfc7a510f95e0 100644
+index 439abdc68229f5e7df3af77777409542325361a7..e6d0dc3e282fcacc1118be4846c098cf0d4baeec 100644
 --- a/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc
 +++ b/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc
-@@ -89,6 +89,10 @@
+@@ -89,6 +89,12 @@
  #include "chrome/browser/ui/webui/side_panel/reading_list/reading_list.mojom.h"
  #include "chrome/browser/ui/webui/side_panel/reading_list/reading_list_ui.h"
  #include "chrome/browser/ui/webui/side_panel/tabs_from_other_devices/tabs_from_other_devices_side_panel_ui.h"
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
 +#include "chrome/browser/ui/webui/cloud_chrome_command_bar/cloud_chrome_command_bar.mojom.h"
 +#include "chrome/browser/ui/webui/cloud_chrome_command_bar/command_bar_ui.h"
++#include "chrome/browser/ui/webui/cloud_tab/cloud_tab.mojom.h"
++#include "chrome/browser/ui/webui/cloud_tab/cloud_tab_ui.h"
 +#endif
  #include "chrome/browser/ui/webui/tab_search/tab_search.mojom.h"
  #include "chrome/browser/ui/webui/tab_search/tab_search_ui.h"
  #include "chrome/browser/ui/webui/user_education_internals/user_education_internals_ui.h"
-@@ -576,6 +580,11 @@ void PopulateChromeWebUIFrameInterfaceBrokersTrustedPartsDesktop(
+@@ -576,6 +582,11 @@ void PopulateChromeWebUIFrameInterfaceBrokersTrustedPartsDesktop(
        .Add<tab_search::mojom::SearchHandler>()
        .Add<organizer_panel::mojom::TabGroupsOrganizerPageHandlerFactory>();
  
@@ -64,31 +66,43 @@ index 439abdc68229f5e7df3af77777409542325361a7..6d610675362ab461885ef646635bfc7a
    if (base::FeatureList::IsEnabled(ntp_features::kNtpFooter)) {
      registry.ForWebUI<NewTabFooterUI>()
          .Add<customize_buttons::mojom::CustomizeButtonsHandlerFactory>()
+@@ -625,6 +636,9 @@ void PopulateChromeWebUIFrameInterfaceBrokersTrustedPartsDesktop(
+ 
+ void PopulateChromeWebUIFrameInterfaceBrokersUntrustedPartsDesktop(
+     content::WebUIBrowserInterfaceBrokerRegistry& registry) {
++  registry.ForWebUI<CloudTabUI>()
++      .Add<cloud_tab::mojom::PageHandlerFactory>();
++
+   if (lens::features::IsLensOverlayEnabled()) {
+     registry.ForWebUI<lens::LensSidePanelUntrustedUI>()
+         .Add<lens::mojom::LensSidePanelPageHandlerFactory>()
 diff --git a/chrome/browser/resources/BUILD.gn b/chrome/browser/resources/BUILD.gn
-index b4d5832b2a8d27f62f3ff10d34dadc7558de1aa3..b694e9111d1bd3adc6838b3267e51907ecba1ad6 100644
+index b4d5832b2a8d27f62f3ff10d34dadc7558de1aa3..7018a5bd97bb988ffa1a6898dce64e33b5b8c2e7 100644
 --- a/chrome/browser/resources/BUILD.gn
 +++ b/chrome/browser/resources/BUILD.gn
-@@ -69,6 +69,9 @@ group("resources") {
+@@ -69,6 +69,10 @@ group("resources") {
        "app_service_internals:resources",
        "autofill_ml_internals:resources",
        "certificate_manager:resources",
 +      "cloud_chrome_command_bar:resources",
 +      "cloud_chrome_remote:resources",
 +      "cloud_chrome_status:resources",
++      "cloud_tab:resources",
        "content_settings:resources",
        "contextual_cueing/internals:resources",
        "craft:resources",
 diff --git a/chrome/browser/ui/webui/BUILD.gn b/chrome/browser/ui/webui/BUILD.gn
-index 18acd1f5e577f151c167e20f968e49c72de33cbd..32ce2bfe7c68eb15fe05050fc78440bc3f3b818b 100644
+index 18acd1f5e577f151c167e20f968e49c72de33cbd..41efae8ae013fe128ba2af4909c29d8c9959c924 100644
 --- a/chrome/browser/ui/webui/BUILD.gn
 +++ b/chrome/browser/ui/webui/BUILD.gn
-@@ -126,6 +126,9 @@ source_set("configs") {
+@@ -126,6 +126,10 @@ source_set("configs") {
        "//chrome/browser/ui/webui/access_code_cast",
        "//chrome/browser/ui/webui/app_service_internals",
        "//chrome/browser/ui/webui/autofill_ml_internals",
 +      "//chrome/browser/ui/webui/cloud_chrome_command_bar",
 +      "//chrome/browser/ui/webui/cloud_chrome_remote",
 +      "//chrome/browser/ui/webui/cloud_chrome_status",
++      "//chrome/browser/ui/webui/cloud_tab",
        "//chrome/browser/ui/webui/color_pipeline_internals",
        "//chrome/browser/ui/webui/commerce",
        "//chrome/browser/ui/webui/craft",
@@ -117,31 +131,33 @@ index 85d248f624c1b85a8b153a50911fa3b46752b014..d811632bfc5c185b39d61efeaba98c85
    map.AddWebUIConfig(std::make_unique<CommentsSidePanelUIConfig>());
    map.AddWebUIConfig(
 diff --git a/chrome/chrome_paks.gni b/chrome/chrome_paks.gni
-index d3e76c19e5ab08552f1ce216ca24b59bf43c230b..0927dd17cccd0d31503cd5ab01fc2737afcbc02f 100644
+index d3e76c19e5ab08552f1ce216ca24b59bf43c230b..a6dddef9246e1330b6242707205f3d38c36bf58f 100644
 --- a/chrome/chrome_paks.gni
 +++ b/chrome/chrome_paks.gni
-@@ -250,6 +250,9 @@ template("chrome_extra_paks") {
+@@ -250,6 +250,10 @@ template("chrome_extra_paks") {
          "$root_gen_dir/chrome/browser/actor/resources/actor_common_resources.pak",
          "$root_gen_dir/chrome/browser/indigo/resources/indigo_browser_resources.pak",
          "$root_gen_dir/chrome/certificate_manager_resources.pak",
 +        "$root_gen_dir/chrome/cloud_chrome_command_bar_resources.pak",
 +        "$root_gen_dir/chrome/cloud_chrome_remote_resources.pak",
 +        "$root_gen_dir/chrome/cloud_chrome_status_resources.pak",
++        "$root_gen_dir/chrome/cloud_tab_resources.pak",
          "$root_gen_dir/chrome/contextual_cueing_internals_resources.pak",
          "$root_gen_dir/chrome/craft_resources.pak",
          "$root_gen_dir/chrome/data_sharing_resources.pak",
-@@ -301,6 +304,9 @@ template("chrome_extra_paks") {
+@@ -301,6 +305,10 @@ template("chrome_extra_paks") {
        deps += [
          "//chrome/browser/actor/resources:browser_resources",
          "//chrome/browser/indigo/resources:browser_resources",
 +        "//chrome/browser/resources/cloud_chrome_command_bar:resources",
 +        "//chrome/browser/resources/cloud_chrome_remote:resources",
 +        "//chrome/browser/resources/cloud_chrome_status:resources",
++        "//chrome/browser/resources/cloud_tab:resources",
          "//chrome/browser/resources/contextual_cueing/internals:resources",
          "//components/headless/command_handler",
          "//content/browser/tracing:resources",
 diff --git a/tools/gritsettings/resource_ids.spec b/tools/gritsettings/resource_ids.spec
-index babc605a472a3c141af803d0d23dd67e1a35a7e2..c6d2317f54bf1c0c8d6464d15d19fdc3002bb129 100644
+index babc605a472a3c141af803d0d23dd67e1a35a7e2..3fae35c1c4a6476c9949354f2cf6106b9b83e2e1 100644
 --- a/tools/gritsettings/resource_ids.spec
 +++ b/tools/gritsettings/resource_ids.spec
 @@ -425,10 +425,18 @@
@@ -163,7 +179,7 @@ index babc605a472a3c141af803d0d23dd67e1a35a7e2..c6d2317f54bf1c0c8d6464d15d19fdc3
    "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/compose/resources.grd": {
      "META": {"sizes": {"includes": [20]}},
      "includes": [3740],
-@@ -473,6 +481,10 @@
+@@ -473,6 +481,14 @@
      "META": {"sizes": {"includes": [5],}},
      "includes": [3820],
    },
@@ -171,14 +187,26 @@ index babc605a472a3c141af803d0d23dd67e1a35a7e2..c6d2317f54bf1c0c8d6464d15d19fdc3
 +    "META": {"sizes": {"includes": [10]}},
 +    "includes": [3825],
 +  },
++  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/cloud_tab/resources.grd": {
++    "META": {"sizes": {"includes": [10]}},
++    "includes": [3835],
++  },
    "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/discards/resources.grd": {
      "META": {"sizes": {"includes": [30],}},
      "includes": [3840],
 diff --git a/tools/metrics/histograms/metadata/page/histograms.xml b/tools/metrics/histograms/metadata/page/histograms.xml
-index d2e8e8e43906afdf0fc5acd03dbf23048b532336..0069d8f88087516cdca1434112f1bb02801f489a 100644
+index d2e8e8e43906afdf0fc5acd03dbf23048b532336..21b92b7d001dc666fb9155dcbca885aee309b841 100644
 --- a/tools/metrics/histograms/metadata/page/histograms.xml
 +++ b/tools/metrics/histograms/metadata/page/histograms.xml
-@@ -1095,6 +1095,7 @@ chromium-metrics-reviews@google.com.
+@@ -459,6 +459,7 @@ chromium-metrics-reviews@google.com.
+   <variant name="MemorySaver" summary="Memory Saver chip"/>
+   <variant name="MultistepFilter" summary="Multistep filter"/>
+   <variant name="OnDeviceAi" summary="On-device AI"/>
++  <variant name="CloudTab" summary="CloudChromium cloud tab"/>
+   <variant name="PaymentsChurnedUsers" summary="Payments churned users"/>
+   <variant name="PaymentsOfferNotification"
+       summary="Payments offers and rewards"/>
+@@ -1095,6 +1096,7 @@ chromium-metrics-reviews@google.com.
  <variants name="WebUIName">
    <variant name=""/>
    <variant name=".BookmarksSidePanel"/>

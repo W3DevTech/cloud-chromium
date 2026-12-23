@@ -65,8 +65,8 @@ void AppendCloudSandboxChecks(const CloudStatusInputs::CloudSandbox& sandbox,
   if (sandbox.system_id.empty()) {
     checks.push_back(MakeCheck(
         "System ID", CloudStatusState::kUnknown, "Not registered yet",
-        "This install gets its system ID the first time you click Connect to "
-        "cloud on chrome://cloud-chrome-remote. No sign-in is needed."));
+        "This install gets its system ID the first time you move a tab to the "
+        "cloud. No sign-in is needed."));
   } else {
     checks.push_back(MakeCheck(
         "System ID", CloudStatusState::kPass, sandbox.system_id,
@@ -100,7 +100,7 @@ void AppendCloudSandboxChecks(const CloudStatusInputs::CloudSandbox& sandbox,
       checks.push_back(MakeCheck(
           "Cloud sandbox", CloudStatusState::kUnknown, "Not connected",
           "Nothing has asked for a cloud sandbox since the browser started. "
-          "Click Connect to cloud on chrome://cloud-chrome-remote."));
+          "Right-click a tab and choose Move tab to Cloud."));
       break;
   }
 }

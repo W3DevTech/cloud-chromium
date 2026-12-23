@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="cloud_tab.css">
+</head>
+<body>
+  <canvas id="surface" hidden></canvas>
+  <textarea id="keys" aria-label="Type on the cloud page" autocomplete="off"
+      autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+  <div id="card" role="status" hidden>
+    <p id="card-text"></p>
+    <div>
+      <button id="resume" type="button" hidden></button>
+      <button id="here" type="button" hidden></button>
+    </div>
+  </div>
+  <dialog id="dialog">
+    <form method="dialog">
+      <h1 id="dialog-site"></h1>
+      <p id="dialog-message"></p>
+      <input id="dialog-text" type="text" autocomplete="off">
+      <div>
+        <button id="dialog-cancel" type="button">Cancel</button>
+        <button id="dialog-ok" type="submit">OK</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="cloud_tab.js"></script>
+</body>
+</html>

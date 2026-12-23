@@ -13,6 +13,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "url/gurl.h"
 
@@ -87,6 +88,27 @@ class CloudLauncherClient {
 
   void EnsureSandbox(Callback callback);
 
+  // The signed-in account, for the waitlist message. `name` is its email (empty
+  // when nobody is signed in) and `linked` whether this install belongs to it.
+  // The account service sets this; this target cannot depend on it.
+  struct AccountName {
+    std::string name;
+    bool linked = false;
+  };
+  using AccountNameCallback = base::RepeatingCallback<AccountName()>;
+  void SetAccountNameCallback(AccountNameCallback callback) {
+    account_name_callback_ = std::move(callback);
+  }
+
+  // Shortens the run deadline, the per-request timeout and the retry waits.
+  void SetTimingForTesting(base::TimeDelta run_budget,
+                           base::TimeDelta request_timeout,
+                           base::TimeDelta retry_unit) {
+    run_budget_ = run_budget;
+    request_timeout_ = request_timeout;
+    retry_unit_ = retry_unit;
+  }
+
   // Registers this install if needed, without asking for a sandbox, and hands
   // back its credentials. Used to link the install to a CloudChromium account.
   void EnsureRegistered(RegisteredCallback callback);
@@ -99,20 +121,39 @@ class CloudLauncherClient {
 
  private:
   enum class Step { kIdle, kLoading, kRegistering, kRequesting };
+  // What the last failed or unfinished attempt ran into.
+  enum class Cause { kUnreachable, kBusy, kStarting };
+
+  struct Reply {
+    std::optional<std::string> body;
+    int status = -1;  // -1 without a response.
+    // False only when the request certainly never reached the launcher.
+    bool maybe_handled = true;
+    std::optional<int> retry_after_seconds;
+  };
+  using ReplyCallback = base::OnceCallback<void(Reply)>;
 
   void OnEncryptor(scoped_refptr<os_crypt_async::Encryptor> encryptor);
   void Continue();
   void ContinueWithToken();
+  void StartRun();
   void Register();
-  void OnRegistered(std::optional<std::string> body, int status);
+  void OnRegistered(Reply reply);
   void RequestSandbox();
-  void OnSandbox(std::optional<std::string> body, int status);
+  void OnSandbox(Reply reply);
+  // Runs `attempt` again after a backoff, or `retry_after_seconds` when given.
+  // Fails the run instead when that would pass the deadline.
+  void Retry(Cause cause,
+             std::optional<int> retry_after_seconds,
+             base::OnceClosure attempt);
+  void FailForCause();
+  // True, and the run failed, when the system reports no network at all.
+  bool FailIfOffline();
+  std::string WaitlistMessage() const;
   void Post(const std::string& path,
             const std::string& bearer,
-            base::OnceCallback<void(std::optional<std::string>, int)> done);
-  void OnPostComplete(base::OnceCallback<void(std::optional<std::string>, int)>
-                          done,
-                      std::optional<std::string> body);
+            ReplyCallback done);
+  void OnPostComplete(ReplyCallback done, std::optional<std::string> body);
   void Finish(SandboxStatus status);
   void Fail(std::string message);
   // Answers EnsureRegistered() callers once the install token is known.
@@ -124,7 +165,16 @@ class CloudLauncherClient {
   Step step_ = Step::kIdle;
   scoped_refptr<os_crypt_async::Encryptor> encryptor_;
   std::string install_token_;
-  int polls_ = 0;
+  base::TimeDelta run_budget_ = base::Seconds(180);
+  base::TimeDelta request_timeout_ = base::Seconds(60);
+  base::TimeDelta retry_unit_ = base::Seconds(1);
+  base::TimeTicks deadline_;
+  Cause cause_ = Cause::kUnreachable;
+  // Failed attempts so far in this run, for the backoff.
+  int failures_ = 0;
+  // A registration in this run may have made an install without our knowing.
+  bool registration_unsure_ = false;
+  AccountNameCallback account_name_callback_;
   bool reregistered_ = false;
   std::vector<Callback> callbacks_;
   std::vector<RegisteredCallback> registered_callbacks_;

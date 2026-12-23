@@ -212,6 +212,7 @@ class CloudChromeLoginHandler : public mojom::PageHandler {
   std::string launcher_bridge_token_;
   std::string last_sign_in_message_;
   std::string last_system_id_;
+  bool message_names_sender_ = false;
   std::string subject_id_;
   std::string native_bridge_token_;
   uint64_t loader_generation_ = 0;

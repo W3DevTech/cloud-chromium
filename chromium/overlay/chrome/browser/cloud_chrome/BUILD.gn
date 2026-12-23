@@ -470,8 +470,75 @@ source_set("launcher") {
     "//components/os_crypt/async/browser",
     "//components/os_crypt/async/common",
     "//components/prefs",
+    "//content/public/browser",
     "//net",
     "//services/network/public/cpp",
+    "//services/network/public/mojom",
+  ]
+}
+
+# A tab moved to the cloud: the browser-wide session with the worker, the
+# per-profile moves and the per-tab presentation.
+source_set("cloud_tabs") {
+  sources = [
+    "cloud_tabs/cloud_session.cc",
+    "cloud_tabs/cloud_session.h",
+    "cloud_tabs/cloud_tab_helper.cc",
+    "cloud_tabs/cloud_tab_helper.h",
+    "cloud_tabs/cloud_tab_navigation_throttle.cc",
+    "cloud_tabs/cloud_tab_navigation_throttle.h",
+    "cloud_tabs/cloud_tab_service.cc",
+    "cloud_tabs/cloud_tab_service.h",
+    "cloud_tabs/cloud_tab_service_factory.cc",
+    "cloud_tabs/cloud_tab_service_factory.h",
+  ]
+  public_deps = [
+    ":account",
+    ":cloud_tab_history",
+    ":cloud_tab_input_queue",
+    "//base",
+    "//chrome/browser/ui/webui/cloud_tab:mojo_bindings",
+    "//components/keyed_service/core",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+    "//url",
+  ]
+  deps = [
+    ":cloud_browsing",
+    ":launcher",
+    "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
+    "//chrome/browser/lifetime",
+    "//chrome/common:constants",
+    "//components/performance_manager",
+    "//components/prefs",
+    "//third_party/blink/public/mojom:mojom_platform",
+    "//ui/base",
+    "//ui/base/clipboard",
+    "//chrome/browser/profiles",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//ui/gfx/geometry",
+  ]
+}
+
+source_set("cloud_tab_input_queue") {
+  sources = [
+    "cloud_tabs/cloud_tab_input_queue.cc",
+    "cloud_tabs/cloud_tab_input_queue.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+source_set("cloud_tab_history") {
+  sources = [
+    "cloud_tabs/cloud_tab_history.cc",
+    "cloud_tabs/cloud_tab_history.h",
+  ]
+  public_deps = [
+    "//base",
+    "//url",
   ]
 }
 
@@ -656,6 +723,20 @@ if (!is_android) {
     ]
   }
 
+  test("cloud_chrome_cloud_tab_unittests") {
+    sources = [
+      "cloud_tabs/cloud_tab_history_unittest.cc",
+      "cloud_tabs/cloud_tab_input_queue_unittest.cc",
+    ]
+    deps = [
+      ":cloud_tab_history",
+      ":cloud_tab_input_queue",
+      "//base/test:run_all_unittests",
+      "//base/test:test_support",
+      "//testing/gtest",
+    ]
+  }
+
   test("cloud_chrome_update_unittests") {
     sources = [ "update/update_manifest_unittest.cc" ]
     deps = [
@@ -726,6 +807,7 @@ if (!is_android) {
         "spaces/space_sidebar_browsertest.cc",
         "account/cloud_account_browsertest.cc",
         "account/cloud_account_settings_browsertest.cc",
+        "cloud_tabs/cloud_tab_browsertest.cc",
         "launcher/cloud_launcher_browsertest.cc",
         "status/cloud_status_browsertest.cc",
         "sync/cloud_account_sync_browsertest.cc",
@@ -758,6 +840,7 @@ if (!is_android) {
       ":automation",
       ":cloud_browsing",
       ":cloud_status",
+      ":cloud_tabs",
       ":command_bar",
       ":launcher",
       ":spaces",
@@ -769,6 +852,9 @@ if (!is_android) {
       "//chrome/browser/ui/toolbar",
       "//net:test_support",
       "//third_party/boringssl",
+      "//ui/webui",
+      "//chrome/browser/ssl",
+      "//components/security_state/core",
       "//chrome/browser:browser_process",
       "//chrome/browser/first_run",
       "//chrome/browser/profiles",
@@ -784,6 +870,7 @@ if (!is_android) {
       "//components/sync:test_support",
       "//components/sync/protocol",
       "//content/test:test_support",
+      "//services/network:test_support",
       "//testing/gtest",
       "//url",
     ]

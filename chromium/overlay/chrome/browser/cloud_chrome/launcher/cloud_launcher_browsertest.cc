@@ -7,12 +7,13 @@
 #include <string>
 
 #include "base/command_line.h"
-#include "base/strings/escape.h"
+#include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
 #include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 #include "chrome/browser/cloud_chrome/status/cloud_status_model.h"
 #include "chrome/browser/cloud_chrome/status/cloud_status_provider.h"
@@ -22,11 +23,14 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/network_service_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
+#include "net/base/network_change_notifier.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
+#include "services/network/test/test_network_connection_tracker.h"
 #include "url/origin.h"
 
 namespace cloud_chrome::launcher {
@@ -43,6 +47,12 @@ enum class SandboxAnswer {
   kStartingThenRunning,
   kForeignWorker,
   kUnauthorizedOnce,
+  // The first two answers, then running:
+  kBusyThenRunning,   // 503 with a valid "busy" body.
+  kErrorsThenRunning,  // 502 without a body, then 200 that is not JSON.
+  kHangThenRunning,   // No answer to the first request.
+  kAlwaysBusy,
+  kBadRequest,
 };
 
 // Stands in for https://cloudchromium.w3dev.app/api/*/. Like the real site,
@@ -76,7 +86,13 @@ class CloudLauncherBrowserTest : public InProcessBrowserTest {
       return response;
     }
     if (request.relative_url == "/api/installs/") {
-      ++registrations_;
+      if (++registrations_ <= failed_registrations_) {
+        if (drop_registrations_) {
+          return std::make_unique<net::test_server::RawHttpResponse>("", "");
+        }
+        response->set_code(net::HTTP_BAD_GATEWAY);
+        return response;
+      }
       response->set_code(net::HTTP_CREATED);
       response->set_content(std::string("{\"installId\":\"") + kInstallId +
                             "\",\"installToken\":\"" + kInstallToken + "\"}");
@@ -96,7 +112,43 @@ class CloudLauncherBrowserTest : public InProcessBrowserTest {
       return response;
     }
     const int call = ++sandbox_calls_;
+    const std::string running =
+        "{\"state\":\"running\",\"workerOrigin\":\"" + WorkerOrigin() +
+        "\",\"nativeBridgeToken\":\"" + kBridgeToken +
+        "\",\"subjectId\":\"s\"}";
     switch (answer_.load()) {
+      case SandboxAnswer::kBusyThenRunning:
+        if (call < 3) {
+          response->set_code(net::HTTP_SERVICE_UNAVAILABLE);
+          response->set_content(
+              "{\"state\":\"busy\",\"retryAfterSeconds\":1}");
+        } else {
+          response->set_content(running);
+        }
+        break;
+      case SandboxAnswer::kErrorsThenRunning:
+        if (call == 1) {
+          response->set_code(net::HTTP_BAD_GATEWAY);
+          response->set_content("Bad gateway");
+        } else {
+          response->set_content(call == 2 ? "<html>" : running);
+        }
+        break;
+      case SandboxAnswer::kHangThenRunning:
+        if (call == 1) {
+          return std::make_unique<net::test_server::HungResponse>();
+        }
+        response->set_content(running);
+        break;
+      case SandboxAnswer::kAlwaysBusy:
+        response->set_code(net::HTTP_SERVICE_UNAVAILABLE);
+        response->set_content(
+            "{\"state\":\"busy\",\"retryAfterSeconds\":1}");
+        break;
+      case SandboxAnswer::kBadRequest:
+        response->set_code(net::HTTP_BAD_REQUEST);
+        response->set_content("{\"error\":\"bad\"}");
+        break;
       case SandboxAnswer::kWaitlist:
         response->set_content("{\"state\":\"waitlist\"}");
         break;
@@ -146,6 +198,8 @@ class CloudLauncherBrowserTest : public InProcessBrowserTest {
   net::EmbeddedTestServer launcher_;
   std::atomic<SandboxAnswer> answer_{SandboxAnswer::kWaitlist};
   std::atomic<int> registrations_{0};
+  std::atomic<int> failed_registrations_{0};
+  std::atomic<bool> drop_registrations_{false};
   std::atomic<int> sandbox_calls_{0};
 };
 
@@ -214,9 +268,111 @@ IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest, ReregistersOnceAfter401) {
   EXPECT_EQ(2, registrations_.load());
 }
 
-// The tab context menu's "Move tab to Cloud Space…" opens the Cloud page for
-// that tab's URL.
-IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest, MoveTabToCloudSpaceOpensPage) {
+// Short enough for a test: a 20 s run, 1 s requests, 20 ms retry units.
+void UseShortTimings(base::TimeDelta budget = base::Seconds(20)) {
+  CloudLauncherClient::Get()->SetTimingForTesting(budget, base::Seconds(1),
+                                                  base::Milliseconds(20));
+}
+
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest, RetriesBusyAnsweredAs503) {
+  UseShortTimings();
+  answer_ = SandboxAnswer::kBusyThenRunning;
+  EXPECT_EQ(SandboxStatus::Kind::kRunning, Ensure().kind);
+  EXPECT_EQ(3, sandbox_calls_.load());
+}
+
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest,
+                       RetriesServerErrorsAndUnreadableAnswers) {
+  UseShortTimings();
+  answer_ = SandboxAnswer::kErrorsThenRunning;
+  EXPECT_EQ(SandboxStatus::Kind::kRunning, Ensure().kind);
+  EXPECT_EQ(3, sandbox_calls_.load());
+}
+
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest, RetriesAfterARequestTimesOut) {
+  UseShortTimings();
+  answer_ = SandboxAnswer::kHangThenRunning;
+  EXPECT_EQ(SandboxStatus::Kind::kRunning, Ensure().kind);
+  EXPECT_EQ(2, sandbox_calls_.load());
+}
+
+// Registering is not idempotent: the launcher may have made the install before
+// the error, so a run tries it at most once more.
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest,
+                       RegistersOnceMoreAfterAServerError) {
+  UseShortTimings();
+  answer_ = SandboxAnswer::kStartingThenRunning;
+  failed_registrations_ = 1;
+  EXPECT_EQ(SandboxStatus::Kind::kRunning, Ensure().kind);
+  EXPECT_EQ(2, registrations_.load());
+}
+
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest,
+                       StopsRegisteringAfterTwoUnclearFailures) {
+  UseShortTimings();
+  failed_registrations_ = 100;
+  EXPECT_EQ(SandboxStatus::Kind::kError, Ensure().kind);
+  EXPECT_EQ(2, registrations_.load());
+  // The same when the connection drops without an answer.
+  drop_registrations_ = true;
+  EXPECT_EQ(SandboxStatus::Kind::kError, Ensure().kind);
+  EXPECT_EQ(4, registrations_.load());
+  EXPECT_EQ(0, sandbox_calls_.load());
+}
+
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest, TheDeadlineNamesTheCause) {
+  UseShortTimings(base::Milliseconds(200));
+  answer_ = SandboxAnswer::kAlwaysBusy;
+  const SandboxStatus status = Ensure();
+  EXPECT_EQ(SandboxStatus::Kind::kError, status.kind);
+  EXPECT_EQ("The cloud service is busy. Try again in a few minutes.",
+            status.message);
+}
+
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest, DoesNotRetryOtherRefusals) {
+  UseShortTimings();
+  answer_ = SandboxAnswer::kBadRequest;
+  EXPECT_EQ(SandboxStatus::Kind::kError, Ensure().kind);
+  EXPECT_EQ(1, sandbox_calls_.load());
+}
+
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest, FailsAtOnceWhenOffline) {
+  auto* network = network::TestNetworkConnectionTracker::GetInstance();
+  network->SetConnectionType(net::NetworkChangeNotifier::CONNECTION_NONE);
+  content::SetNetworkConnectionTrackerForTesting(nullptr);
+  content::SetNetworkConnectionTrackerForTesting(network);
+  const SandboxStatus status = Ensure();
+  EXPECT_EQ("You are offline.", status.message);
+  EXPECT_EQ(0, registrations_.load());
+  network->SetConnectionType(
+      net::NetworkChangeNotifier::CONNECTION_ETHERNET);
+}
+
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest,
+                       TheWaitlistMessageNamesWhatToSend) {
+  answer_ = SandboxAnswer::kWaitlist;
+  CloudLauncherClient* client = CloudLauncherClient::Get();
+  // Signed out: the system ID.
+  EXPECT_NE(std::string::npos, Ensure().message.find(kInstallId));
+  // Signed in and linked: the account's email is enough.
+  client->SetAccountNameCallback(base::BindRepeating([] {
+    return CloudLauncherClient::AccountName{"a@example.com", true};
+  }));
+  EXPECT_EQ(
+      "Your account a@example.com is waiting for approval. Send this email "
+      "address to the CloudChromium operator.",
+      Ensure().message);
+  // Signed in, not linked yet: the email and the system ID.
+  client->SetAccountNameCallback(base::BindRepeating([] {
+    return CloudLauncherClient::AccountName{"a@example.com", false};
+  }));
+  const std::string unlinked = Ensure().message;
+  EXPECT_NE(std::string::npos, unlinked.find("a@example.com"));
+  EXPECT_NE(std::string::npos, unlinked.find(kInstallId));
+}
+
+// The tab context menu's "Move tab to Cloud" moves the tab where it is.
+IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest, MoveTabToCloudStartsInTheTab) {
   const GURL page = launcher_.GetURL("/page?q=1");
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
   TabStripModel* model = browser()->tab_strip_model();
@@ -227,14 +383,13 @@ IN_PROC_BROWSER_TEST_F(CloudLauncherBrowserTest, MoveTabToCloudSpaceOpensPage) {
   const int tabs_before = model->count();
   model->ExecuteContextMenuCommand(index,
                                    TabStripModel::CommandMoveToCloudSpace);
-  ASSERT_TRUE(base::test::RunUntil([&] { return model->count() > tabs_before; }));
-  content::WebContents* opened = model->GetActiveWebContents();
-  const GURL expected(
-      "chrome://cloud-chrome-remote/?move=" +
-      base::EscapeQueryParamValue(page.spec(), /*use_plus=*/false));
-  EXPECT_TRUE(base::test::RunUntil([&] {
-    return opened->GetVisibleURL() == expected;
-  }));
+  auto* helper = cloud_tabs::CloudTabHelper::FromWebContents(
+      model->GetActiveWebContents());
+  ASSERT_TRUE(helper);
+  EXPECT_TRUE(helper->moving());
+  EXPECT_EQ(tabs_before, model->count());
+  EXPECT_EQ(page, model->GetActiveWebContents()->GetVisibleURL());
+  helper->CancelMove();
 
   // Not offered for non-website tabs.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));

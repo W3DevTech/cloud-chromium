@@ -1,0 +1,84 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Between chrome-untrusted://cloud-tab, which only draws the cloud page and
+// collects input, and the browser. The page never learns the bearer, the page
+// ID or the lease, and the browser checks everything it sends.
+module cloud_tab.mojom;
+
+interface PageHandlerFactory {
+  CreatePageHandler(pending_remote<Page> page,
+                    pending_receiver<PageHandler> handler);
+};
+
+enum InputType { kMouse, kWheel, kKey, kText, kRelease };
+enum InputAction { kMove, kDown, kUp };
+enum MouseButton { kNone, kLeft, kRight, kMiddle, kBack, kForward };
+
+struct InputEvent {
+  InputType type;
+  InputAction action;
+  // Fractions of the page area, 0 to just under 1.
+  double x;
+  double y;
+  MouseButton button;
+  int32 buttons;
+  int32 click_count;
+  int32 modifiers;
+  double delta_x;
+  double delta_y;
+  string key;
+  string code;
+  int32 key_code;
+  int32 location;
+  // What a key types, or committed input-method text.
+  string text;
+  array<string> commands;
+};
+
+// What is shown over the picture.
+enum CardKind {
+  kNone,
+  // A note; the picture stays live.
+  kNote,
+  // "Paused. Click to continue" over the last picture.
+  kPaused,
+  // The cloud is unavailable: Try again or open here.
+  kLost,
+  // A restored tab: continue in the cloud or open here.
+  kRestored,
+};
+
+interface PageHandler {
+  // The page area in CSS pixels and its scale.
+  SetViewport(int32 width, int32 height, double device_scale_factor);
+  // Asks for a one-use viewing ticket; answered by Page.SetStream.
+  RequestStream();
+  SendInput(array<InputEvent> events);
+  // Copies the cloud page's selection to this computer's clipboard.
+  CopySelection(bool cut);
+  // The person pasted `text` here.
+  Paste(string text);
+  AnswerDialog(string dialog_id, bool accept, string text);
+  // Continue, Try again, or a click on a paused tab.
+  Resume();
+  // Opens the address on this computer.
+  BringBack();
+};
+
+interface Page {
+  // `socket_url` is the worker's viewer socket, `ticket` opens it once.
+  SetStream(string socket_url, string ticket);
+  // Only frames of this document may be drawn; -1 blanks the picture.
+  SetDocument(int32 document_generation);
+  // False closes the socket and takes no input; the last picture stays.
+  SetLive(bool live);
+  ShowCard(CardKind kind, string text);
+  SetCursor(string cursor);
+  // Whether typing has a target on the cloud page.
+  SetEditable(bool editable);
+  // An empty ID closes the dialog. `site` is the host that asks.
+  ShowDialog(string dialog_id, string kind, string message,
+             string default_prompt, string site);
+};

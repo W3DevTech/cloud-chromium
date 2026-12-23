@@ -692,6 +692,7 @@ void CloudChromeLoginHandler::SignIn(SignInCallback callback) {
   }
   sign_in_callback_ = std::move(callback);
   last_sign_in_message_.clear();
+  message_names_sender_ = false;
   const auto origin = CurrentProductOrigin();
   if (!origin) {
     // No launch switches: this install's own sandbox from the launcher (D6).
@@ -2136,6 +2137,8 @@ void CloudChromeLoginHandler::OnLauncherSandbox(
     const cloud_chrome::launcher::SandboxStatus& status) {
   using Kind = cloud_chrome::launcher::SandboxStatus::Kind;
   last_system_id_ = status.install_id;
+  // The waitlist message already says what to send the operator.
+  message_names_sender_ = status.kind == Kind::kWaitlist;
   if (!sign_in_callback_) {
     return;  // Cancelled meanwhile.
   }
@@ -2185,8 +2188,9 @@ void CloudChromeLoginHandler::LastSignInMessage(
   auto* client = cloud_chrome::launcher::CloudLauncherClient::Get();
   std::move(callback).Run(
       last_sign_in_message_,
-      !last_system_id_.empty() ? last_system_id_
-                               : (client ? client->install_id() : ""));
+      message_names_sender_     ? std::string()
+      : !last_system_id_.empty() ? last_system_id_
+                                 : (client ? client->install_id() : ""));
 }
 
 std::optional<GURL> CloudChromeLoginHandler::CurrentProductOrigin() const {

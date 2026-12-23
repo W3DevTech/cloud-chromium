@@ -1,0 +1,17 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// The mark of a tab that runs in the cloud: an outlined cloud.
+
+CANVAS_DIMENSIONS, 24,
+STROKE, 2,
+MOVE_TO, 7, 19,
+H_LINE_TO, 17,
+CUBIC_TO, 19.49f, 19, 21.5f, 16.99f, 21.5f, 14.5f,
+CUBIC_TO, 21.5f, 12.1f, 19.7f, 10.2f, 17.6f, 10,
+CUBIC_TO, 16.9f, 7.1f, 14.5f, 5, 11.6f, 5,
+CUBIC_TO, 8.8f, 5, 6.5f, 7, 6.1f, 9.5f,
+CUBIC_TO, 3.9f, 9.8f, 2.2f, 11.9f, 2.2f, 14.2f,
+CUBIC_TO, 2.2f, 16.9f, 4.35f, 19, 7, 19,
+CLOSE

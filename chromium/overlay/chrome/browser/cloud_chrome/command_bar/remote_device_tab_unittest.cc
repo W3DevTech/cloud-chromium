@@ -315,18 +315,14 @@ TEST_F(RemoteDeviceTabTest, MoveNeverMovesAnOlderTabWhenTheNewOneIsNotActive) {
   EXPECT_TRUE(env_->move_source->list_requests.empty());
 }
 
-TEST_F(RemoteDeviceTabTest, MoveIsDisabledAndOpensNothingWithoutAMoveTransport) {
+TEST_F(RemoteDeviceTabTest, ThereIsNoMoveRowWithoutAMoveTransport) {
   EnableMove();
   env_->move_source_available = false;
-  env_->open_url_activates_new_tab = true;
   Show();
-  const CommandBarItem* row = FindKindTitle(
-      Query(), CommandBarItemKind::kRemoteTabMove, "Bug tracker");
-  ASSERT_NE(nullptr, row);
-  EXPECT_FALSE(row->enabled);
-  EXPECT_EQ("MOVE_UNAVAILABLE", std::string(DisabledReasonCode(row->disabled_reason)));
-  EXPECT_EQ(CommandBarErrorCode::kRowDisabled, Execute(row).error);
-  EXPECT_TRUE(env_->opened_urls.empty());
+  EXPECT_EQ(nullptr, FindKindTitle(Query(), CommandBarItemKind::kRemoteTabMove,
+                                   "Bug tracker"));
+  EXPECT_NE(nullptr, FindKindTitle(Query(), CommandBarItemKind::kRemoteTab,
+                                   "Bug tracker"));
 }
 
 TEST_F(RemoteDeviceTabTest, MoveFollowsTheStrongLeaseCheck) {

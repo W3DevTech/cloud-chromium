@@ -236,6 +236,20 @@ void CloudAccountService::BumpGeneration() {
 // --- Loading and saving the encrypted session ---
 
 void CloudAccountService::Start() {
+  if (launcher::CloudLauncherClient* client =
+          launcher::CloudLauncherClient::Get()) {
+    // The waitlist message names the account the operator has to approve.
+    client->SetAccountNameCallback(base::BindRepeating(
+        [](base::WeakPtr<CloudAccountService> service) {
+          launcher::CloudLauncherClient::AccountName account;
+          if (service && service->signed_in()) {
+            account.name = service->email();
+            account.linked = service->linked();
+          }
+          return account;
+        },
+        weak_factory_.GetWeakPtr()));
+  }
   if (loading_ || loaded_) {
     return;
   }

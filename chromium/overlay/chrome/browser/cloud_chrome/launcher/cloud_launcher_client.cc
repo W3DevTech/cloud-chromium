@@ -9,7 +9,11 @@
 
 #include "base/base64.h"
 #include "base/command_line.h"
+#include "base/compiler_specific.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/rand_util.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/json/json_reader.h"
 #include "base/strings/string_util.h"
 #include "base/uuid.h"
@@ -21,6 +25,10 @@
 #include "components/os_crypt/async/common/encryptor.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/network_service_instance.h"
+#include "net/base/net_errors.h"
+#include "net/base/network_change_notifier.h"
+#include "services/network/public/cpp/network_connection_tracker.h"
 #include "net/base/load_flags.h"
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
@@ -43,7 +51,8 @@ constexpr char kLauncherOriginSwitch[] =
     "cloudchromium-launcher-origin-for-testing";
 constexpr char kWorkerHostSuffix[] = ".on.boat.dev";
 
-constexpr int kMaxPolls = 90;  // About three minutes at the usual 2 s.
+// Waits between failed attempts, in retry units (seconds); the last repeats.
+constexpr int kBackoff[] = {1, 2, 4, 8, 15};
 constexpr size_t kMaxBodyBytes = 16 * 1024;
 
 constexpr net::NetworkTrafficAnnotationTag kLauncherTrafficAnnotation =
@@ -68,6 +77,28 @@ constexpr net::NetworkTrafficAnnotationTag kLauncherTrafficAnnotation =
           policy_exception_justification:
             "CloudChromium development builds have no policy for this yet."
         })");
+
+bool IsRetryableStatus(int status) {
+  return status == -1 || status == 408 || status == 425 || status >= 500;
+}
+
+// The connection was never made, so the launcher did not see the request.
+bool NeverSent(int net_error) {
+  switch (net_error) {
+    case net::ERR_ADDRESS_UNREACHABLE:
+    case net::ERR_CONNECTION_FAILED:
+    case net::ERR_CONNECTION_REFUSED:
+    case net::ERR_CONNECTION_TIMED_OUT:
+    case net::ERR_INTERNET_DISCONNECTED:
+    case net::ERR_NAME_NOT_RESOLVED:
+    case net::ERR_NAME_RESOLUTION_FAILED:
+    case net::ERR_PROXY_CONNECTION_FAILED:
+    case net::ERR_TUNNEL_CONNECTION_FAILED:
+      return true;
+    default:
+      return net::IsCertificateError(net_error);
+  }
+}
 
 bool IsLoopback(const GURL& url) {
   return url.SchemeIs("http") && (url.host() == "127.0.0.1" ||
@@ -136,16 +167,8 @@ void CloudLauncherClient::EnsureSandbox(Callback callback) {
   if (step_ != Step::kIdle) {
     return;  // The running request answers every waiting caller.
   }
-  polls_ = 0;
-  reregistered_ = false;
   register_only_ = false;
-  if (encryptor_) {
-    Continue();
-    return;
-  }
-  step_ = Step::kLoading;
-  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(
-      &CloudLauncherClient::OnEncryptor, weak_factory_.GetWeakPtr()));
+  StartRun();
 }
 
 void CloudLauncherClient::EnsureRegistered(RegisteredCallback callback) {
@@ -156,9 +179,16 @@ void CloudLauncherClient::EnsureRegistered(RegisteredCallback callback) {
     }
     return;  // Otherwise answered once the running request knows the token.
   }
-  polls_ = 0;
-  reregistered_ = false;
   register_only_ = true;
+  StartRun();
+}
+
+void CloudLauncherClient::StartRun() {
+  reregistered_ = false;
+  registration_unsure_ = false;
+  failures_ = 0;
+  cause_ = Cause::kUnreachable;
+  deadline_ = base::TimeTicks::Now() + run_budget_;
   if (encryptor_) {
     Continue();
     return;
@@ -218,6 +248,9 @@ void CloudLauncherClient::ContinueWithToken() {
 
 void CloudLauncherClient::Register() {
   step_ = Step::kRegistering;
+  if (FailIfOffline()) {
+    return;
+  }
   // The site serves every route with a trailing slash (Astro
   // trailingSlash: "always"); the bare path is a 308 this client refuses.
   Post("/api/installs/", std::string(),
@@ -225,19 +258,33 @@ void CloudLauncherClient::Register() {
                       weak_factory_.GetWeakPtr()));
 }
 
-void CloudLauncherClient::OnRegistered(std::optional<std::string> body,
-                                       int status) {
-  if (status == 429) {
+void CloudLauncherClient::OnRegistered(Reply reply) {
+  if (reply.status == 429) {
     Fail("The cloud service is not taking new installs today. Try tomorrow.");
     return;
   }
+  // Registering is not idempotent and has a daily cap. After a timeout, a
+  // dropped connection or a server error the launcher may have made the
+  // install already, so that is tried only once more in a run.
+  if (IsRetryableStatus(reply.status)) {
+    if (reply.maybe_handled && std::exchange(registration_unsure_, true)) {
+      FailForCause();
+      return;
+    }
+    Retry(Cause::kUnreachable, reply.retry_after_seconds,
+          base::BindOnce(&CloudLauncherClient::Register,
+                         weak_factory_.GetWeakPtr()));
+    return;
+  }
   std::optional<base::DictValue> dict =
-      body ? base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC)
-           : std::nullopt;
+      reply.body
+          ? base::JSONReader::ReadDict(*reply.body, base::JSON_PARSE_RFC)
+          : std::nullopt;
   const std::string* id = dict ? dict->FindString("installId") : nullptr;
   const std::string* token = dict ? dict->FindString("installToken") : nullptr;
   std::string ciphertext;
-  if (status != 201 || !id || !token || !base::Uuid::ParseLowercase(*id).is_valid() ||
+  if (reply.status != 201 || !id || !token ||
+      !base::Uuid::ParseLowercase(*id).is_valid() ||
       !base::StartsWith(*token, "cci_") || !encryptor_ ||
       !encryptor_->EncryptString(*token, &ciphertext)) {
     Fail("Could not register this browser with the cloud service.");
@@ -248,40 +295,50 @@ void CloudLauncherClient::OnRegistered(std::optional<std::string> body,
     local_state->SetString(kInstallTokenPref, base::Base64Encode(ciphertext));
   }
   install_token_ = *token;
+  failures_ = 0;
   ContinueWithToken();
 }
 
 void CloudLauncherClient::RequestSandbox() {
   step_ = Step::kRequesting;
+  if (FailIfOffline()) {
+    return;
+  }
   Post("/api/sandbox/", install_token_,
        base::BindOnce(&CloudLauncherClient::OnSandbox,
                       weak_factory_.GetWeakPtr()));
 }
 
-void CloudLauncherClient::OnSandbox(std::optional<std::string> body,
-                                    int status) {
-  if (status == 401 && !reregistered_) {
+void CloudLauncherClient::OnSandbox(Reply reply) {
+  if (reply.status == 401 && !reregistered_) {
     // The launcher no longer knows this install; start over once.
     reregistered_ = true;
     ClearCredentials();
     Register();
     return;
   }
+  auto again = base::BindOnce(&CloudLauncherClient::RequestSandbox,
+                              weak_factory_.GetWeakPtr());
+  // The body's state counts whatever the status: "busy" arrives as a 503.
   std::optional<base::DictValue> dict =
-      body ? base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC)
-           : std::nullopt;
+      reply.body
+          ? base::JSONReader::ReadDict(*reply.body, base::JSON_PARSE_RFC)
+          : std::nullopt;
   const std::string* state = dict ? dict->FindString("state") : nullptr;
   if (!state) {
-    Fail("The cloud service did not answer. Try again in a moment.");
+    if (IsRetryableStatus(reply.status) || reply.status == 429 ||
+        reply.status == 200) {
+      Retry(Cause::kUnreachable, reply.retry_after_seconds, std::move(again));
+      return;
+    }
+    Fail("The cloud service refused this request. Try again later.");
     return;
   }
   if (*state == "waitlist") {
     SandboxStatus result;
     result.kind = SandboxStatus::Kind::kWaitlist;
     result.install_id = install_id();
-    result.message =
-        "This browser is waiting for approval. Send its system ID to the "
-        "CloudChromium operator.";
+    result.message = WaitlistMessage();
     Finish(std::move(result));
     return;
   }
@@ -306,21 +363,80 @@ void CloudLauncherClient::OnSandbox(std::optional<std::string> body,
     return;
   }
   // starting, busy, stopped: ask again (a POST also starts a stopped one).
-  if (++polls_ > kMaxPolls) {
-    Fail("Your cloud browser is taking too long to start. Try again.");
-    return;
-  }
-  const int retry_seconds =
-      std::clamp(dict->FindInt("retryAfterSeconds").value_or(2), 1, 30);
-  retry_timer_.Start(FROM_HERE, base::Seconds(retry_seconds),
-                     base::BindOnce(&CloudLauncherClient::RequestSandbox,
-                                    weak_factory_.GetWeakPtr()));
+  failures_ = 0;
+  Retry(*state == "busy" ? Cause::kBusy : Cause::kStarting,
+        std::clamp(dict->FindInt("retryAfterSeconds").value_or(2), 1, 30),
+        std::move(again));
 }
 
-void CloudLauncherClient::Post(
-    const std::string& path,
-    const std::string& bearer,
-    base::OnceCallback<void(std::optional<std::string>, int)> done) {
+void CloudLauncherClient::Retry(Cause cause,
+                                std::optional<int> retry_after_seconds,
+                                base::OnceClosure attempt) {
+  cause_ = cause;
+  base::TimeDelta delay;
+  if (retry_after_seconds) {
+    delay = retry_unit_ * std::clamp(*retry_after_seconds, 1, 30);
+  } else {
+    const int step = std::min<int>(failures_++, std::size(kBackoff) - 1);
+    // Jitter of 20% either way, so many browsers do not return at once.
+    delay = retry_unit_ * UNSAFE_TODO(kBackoff[step]) *
+            (0.8 + 0.4 * base::RandDouble());
+  }
+  if (base::TimeTicks::Now() + delay >= deadline_) {
+    FailForCause();
+    return;
+  }
+  retry_timer_.Start(FROM_HERE, delay, std::move(attempt));
+}
+
+void CloudLauncherClient::FailForCause() {
+  switch (cause_) {
+    case Cause::kUnreachable:
+      Fail("Could not reach the cloud service. Try again in a moment.");
+      return;
+    case Cause::kBusy:
+      Fail("The cloud service is busy. Try again in a few minutes.");
+      return;
+    case Cause::kStarting:
+      Fail("Your cloud browser is taking too long to start. Try again.");
+      return;
+  }
+}
+
+bool CloudLauncherClient::FailIfOffline() {
+  auto type = net::NetworkChangeNotifier::CONNECTION_UNKNOWN;
+  // Answers at once when the type is known; an unknown one is not offline.
+  if (content::GetNetworkConnectionTracker()->GetConnectionType(
+          &type, base::DoNothing()) &&
+      type == net::NetworkChangeNotifier::CONNECTION_NONE) {
+    Fail("You are offline.");
+    return true;
+  }
+  return false;
+}
+
+std::string CloudLauncherClient::WaitlistMessage() const {
+  const AccountName account = account_name_callback_
+                                  ? account_name_callback_.Run()
+                                  : AccountName();
+  if (account.name.empty()) {
+    return "This browser is waiting for approval. Send its system ID " +
+           install_id() + " to the CloudChromium operator.";
+  }
+  if (account.linked) {
+    return "Your account " + account.name +
+           " is waiting for approval. Send this email address to the "
+           "CloudChromium operator.";
+  }
+  return "Your account " + account.name +
+         " is waiting for approval. Send this email address and the system "
+         "ID " +
+         install_id() + " to the CloudChromium operator.";
+}
+
+void CloudLauncherClient::Post(const std::string& path,
+                               const std::string& bearer,
+                               ReplyCallback done) {
   auto request = std::make_unique<network::ResourceRequest>();
   request->url = launcher_origin_.Resolve(path);
   request->method = "POST";
@@ -338,7 +454,9 @@ void CloudLauncherClient::Post(
                                              kLauncherTrafficAnnotation);
   loader_->AttachStringForUpload("{}", "application/json");
   loader_->SetAllowHttpErrorResults(true);
-  loader_->SetTimeoutDuration(base::Seconds(30));
+  loader_->SetTimeoutDuration(std::clamp(deadline_ - base::TimeTicks::Now(),
+                                         base::Milliseconds(1),
+                                         request_timeout_));
   loader_->DownloadToString(
       g_browser_process->shared_url_loader_factory().get(),
       base::BindOnce(&CloudLauncherClient::OnPostComplete,
@@ -346,15 +464,24 @@ void CloudLauncherClient::Post(
       kMaxBodyBytes);
 }
 
-void CloudLauncherClient::OnPostComplete(
-    base::OnceCallback<void(std::optional<std::string>, int)> done,
-    std::optional<std::string> body) {
-  int status = -1;
-  if (loader_ && loader_->ResponseInfo() && loader_->ResponseInfo()->headers) {
-    status = loader_->ResponseInfo()->headers->response_code();
+void CloudLauncherClient::OnPostComplete(ReplyCallback done,
+                                         std::optional<std::string> body) {
+  Reply reply;
+  const auto* head = loader_->ResponseInfo();
+  reply.maybe_handled = head || !NeverSent(loader_->NetError());
+  // Headers without a whole body count as no response.
+  if (head && head->headers && body) {
+    reply.status = head->headers->response_code();
+    int seconds = 0;
+    if (std::optional<std::string> value =
+            head->headers->GetNormalizedHeader("retry-after");
+        value && base::StringToInt(*value, &seconds) && seconds > 0) {
+      reply.retry_after_seconds = seconds;
+    }
   }
+  reply.body = std::move(body);
   loader_.reset();
-  std::move(done).Run(std::move(body), status);
+  std::move(done).Run(std::move(reply));
 }
 
 void CloudLauncherClient::Fail(std::string message) {

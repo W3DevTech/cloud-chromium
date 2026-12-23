@@ -1778,11 +1778,11 @@ IN_PROC_BROWSER_TEST_F(CommandBarLabsBrowserTest, SpacesOnByDefaultOpenBarOnCmdT
 }
 
 // With Labs on, the experimental cloud features that cannot work yet are shown
-// disabled with a reason, not hidden and not pretending to work: the cloud rows report
-// CLOUD_TABS_UNAVAILABLE, the Move row MOVE_UNAVAILABLE, Sign in and Take over
-// with their stable codes, and executing any of them is refused.
+// disabled with a reason, not pretending to work: the cloud rows report
+// CLOUD_TABS_UNAVAILABLE, Sign in and Take over their stable codes, and
+// executing any of them is refused. The Move row is left out.
 IN_PROC_BROWSER_TEST_F(CommandBarLabsBrowserTest,
-                       LabsOnShowsDisabledCloudAndMoveRowsWithReasons) {
+                       LabsOnShowsDisabledCloudRowsAndNoMoveRow) {
   const std::string space_id = CreateLocalSpace();
   ASSERT_FALSE(space_id.empty());
   BrowserWindowInterface* window = WindowOf(space_id);
@@ -1811,15 +1811,9 @@ IN_PROC_BROWSER_TEST_F(CommandBarLabsBrowserTest,
             DisabledReasonCode(cloud->disabled_reason));
   EXPECT_FALSE(cloud->disabled_explanation.empty());
 
-  // Move: present, disabled, with the pointer to what exists instead.
-  const CommandBarItem* move =
-      FindRow(*snapshot, CommandBarItemKind::kSpaceMoveTab,
-              "Move this tab to a Cloud Space");
-  ASSERT_NE(move, nullptr);
-  EXPECT_FALSE(move->enabled);
-  EXPECT_EQ(CommandBarDisabledReason::kMoveUnavailable, move->disabled_reason);
-  EXPECT_EQ("MOVE_UNAVAILABLE", DisabledReasonCode(move->disabled_reason));
-  EXPECT_FALSE(move->disabled_explanation.empty());
+  // Move: the bar cannot move yet, so there is no row for it.
+  EXPECT_EQ(nullptr, FindRow(*snapshot, CommandBarItemKind::kSpaceMoveTab,
+                             "Move this tab to a Cloud Space"));
 
   // Sign in: disabled with its stable reason.
   const CommandBarItem* sign_in = FindFirstRow(*snapshot, CommandBarItemKind::kSignIn);
@@ -1832,7 +1826,7 @@ IN_PROC_BROWSER_TEST_F(CommandBarLabsBrowserTest,
   // Executing any of them is refused with the row's own reason.
   const uint64_t show_id = bar->show_id();
   for (const CommandBarItem* row :
-       std::vector{cloud, move, sign_in}) {
+       std::vector{cloud, sign_in}) {
     SCOPED_TRACE(row->title);
     const CommandBarService::ExecuteResult result =
         bar->Execute(show_id, row->id);

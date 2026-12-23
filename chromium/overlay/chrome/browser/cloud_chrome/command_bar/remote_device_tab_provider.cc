@@ -69,7 +69,8 @@ std::vector<CommandBarRow> RemoteDeviceTabProvider::Provide(
   // this show and a Space paired with a product Space.
   const MoveSessionView* move = context.move;
   const bool offer_move =
-      move && move->source_present && context.facts->binding.has_value();
+      move && move->source_present && move->source_available &&
+      context.facts->binding.has_value();
   const CommandBarLeaseDecision move_decision =
       CommandBarLeasePolicy::Evaluate(*context.facts,
                                       CommandBarAction::kMoveTabToCloud);
@@ -124,14 +125,7 @@ std::vector<CommandBarRow> RemoteDeviceTabProvider::Provide(
     if (offer_move) {
       CommandBarRow move_row = MakeRow(CommandBarItemKind::kRemoteTabMove, tab,
                                        *context.current_space_id);
-      // Precedence as for the Move entry row: what the build cannot do, then
-      // the lease.
-      if (!move->source_available) {
-        Disable(move_row, CommandBarDisabledReason::kMoveUnavailable,
-                "Moving a tab needs a Cloud sign-in that the command bar "
-                "cannot use yet. Use the Move panel on "
-                "chrome://cloud-chrome-remote.");
-      } else if (!move_decision.allowed) {
+      if (!move_decision.allowed) {
         Disable(move_row, move_decision.reason,
                 "You need a current control lease on this Space to move a "
                 "tab.");

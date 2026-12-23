@@ -1,0 +1,36 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//mojo/public/tools/bindings/mojom.gni")
+
+assert(!is_android)
+
+source_set("cloud_tab") {
+  sources = [
+    "cloud_tab_ui.cc",
+    "cloud_tab_ui.h",
+  ]
+
+  public_deps = [
+    ":mojo_bindings",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+    "//ui/webui",
+  ]
+
+  deps = [
+    "//base",
+    "//chrome/browser/cloud_chrome:cloud_browsing",
+    "//chrome/browser/cloud_chrome:cloud_tabs",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/resources/cloud_tab:resources",
+    "//content/public/common",
+    "//services/network/public/mojom",
+  ]
+}
+
+mojom("mojo_bindings") {
+  sources = [ "cloud_tab.mojom" ]
+  webui_module_path = "/"
+}

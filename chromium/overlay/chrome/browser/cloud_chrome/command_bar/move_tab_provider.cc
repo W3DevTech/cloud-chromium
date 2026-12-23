@@ -86,7 +86,9 @@ std::vector<CommandBarRow> ProvideEntry(
   const MoveSessionView& move = *context.move;
   // Only a paired Space has a source Space on the server; an unpaired Space
   // gets no Move row at all, like the control rows.
-  if (!move.source_present || !context.facts->binding) {
+  // A build that cannot move from the bar gets no row either.
+  if (!move.source_present || !context.facts->binding ||
+      !move.source_available) {
     return rows;
   }
   CommandBarRow row = MakeRow(
@@ -96,12 +98,8 @@ std::vector<CommandBarRow> ProvideEntry(
       *context.current_space_id);
   const CommandBarLeaseDecision decision = CommandBarLeasePolicy::Evaluate(
       *context.facts, CommandBarAction::kMoveTabToCloud);
-  // Precedence: what the build cannot do at all, then the tab, then the lease.
-  if (!move.source_available) {
-    Disable(row, CommandBarDisabledReason::kMoveUnavailable,
-            "Moving a tab needs a Cloud sign-in that the command bar cannot "
-            "use yet. Use the Move panel on chrome://cloud-chrome-remote.");
-  } else if (!move.current_tab || !IsMovableUrl(move.current_tab->url)) {
+  // Precedence: the tab, then the lease.
+  if (!move.current_tab || !IsMovableUrl(move.current_tab->url)) {
     Disable(row, CommandBarDisabledReason::kMoveNoEligibleTab,
             "Only http and https pages can move. Open a website tab first.");
   } else if (!decision.allowed) {

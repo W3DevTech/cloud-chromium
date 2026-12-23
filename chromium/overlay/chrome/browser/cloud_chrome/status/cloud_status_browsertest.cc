@@ -3,9 +3,9 @@
 // found in the LICENSE file.
 
 // Browser tests for QA-04: the chrome://cloud-chrome-status checklist and the
-// Space sidebar badge and first-run hint. The status page must load with Labs
+// Space sidebar header button and first-run hint. The status page must load with Labs
 // on, reflect a forced failure (command bar forced off), and not exist at all
-// with Labs off. The badge opens the page; the hint appears once and is
+// with Labs off. The button opens the page; the hint appears once and is
 // dismissed for good.
 
 #include <optional>
@@ -28,6 +28,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+#include "chrome/browser/ui/views/tabs/shared/tab_strip_combo_button.h"
+#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -40,6 +42,7 @@
 #include "content/public/test/browser_test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/views/controls/button/button_controller.h"
+#include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
@@ -218,27 +221,77 @@ IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest,
   EXPECT_NE(std::string::npos, active_space->detail.find("no active lease"));
 }
 
-// Step 4: the sidebar badge opens the status page in the same window.
-IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest, BadgeOpensStatusPage) {
+// Step 4: the sidebar header button, just after the collapse button, opens the
+// status page in the same window.
+IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest, HeaderButtonOpensStatusPage) {
   VerticalTabStripRegionView* region = region_view();
   ASSERT_TRUE(region);
   EXPECT_TRUE(region->space_layout());
-  ::views::View* badge = region->cloud_status_badge_for_testing();
-  ASSERT_TRUE(badge);
-  EXPECT_TRUE(badge->GetVisible());
+  auto* button = ::views::AsViewClass<::views::LabelButton>(
+      region->cloud_status_button_for_testing());
+  ASSERT_TRUE(button);
+  region->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_TRUE(button->IsDrawn());
+  EXPECT_EQ(u"Cloud browsing status",
+            button->GetViewAccessibility().GetCachedName());
+  EXPECT_EQ(u"Open Cloud browsing status", button->GetTooltipText());
+  // The "Cloud browsing: on" text is gone.
+  EXPECT_TRUE(button->GetText().empty());
+
+  VerticalTabStripTopContainer* header = region->GetTopContainer();
+  ::views::View* collapse = header->GetCollapseButton();
+  EXPECT_EQ(button->parent(), header);
+  EXPECT_GE(button->x(), collapse->bounds().right());
+  EXPECT_LE(button->x() - collapse->bounds().right(), 8);
+  EXPECT_EQ(button->y(), collapse->y());
+  EXPECT_FALSE(button->bounds().Intersects(header->GetComboButton()->bounds()));
+  EXPECT_FALSE(
+      header->IsPositionInWindowCaption(button->bounds().CenterPoint()));
 
   const int tabs_before = browser()->tab_strip_model()->count();
-  ::views::AsViewClass<::views::LabelButton>(badge)
-      ->button_controller()
-      ->NotifyClick();
+  button->button_controller()->NotifyClick();
   ASSERT_TRUE(base::test::RunUntil([&] {
     return browser()->tab_strip_model()->count() == tabs_before + 1 &&
-           browser()->tab_strip_model()
-               ->GetActiveWebContents()
-               ->GetLastCommittedURL() == GURL(kStatusUrl);
+           browser()
+                   ->tab_strip_model()
+                   ->GetActiveWebContents()
+                   ->GetLastCommittedURL() == GURL(kStatusUrl);
   }));
-  EXPECT_TRUE(
-      browser()->tab_strip_model()->GetActiveWebContents()->GetWebUI());
+  EXPECT_TRUE(browser()->tab_strip_model()->GetActiveWebContents()->GetWebUI());
+}
+
+// With window controls in the sidebar's top corner (macOS) and at the minimum
+// width, the header buttons wrap below them without overlapping each other.
+IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest,
+                       HeaderButtonsDoNotOverlapWhenNarrow) {
+  VerticalTabStripRegionView* region = region_view();
+  VerticalTabStripTopContainer* header = region->GetTopContainer();
+  ::views::View* button = region->cloud_status_button_for_testing();
+  ASSERT_TRUE(button);
+  constexpr int kCaptionWidth = 80;
+  for (int width : {176, 209, 300}) {
+    SCOPED_TRACE(width);
+    header->SetToolbarHeightForLayout(40);
+    header->SetCaptionButtonWidthForLayout(kCaptionWidth);
+    header->SetBoundsRect(gfx::Rect(0, 0, width, 100));
+    header->DeprecatedLayoutImmediately();
+    const gfx::Rect collapse = header->GetCollapseButton()->bounds();
+    const gfx::Rect cloud = button->bounds();
+    const gfx::Rect combo = header->GetComboButton()->bounds();
+    EXPECT_FALSE(cloud.Intersects(collapse));
+    EXPECT_FALSE(cloud.Intersects(combo));
+    EXPECT_FALSE(collapse.Intersects(combo));
+    EXPECT_LE(cloud.right(), width);
+    // The cloud button stays just after the collapse button.
+    EXPECT_EQ(cloud.y(), collapse.y());
+    EXPECT_GE(cloud.x(), collapse.right());
+    EXPECT_LE(cloud.x() - collapse.right(), 8);
+    // Nothing is under the window controls.
+    // The buttons are padded: allow their 4px of transparent edge.
+    const gfx::Rect caption(0, 0, kCaptionWidth, 36);
+    EXPECT_FALSE(caption.Intersects(collapse));
+    EXPECT_FALSE(caption.Intersects(cloud));
+  }
 }
 
 // Step 5: the first-run hint appears once, then dismissal persists.
@@ -276,7 +329,7 @@ IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest,
   ASSERT_TRUE(new_region);
   ASSERT_TRUE(new_region->cloud_status_hint_for_testing());
   EXPECT_FALSE(new_region->cloud_status_hint_for_testing()->GetVisible());
-  EXPECT_TRUE(new_region->cloud_status_badge_for_testing());
+  EXPECT_TRUE(new_region->cloud_status_button_for_testing());
 }
 
 // A forced failure (the command bar feature turned off) is reflected on the
@@ -310,8 +363,8 @@ IN_PROC_BROWSER_TEST_F(CloudStatusCommandBarDisabledBrowserTest,
   EXPECT_NE(std::string::npos, command_bar->reason.find("CloudChromeCommandBar"));
 }
 
-// With Labs off the page is not registered and the sidebar has no Cloud
-// browsing badge. Spaces are on by default, so the window still uses the Space
+// With Labs off the page is not registered and the sidebar header has no
+// Cloud browsing button. Spaces are on by default, so the window still uses the Space
 // layout and shows the first-run Spaces hint.
 class CloudStatusLabsOffBrowserTest : public InProcessBrowserTest {
  protected:
@@ -322,7 +375,7 @@ class CloudStatusLabsOffBrowserTest : public InProcessBrowserTest {
 };
 
 IN_PROC_BROWSER_TEST_F(CloudStatusLabsOffBrowserTest,
-                       PageIsNotRegisteredAndNoBadge) {
+                       PageIsNotRegisteredAndNoButton) {
   EXPECT_EQ(nullptr, content::WebUIConfigMap::GetInstance().GetConfig(
                          browser()->GetProfile(), GURL(kStatusUrl)));
 
@@ -331,12 +384,34 @@ IN_PROC_BROWSER_TEST_F(CloudStatusLabsOffBrowserTest,
       view->vertical_tab_strip_region_view_for_testing();
   ASSERT_TRUE(region);
   EXPECT_TRUE(region->space_layout());
-  EXPECT_EQ(nullptr, region->cloud_status_badge_for_testing());
+  ::views::View* button = region->cloud_status_button_for_testing();
+  ASSERT_TRUE(button);
+  region->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_FALSE(button->GetVisible());
   ASSERT_TRUE(region->cloud_status_hint_for_testing());
   EXPECT_TRUE(region->cloud_status_hint_for_testing()->GetVisible());
+
+  // Turning cloud browsing on and off in Labs shows and hides it at once.
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetBoolean(prefs::kCloudChromeBrowsingEnabled, true);
+  region->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_TRUE(button->IsDrawn());
+  EXPECT_GT(button->width(), 0);
+  // It works without a relaunch.
+  ::views::AsViewClass<::views::LabelButton>(button)
+      ->button_controller()
+      ->NotifyClick();
+  content::WebContents* status_page =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  EXPECT_TRUE(content::WaitForLoadStop(status_page));
+  EXPECT_EQ(GURL(kStatusUrl), status_page->GetLastCommittedURL());
+  EXPECT_TRUE(status_page->GetWebUI());
+  prefs->SetBoolean(prefs::kCloudChromeBrowsingEnabled, false);
+  region->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_FALSE(button->GetVisible());
 }
 
-// With Spaces off as well there is no Space layout, so neither the badge nor
+// With Spaces off as well there is no Space layout, so neither the button nor
 // the hint exists.
 class CloudStatusSpacesOffBrowserTest : public InProcessBrowserTest {
  protected:
@@ -346,7 +421,7 @@ class CloudStatusSpacesOffBrowserTest : public InProcessBrowserTest {
   }
 };
 
-IN_PROC_BROWSER_TEST_F(CloudStatusSpacesOffBrowserTest, NoBadgeOrHint) {
+IN_PROC_BROWSER_TEST_F(CloudStatusSpacesOffBrowserTest, NoButtonOrHint) {
   EXPECT_EQ(nullptr, content::WebUIConfigMap::GetInstance().GetConfig(
                          browser()->GetProfile(), GURL(kStatusUrl)));
 
@@ -355,7 +430,7 @@ IN_PROC_BROWSER_TEST_F(CloudStatusSpacesOffBrowserTest, NoBadgeOrHint) {
       view->vertical_tab_strip_region_view_for_testing();
   ASSERT_TRUE(region);
   EXPECT_FALSE(region->space_layout());
-  EXPECT_EQ(nullptr, region->cloud_status_badge_for_testing());
+  EXPECT_EQ(nullptr, region->cloud_status_button_for_testing());
   EXPECT_EQ(nullptr, region->cloud_status_hint_for_testing());
 }
 

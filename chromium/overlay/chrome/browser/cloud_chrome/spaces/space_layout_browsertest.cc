@@ -52,6 +52,7 @@
 #include "chrome/browser/ui/startup/startup_browser_creator.h"
 #include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
 #include "chrome/browser/ui/startup/startup_types.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -63,6 +64,9 @@
 #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_view.h"
+#include "chrome/browser/ui/views/tabs/shared/tab_strip_combo_button.h"
+#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
 #include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
@@ -76,6 +80,7 @@
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/core/session_types.h"
+#include "components/split_tabs/split_tab_visual_data.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -85,6 +90,8 @@
 #include "net/base/net_errors.h"
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkRRect.h"
 #include "ui/actions/actions.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/base_window.h"
@@ -122,6 +129,16 @@ void PauseForRecording() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE, loop.QuitClosure(), base::Milliseconds(ms));
   loop.Run();
+}
+
+void FindTabViews(::views::View* root, std::vector<TabView*>& tabs) {
+  if (auto* tab = ::views::AsViewClass<TabView>(root)) {
+    tabs.push_back(tab);
+    return;
+  }
+  for (::views::View* child : root->children()) {
+    FindTabViews(child, tabs);
+  }
 }
 
 PinnedTabContainerView* FindPinnedContainer(::views::View* root) {
@@ -366,6 +383,20 @@ IN_PROC_BROWSER_TEST_F(SpaceLayoutSpacesOffBrowserTest, WindowIsStock) {
   EXPECT_FALSE(view->HandleSpaceLayoutAccelerator(
       ui::Accelerator(ui::VKEY_S, ui::EF_ALT_DOWN)));
   EXPECT_FALSE(view->IsSpacesOverviewOpen());
+
+  // The stock vertical tab strip has no Space look or header button.
+  controller->SetVerticalTabsEnabled(true);
+  ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
+  VerticalTabStripRegionView* sidebar =
+      view->vertical_tab_strip_region_view_for_testing();
+  std::vector<TabView*> tabs;
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    view->GetWidget()->LayoutRootViewIfNecessary();
+    tabs.clear();
+    FindTabViews(sidebar, tabs);
+    return tabs.size() == 2u && tabs[1]->height() == 30;
+  }));
+  EXPECT_FALSE(sidebar->cloud_status_button_for_testing());
 }
 
 // Spaces off: no contents card, and the leading-edge peek strip does not exist.
@@ -381,7 +412,7 @@ IN_PROC_BROWSER_TEST_F(SpaceLayoutSpacesOffBrowserTest, ContentsAreStock) {
 }
 
 // Spaces off: the new tab command keeps the upstream placement (appended after
-// the last tab), not the pinned-tab-first Space placement.
+// the last tab).
 IN_PROC_BROWSER_TEST_F(SpaceLayoutSpacesOffBrowserTest, NewTabKeepsStockPlacement) {
   TabStripModel* model = browser()->tab_strip_model();
   ASSERT_TRUE(
@@ -644,19 +675,17 @@ IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, ContentsCardRemovedInFullscreen) 
 }
 
 IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
-                       NewTabButtonSitsAboveTheTabListAndInsertsAfterPinned) {
+                       NewTabButtonIsPinnedToTheBottomAndAppends) {
   BrowserView* view = view_for(browser());
   TabStripModel* model = browser()->tab_strip_model();
 
   // Two pinned tiles at the top of the sidebar, unpinned tabs below.
   for (int i = 0; i < 3; ++i) {
-    ASSERT_TRUE(AddTabAtIndex(0, GURL("about:blank"),
-                              ui::PAGE_TRANSITION_TYPED));
+    ASSERT_TRUE(
+        AddTabAtIndex(0, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
   }
   model->SetTabPinned(0, true);
   model->SetTabPinned(1, true);
-  view->GetWidget()->LayoutRootViewIfNecessary();
-  PauseForRecording();
 
   VerticalTabStripRegionView* sidebar =
       view->vertical_tab_strip_region_view_for_testing();
@@ -665,38 +694,118 @@ IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
   ASSERT_TRUE(tab_strip);
   ::views::View* button = tab_strip->space_new_tab_button_for_testing();
   ASSERT_TRUE(button);
-  EXPECT_TRUE(button->GetVisible());
   ::views::ScrollView* pinned_scroll =
       tab_strip->GetPinnedTabsScrollViewForTesting();
   ::views::ScrollView* unpinned_scroll =
       tab_strip->GetUnpinnedTabsScrollViewForTesting();
-  ASSERT_TRUE(pinned_scroll);
-  ASSERT_TRUE(unpinned_scroll);
-  // The button is below the pinned grid and above the unpinned tab list.
-  EXPECT_GE(button->bounds().y(), pinned_scroll->bounds().bottom());
-  EXPECT_LE(button->bounds().bottom(), unpinned_scroll->bounds().y());
 
-  // The stock insertion (chrome::NewTab) lands at the top of the unpinned
-  // list, right after the pinned tabs.
-  const int pinned_count = model->IndexOfFirstNonPinnedTab();
-  ASSERT_EQ(2, pinned_count);
-  const int count_before_new_tab = model->count();
+  // With a short list the button is at the bottom of the sidebar, not right
+  // below the tabs, also while the first-run hint card is showing.
+  auto button_at_bottom = [&] {
+    view->GetWidget()->LayoutRootViewIfNecessary();
+    const int room_below =
+        sidebar->height() - ::views::View::ConvertRectToTarget(
+                                tab_strip, sidebar, button->bounds())
+                                .bottom();
+    return button->height() == 34 &&
+           button->bounds().bottom() == tab_strip->height() &&
+           room_below >= 0 && room_below <= 32;
+  };
+  ASSERT_TRUE(base::test::RunUntil(button_at_bottom));
+  EXPECT_TRUE(button->GetVisible());
+  EXPECT_GE(unpinned_scroll->bounds().y(), pinned_scroll->bounds().bottom());
+  EXPECT_GT(button->bounds().y(), unpinned_scroll->bounds().bottom() + 100);
+  // The button is clickable; the empty room above it still moves the window.
+  EXPECT_FALSE(
+      sidebar->IsPositionInWindowCaption(::views::View::ConvertPointToTarget(
+          tab_strip, sidebar, button->bounds().CenterPoint())));
+  EXPECT_TRUE(
+      sidebar->IsPositionInWindowCaption(::views::View::ConvertPointToTarget(
+          tab_strip, sidebar,
+          gfx::Point(button->bounds().CenterPoint().x(), button->y() - 50))));
+  PauseForRecording();
+
+  // A short window squeezes the list, not the button.
+  const gfx::Size window_size = view->GetWidget()->GetSize();
+  view->GetWidget()->SetSize(gfx::Size(window_size.width(), 440));
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return view->GetWidget()->GetSize().height() == 440 && button_at_bottom();
+  })) << "button " << button->bounds().ToString() << " strip "
+      << tab_strip->bounds().ToString() << " sidebar " << sidebar->height();
+  EXPECT_LE(unpinned_scroll->bounds().bottom(), button->y());
+  view->GetWidget()->SetSize(window_size);
+  ASSERT_TRUE(base::test::RunUntil(button_at_bottom));
+
+  // New tabs go to the bottom of the list, from the command and the button.
   chrome::NewTab(browser(), NewTabTypes::kNewTabCommand);
-  EXPECT_EQ(count_before_new_tab + 1, model->count());
-  EXPECT_EQ(pinned_count, model->active_index());
-
-  // The sidebar button inserts in the same place.
+  EXPECT_EQ(model->count() - 1, model->active_index());
   auto* button_as_button = ::views::AsViewClass<::views::Button>(button);
   ASSERT_TRUE(button_as_button);
+  model->ActivateTabAt(2);
   const int count_before = model->count();
   button_as_button->button_controller()->NotifyClick();
   ASSERT_TRUE(
       base::test::RunUntil([&] { return model->count() == count_before + 1; }));
-  EXPECT_EQ(pinned_count, model->active_index());
+  EXPECT_EQ(model->count() - 1, model->active_index());
+
+  // A long list scrolls above the button, which stays put.
+  ASSERT_TRUE(base::test::RunUntil(button_at_bottom));
+  const gfx::Rect button_bounds = button->bounds();
+  for (int i = 0; i < 30; ++i) {
+    chrome::NewTab(browser(), NewTabTypes::kNewTabCommand);
+  }
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    view->GetWidget()->LayoutRootViewIfNecessary();
+    return unpinned_scroll->contents()->height() > unpinned_scroll->height();
+  }));
+  EXPECT_EQ(button_bounds, button->bounds());
+  EXPECT_LE(unpinned_scroll->bounds().bottom(), button->y());
+  unpinned_scroll->ScrollToPosition(unpinned_scroll->vertical_scroll_bar(), 0);
+  view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(button_bounds, button->bounds());
   PauseForRecording();
 }
 
-IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, CollapsedSidebarPeeksOnEdgeHover) {
+// Space sidebar rows are 34px pills; pinned tiles keep their stock shape.
+IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, TabRowsArePills) {
+  ASSERT_TRUE(AddTabAtIndex(0, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
+  ASSERT_TRUE(AddTabAtIndex(0, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
+  TabStripModel* model = browser()->tab_strip_model();
+  model->SetTabPinned(0, true);
+  // A grouped tab and a split pair are rows like any other.
+  ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
+  ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
+  model->AddToNewGroup({1});
+  model->ActivateTabAt(2);
+  model->AddToNewSplit({3}, split_tabs::SplitTabVisualData(),
+                       split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  BrowserView* view = view_for(browser());
+  ::views::View* sidebar = view->vertical_tab_strip_region_view_for_testing();
+
+  std::vector<TabView*> tabs;
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    view->GetWidget()->LayoutRootViewIfNecessary();
+    tabs.clear();
+    FindTabViews(sidebar, tabs);
+    return tabs.size() == 5u && std::ranges::all_of(tabs, [](TabView* tab) {
+             // Pinned tiles are sized by the grid.
+             return tab->pinned() || tab->height() == 34;
+           });
+  }));
+  for (TabView* tab : tabs) {
+    const float radius = tab->pinned() ? 8 : 17;
+    SkRRect shape;
+    ASSERT_TRUE(tab->clip_path().isRRect(&shape));
+    EXPECT_NEAR(radius, shape.radii(SkRRect::kUpperLeft_Corner).x(), 0.01f);
+    if (tab->layer()) {
+      EXPECT_EQ(gfx::RoundedCornersF(radius),
+                tab->layer()->rounded_corner_radii());
+    }
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
+                       CollapsedSidebarPeeksOnEdgeHover) {
   BrowserView* view = view_for(browser());
   VerticalTabStripRegionView* sidebar =
       view->vertical_tab_strip_region_view_for_testing();
@@ -726,6 +835,17 @@ IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, CollapsedSidebarPeeksOnEdgeHover)
                   ->IsCollapsed());
   EXPECT_EQ(contents_before, contents->bounds());
   PauseForRecording();
+
+  // The peeked header keeps its buttons apart, the cloud button beside the
+  // collapse button.
+  ::views::View* cloud = sidebar->cloud_status_button_for_testing();
+  ::views::View* collapse = sidebar->GetTopContainer()->GetCollapseButton();
+  ASSERT_TRUE(cloud);
+  EXPECT_TRUE(cloud->IsDrawn());
+  EXPECT_EQ(cloud->y(), collapse->y());
+  EXPECT_FALSE(cloud->bounds().Intersects(collapse->bounds()));
+  EXPECT_FALSE(cloud->bounds().Intersects(
+      sidebar->GetTopContainer()->GetComboButton()->bounds()));
 
   // Moving off the sidebar hides the peek and restores the collapsed state.
   sidebar->OnMouseExited(hover);
