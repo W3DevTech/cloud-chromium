@@ -23,6 +23,12 @@ export interface BoatCommand {
   timeoutSeconds?: number;
 }
 
+export interface BoatCommandResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
 export interface BoatApi {
   create(input: BoatCreateInput): Promise<BoatSandbox>;
   get(sandboxId: string): Promise<BoatSandbox | undefined>;
@@ -106,6 +112,16 @@ export class BoatHttpClient implements BoatApi {
 
   async run(sandboxId: string, command: BoatCommand): Promise<void> {
     await this.request("POST", "/sandboxes/" + id(sandboxId) + "/commands", command);
+  }
+
+  /** Run a command and wait for its output. Used by operator scripts, not by the launcher. */
+  async exec(sandboxId: string, command: BoatCommand & { stdin?: string }): Promise<BoatCommandResult> {
+    const body = await this.request("POST", "/sandboxes/" + id(sandboxId) + "/commands", command);
+    const result = (typeof body === "object" && body !== null ? body : {}) as { exitCode?: unknown; stdout?: unknown; stderr?: unknown };
+    if (typeof result.exitCode !== "number") {
+      throw new BoatApiError(502, "command_without_exit_code", "boat did not return an exit code");
+    }
+    return { exitCode: result.exitCode, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
   }
 
   async host(sandboxId: string, port: number): Promise<string> {
