@@ -17,6 +17,9 @@
 #include "chrome/common/pref_names.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "net/base/net_errors.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
 
 namespace cloud_chrome::tab_sync {
 namespace {
@@ -181,6 +184,16 @@ CloudSyncAccountSource::CreateForProfile(PrefService* prefs,
                                          const base::FilePath& profile_path) {
   account::CloudAccountService* service = account::CloudAccountService::Get();
   if (!service || !prefs) {
+    return nullptr;
+  }
+  // A hidden profile (a local agent's own) never gets the account's data.
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  ProfileAttributesEntry* attributes =
+      manager ? manager->GetProfileAttributesStorage()
+                    .GetProfileAttributesWithPath(profile_path)
+              : nullptr;
+  if (attributes && attributes->IsOmitted()) {
     return nullptr;
   }
   return std::make_unique<CloudSyncAccountSource>(service, prefs, profile_path);

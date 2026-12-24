@@ -56,12 +56,26 @@ class NativePageRuntime final {
     std::string document_identity;
   };
 
+  // Both are off for the signed-in path.
+  struct Options {
+    // A page with too many nodes gives its first nodes and `truncated` instead
+    // of an error.
+    bool truncate_large_snapshots = false;
+    // page.wait_for matches text contained in a node, not only all of it.
+    bool match_text_substring = false;
+  };
+
+  // The id under which the tab `web_contents` of a Space is named in commands.
+  static std::string PageIdFor(std::string_view local_space_id,
+                               content::WebContents* web_contents);
+
   NativePageRuntime(base::WeakPtr<spaces::SpaceBrowserService> service,
                     std::string local_space_id,
                     std::string product_space_id,
                     std::string channel_token,
                     std::string profile_ref,
-                    uint64_t runtime_generation);
+                    uint64_t runtime_generation,
+                    Options options = {false, false});
   NativePageRuntime(const NativePageRuntime&) = delete;
   NativePageRuntime& operator=(const NativePageRuntime&) = delete;
   ~NativePageRuntime();
@@ -209,6 +223,7 @@ class NativePageRuntime final {
   const std::string channel_token_;
   const std::string profile_ref_;
   const uint64_t runtime_generation_;
+  const Options options_;
   SnapshotBuilder snapshot_builder_;
   std::map<std::string, PageState, std::less<>> page_states_;
   std::map<std::string, std::unique_ptr<PageObserver>, std::less<>>

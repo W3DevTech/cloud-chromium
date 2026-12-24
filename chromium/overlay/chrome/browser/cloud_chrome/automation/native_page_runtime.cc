@@ -261,13 +261,15 @@ NativePageRuntime::NativePageRuntime(
     std::string product_space_id,
     std::string channel_token,
     std::string profile_ref,
-    uint64_t runtime_generation)
+    uint64_t runtime_generation,
+    Options options)
     : service_(std::move(service)),
       local_space_id_(std::move(local_space_id)),
       product_space_id_(std::move(product_space_id)),
       channel_token_(std::move(channel_token)),
       profile_ref_(std::move(profile_ref)),
-      runtime_generation_(runtime_generation) {}
+      runtime_generation_(runtime_generation),
+      options_(options) {}
 
 NativePageRuntime::~NativePageRuntime() {
   weak_factory_.InvalidateWeakPtrs();
@@ -407,10 +409,16 @@ std::optional<NativePageRuntime::Error> NativePageRuntime::ValidateAuthority(
 
 std::string NativePageRuntime::PageId(
     content::WebContents* web_contents) const {
+  return PageIdFor(local_space_id_, web_contents);
+}
+
+// static
+std::string NativePageRuntime::PageIdFor(std::string_view local_space_id,
+                                         content::WebContents* web_contents) {
   if (!web_contents) {
     return {};
   }
-  return base::StrCat({"native-", local_space_id_, "-",
+  return base::StrCat({"native-", local_space_id, "-",
                        web_contents->GetUniqueToken().ToString()});
 }
 
@@ -994,7 +1002,9 @@ void NativePageRuntime::ExecuteSnapshot(Profile* profile,
       SnapshotBuilder::CrossFramePolicy::kSameOriginDirectDescendants,
       base::BindOnce(&NativePageRuntime::OnSnapshot, weak_factory_.GetWeakPtr(),
                      profile, std::move(command), std::move(principal_id),
-                     page.page_id, document_generation, std::move(callback)));
+                     page.page_id, document_generation, std::move(callback)),
+      options_.truncate_large_snapshots ? SnapshotBuilder::Overflow::kTruncate
+                                        : SnapshotBuilder::Overflow::kFail);
 }
 
 void NativePageRuntime::ExecuteWait(Profile* profile,
@@ -1096,7 +1106,9 @@ void NativePageRuntime::PollWait(Profile* profile,
                      weak_factory_.GetWeakPtr(), profile, std::move(command),
                      std::move(principal_id), std::move(page_id),
                      document_generation, std::move(expected_text),
-                     wait_deadline, std::move(callback)));
+                     wait_deadline, std::move(callback)),
+      options_.truncate_large_snapshots ? SnapshotBuilder::Overflow::kTruncate
+                                        : SnapshotBuilder::Overflow::kFail);
 }
 
 void NativePageRuntime::OnWaitSnapshot(Profile* profile,
@@ -1134,7 +1146,10 @@ void NativePageRuntime::OnWaitSnapshot(Profile* profile,
   }
   const SnapshotBuilder::Node* matched = nullptr;
   for (const SnapshotBuilder::Node& node : snapshot->nodes) {
-    if (node.name == expected_text || node.value == expected_text) {
+    if (options_.match_text_substring
+            ? node.name.find(expected_text) != std::string::npos ||
+                  node.value.find(expected_text) != std::string::npos
+            : node.name == expected_text || node.value == expected_text) {
       matched = &node;
       break;
     }
@@ -1216,6 +1231,9 @@ void NativePageRuntime::OnSnapshot(Profile* profile,
           ? "same-origin-direct-descendants"
           : "all");
   snapshot_value.Set("nodes", std::move(nodes));
+  if (options_.truncate_large_snapshots) {
+    snapshot_value.Set("truncated", snapshot->truncated);
+  }
   base::DictValue result;
   result.Set("result",
              base::DictValue()

@@ -4,6 +4,8 @@
 
 #include "chrome/browser/cloud_chrome/automation/snapshot_builder.h"
 
+#include <algorithm>
+#include <set>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -43,7 +45,8 @@ void SnapshotBuilder::Request(content::WebContents* web_contents,
                               size_t max_nodes,
                               base::TimeDelta timeout,
                               CrossFramePolicy cross_frame_policy,
-                              Callback callback) {
+                              Callback callback,
+                              Overflow overflow) {
   if (max_nodes == 0 || max_nodes > kMaxNodes) {
     std::move(callback).Run(base::unexpected(InvalidMaxNodesError()));
     return;
@@ -60,11 +63,19 @@ void SnapshotBuilder::Request(content::WebContents* web_contents,
   }
 
   const uint64_t generation = next_generation_++;
+  ui::AXMode mode = ui::kAXModeComplete;
+  size_t requested_nodes = max_nodes;
+  if (overflow == Overflow::kTruncate) {
+    // Inline text boxes only repeat their text node and roughly double the
+    // text nodes. The renderer is asked for more than is kept, so that the cut
+    // is made here and is known.
+    mode.set_mode(ui::AXMode::kInlineTextBoxes, false);
+    requested_nodes = kMaxNodes;
+  }
   web_contents->RequestAXTreeSnapshot(
       base::BindOnce(&SnapshotBuilder::OnSnapshot, std::move(callback),
-                     generation, max_nodes, cross_frame_policy),
-      ui::kAXModeComplete, max_nodes, timeout,
-      ToContentPolicy(cross_frame_policy));
+                     generation, max_nodes, cross_frame_policy, overflow),
+      mode, requested_nodes, timeout, ToContentPolicy(cross_frame_policy));
 }
 
 // static
@@ -72,7 +83,8 @@ SnapshotBuilder::Result SnapshotBuilder::BuildForTesting(
     const ui::AXTreeUpdate& update,
     uint64_t generation,
     size_t max_nodes,
-    CrossFramePolicy cross_frame_policy) {
+    CrossFramePolicy cross_frame_policy,
+    Overflow overflow) {
   if (generation == 0) {
     return base::unexpected(
         Error{.code = ErrorCode::kInvalidGeneration,
@@ -81,7 +93,7 @@ SnapshotBuilder::Result SnapshotBuilder::BuildForTesting(
   if (max_nodes == 0 || max_nodes > kMaxNodes) {
     return base::unexpected(InvalidMaxNodesError());
   }
-  if (update.nodes.size() > max_nodes) {
+  if (overflow == Overflow::kFail && update.nodes.size() > max_nodes) {
     return base::unexpected(
         Error{.code = ErrorCode::kNodeLimitExceeded,
               .message = "AX snapshot exceeded the requested node limit"});
@@ -91,8 +103,17 @@ SnapshotBuilder::Result SnapshotBuilder::BuildForTesting(
   snapshot.generation = generation;
   snapshot.root_id = update.root_id;
   snapshot.cross_frame_policy = cross_frame_policy;
-  snapshot.nodes.reserve(update.nodes.size());
-  for (const ui::AXNodeData& node_data : update.nodes) {
+  const size_t kept = std::min(update.nodes.size(), max_nodes);
+  snapshot.truncated = kept < update.nodes.size();
+  snapshot.nodes.reserve(kept);
+  std::set<int32_t> kept_ids;
+  if (overflow == Overflow::kTruncate) {
+    for (size_t i = 0; i < kept; ++i) {
+      kept_ids.insert(update.nodes[i].id);
+    }
+  }
+  for (size_t i = 0; i < kept; ++i) {
+    const ui::AXNodeData& node_data = update.nodes[i];
     Node node;
     node.ref = {.snapshot_generation = generation, .node_id = node_data.id};
     node.role = node_data.role;
@@ -104,7 +125,18 @@ SnapshotBuilder::Result SnapshotBuilder::BuildForTesting(
       node.value =
           node_data.GetStringAttribute(ax::mojom::StringAttribute::kValue);
     }
-    node.child_ids = node_data.child_ids;
+    if (overflow == Overflow::kTruncate) {
+      // A child that is not here was cut, by this function or the renderer.
+      for (int32_t child_id : node_data.child_ids) {
+        if (kept_ids.contains(child_id)) {
+          node.child_ids.push_back(child_id);
+        } else {
+          snapshot.truncated = true;
+        }
+      }
+    } else {
+      node.child_ids = node_data.child_ids;
+    }
     snapshot.nodes.push_back(std::move(node));
   }
   return snapshot;
@@ -115,9 +147,10 @@ void SnapshotBuilder::OnSnapshot(Callback callback,
                                  uint64_t generation,
                                  size_t max_nodes,
                                  CrossFramePolicy cross_frame_policy,
+                                 Overflow overflow,
                                  ui::AXTreeUpdate& update) {
-  std::move(callback).Run(
-      BuildForTesting(update, generation, max_nodes, cross_frame_policy));
+  std::move(callback).Run(BuildForTesting(update, generation, max_nodes,
+                                          cross_frame_policy, overflow));
 }
 
 }  // namespace cloud_chrome::automation

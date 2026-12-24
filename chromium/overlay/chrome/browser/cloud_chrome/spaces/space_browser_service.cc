@@ -280,7 +280,8 @@ std::u16string SpaceBrowserService::LoadSpaceName(
 void SpaceBrowserService::SaveSpaceName(BrowserWindowInterface* window,
                                         const std::u16string& name) {
   const std::optional<std::string> space_id = GetSpaceForWindow(window);
-  if (!space_id || !g_browser_process || !g_browser_process->local_state()) {
+  if (!space_id || IsLocalAgentSpace(*space_id) || !g_browser_process ||
+      !g_browser_process->local_state()) {
     return;
   }
   ScopedListPrefUpdate names(g_browser_process->local_state(), kSpaceNamesPref);
@@ -309,7 +310,8 @@ void SpaceBrowserService::SaveSpaceName(BrowserWindowInterface* window,
 
 void SpaceBrowserService::SaveLastSpace(BrowserWindowInterface* window) {
   const std::optional<std::string> space_id = GetSpaceForWindow(window);
-  if (space_id && g_browser_process && g_browser_process->local_state()) {
+  if (space_id && !IsLocalAgentSpace(*space_id) && g_browser_process &&
+      g_browser_process->local_state()) {
     g_browser_process->local_state()->SetString(kLastSpacePref, *space_id);
   }
 }
@@ -457,6 +459,9 @@ void SpaceBrowserService::PersistNativeSpaceBindings() {
   }
   base::ListValue entries;
   for (const auto& [local_space_id, binding] : native_bindings_) {
+    if (binding.local_agent) {
+      continue;
+    }
     std::string ciphertext;
     if (!encryptor_ ||
         !encryptor_->EncryptString(binding.channel_token, &ciphertext)) {
@@ -601,7 +606,8 @@ bool SpaceBrowserService::BindProductSpaceForWindow(
       browser_window->GetProfile()->GetPath().AsUTF8Unsafe();
   auto existing = native_bindings_.find(*local_space_id);
   if (existing != native_bindings_.end() &&
-      (existing->second.product_space_id != product_space_id ||
+      (existing->second.local_agent ||
+       existing->second.product_space_id != product_space_id ||
        existing->second.profile_ref != profile_ref)) {
     return false;
   }
@@ -646,7 +652,8 @@ bool SpaceBrowserService::BindProductSpaceForProfile(
   const std::string profile_ref = profile->GetPath().AsUTF8Unsafe();
   auto existing = native_bindings_.find(*local_space_id);
   if (existing != native_bindings_.end() &&
-      (existing->second.product_space_id != product_space_id ||
+      (existing->second.local_agent ||
+       existing->second.product_space_id != product_space_id ||
        existing->second.profile_ref != profile_ref)) {
     return false;
   }
@@ -666,6 +673,53 @@ bool SpaceBrowserService::BindProductSpaceForProfile(
   };
   PersistNativeSpaceBindings();
   return true;
+}
+
+bool SpaceBrowserService::BindLocalAgentSpaceForWindow(
+    BrowserWindowInterface* window,
+    std::string channel_token) {
+  if (!window || !window->GetProfile() || channel_token.empty()) {
+    return false;
+  }
+  // A Space still waiting for its first window (a local Space of a shared
+  // profile) took this one as a secondary window. The agent gets a Space of
+  // its own instead: that one is the user's, and so are its name and its lease
+  // history.
+  if (!registry_.GiveWindowItsOwnSpace(window)) {
+    return false;
+  }
+  const std::optional<std::string> space_id =
+      registry_.GetSpaceForBrowserWindow(window);
+  if (!space_id || native_bindings_.contains(*space_id) ||
+      registry_.GetProfile(*space_id) != window->GetProfile()) {
+    return false;
+  }
+  native_bindings_[*space_id] = NativeSpaceBinding{
+      .local_space_id = *space_id,
+      .product_space_id = *space_id,
+      .profile_ref = window->GetProfile()->GetPath().AsUTF8Unsafe(),
+      .channel_token = std::move(channel_token),
+      .native_instance_id = native_instance_id_,
+      .runtime_generation = 1,
+      .local_agent = true,
+  };
+  return true;
+}
+
+void SpaceBrowserService::UnbindLocalAgentSpace(
+    const std::string& local_space_id) {
+  if (!IsLocalAgentSpace(local_space_id)) {
+    return;
+  }
+  native_bindings_.erase(local_space_id);
+  native_command_consumers_.erase(local_space_id);
+  control_leases_.ClearForProfileShutdown(local_space_id);
+}
+
+bool SpaceBrowserService::IsLocalAgentSpace(
+    const std::string& local_space_id) const {
+  const auto it = native_bindings_.find(local_space_id);
+  return it != native_bindings_.end() && it->second.local_agent;
 }
 
 SpaceControlLeaseRegistry::ApplyResult
@@ -729,7 +783,7 @@ void SpaceBrowserService::ClearProductControlLease(Profile* profile) {
   const std::string profile_ref = profile->GetPath().AsUTF8Unsafe();
   std::vector<std::string> local_space_ids;
   for (const auto& [local_space_id, binding] : native_bindings_) {
-    if (binding.profile_ref == profile_ref) {
+    if (binding.profile_ref == profile_ref && !binding.local_agent) {
       local_space_ids.push_back(local_space_id);
     }
   }
@@ -740,7 +794,9 @@ void SpaceBrowserService::ClearProductControlLease(Profile* profile) {
 
 void SpaceBrowserService::ClearProductControlLeaseForLocalSpace(
     std::string_view local_space_id) {
-  if (local_space_id.empty() || !native_bindings_.contains(local_space_id)) {
+  const auto binding = native_bindings_.find(local_space_id);
+  if (local_space_id.empty() || binding == native_bindings_.end() ||
+      binding->second.local_agent) {
     return;
   }
   // Only this Space's lease is cleared; another Space window of the same

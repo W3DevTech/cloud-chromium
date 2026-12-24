@@ -1242,6 +1242,10 @@ std::vector<base::FilePath> SpaceOverviewView::GetProfilePaths() const {
   for (ProfileAttributesEntry* entry :
        manager->GetProfileAttributesStorage()
            .GetAllProfilesAttributesSortedForDisplay()) {
+    // Hidden profiles (a local agent's own) are not offered for new Spaces.
+    if (entry->IsOmitted()) {
+      continue;
+    }
     paths.push_back(entry->GetPath());
   }
   return paths;

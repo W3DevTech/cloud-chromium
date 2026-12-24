@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index c8b580b62400227c47a3f36b1383708f6da183f5..39d3c97276c93ff24e3d42e1268ba4f6822e55f5 100644
+index c8b580b62400227c47a3f36b1383708f6da183f5..dc01e4c6b7b15336337c9c81b98dd433e48bbaf5 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -211,6 +211,12 @@
@@ -21,7 +21,7 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..39d3c97276c93ff24e3d42e1268ba4f6
      <message name="IDS_SETTINGS_CTRL_TAB_MRU" desc="Label for the checkbox which enables or disables switching between the two most recently used tabs with Ctrl+Tab.">
        Switch between two most recently used tabs with Ctrl+Tab
      </message>
-@@ -952,6 +958,154 @@
+@@ -952,6 +958,204 @@
        Please enter a shorter URL
      </message>
  
@@ -49,6 +49,56 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..39d3c97276c93ff24e3d42e1268ba4f6
 +    </message>
 +    <message name="IDS_SETTINGS_LABS_WELCOME_GUIDE_LINK" desc="Cloud Chromium: Link on the Labs settings page that opens the first-run welcome guide again.">
 +      Show the welcome guide
++    </message>
++
++    <!-- Cloud Chromium Labs page: Local agents -->
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_TITLE" desc="Cloud Chromium: Heading of the Local agents section.">
++      Local agents
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_SWITCH" desc="Cloud Chromium: Switch that lets agent programs connect.">
++      Let agents on this computer use the browser
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_DESCRIPTION" desc="Cloud Chromium: What agents can do.">
++      Agents can open a new Space, load web pages in it and read them. They cannot click or type. You can take over or stop them at any time.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_WARNING" desc="Cloud Chromium: Warning about the connection.">
++      While this is on, any program running under your account on this computer can use this connection.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_LABEL" desc="Cloud Chromium: Label of the menu choosing the profile agents use.">
++      Profile for agents
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_NEW_PROFILE" desc="Cloud Chromium: Menu entry: every agent gets an empty profile.">
++      New empty profile
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_NEW_PROFILE_NOTE" desc="Cloud Chromium: Note under the menu for empty profiles.">
++      Each agent starts with no sign-ins. Its data is deleted when you close its Space.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_SHARED_NOTE" desc="Cloud Chromium: Note under the menu when a profile is shared.">
++      Agents can open and read any site you are signed in to in this profile.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_SHARE_TITLE" desc="Cloud Chromium: Title of the confirmation before sharing a profile.">
++      Share "<ph name="PROFILE_NAME">$1<ex>Work</ex></ph>" with agents?
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_SHARE_BODY" desc="Cloud Chromium: Body of the confirmation before sharing a profile.">
++      Any program that uses this connection can read pages as you, on every site you are signed in to in this profile.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_SHARE_CONFIRM" desc="Cloud Chromium: Button that confirms sharing a profile.">
++      Share profile
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_NONE" desc="Cloud Chromium: Status of the connection.">
++      On. No agent is connected.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_ONE" desc="Cloud Chromium: Status of the connection.">
++      On. 1 agent is connected.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_MANY" desc="Cloud Chromium: Status of the connection.">
++      On. <ph name="COUNT">$1<ex>2</ex></ph> agents are connected.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_FAILED" desc="Cloud Chromium: The connection could not start.">
++      The connection could not start. <ph name="REASON">$1<ex>No private folder is available.</ex></ph>
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_SPACES_OFF" desc="Cloud Chromium: Shown when Spaces are off.">
++      Turn on Spaces in Appearance to use this.
 +    </message>
 +
 +    <!-- CloudChromium account page -->
@@ -338,7 +388,7 @@ index 1323457cd9314b62e9235633e628ac072b281a17..271aeccf509e1dae0ba637e129ec588c
        ['/search', 'SettingsMenu_SearchClicked'],
        ['/defaultBrowser', 'SettingsMenu_DefaultBrowserClicked'],
 diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
-index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..b3d84b67bc5c7cd923d48f0fefead6fb431d9553 100644
+index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..34732757d773e34afea7d99ee77e578ba615dd5b 100644
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
 @@ -31,6 +31,7 @@ source_set("settings") {
@@ -359,7 +409,18 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..b3d84b67bc5c7cd923d48f0fefead6fb
      ":element_ids",
      "//base",
      "//chrome/browser:shell_integration",
-@@ -157,6 +161,7 @@ source_set("settings") {
+@@ -145,6 +149,10 @@ source_set("settings") {
+     sources += [ "mac_system_settings_handler.h" ]
+   }
+ 
++  if (is_mac || is_linux) {
++    sources += [ "cloud_local_agent_handler.h" ]
++  }
++
+   if (is_chromeos) {
+     public_deps += [
+       "//chrome/browser/ash/accessibility",
+@@ -157,6 +165,7 @@ source_set("settings") {
  
  source_set("impl") {
    sources = [
@@ -367,7 +428,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..b3d84b67bc5c7cd923d48f0fefead6fb
      "about_handler.cc",
      "accessibility_main_handler.cc",
      "appearance_handler.cc",
-@@ -203,6 +208,10 @@ source_set("impl") {
+@@ -203,6 +212,10 @@ source_set("impl") {
  
    deps = [
      ":settings",
@@ -378,8 +439,20 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..b3d84b67bc5c7cd923d48f0fefead6fb
      "//chrome/app:command_ids",
      "//chrome/app:generated_resources",
      "//chrome/app/vector_icons",
+@@ -395,6 +408,11 @@ source_set("impl") {
+     ]
+   }
+ 
++  if (is_mac || is_linux) {
++    sources += [ "cloud_local_agent_handler.cc" ]
++    deps += [ "//chrome/browser/cloud_chrome:local_agent" ]
++  }
++
+   if (is_mac) {
+     sources += [
+       "mac_system_settings_handler.cc",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..edd8ae3321e66815659c9915f8ab187617b77cd2 100644
+index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..a2a441f16c1fd8c09d1f99d4993683a39b9da00b 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -23,6 +23,7 @@
@@ -438,7 +511,7 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..edd8ae3321e66815659c9915f8ab1876
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1386,6 +1421,57 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1386,6 +1421,69 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
        {"performanceGeneralPageTitle",
         IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
@@ -493,13 +566,27 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..edd8ae3321e66815659c9915f8ab1876
 +      {"labsCloudBrowsingStatusLink",
 +       IDS_SETTINGS_LABS_CLOUD_BROWSING_STATUS_LINK},
 +      {"labsWelcomeGuideLink", IDS_SETTINGS_LABS_WELCOME_GUIDE_LINK},
++      {"localAgentsTitle", IDS_SETTINGS_LOCAL_AGENTS_TITLE},
++      {"localAgentsSwitch", IDS_SETTINGS_LOCAL_AGENTS_SWITCH},
++      {"localAgentsDescription", IDS_SETTINGS_LOCAL_AGENTS_DESCRIPTION},
++      {"localAgentsWarning", IDS_SETTINGS_LOCAL_AGENTS_WARNING},
++      {"localAgentsProfileLabel", IDS_SETTINGS_LOCAL_AGENTS_PROFILE_LABEL},
++      {"localAgentsNewProfile", IDS_SETTINGS_LOCAL_AGENTS_NEW_PROFILE},
++      {"localAgentsNewProfileNote",
++       IDS_SETTINGS_LOCAL_AGENTS_NEW_PROFILE_NOTE},
++      {"localAgentsSharedNote", IDS_SETTINGS_LOCAL_AGENTS_SHARED_NOTE},
++      {"localAgentsShareTitle", IDS_SETTINGS_LOCAL_AGENTS_SHARE_TITLE},
++      {"localAgentsShareBody", IDS_SETTINGS_LOCAL_AGENTS_SHARE_BODY},
++      {"localAgentsShareConfirm", IDS_SETTINGS_LOCAL_AGENTS_SHARE_CONFIRM},
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
        {"memorySaverModeLabel",
-@@ -1462,6 +1548,22 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1462,6 +1560,24 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"cpuPerformanceTierUltra", IDS_SETTINGS_CPU_PERFORMANCE_TIER_ULTRA},
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);
++  html_source->AddBoolean("showLocalAgents",
++                          BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC));
 +  // CloudChromium: "Manage what you sync" and its encryption options.
 +  html_source->AddString("cloudAccountSyncTitle", "Manage what you sync");
 +  html_source->AddString(
@@ -520,22 +607,28 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..edd8ae3321e66815659c9915f8ab1876
    static constexpr struct {
      const char* id;
 diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
-index 114ac1d7dfe286cc728dfcec2ca151d419674abc..dc8b9c2eff25f382384b77cef359529f6a74160c 100644
+index 114ac1d7dfe286cc728dfcec2ca151d419674abc..b96dd7b331c8ef8f77f1d47165537558f61d7c4e 100644
 --- a/chrome/browser/ui/webui/settings/settings_ui.cc
 +++ b/chrome/browser/ui/webui/settings/settings_ui.cc
-@@ -201,6 +201,7 @@
+@@ -201,6 +201,10 @@
  #include "chrome/browser/ui/webui/cr_components/signin/signin_utils_handler.h"
  #include "chrome/browser/ui/webui/cr_components/theme_color_picker/theme_color_picker_handler.h"
  #include "chrome/browser/ui/webui/settings/captions_handler.h"
 +#include "chrome/browser/ui/webui/settings/cloud_account_handler.h"
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/webui/settings/cloud_local_agent_handler.h"
++#endif
  #include "chrome/browser/ui/webui/settings/settings_default_browser_handler.h"
  #include "chrome/browser/ui/webui/settings/settings_manage_profile_handler.h"
  #include "chrome/browser/ui/webui/settings/system_handler.h"
-@@ -326,6 +327,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+@@ -326,6 +330,10 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
    AddSettingsPageUIHandler(
        std::make_unique<CaptionsHandler>(profile->GetPrefs()));
    AddSettingsPageUIHandler(std::make_unique<DefaultBrowserHandler>());
 +  AddSettingsPageUIHandler(std::make_unique<CloudAccountHandler>());
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  AddSettingsPageUIHandler(std::make_unique<CloudLocalAgentHandler>());
++#endif
    AddSettingsPageUIHandler(std::make_unique<ManageProfileHandler>(profile));
    AddSettingsPageUIHandler(std::make_unique<SystemHandler>());
  

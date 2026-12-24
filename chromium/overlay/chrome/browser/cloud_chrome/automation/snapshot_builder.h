@@ -64,6 +64,8 @@ class SnapshotBuilder final {
     int32_t root_id = ui::kInvalidAXNodeID;
     CrossFramePolicy cross_frame_policy = CrossFramePolicy::kAll;
     std::vector<Node> nodes;
+    // Set only by a truncating request: nodes were left out.
+    bool truncated = false;
   };
 
   using Result = base::expected<Snapshot, Error>;
@@ -74,6 +76,10 @@ class SnapshotBuilder final {
   SnapshotBuilder& operator=(const SnapshotBuilder&) = delete;
   ~SnapshotBuilder() = default;
 
+  // What to do with a page that has more than `max_nodes` nodes: fail (the
+  // default), or keep the first `max_nodes` in reading order.
+  enum class Overflow { kFail, kTruncate };
+
   // Requests a one-shot AX snapshot. `max_nodes` and `timeout` are required
   // to be bounded by this adapter; callback delivery is asynchronous unless
   // the input is rejected before the WebContents call.
@@ -81,7 +87,8 @@ class SnapshotBuilder final {
                size_t max_nodes,
                base::TimeDelta timeout,
                CrossFramePolicy cross_frame_policy,
-               Callback callback);
+               Callback callback,
+               Overflow overflow = Overflow::kFail);
 
   // Converts a completed platform snapshot. Kept public for deterministic
   // unit coverage of limits, fields, and generation-scoped refs without
@@ -89,13 +96,15 @@ class SnapshotBuilder final {
   static Result BuildForTesting(const ui::AXTreeUpdate& update,
                                 uint64_t generation,
                                 size_t max_nodes,
-                                CrossFramePolicy cross_frame_policy);
+                                CrossFramePolicy cross_frame_policy,
+                                Overflow overflow = Overflow::kFail);
 
  private:
   static void OnSnapshot(Callback callback,
                          uint64_t generation,
                          size_t max_nodes,
                          CrossFramePolicy cross_frame_policy,
+                         Overflow overflow,
                          ui::AXTreeUpdate& update);
 
   uint64_t next_generation_ = 1;

@@ -503,6 +503,74 @@ source_set("spaces") {
 # pins the pass/fail/unknown mapping); the provider reads only existing native
 # state and never invents data for rows the build does not track.
 # Release identity, tag order and signed update manifests (pure; no browser).
+# The wire side of the local agent connection: a Unix socket only the same user
+# can reach, its HTTP rules and its JSON. Empty on Windows.
+source_set("local_agent_transport") {
+  sources = []
+  public_deps = [
+    ":agent_control",
+    "//base",
+    "//net",
+    "//url",
+  ]
+  deps = [ "//crypto" ]
+  if (is_linux || is_mac) {
+    sources += [
+      "local_agent/local_agent_protocol.cc",
+      "local_agent/local_agent_protocol.h",
+      "local_agent/local_agent_server.cc",
+      "local_agent/local_agent_server.h",
+      "local_agent/local_agent_socket_path.cc",
+      "local_agent/local_agent_socket_path.h",
+      "local_agent/local_agent_url_policy.cc",
+      "local_agent/local_agent_url_policy.h",
+    ]
+  }
+}
+
+# The local agent connection: programs of the same user drive an agent Space of
+# the running browser. Empty on Windows.
+source_set("local_agent") {
+  sources = []
+  public_deps = [
+    ":automation",
+    ":local_agent_transport",
+    ":spaces",
+    "//base",
+    "//chrome/browser/ui/browser_window",
+    "//components/prefs",
+  ]
+  deps = [
+    ":cloud_browsing",
+    "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
+    "//chrome/browser/lifetime",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles/keep_alive",
+    "//chrome/browser/tab_list",
+    "//chrome/common:constants",
+    "//chrome/common:non_code_constants",
+    "//components/policy/core/common:common_constants",
+    "//components/tabs:public",
+    "//components/version_info",
+    "//content/public/browser",
+    "//crypto",
+    "//ui/base",
+    "//url",
+  ]
+  if (is_linux || is_mac) {
+    sources += [
+      "local_agent/local_agent_control_backend.cc",
+      "local_agent/local_agent_control_backend.h",
+      "local_agent/local_agent_profile.cc",
+      "local_agent/local_agent_profile.h",
+      "local_agent/local_agent_service.cc",
+      "local_agent/local_agent_service.h",
+    ]
+  }
+}
+
 source_set("update_manifest") {
   sources = [
     "update/update_manifest.cc",
@@ -716,6 +784,18 @@ if (!is_android) {
       "//ui/base",
       "//url",
     ]
+
+    if (is_linux || is_mac) {
+      sources += [
+        "local_agent/local_agent_protocol_unittest.cc",
+        "local_agent/local_agent_server_unittest.cc",
+        "local_agent/local_agent_socket_path_unittest.cc",
+      ]
+      deps += [
+        ":local_agent_test_client",
+        ":local_agent_transport",
+      ]
+    }
   }
 
   # The pure sync rules (filters, limits, change detection, wire shapes) in a
@@ -851,6 +931,21 @@ if (!is_android) {
     ]
   }
 
+  source_set("local_agent_test_client") {
+    testonly = true
+    sources = []
+    public_deps = [
+      "//base",
+      "//base/test:test_support",
+    ]
+    if (is_linux || is_mac) {
+      sources += [
+        "local_agent/local_agent_test_client.cc",
+        "local_agent/local_agent_test_client.h",
+      ]
+    }
+  }
+
   source_set("browser_tests") {
     testonly = true
     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
@@ -878,6 +973,7 @@ if (!is_android) {
         "sync/cloud_account_sync_browsertest.cc",
         "sync/cloud_tab_sync_browsertest.cc",
         "update/cloud_update_browsertest.cc",
+        "local_agent/local_agent_browsertest.cc",
       ]
     }
     if (is_linux) {
@@ -945,6 +1041,12 @@ if (!is_android) {
     ]
     if (is_mac) {
       deps += [ "//ui/base:test_support" ]
+    }
+    if (is_mac || is_linux) {
+      deps += [
+        ":local_agent",
+        ":local_agent_test_client",
+      ]
     }
   }
 }

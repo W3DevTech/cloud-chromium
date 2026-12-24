@@ -9,6 +9,9 @@ const REF_ROLES = new Set([
 /** Roles that only repeat what their parent already says or add nothing for an agent. */
 const SKIPPED_ROLES = new Set(["inlinetextbox", "labeltext", "none", "presentation", "linebreak", "listmarker"]);
 
+/** Roles that only wrap other nodes when they have no name. Left out of a read-only outline. */
+const WRAPPER_ROLES = new Set(["genericcontainer", "row", "cell", "layouttable", "layouttablerow", "layouttablecell"]);
+
 export interface SnapshotElement extends EnumeratedElement {
   ref: string;
 }
@@ -90,7 +93,8 @@ function attributes(element: EnumeratedElement): string {
 export function formatSnapshot(
   nodes: readonly AccessibilitySnapshotNode[],
   elements: readonly EnumeratedElement[],
-  options: { truncated: boolean; maxLines?: number }
+  /** readOnly: no element can be acted on, so refs are not missed; the browser then cuts at 2048 nodes. */
+  options: { truncated: boolean; maxLines?: number; readOnly?: boolean }
 ): FormattedSnapshot {
   const { refs, withoutRef } = assignReferences(nodes, elements);
   const lines: string[] = [];
@@ -119,6 +123,7 @@ export function formatSnapshot(
         nextName === name || previousRefName === name) print = false;
     }
     if (print && (lower === "generic" || lower === "group") && name.length === 0 && !refs.has(index)) print = false;
+    if (print && options.readOnly === true && name.length === 0 && WRAPPER_ROLES.has(lower)) print = false;
     const element = refs.get(index);
     if (print) {
       const indent = "  ".repeat(Math.min(stack.filter((entry) => entry.printed).length, 8));
@@ -134,9 +139,16 @@ export function formatSnapshot(
     stack.push({ depth, name, printed: print });
   }
   const notes: string[] = [];
-  if (lines.length >= maxLines) notes.push("Outline cut at " + maxLines + " lines.");
-  if (options.truncated) notes.push("The browser cut this snapshot (limit of 200 nodes or a deep tree); scroll or use a narrower page.");
-  if (withoutRef > 0) {
+  if (lines.length >= maxLines) {
+    notes.push("Outline cut at " + maxLines + " lines." + (options.readOnly === true && maxLines < 1000
+      ? " Call page_snapshot with a larger maxLines (up to 1000) for the rest." : ""));
+  }
+  if (options.truncated) {
+    notes.push(options.readOnly === true ? "The browser cut this snapshot (limit of 2048 nodes), so the end of the page is missing."
+      : "The browser cut this snapshot (limit of 200 nodes or a deep tree); scroll or use a narrower page.");
+  }
+  if (options.readOnly === true) notes.push("Reading only: elements cannot be clicked.");
+  else if (withoutRef > 0) {
     notes.push(withoutRef + " interactive node(s) have no ref (hidden, inside a closed widget or ambiguous). " +
       "Use a CSS selector for them.");
   }

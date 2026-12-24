@@ -475,6 +475,10 @@ void Show(Profile* profile) {
   new Window(profile, /*first_run=*/false, /*session_deferred=*/false, opener);
 }
 
+bool IsOpen() {
+  return Window::current() != nullptr;
+}
+
 views::Widget* GetWidgetForTesting() {
   Window* window = Window::current();
   return window ? window->widget() : nullptr;

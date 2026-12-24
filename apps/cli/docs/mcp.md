@@ -11,7 +11,105 @@ rest of the CLI (see [the CLI README](../README.md)). It never prints a
 credential and writes nothing to stdout except MCP messages; diagnostics go to
 stderr.
 
+## The browser on this computer (`mcp --local`)
+
+The server can drive the CloudChromium you are already running, with no control
+plane and no sign-in. It is for reading: an agent opens a new Space in your
+window, loads pages there and reads them. It cannot click or type yet.
+Linux and macOS only.
+
+### Set it up without Bun
+
+You need Node 20.13 or later. Someone with this checkout and Bun builds one
+file:
+
+```sh
+bun run build:mcp    # writes dist/cloudchromium-mcp.mjs
+```
+
+Copy that file anywhere. Then, in the browser, open Settings > Labs and turn on
+"Let agents on this computer use the browser", and register the file with your
+agent:
+
+```sh
+claude mcp add cloudchromium -- node /abs/path/to/cloudchromium-mcp.mjs mcp --local
+```
+
+`.mcp.json` or `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "cloudchromium": {
+      "command": "node",
+      "args": ["/abs/path/to/cloudchromium-mcp.mjs", "mcp", "--local"]
+    }
+  }
+}
+```
+
+Codex, `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.cloudchromium]
+command = "node"
+args = ["/abs/path/to/cloudchromium-mcp.mjs", "mcp", "--local"]
+tool_timeout_sec = 90
+```
+
+Run the agent as the same OS user as the browser.
+
+### Which browser
+
+The server looks for the browser's socket (`agent-<id>.sock`) in
+`$XDG_RUNTIME_DIR/cloudchromium`, `/run/user/<uid>/cloudchromium` and
+`/tmp/cloudchromium-<uid>` (macOS: the user's temporary directory). With one
+browser running it uses it. With several it stops and lists them; add
+`--browser <id>` or set `CLOUD_CHROME_LOCAL_BROWSER`. It never starts a
+browser: with none reachable it says so and exits with code 1.
+
+`CLOUD_CHROME_MCP_LOCAL=1` is the same as `--local`. Local mode cannot be
+combined with `CLOUD_CHROME_COMMAND_URL`, `--space`, `--epoch` or
+`--runtime-generation`.
+
+### What works
+
+| Tool | On this connection |
+| --- | --- |
+| `task_create`, `task_list`, `task_stop` | Work. `task_stop` leaves the Space open. |
+| `page_open`, `page_list`, `page_navigate`, `page_close`, `page_snapshot`, `control_status`, `request_takeover` | Work. Snapshots have no refs. |
+| `wait_for` | `text` only. The text must be within one element: text split by a link is not found. |
+| `resume_control` | Only reports. You give control back with Hand back in the browser. |
+| `click`, `type`, `select_option`, `press_key`, `screenshot`, `page_errors`, `dialog`, `wait_for` with `textGone`, `selector` or `networkIdle` | Refused with `UNSUPPORTED_ENDPOINT`; nothing is sent to the browser. |
+
+Only `http`, `https` and `about:blank` addresses can be opened and read. A
+snapshot is cut at 2048 nodes, and at `maxLines` lines (default 400, up to
+1000).
+
+`page_open` waits for the page to arrive. If it has not after about 35 seconds,
+or the address gives no page (a download, an empty answer), it says so instead
+of reporting success. A page that shows a JavaScript dialog or never stops
+running a script cannot be read: the call fails with `DEADLINE_EXCEEDED`, other
+pages still work, and you can press Take over to close the dialog.
+
+### Sessions
+
+The first `task_create` opens a session and the Space. The session ends when
+you press Stop, close the agent's Space, turn the setting off or quit the
+browser, when the last task finishes, or when the agent program exits. After
+that, page tools fail with `SESSION_ENDED` and the reason; `task_create` starts
+a new session with a new Space. If you press Take over, page tools fail with
+`PERSON_IN_CONTROL` until you press Hand back, and then the agent has to take a
+new snapshot first, unless there is no page it could look at. Take over also
+stops a page the agent was still loading.
+
+While the setting is on, any program running under your account can use the
+connection. A new Space starts signed out unless you chose in Settings to share
+one of your profiles.
+
 ## Connect
+
+This and the sections below describe the cloud and operator endpoints.
 
 Set these in the environment of the server process, not in the config file:
 
@@ -275,6 +373,9 @@ server gives it three things:
 
 ## Troubleshooting
 
+- `No running CloudChromium accepts local agents`: open the browser, turn the
+  setting on, and run the agent as the same user.
+- `BROWSER_VERSION`: update the browser and the MCP file so that they match.
 - `mcp: ... is required`: set `CLOUD_CHROME_COMMAND_URL` and a credential. The
   process exits with code 2 and explains on stderr.
 - `ENDPOINT_UNAUTHORIZED`: the session or token expired; sign in again.
@@ -293,6 +394,12 @@ tests skip. The control view has its own files:
   gate, phases, task name; the fake plane
   (`apps/cli/test/mcp/fake-plane.ts`) runs the real state machine of
   `packages/contracts`.
+- `apps/cli/test/mcp/local-*.test.ts`: the local connection against a fake
+  browser on a real Unix socket (`fake-local-browser.ts`), from source under Bun
+  and as the bundle under Node.
+- `tests/integration/local-agent-e2e.ts` (not part of `bun test`): the bundle
+  against a real browser. Run it without arguments to start a throwaway browser
+  on a private Xvfb, or with `--browser <id>` for one that is already running.
 - `tests/integration/mcp-product-elements.test.ts`: refs and element actions
   on the real product gateway, their refusals, and a page that rewrites its own
   scripting (needs a browser).

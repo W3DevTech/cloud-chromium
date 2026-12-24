@@ -108,10 +108,19 @@ bool IsSuccess(int status) {
 }
 
 // Profiles that can be published: ordinary, named profiles; never guest,
-// system or off-the-record ones.
+// system, off-the-record or hidden (a local agent's own) ones.
 bool IsPublishableProfile(Profile* profile) {
-  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
-         !profile->IsGuestSession() && !profile->IsSystemProfile();
+  if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+      profile->IsGuestSession() || profile->IsSystemProfile()) {
+    return false;
+  }
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  ProfileAttributesEntry* attributes =
+      manager ? manager->GetProfileAttributesStorage()
+                    .GetProfileAttributesWithPath(profile->GetPath())
+              : nullptr;
+  return !attributes || !attributes->IsOmitted();
 }
 
 }  // namespace

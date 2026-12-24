@@ -41,6 +41,7 @@
     "chrome/browser/ui/webui/cloud_chrome_status/",
     "chrome/browser/ui/webui/cloud_tab/",
     "chrome/browser/ui/webui/settings/cloud_account_handler.*",
+    "chrome/browser/ui/webui/settings/cloud_local_agent_handler.*",
     "chrome/browser/ui/webui/signin/cloud_account_profiles_handler.*",
     "components/sync/service/sync_custom_account_source.h"
   ],

@@ -13,3 +13,4 @@ deps/chromium/out/
 .agents/testing/*.local.md
 .vercel
 .env*
+/dist/

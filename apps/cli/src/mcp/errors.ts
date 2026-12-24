@@ -42,6 +42,18 @@ export type McpErrorCode =
   | "ENDPOINT_UNREACHABLE"
   | "ENDPOINT_REJECTED"
   | "UNSUPPORTED_ENDPOINT"
+  // The local connection to a browser on this computer.
+  | "BROWSER_UNREACHABLE"
+  | "BROWSER_AMBIGUOUS"
+  | "BROWSER_VERSION"
+  | "SESSION_ENDED"
+  | "SPACES_OFF"
+  | "ONBOARDING_OPEN"
+  | "NO_WINDOW"
+  | "SHARED_PROFILE_MISSING"
+  | "SPACE_EXISTS"
+  | "TOO_LARGE"
+  | "TOO_MANY"
   | "AGENT_UNAVAILABLE"
   | "INVALID_INPUT"
   | "INTERNAL";
@@ -125,7 +137,7 @@ export function refusalError(refusal: ControlRefusal, what: string): McpToolErro
         what + " was refused: the person changed the page and handed control back" +
         (refusal.currentEpoch === undefined ? "" : " (lease epoch " + refusal.currentEpoch + ")") +
         ", so what you saw earlier may be out of date. Nothing was done.",
-        "Call page_snapshot now (it uses the new epoch), then act on the refs it returns.");
+        "Call page_snapshot now (it uses the new epoch), then act on what it shows.");
       if (refusal.currentEpoch !== undefined) error.currentEpoch = refusal.currentEpoch;
       break;
     default:
@@ -186,4 +198,31 @@ export function normalizeError(error: unknown, what: string): McpToolError {
       "Check CLOUD_CHROME_COMMAND_URL and that the worker is running.");
   }
   return new McpToolError("INTERNAL", what + " failed unexpectedly: " + message);
+}
+
+/** What to do about a page that does not answer on the local connection. */
+export const LOCAL_STUCK_PAGE =
+  "The page may still be loading, stuck or showing a dialog. Use another page (page_open), or ask the user to press Take over and close it.";
+
+/** Recovery texts that differ on the local connection, where there is no sign-in and no control plane. */
+const LOCAL_RECOVERY: Partial<Record<McpErrorCode, string>> = {
+  NOT_AUTHORIZED: "Call task_create to start a new task.",
+  INVALID_ARGUMENT: "Check the arguments. This connection opens and reads only http and https pages and about:blank; page_list shows where the tabs are.",
+  DEADLINE_EXCEEDED: LOCAL_STUCK_PAGE,
+  REF_STALE: "Call page_snapshot again, or page_list to see what is open.",
+  ENDPOINT_REJECTED: "Call task_list, or task_create to start again.",
+  ENDPOINT_UNREACHABLE: "Check with page_list that the browser still answers."
+};
+
+/** `error` worded for the local connection. */
+export function localError(error: McpToolError): McpToolError {
+  // Refusals already speak of the browser and its Hand back button.
+  if (error.refusal !== undefined) return error;
+  const word = (text: string): string => text.replace(/The control plane/g, "The browser").replace(/the control plane/g, "the browser")
+    // There are no refs on this connection.
+    .replace(CONTRACT_MESSAGES.REF_STALE.message, "The page changed or was closed while it was being read.");
+  const recovery = LOCAL_RECOVERY[error.code] ?? (error.recovery === undefined ? undefined : word(error.recovery));
+  const out = new McpToolError(error.code, word(error.message), recovery);
+  if (error.currentEpoch !== undefined) out.currentEpoch = error.currentEpoch;
+  return out;
 }

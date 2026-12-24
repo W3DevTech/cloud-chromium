@@ -106,6 +106,10 @@ class SpaceRegistry : public ProfileObserver, public BrowserCollectionObserver {
                                BrowserWindowInterface* browser_window);
 
   void UnbindBrowserWindow(BrowserWindowInterface* browser_window);
+  // Gives a window that is only a secondary window of a Space a new
+  // window-scoped Space. True when the window is now the main window of its
+  // Space.
+  bool GiveWindowItsOwnSpace(BrowserWindowInterface* browser_window);
   void RemoveSpace(std::string_view space_id);
 
   const Binding* Find(std::string_view space_id) const;

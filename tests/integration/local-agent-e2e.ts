@@ -1,0 +1,187 @@
+// End to end: an agent works in a new Space of a running CloudChromium, through the one-file MCP server under Node.
+//
+//   bun tests/integration/local-agent-e2e.ts
+//     Starts its own browser: a throwaway profile and XDG_RUNTIME_DIR on a private Xvfb, with local agents on.
+//     Needs Xvfb. The browser is CLOUD_CHROME_TEST_CHROME_BINARY, or the Linux release build.
+//
+//   bun tests/integration/local-agent-e2e.ts --browser <id>
+//     Points at a browser that is already running with local agents on (the id is in its socket name,
+//     agent-<id>.sock; XDG_RUNTIME_DIR says where to look). It opens a Space in that browser and leaves it
+//     there. It starts no browser, stops nothing and takes no picture.
+//
+// CLOUD_CHROME_TEST_NODE names the Node binary (default /usr/bin/node). Only processes started here are stopped.
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { browserIdFor } from "../../apps/cli/src/mcp/local-connection";
+
+const root = resolve(import.meta.dir, "../..");
+const node = process.env.CLOUD_CHROME_TEST_NODE ?? (existsSync("/usr/bin/node") ? "/usr/bin/node" : "node");
+const argv = process.argv.slice(2);
+assert(argv.length === 0 || (argv.length === 2 && argv[0] === "--browser"), "usage: local-agent-e2e.ts [--browser <id>]");
+const attached = argv[1];
+const binary = resolve(process.env.CLOUD_CHROME_TEST_CHROME_BINARY ?? "/data/chromium-160/src/out/Release/CloudChromium");
+
+const HEADING = "Local agent fixture";
+const LATE = "This line came late";
+const page = `<!doctype html><title>Fixture</title><h1>${HEADING}</h1><ul>${
+  Array.from({ length: 30 }, (_, index) => `<li><a href="/story/${index + 1}">Story number ${index + 1}</a></li>`).join("")
+}</ul><script>setTimeout(() => document.body.append(Object.assign(document.createElement("p"), { textContent: "${LATE}" })), 1000)</script>`;
+
+const scratch = await mkdtemp(join(tmpdir(), "ccl-e2e-"));
+const started: ChildProcess[] = [];
+
+function passed(step: string): void {
+  console.log("  ok  " + step);
+}
+
+async function stop(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>((done) => child.once("exit", () => done()));
+  child.kill("SIGTERM");
+  const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+  await exited;
+  clearTimeout(timer);
+}
+
+async function until(what: string, ready: () => boolean, ms = 60_000): Promise<void> {
+  for (const end = Date.now() + ms; !ready();) {
+    assert(Date.now() < end, "Timed out waiting for " + what);
+    await new Promise((done) => setTimeout(done, 100));
+  }
+}
+
+/** A private X server and a browser with a throwaway profile. */
+async function startBrowser(): Promise<{ id: string; browser: ChildProcess; profile: string; env: Record<string, string> }> {
+  assert(existsSync(binary), "No browser at " + binary + "; build it or set CLOUD_CHROME_TEST_CHROME_BINARY");
+  const profile = join(scratch, "profile");
+  const runtime = join(scratch, "runtime");
+  const home = join(scratch, "home");
+  await mkdir(profile);
+  await mkdir(runtime, { mode: 0o700 });
+  await mkdir(home);
+  await writeFile(join(profile, "Local State"), JSON.stringify({ cloud_chrome: { local_agent_enabled: true } }));
+
+  const xvfb = spawn("Xvfb", ["-displayfd", "1", "-screen", "0", "1400x900x24", "-nolisten", "tcp"], { stdio: ["ignore", "pipe", "ignore"] });
+  started.push(xvfb);
+  let display = "";
+  xvfb.stdout!.on("data", (chunk) => { display += chunk; });
+  await until("Xvfb", () => display.includes("\n"));
+
+  // Nothing of the desktop session is passed on, and only loopback names resolve.
+  const env = {
+    PATH: process.env.PATH!, HOME: home, XDG_RUNTIME_DIR: runtime, XDG_CONFIG_HOME: join(home, ".config"),
+    DISPLAY: ":" + display.trim()
+  };
+  const browser = spawn(binary, [
+    "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--no-sandbox", "--password-store=basic",
+    "--ozone-platform=x11", "--disable-cloudchromium-analytics", "--window-position=0,0", "--window-size=1400,900",
+    "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1", "about:blank"
+  ], { env, stdio: ["ignore", "ignore", "ignore"] });
+  started.push(browser);
+  const id = browserIdFor(profile);
+  await until("the browser's socket", () => {
+    assert(browser.exitCode === null, "The browser exited with code " + browser.exitCode);
+    return existsSync(join(runtime, "cloudchromium", "agent-" + id + ".sock"));
+  });
+  return { id, browser, profile, env };
+}
+
+const web = Bun.serve({
+  hostname: "127.0.0.1", port: 0,
+  fetch: async (request) => {
+    // A site that takes a second to answer.
+    if (new URL(request.url).pathname === "/slow") await new Promise((done) => setTimeout(done, 1_000));
+    return new Response(page, { headers: { "content-type": "text/html" } });
+  }
+});
+let client: Client | undefined;
+
+try {
+  const bundle = join(scratch, "cloudchromium-mcp.mjs");
+  execFileSync(process.execPath, ["build", join(root, "apps/cli/src/entry.ts"), "--target=node", "--format=esm", "--outfile=" + bundle], { cwd: root, stdio: "pipe" });
+  const own = attached === undefined ? await startBrowser() : undefined;
+  const id = own?.id ?? attached!;
+  const env = own?.env ?? {
+    PATH: process.env.PATH!, HOME: process.env.HOME!,
+    ...(process.env.XDG_RUNTIME_DIR === undefined ? {} : { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR })
+  };
+
+  client = new Client({ name: "local-agent-e2e", version: "1" });
+  // --browser always: discovery also looks in /run/user/<uid>, where another browser of this account may listen.
+  await client.connect(new StdioClientTransport({ command: node, args: [bundle, "mcp", "--local", "--browser", id], env, stderr: "inherit" }));
+
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await client!.callTool({ name, arguments: args });
+    return { error: result.isError === true, text: (result.content as Array<{ text: string }>)[0]!.text };
+  };
+  const ok = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await call(name, args);
+    assert(!result.error, name + ": " + result.text);
+    return result.text;
+  };
+  const refused = async (name: string, args: Record<string, unknown>, code: string) => {
+    const result = await call(name, args);
+    assert(result.error && result.text.startsWith("[" + code + "]"), name + " should fail with " + code + ": " + result.text);
+    return result.text;
+  };
+
+  const url = "http://127.0.0.1:" + web.port + "/";
+  await ok("task_create", { name: "Read the fixture" });
+  passed("task_create opened a Space");
+  // Straight after task_create, while the Space's first tab is still opening its own page.
+  const slow = await ok("page_open", { url: url + "slow" });
+  assert(slow.includes("at " + url + "slow"), "The slow page did not open:\n" + slow);
+  passed("page_open waits for a slow site");
+  await ok("page_open", { url });
+  passed("page_open loaded the page");
+  const snapshot = await ok("page_snapshot");
+  assert(snapshot.includes(HEADING), "No heading in the snapshot:\n" + snapshot);
+  assert(snapshot.includes("Story number 1\"") && snapshot.includes("Story number 30\""), "Links are missing:\n" + snapshot);
+  passed("page_snapshot has the heading and the links");
+  await ok("wait_for", { text: "came late", timeoutMs: 15_000 });
+  passed("wait_for found the late line");
+  await refused("click", { selector: "a" }, "UNSUPPORTED_ENDPOINT");
+  passed("click is refused");
+  await refused("page_navigate", { url: "file:///etc/passwd" }, "INVALID_INPUT");
+  passed("a file address is refused");
+
+  if (own !== undefined) {
+    const picture = join(tmpdir(), "local-agent-e2e-" + process.pid + ".png");
+    const grab = existsSync("/usr/bin/scrot") ? ["scrot", ["--overwrite", picture]] as const : ["import", ["-window", "root", picture]] as const;
+    const taken = spawnSync(grab[0], [...grab[1]], { env: own.env, encoding: "utf8" });
+    console.log(taken.status === 0 ? "  Picture of the bar and glow (look at it): " + picture : "  No picture: " + (taken.error?.message ?? taken.stderr));
+  }
+
+  await ok("task_stop");
+  passed("task_stop finished the task");
+  // The browser is still there, and a new task gets a Space of its own.
+  if (own !== undefined) assert(own.browser.exitCode === null, "The browser exited at task_stop");
+  await ok("task_create", { name: "Second look" });
+  await ok("page_open", { url });
+  passed("a new task works after the first one ended");
+
+  if (own === undefined) {
+    await ok("task_stop");
+    console.log("Passed against browser " + id + ". Not checked: what happens when the browser closes.");
+  } else {
+    await stop(own.browser);
+    const text = await refused("page_open", { url }, "SESSION_ENDED");
+    assert(text.includes("The browser was closed."), text);
+    await refused("task_create", {}, "BROWSER_UNREACHABLE");
+    const left = spawnSync("pgrep", ["-f", "--", "--user-data-dir=" + own.profile], { encoding: "utf8" }).stdout.trim();
+    assert.equal(left, "", "Browser processes are left or were started: " + left);
+    passed("a closed browser is reported and none is started");
+    console.log("Passed.");
+  }
+} finally {
+  await client?.close().catch(() => undefined);
+  web.stop(true);
+  for (const child of started.reverse()) await stop(child);
+  await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}

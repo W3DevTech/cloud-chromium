@@ -22,7 +22,8 @@ import {
 } from "../../../../packages/sdk/src";
 import { extractBridge } from "./bridge";
 import { ControlPlane, type AuthorizedFetch, type SpaceInfo } from "./control-plane";
-import { McpToolError, normalizeError, receiptError, refusalError } from "./errors";
+import { localError, LOCAL_STUCK_PAGE, McpToolError, normalizeError, receiptError, refusalError } from "./errors";
+import type { LocalConnection } from "./local-connection";
 import {
   agentExpression,
   markAttribute,
@@ -40,6 +41,8 @@ export type HandBackAnswer = "accepted" | "declined" | "unsupported";
 export interface McpSessionOptions {
   controlPlane: ControlPlane;
   authorizedFetch: AuthorizedFetch;
+  /** Set for a browser on this computer: tasks live and end with its session. */
+  connection?: LocalConnection;
   /** A Space named in the environment; skips discovery through the control plane. */
   explicitSpace?: Omit<SpaceInfo, "running">;
   /** Let the agent end a takeover itself when the client cannot ask the person. */
@@ -173,6 +176,8 @@ interface TaskState {
   /** Text this task typed (folded, see fold): kept only to keep it out of action labels, never sent anywhere. */
   typed: string[];
   ended?: "finished" | "cancelled";
+  /** The number of the local session the task belongs to (local connection only). */
+  connection?: number;
   running: number;
   mutex: Mutex;
 }
@@ -185,6 +190,22 @@ const KEY_NAMES = new Set([
   "Enter", "Tab", "Shift+Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft",
   "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space", " "
 ]);
+
+/** What the local connection cannot do. These are refused before anything is sent to the browser. */
+function localRefusal(tool: string, input: Record<string, unknown>): McpToolError | undefined {
+  if (["click", "type", "select_option", "press_key"].includes(tool)) {
+    return new McpToolError("UNSUPPORTED_ENDPOINT",
+      "This connection can open and read pages, but cannot click or type yet. Ask the user to do this step in the browser: they press Take over, then Hand back.");
+  }
+  let what: string | undefined = ["screenshot", "page_errors", "dialog"].includes(tool) ? tool : undefined;
+  if (tool === "wait_for") {
+    const other = input.textGone !== undefined ? "textGone" : input.selector !== undefined ? "selector"
+      : input.networkIdle === true ? "networkIdle" : undefined;
+    if (other !== undefined) what = "wait_for with " + other;
+  }
+  return what === undefined ? undefined : new McpToolError("UNSUPPORTED_ENDPOINT",
+    what + " is not available on the local connection yet. Use page_snapshot to read the page.");
+}
 
 class Mutex {
   private tail: Promise<void> = Promise.resolve();
@@ -281,6 +302,17 @@ export class McpSession {
   private lastTaskId?: string;
   private readonly quickMs: number;
   private readonly navigateMs: number;
+  /** One task_create at a time on the local connection: a session makes its Space once. */
+  private readonly creating = new Mutex();
+
+  get local(): boolean {
+    return this.options.controlPlane.local;
+  }
+
+  /** The refusal for a tool that the local connection does not offer; undefined everywhere else. */
+  refusal(tool: string, input: Record<string, unknown>): McpToolError | undefined {
+    return this.local ? localRefusal(tool, input) : undefined;
+  }
 
   constructor(private readonly options: McpSessionOptions) {
     this.quickMs = options.actionTimeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
@@ -302,7 +334,7 @@ export class McpSession {
         controller.abort();
         reject(new McpToolError("TOOL_TIMEOUT",
           label + " did not finish within " + Math.round(timeoutMs / 1000) + " s. Its outcome is unknown.",
-          "Check the page with page_snapshot before repeating it."));
+          this.local ? LOCAL_STUCK_PAGE : "Check the page with page_snapshot before repeating it."));
       }, timeoutMs);
     });
     const running = work(controller.signal);
@@ -310,7 +342,8 @@ export class McpSession {
     try {
       return await Promise.race([running, expired]);
     } catch (error) {
-      throw normalizeError(error, label);
+      const normalized = normalizeError(error, label);
+      throw this.local ? localError(normalized) : normalized;
     } finally {
       clearTimeout(timer);
     }
@@ -331,6 +364,7 @@ export class McpSession {
     if (task.ended !== undefined) {
       throw new McpToolError("TASK_ENDED", "Task " + id + " is " + task.ended + ".", "Call task_create to start another task.");
     }
+    this.options.connection?.check(task.connection);
     return task;
   }
 
@@ -385,53 +419,62 @@ export class McpSession {
 
   async createTask(input: { spaceId?: string; name?: string }): Promise<{ taskId: string; spaceId: string; control: ControlHolder; name?: string }> {
     return this.withDeadline("task_create", this.navigateMs, async (signal) => {
-      let scope = await this.resolveSpace(input.spaceId, signal);
-      let receipt: Receipt | undefined;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        const space = new SpaceHandle(this.client, scope.spaceId, scope.epoch, scope.runtimeGeneration);
-        receipt = await space.createTask({ signal, ...(input.name === undefined ? {} : { name: input.name }) });
-        if (receipt.status === "applied") break;
-        if (receipt.refusal?.reason === "snapshot_required" && receipt.refusal.currentEpoch !== undefined) {
-          // A person handed control back. Starting a task is not acting on a page, and a new task has seen nothing
-          // that could be out of date, but the control plane lets only a look through: take one for it.
-          scope = { ...scope, epoch: receipt.refusal.currentEpoch };
-          this.epochs.set(scope.spaceId, scope.epoch);
-          await this.lookToClear(scope, signal);
-          continue;
-        }
-        if (receipt.refusal === undefined && receipt.errorCode === "LEASE_STALE" && attempt === 0) {
-          const now = await this.currentControl(scope.spaceId, signal);
-          if (now !== undefined && now.epoch !== scope.epoch && !isPersonPhase(now.phase)) {
-            scope = { ...scope, epoch: now.epoch };
+      const release = this.local ? await this.creating.acquire(signal) : undefined;
+      try {
+        const connection = await this.options.connection?.openSession(signal);
+        let scope = await this.resolveSpace(input.spaceId, signal);
+        let receipt: Receipt | undefined;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const space = new SpaceHandle(this.client, scope.spaceId, scope.epoch, scope.runtimeGeneration);
+          receipt = await space.createTask({ signal, ...(input.name === undefined ? {} : { name: input.name }) });
+          if (receipt.status === "applied") break;
+          if (receipt.refusal?.reason === "snapshot_required" && receipt.refusal.currentEpoch !== undefined) {
+            // A person handed control back. Starting a task is not acting on a page, and a new task has seen nothing
+            // that could be out of date, but the control plane lets only a look through: take one for it.
+            scope = { ...scope, epoch: receipt.refusal.currentEpoch };
             this.epochs.set(scope.spaceId, scope.epoch);
+            await this.lookToClear(scope, signal);
             continue;
           }
+          if (receipt.refusal === undefined && receipt.errorCode === "LEASE_STALE" && attempt === 0) {
+            const now = await this.currentControl(scope.spaceId, signal);
+            if (now !== undefined && now.epoch !== scope.epoch && !isPersonPhase(now.phase)) {
+              scope = { ...scope, epoch: now.epoch };
+              this.epochs.set(scope.spaceId, scope.epoch);
+              continue;
+            }
+          }
+          break;
         }
-        break;
+        if (receipt === undefined || receipt.status !== "applied") throw receiptError(receipt!, "Creating the task");
+        const created = (receipt.result as { task?: Task } | undefined)?.task;
+        if (created === undefined || typeof created.id !== "string") {
+          throw new McpToolError("INTERNAL", "The control plane created a task but did not name it.");
+        }
+        this.epochs.set(scope.spaceId, scope.epoch);
+        const space = new SpaceHandle(this.client, scope.spaceId, scope.epoch, scope.runtimeGeneration);
+        const state: TaskState = {
+          id: created.id, ns: randomToken(), scope, space, handle: space.task(created.id), control: "agent", serverPaused: false,
+          observedHuman: false, snapshotRequired: false,
+          ...(connection === undefined ? {} : { connection }),
+          ...(typeof created.name === "string" ? { name: created.name } : {}),
+          pages: new Map(), dialogs: new Map(), events: { cursor: 0, retryAtMs: 0 },
+          refCounter: 0, typed: [], running: 0, mutex: new Mutex()
+        };
+        this.tasks.set(created.id, state);
+        this.lastTaskId = created.id;
+        return { taskId: created.id, spaceId: scope.spaceId, control: state.control, ...(state.name === undefined ? {} : { name: state.name }) };
+      } finally {
+        release?.();
       }
-      if (receipt === undefined || receipt.status !== "applied") throw receiptError(receipt!, "Creating the task");
-      const created = (receipt.result as { task?: Task } | undefined)?.task;
-      if (created === undefined || typeof created.id !== "string") {
-        throw new McpToolError("INTERNAL", "The control plane created a task but did not name it.");
-      }
-      this.epochs.set(scope.spaceId, scope.epoch);
-      const space = new SpaceHandle(this.client, scope.spaceId, scope.epoch, scope.runtimeGeneration);
-      const state: TaskState = {
-        id: created.id, ns: randomToken(), scope, space, handle: space.task(created.id), control: "agent", serverPaused: false,
-        observedHuman: false, snapshotRequired: false,
-        ...(typeof created.name === "string" ? { name: created.name } : {}),
-        pages: new Map(), dialogs: new Map(), events: { cursor: 0, retryAtMs: 0 },
-        refCounter: 0, typed: [], running: 0, mutex: new Mutex()
-      };
-      this.tasks.set(created.id, state);
-      this.lastTaskId = created.id;
-      return { taskId: created.id, spaceId: scope.spaceId, control: state.control, ...(state.name === undefined ? {} : { name: state.name }) };
     });
   }
 
   async listTasks(input: { spaceId?: string }): Promise<Array<{
     taskId: string; spaceId: string; state: string; pages: string[]; thisSession: boolean; control?: ControlHolder;
   }>> {
+    // Without a session there is nothing to list, and listing must not open one.
+    if (this.local && this.options.connection?.live === undefined) return [];
     return this.withDeadline("task_list", this.quickMs, async (signal) => {
       const spaces: SpaceInfo[] = [];
       if (input.spaceId !== undefined) spaces.push(await this.resolveSpace(input.spaceId, signal));
@@ -468,6 +511,11 @@ export class McpSession {
       if (receipt.status !== "applied") throw receiptError(receipt, "Stopping task " + task.id);
       const result = receipt.result as { task?: Task; closedPageIds?: string[]; retainedTaskPageIds?: string[] } | undefined;
       task.ended = input.outcome === "cancel" ? "cancelled" : "finished";
+      // The browser ends a session with its last task. Let go of it now, so the next task_create opens a new one.
+      const connection = this.options.connection;
+      if (connection !== undefined && ![...this.tasks.values()].some((other) => other.connection === task.connection && other.ended === undefined)) {
+        connection.release();
+      }
       return {
         taskId: task.id, state: result?.task?.state ?? task.ended,
         closedPageIds: result?.closedPageIds ?? [], retainedPageIds: result?.retainedTaskPageIds ?? []
@@ -593,6 +641,8 @@ export class McpSession {
     const pages = ((listed.result as { pages?: PageSummary[] } | undefined)?.pages ?? []).filter((page) => page.lifecycleState === "open");
     const page = pages.find((candidate) => candidate.active) ?? pages[0];
     if (page === undefined) {
+      // The local browser stops asking for a look when there is nothing to look at, as this listing told it.
+      if (this.local) return;
       throw new McpToolError("SNAPSHOT_REQUIRED",
         "The person handed control back and the browser has no open page to look at, which the control plane requires before it accepts an action.",
         "Ask the person to open or restore a tab in the browser, then repeat the call.");
@@ -603,6 +653,7 @@ export class McpSession {
 
   /** Asks the control plane for the Task's state and applies a takeover or hand-back done outside this session. */
   private async preflight(task: TaskState, signal: AbortSignal, options: { remedy?: boolean } = {}): Promise<void> {
+    if (this.local) return this.preflightLocal(task, signal, options);
     if (task.control === "human" && !task.serverPaused) {
       throw this.takeoverError(task);
     }
@@ -629,6 +680,27 @@ export class McpSession {
     if (task.control === "human") {
       // The control plane resumed the Task although this session did not: the person handed control back.
       this.handedBack(task, "The person handed control back in the browser.");
+    }
+  }
+
+  /** The local browser always has a control view, and it alone says who is in control. */
+  private async preflightLocal(task: TaskState, signal: AbortSignal, options: { remedy?: boolean }): Promise<void> {
+    if (task.control === "human" && !task.observedHuman) throw this.takeoverError(task);
+    const now = await this.currentControl(task.scope.spaceId, signal);
+    if (now !== undefined) {
+      if (isPersonPhase(now.phase)) throw refusalError(refusalForPhase(now.phase!, now.epoch), "This action");
+      const handedBack = now.phase === "handed_back" || now.snapshotRequired;
+      this.adoptEpoch(task, now.epoch);
+      if (handedBack) this.markHandedBack(task);
+      else if (task.control === "human") this.handedBack(task, "The person handed control back in the browser.");
+      if (handedBack && options.remedy !== true) throw this.snapshotGate(task, "This action");
+    }
+    const receipt = await this.client.dispatch(this.command(task, "task.get", {}), { signal });
+    if (receipt.status !== "applied") throw receiptError(receipt, "Checking task " + task.id);
+    const state = (receipt.result as { task?: Task } | undefined)?.task?.state;
+    if (state === "finished" || state === "cancelled") {
+      task.ended = state;
+      throw new McpToolError("TASK_ENDED", "Task " + task.id + " is " + state + ".", "Call task_create to start another task.");
     }
   }
 
@@ -662,7 +734,10 @@ export class McpSession {
       };
     };
     if (task.control === "human") {
-      return { taskId: task.id, control: "human", serverPaused: task.serverPaused, inFlightAction: "none", ...(await where()) };
+      const now = await where();
+      // Locally the person may have pressed Hand back since: then they have to be asked again.
+      const handedBack = this.local && task.observedHuman && now.phase !== undefined && !isPersonPhase(now.phase);
+      if (!handedBack) return { taskId: task.id, control: "human", serverPaused: task.serverPaused, inFlightAction: "none", ...now };
     }
     // From here on no new action starts, even before the control plane has answered.
     task.control = "human";
@@ -674,6 +749,8 @@ export class McpSession {
       return receipt.status === "applied";
     }).catch(() => false);
     task.serverPaused = paused;
+    // Locally the pause is the takeover itself, so only the person's Hand back ends it: ask the browser each time.
+    if (this.local) task.observedHuman = paused;
     let inFlightAction: "none" | "finished" | "still-running" = "none";
     if (inFlight) {
       const deadline = Date.now() + 3_000;
@@ -707,7 +784,11 @@ export class McpSession {
           ...extra()
         };
       }
-      if (now !== undefined && now.epoch !== task.scope.epoch) {
+      if (this.local && now !== undefined) {
+        this.adoptEpoch(task, now.epoch);
+        if (now.phase === "handed_back" || now.snapshotRequired) this.markHandedBack(task);
+        else if (task.control === "human" && task.observedHuman) this.handedBack(task, "The person handed control back in the browser.");
+      } else if (now !== undefined && now.epoch !== task.scope.epoch) {
         this.adoptEpoch(task, now.epoch);
         if (now.phase === "handed_back" || now.snapshotRequired || now.view === undefined) this.markHandedBack(task);
       } else if (now !== undefined && (now.phase === "handed_back" || now.snapshotRequired)) {
@@ -716,7 +797,9 @@ export class McpSession {
       const receipt = await this.sendTask(task, signal, "Reading task " + task.id, () => this.client.dispatch(this.command(task, "task.get", {}), { signal }));
       if (receipt.status !== "applied") throw receiptError(receipt, "Reading task " + task.id);
       const serverState = (receipt.result as { task?: Task } | undefined)?.task?.state ?? "unknown";
-      if (serverState === "interrupted" && task.control === "agent") {
+      if (this.local) {
+        // The control view above decides who is in control.
+      } else if (serverState === "interrupted" && task.control === "agent") {
         task.control = "human";
         task.serverPaused = true;
         task.humanSince = Date.now();
@@ -743,6 +826,22 @@ export class McpSession {
       .catch(() => undefined);
     if (now !== undefined && isPersonPhase(now.phase)) {
       throw refusalError(refusalForPhase(now.phase!, now.epoch), "Taking control back");
+    }
+    // Locally nothing here hands control back: this only reports what the browser says.
+    if (this.local) {
+      if (now === undefined || (task.serverPaused && now.phase !== "handed_back" && now.phase !== "agent")) {
+        this.options.connection?.check(task.connection);
+        throw new McpToolError("HANDBACK_REQUIRES_PERSON", "Only the person can hand control back.",
+          "Ask the user to press Hand back in the browser, then call page_snapshot.");
+      }
+      const look = now.phase === "handed_back" || now.snapshotRequired;
+      this.adoptEpoch(task, now.epoch);
+      this.handedBack(task, look ? "The person pressed Hand back in the browser." : "The browser shows the agent in control.");
+      task.snapshotRequired = look;
+      return {
+        taskId: task.id, control: "agent", snapshotRequired: look,
+        confirmedBy: look ? "the person, who pressed Hand back in the browser" : "the browser, which shows the agent in control"
+      };
     }
     let confirmedBy: string;
     if (now !== undefined && now.view !== undefined && (now.phase === "handed_back" || now.snapshotRequired)) {
@@ -795,7 +894,8 @@ export class McpSession {
     if (task.control === "human" && !task.observedHuman) throw this.takeoverError(task);
     // After a hand back nothing but a snapshot is accepted (`remedy` marks the tool that is the way out).
     if (task.snapshotRequired && options.remedy !== true && task.control === "agent") throw this.snapshotGate(task, tool);
-    const guard = options.dialogs !== "ignore";
+    // The local connection reports no dialogs.
+    const guard = options.dialogs !== "ignore" && !this.local;
     try {
       return await this.withDeadline(tool, timeoutMs, async (signal) => {
         const release = await task.mutex.acquire(signal);
@@ -814,6 +914,13 @@ export class McpSession {
         }
       });
     } catch (error) {
+      // A command cut short by the end of the session: say why it ended, not how the command failed.
+      const connection = this.options.connection;
+      if (connection !== undefined) {
+        await connection.settle(task.connection, 200);
+        const ended = connection.fault(task.connection);
+        if (ended !== undefined && task.ended === undefined) throw ended;
+      }
       this.observe(task, error);
       throw await this.explainStall(tool, task, await this.explainStale(tool, task, error, options.remedy === true));
     }
@@ -938,6 +1045,7 @@ export class McpSession {
    * `force` ignores that pause.
    */
   private async syncEvents(task: TaskState, signal: AbortSignal, force = false): Promise<void> {
+    if (this.local) return;
     if (!force && task.events.retryAtMs > Date.now()) return;
     let receipt: Receipt;
     try {
@@ -1280,7 +1388,9 @@ export class McpSession {
 
   /** The product endpoint opens web pages only; name that here instead of as a bare HTTP 400. */
   private requireWebAddress(url: string): void {
-    const parsed = URL.parse(url);
+    // Not URL.parse: Node 20 does not have it.
+    let parsed: URL | undefined;
+    try { parsed = new URL(url); } catch { parsed = undefined; }
     if (this.options.controlPlane.product && parsed?.protocol !== "http:" && parsed?.protocol !== "https:" && parsed?.href !== "about:blank") {
       throw new McpToolError("INVALID_INPUT", "Only http(s) addresses and about:blank can be opened.");
     }
@@ -1289,15 +1399,51 @@ export class McpSession {
   async openPage(input: { taskId?: string; url: string }): Promise<PageInfo> {
     return this.act("page_open", input.taskId, this.navigateMs, async (task, signal) => {
       this.requireWebAddress(input.url);
+      // Leaves time to answer before the tool's own deadline.
+      const until = Date.now() + Math.round(this.navigateMs * 0.8);
       const receipt = await this.ok(await task.handle.createPage(input.url, this.opts(signal)), "Opening " + input.url);
       const created = (receipt.result as { page?: PageSummary } | undefined)?.page;
       if (created === undefined) throw new McpToolError("INTERNAL", "The browser opened a page but did not name it.");
       task.pages.set(created.pageId, { pageId: created.pageId });
       task.lastPageId = created.pageId;
       // pages.create returns before the document has loaded; give it a moment to commit.
-      const summary = await this.waitForLoad(task, created.pageId, signal, input.url !== "about:blank");
+      const summary = this.local
+        ? await this.waitForLocalLoad(task, created.pageId, input.url, until, signal)
+        : await this.waitForLoad(task, created.pageId, signal, input.url !== "about:blank");
       return { ...summary, ownedByTask: true };
     });
+  }
+
+  /**
+   * The local browser lists an opened page as about:blank until its address has committed, and says while it is
+   * still loading. Wait for the commit, and never report a page that did not open as opened.
+   */
+  private async waitForLocalLoad(
+    task: TaskState, pageId: string, url: string, until: number, signal: AbortSignal
+  ): Promise<PageSummary> {
+    let missing = 0;
+    for (;;) {
+      const found = (await this.listPageSummaries(task, signal)).find((page) => page.pageId === pageId);
+      if (found === undefined) {
+        // Missing from a first listing is not yet closed.
+        missing += 1;
+        if (missing > 10) throw new McpToolError("UNKNOWN_PAGE", "Page " + pageId + " closed while loading.");
+      } else {
+        missing = 0;
+        const { loading, ...summary } = found as PageSummary & { loading?: boolean };
+        if (url === "about:blank" || summary.url !== "about:blank") return summary;
+        if (loading !== true) {
+          throw new McpToolError("OUTCOME_UNKNOWN",
+            url + " did not open as a page (for example a download or an empty answer). Page " + pageId + " is blank.",
+            "Open another address, or ask the user to do this step in the browser.");
+        }
+      }
+      if (Date.now() >= until) {
+        throw new McpToolError("TOOL_TIMEOUT", "Page " + pageId + " is still loading " + url + ".",
+          "Call wait_for or page_snapshot with pageId " + pageId + " in a moment; do not open it again.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
   }
 
   private async waitForLoad(task: TaskState, pageId: string, signal: AbortSignal, notBlank: boolean): Promise<PageSummary> {
@@ -1370,7 +1516,9 @@ export class McpSession {
       const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true);
       const receipt = await this.ok(await this.handle(task, state.pageId, summary.documentGeneration).goto(input.url, this.opts(signal, 40_000)), "Navigating to " + input.url);
       delete state.snapshot;
-      const next = (receipt.result as PageSummary | undefined) ?? summary;
+      // The local browser answers at commit; the listing has the page as it is now.
+      const next = (this.local ? (await this.listPageSummaries(task, signal)).find((page) => page.pageId === state.pageId) : undefined) ??
+        (receipt.result as PageSummary | undefined) ?? summary;
       return { ...next, ownedByTask: true };
     });
   }
@@ -1382,6 +1530,11 @@ export class McpSession {
     const page = open.find((candidate) => candidate.pageId === wanted) ?? open.find((candidate) => task.pages.has(candidate.pageId)) ??
       open.find((candidate) => candidate.active) ?? open[0];
     if (page === undefined) {
+      if (this.local) {
+        // As in lookToClear: the browser asks for no look when it lists no page.
+        task.snapshotRequired = false;
+        return;
+      }
       throw new McpToolError("SNAPSHOT_REQUIRED",
         "The person handed control back and the browser has no open page to look at, which the control plane requires before it accepts an action.",
         "Ask the person to open or restore a tab in the browser, then call page_snapshot.");
@@ -1399,6 +1552,7 @@ export class McpSession {
       // After a hand back the control plane accepts nothing but a plain look first; this is the way out.
       if (task.snapshotRequired) await this.lookToClearTask(task, input.pageId, signal);
       const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true);
+      if (this.local) return this.readOnlySnapshot(task, state, summary.documentGeneration, input.maxLines, signal);
       let read: Awaited<ReturnType<McpSession["readBridge"]>> & { payload: { elements: EnumeratedElement[]; truncated: boolean; nonce?: string } | undefined };
       try {
         read = this.options.controlPlane.product
@@ -1450,6 +1604,23 @@ export class McpSession {
         truncated: read.truncated
       };
     }, { remedy: true });
+  }
+
+  /** The outline alone, for the local connection: nothing on the page can be acted on. */
+  private async readOnlySnapshot(
+    task: TaskState, state: PageState, generation: number, maxLines: number | undefined, signal: AbortSignal
+  ): Promise<{ page: PageSummary; text: string; elements: SnapshotElement[]; truncated: boolean }> {
+    let sent = await this.handle(task, state.pageId, generation).snapshot(this.opts(signal));
+    // The page moved while it was read. There are no refs to protect, so read it where it is now.
+    for (let attempt = 0; attempt < 2 && sent.refusal === undefined && sent.errorCode === "REF_STALE"; attempt += 1) {
+      const now = (await this.freshPage(task, state.pageId, signal)).summary.documentGeneration;
+      sent = await this.handle(task, state.pageId, now).snapshot(this.opts(signal));
+    }
+    const receipt = await this.ok(sent, "Taking the snapshot");
+    const result = receipt.result as { page: PageSummary; snapshot: { nodes: AccessibilitySnapshotNode[]; truncated?: boolean } };
+    const truncated = result.snapshot.truncated === true;
+    const outline = formatSnapshot(result.snapshot.nodes, [], { truncated, readOnly: true, ...(maxLines === undefined ? {} : { maxLines }) });
+    return { page: result.page, text: outline.text, elements: [], truncated };
   }
 
   /** page.element_snapshot, shaped like a read of the page script. */
@@ -1669,6 +1840,21 @@ export class McpSession {
       const nextSlice = () => Math.max(100, Math.min(SLICE_MS, deadline - Date.now()));
       /** The page moved to another document between slices: carry on in the new one. */
       const renewed = async () => { generation = (await this.freshPage(task, state.pageId, signal)).summary.documentGeneration; };
+      if (this.local && input.text !== undefined) {
+        for (;;) {
+          const slice = nextSlice();
+          const receipt = await this.handle(task, state.pageId, generation)
+            .waitFor("text:" + input.text, { timeoutMs: slice }, this.opts(signal, slice + 3_000));
+          if (receipt.status === "applied") return { waitedFor: waits, pageId: state.pageId };
+          if (receipt.refusal === undefined && receipt.errorCode === "REF_STALE" && Date.now() < deadline) { await renewed(); continue; }
+          if (receipt.refusal === undefined && receipt.errorCode === "DEADLINE_EXCEEDED") {
+            if (Date.now() < deadline - 50) continue;
+            throw timedOut("Check the page with page_snapshot. Text split by a link or other element is not found: wait for a shorter part of it. " +
+              LOCAL_STUCK_PAGE);
+          }
+          throw receiptError(receipt, label);
+        }
+      }
       if (input.selector !== undefined) {
         for (;;) {
           const slice = nextSlice();

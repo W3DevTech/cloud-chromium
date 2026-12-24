@@ -12,6 +12,7 @@
     "test:integration": "bun test ./tests/integration",
     "test:mcp": "CLOUD_CHROME_TEST_CHROME_BINARY=${CLOUD_CHROME_TEST_CHROME_BINARY:-deps/chromium/out/WP07-R1-Coherent/CloudChromium} bun test ./apps/cli/test/mcp ./tests/integration/mcp-stdio.test.ts ./tests/integration/mcp-product-elements.test.ts ./tests/integration/mcp-executor-browse-issues.test.ts ./tests/integration/mcp-dialogs-ownership-navigation.test.ts",
     "typecheck": "tsc -p tsconfig.json",
+    "build:mcp": "bun build apps/cli/src/entry.ts --target=node --format=esm --outfile=dist/cloudchromium-mcp.mjs",
     "generate:contracts": "bun packages/contracts/scripts/generate-schema.ts",
     "control-plane:serve": "bun services/control-plane/src/serve-entry.ts",
     "test:sync-e2e": "bun tests/integration/sync-e2e.ts"

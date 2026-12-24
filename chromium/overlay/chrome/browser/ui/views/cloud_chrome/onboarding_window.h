@@ -36,6 +36,9 @@ bool MaybeHoldBrowserLaunch(const base::CommandLine& command_line,
 // Opens the window over the browser (Settings, Labs), or brings it forward.
 void Show(Profile* profile);
 
+// Whether the window is on screen or coming.
+bool IsOpen();
+
 // The open window, or null.
 views::Widget* GetWidgetForTesting();
 

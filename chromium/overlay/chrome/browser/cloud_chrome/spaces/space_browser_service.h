@@ -98,7 +98,19 @@ class SpaceBrowserService {
     std::string channel_token;
     std::string native_instance_id;
     uint64_t runtime_generation = 0;
+    // A Space that a program on this computer drives (cloud_chrome/local_agent).
+    // Never written to disk.
+    bool local_agent = false;
   };
+
+  // Gives `window`'s own Space to the local agent connection: a binding of its
+  // own, without sign-in. False if the Space is already bound or has another
+  // window as its main one. The signed-in path cannot pair such a Space.
+  bool BindLocalAgentSpaceForWindow(BrowserWindowInterface* window,
+                                    std::string channel_token);
+  // Removes that binding and the Space's lease.
+  void UnbindLocalAgentSpace(const std::string& local_space_id);
+  bool IsLocalAgentSpace(const std::string& local_space_id) const;
 
   // Pairs the browser window's already-registered local Space with an
   // account-authorized product Space. The local Space identity comes from the

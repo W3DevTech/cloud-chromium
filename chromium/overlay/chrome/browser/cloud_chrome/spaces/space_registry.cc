@@ -503,6 +503,24 @@ void SpaceRegistry::PersistSpaceIdForWindow(
                                       std::string(space_id));
 }
 
+bool SpaceRegistry::GiveWindowItsOwnSpace(
+    BrowserWindowInterface* browser_window) {
+  const std::optional<std::string> space_id =
+      GetSpaceForBrowserWindow(browser_window);
+  Binding* binding = space_id ? Find(*space_id) : nullptr;
+  if (!binding) {
+    return false;
+  }
+  if (binding->browser_window == browser_window) {
+    return true;
+  }
+  return DetachChildBrowserWindow(binding, browser_window) &&
+         CreateWindowBinding(browser_window,
+                             kWindowSpaceIdPrefix +
+                                 base::Uuid::GenerateRandomV4()
+                                     .AsLowercaseString());
+}
+
 SpaceRegistry::Binding* SpaceRegistry::CreateWindowBinding(
     BrowserWindowInterface* browser_window,
     std::string space_id) {

@@ -1,0 +1,307 @@
+// Copyright 2026 The Cloud Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/cloud_chrome/local_agent/local_agent_protocol.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <set>
+#include <utility>
+#include <vector>
+
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/strings/string_util.h"
+
+namespace cloud_chrome::local_agent {
+
+namespace {
+
+constexpr size_t kMaxIdBytes = 256;
+constexpr size_t kMaxRequestIdBytes = 128;
+constexpr size_t kMaxClientNameCharacters = 80;
+
+HttpError Invalid(std::string message) {
+  return {
+      .status = 400, .code = "INVALID_ARGUMENT", .message = std::move(message)};
+}
+
+std::optional<base::DictValue> ReadBody(std::string_view body) {
+  return base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+}
+
+std::optional<uint64_t> ReadUnsigned(const base::DictValue& dict,
+                                     std::string_view key) {
+  const std::optional<double> number = dict.FindDouble(key);
+  if (!number || !std::isfinite(*number) || *number < 0 ||
+      std::trunc(*number) != *number || *number > 9007199254740991.0) {
+    return std::nullopt;
+  }
+  return static_cast<uint64_t>(*number);
+}
+
+// A required, non-empty string.
+bool ReadString(const base::DictValue& dict,
+                std::string_view key,
+                size_t max_bytes,
+                std::string* out) {
+  const std::string* value = dict.FindString(key);
+  if (!value || value->empty() || value->size() > max_bytes) {
+    return false;
+  }
+  *out = *value;
+  return true;
+}
+
+// An optional string: false only when it is there and is not usable.
+bool ReadOptionalString(const base::DictValue& dict,
+                        std::string_view key,
+                        std::string* out) {
+  return !dict.Find(key) || ReadString(dict, key, kMaxIdBytes, out);
+}
+
+size_t CountCharacters(std::string_view utf8) {
+  return std::count_if(utf8.begin(), utf8.end(), [](char c) {
+    return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+  });
+}
+
+std::string CutText(const std::string* text) {
+  if (!text) {
+    return std::string();
+  }
+  std::string cut;
+  base::TruncateUTF8ToByteSize(*text, kMaxNodeTextBytes, &cut);
+  return cut;
+}
+
+}  // namespace
+
+std::string ToJson(const base::DictValue& value) {
+  return base::WriteJson(value).value_or("{}");
+}
+
+std::string ErrorBody(std::string_view code, std::string_view message) {
+  return ToJson(base::DictValue().Set(
+      "error", base::DictValue().Set("code", code).Set("message", message)));
+}
+
+std::string ErrorBody(const HttpError& error) {
+  return ErrorBody(error.code, error.message);
+}
+
+base::expected<SessionRequest, HttpError> ParseSessionRequest(
+    std::string_view body) {
+  const std::optional<base::DictValue> dict = ReadBody(body);
+  if (!dict) {
+    return base::unexpected(Invalid("The body must be a JSON object."));
+  }
+  const std::optional<uint64_t> version =
+      ReadUnsigned(*dict, "protocolVersion");
+  if (!version) {
+    return base::unexpected(Invalid("protocolVersion is missing."));
+  }
+  if (*version != kProtocolVersion) {
+    return base::unexpected(HttpError{426, "UNSUPPORTED_PROTOCOL",
+                                      "This browser speaks version 1."});
+  }
+  SessionRequest request;
+  const std::optional<uint64_t> pid = ReadUnsigned(*dict, "clientPid");
+  if (!ReadString(*dict, "clientName", kMaxClientNameCharacters * 4,
+                  &request.client_name) ||
+      CountCharacters(request.client_name) > kMaxClientNameCharacters || !pid ||
+      *pid > 0x7fffffff) {
+    return base::unexpected(
+        Invalid("clientName (1 to 80 characters) and clientPid are needed."));
+  }
+  request.client_pid = static_cast<int>(*pid);
+  return request;
+}
+
+Command::Command() = default;
+Command::Command(Command&&) = default;
+Command& Command::operator=(Command&&) = default;
+Command::~Command() = default;
+
+base::expected<Command, HttpError> ParseCommand(std::string_view body) {
+  std::optional<base::DictValue> dict = ReadBody(body);
+  if (!dict) {
+    return base::unexpected(Invalid("The body must be a JSON object."));
+  }
+  Command command;
+  std::string version;
+  const std::optional<uint64_t> epoch = ReadUnsigned(*dict, "expectedEpoch");
+  const std::optional<uint64_t> generation =
+      ReadUnsigned(*dict, "expectedRuntimeGeneration");
+  const std::optional<uint64_t> deadline = ReadUnsigned(*dict, "deadlineMs");
+  const base::DictValue* params = dict->FindDict("params");
+  if (!ReadString(*dict, "protocolVersion", 8, &version) || version != "v1" ||
+      !ReadString(*dict, "requestId", kMaxRequestIdBytes,
+                  &command.request_id) ||
+      !ReadString(*dict, "spaceId", kMaxIdBytes, &command.space_id) ||
+      !ReadString(*dict, "method", kMaxIdBytes, &command.method) ||
+      !ReadOptionalString(*dict, "taskId", &command.task_id) ||
+      !ReadOptionalString(*dict, "pageId", &command.page_id) || !epoch ||
+      !generation || !deadline || !params ||
+      (dict->Find("expectedDocumentGeneration") &&
+       !ReadUnsigned(*dict, "expectedDocumentGeneration"))) {
+    return base::unexpected(Invalid("The command envelope is not valid."));
+  }
+  command.expected_epoch = *epoch;
+  command.expected_runtime_generation = *generation;
+  command.deadline_ms = *deadline;
+  command.params = params->Clone();
+  command.envelope = std::move(*dict);
+  return command;
+}
+
+base::DictValue AppliedReceipt(std::string_view request_id,
+                               base::DictValue result) {
+  return base::DictValue()
+      .Set("requestId", request_id)
+      .Set("status", "applied")
+      .Set("runtimeGeneration", 1)
+      .Set("result", std::move(result));
+}
+
+base::DictValue FailedReceipt(std::string_view request_id,
+                              std::string_view code) {
+  return base::DictValue()
+      .Set("requestId", request_id)
+      .Set("status", code == "OUTCOME_UNKNOWN" ? "unknown" : "failed")
+      .Set("errorCode", code)
+      .Set("runtimeGeneration", 1);
+}
+
+base::DictValue RefusalReceipt(std::string_view request_id,
+                               Refusal refusal,
+                               uint64_t current_epoch) {
+  const bool person = refusal == Refusal::kPersonInControl;
+  base::DictValue detail;
+  detail.Set("reason", person ? "person_in_control" : "snapshot_required");
+  detail.Set("message",
+             person ? "The person is in control of this browser. Agent actions "
+                      "are not accepted until they hand control back."
+                    : "The person changed the page and handed control back. "
+                      "Take a new snapshot before acting.");
+  detail.Set("retryable", !person);
+  detail.Set("nextStep",
+             person ? "Wait for the person to hand control back, then take a "
+                      "new snapshot."
+                    : "Send page.snapshot with the current lease epoch.");
+  detail.Set("currentEpoch", static_cast<int>(current_epoch));
+  base::DictValue receipt = FailedReceipt(request_id, "LEASE_STALE");
+  receipt.Set("refusal", std::move(detail));
+  return receipt;
+}
+
+Admission Admit(std::string_view method,
+                agent_control::Phase phase,
+                uint64_t expected_epoch,
+                uint64_t epoch) {
+  const bool ends_or_reads_task =
+      method == "task.get" || method == "task.list" ||
+      method == "task.finish" || method == "task.cancel";
+  if (phase == agent_control::Phase::kPerson) {
+    // These stay usable whatever epoch the agent last saw.
+    return ends_or_reads_task ? Admission::kAllow : Admission::kPersonInControl;
+  }
+  if (phase == agent_control::Phase::kHandedBack) {
+    // Asking the person to take over again is always allowed, as the control
+    // plane allows it.
+    if (!ends_or_reads_task && method != "task.interrupt" &&
+        method != "pages.list" && method != "page.snapshot") {
+      return Admission::kSnapshotRequired;
+    }
+    // A look with the old epoch is told the new one.
+    if (method == "page.snapshot" && expected_epoch != epoch) {
+      return Admission::kSnapshotRequired;
+    }
+  }
+  return expected_epoch == epoch ? Admission::kAllow : Admission::kStaleEpoch;
+}
+
+base::ListValue NodesInReadingOrder(const base::DictValue& snapshot) {
+  base::ListValue out;
+  const base::ListValue* nodes = snapshot.FindList("nodes");
+  if (!nodes) {
+    return out;
+  }
+  std::map<int, const base::DictValue*> by_id;
+  for (const base::Value& value : *nodes) {
+    const base::DictValue* node = value.GetIfDict();
+    const std::optional<int> id =
+        node ? node->FindIntByDottedPath("ref.nodeId") : std::nullopt;
+    if (id) {
+      by_id.emplace(*id, node);
+    }
+  }
+  std::vector<std::pair<int, int>> stack;  // Node id and depth.
+  std::set<int> seen;
+  if (const std::optional<int> root = snapshot.FindInt("rootId")) {
+    stack.emplace_back(*root, 0);
+  }
+  while (!stack.empty()) {
+    const auto [id, depth] = stack.back();
+    stack.pop_back();
+    const auto it = by_id.find(id);
+    if (it == by_id.end() || !seen.insert(id).second) {
+      continue;
+    }
+    const base::DictValue& node = *it->second;
+    const std::string* role = node.FindString("role");
+    base::DictValue item;
+    item.Set("role", role ? *role : std::string());
+    item.Set("name", CutText(node.FindString("name")));
+    const std::string value = CutText(node.FindString("value"));
+    if (!value.empty()) {
+      item.Set("value", value);
+    }
+    item.Set("depth", depth);
+    out.Append(std::move(item));
+    if (const base::ListValue* children = node.FindList("childIds")) {
+      for (size_t i = children->size(); i > 0; --i) {
+        if (const std::optional<int> child = (*children)[i - 1].GetIfInt()) {
+          stack.emplace_back(*child, depth + 1);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+ReceiptCache::ReceiptCache() = default;
+ReceiptCache::~ReceiptCache() = default;
+
+ReceiptCache::Entry* ReceiptCache::Find(std::string_view request_id) {
+  for (Entry& entry : entries_) {
+    if (entry.request_id == request_id) {
+      return &entry;
+    }
+  }
+  return nullptr;
+}
+
+void ReceiptCache::Add(std::string request_id, std::string body) {
+  entries_.push_back({std::move(request_id), std::move(body), std::string()});
+  if (entries_.size() > kSize) {
+    entries_.pop_front();
+  }
+}
+
+void ReceiptCache::Finish(std::string_view request_id, std::string receipt) {
+  if (Entry* entry = Find(request_id)) {
+    entry->receipt = std::move(receipt);
+  }
+}
+
+void ReceiptCache::Remove(std::string_view request_id) {
+  std::erase_if(entries_, [&](const Entry& entry) {
+    return entry.request_id == request_id;
+  });
+}
+
+}  // namespace cloud_chrome::local_agent

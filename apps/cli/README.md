@@ -177,3 +177,10 @@ being carried out); after they press Hand back, the first page tool fails with
 
 See [docs/mcp.md](docs/mcp.md) for Codex and Cursor configuration, the tool
 list, takeover behaviour, error codes and limits.
+
+To use the browser running on this computer instead, with no endpoint or
+sign-in, turn on Settings > Labs > "Let agents on this computer use the
+browser" and run `mcp --local`. Without Bun, build one Node file with
+`bun run build:mcp` and register `node dist/cloudchromium-mcp.mjs mcp --local`.
+It opens and reads pages in a new Space; it cannot click or type yet. See
+[docs/mcp.md](docs/mcp.md#the-browser-on-this-computer-mcp---local).

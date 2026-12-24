@@ -26,12 +26,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export class ControlPlane {
   readonly product: boolean;
+  /** True for a browser on this computer, reached over its Unix socket (see local-connection.ts). */
+  readonly local: boolean;
   private readonly views: ControlViewClient;
 
   constructor(
     readonly commandUrl: URL,
-    private readonly authorizedFetch: AuthorizedFetch
+    private readonly authorizedFetch: AuthorizedFetch,
+    options: { local?: boolean } = {}
   ) {
+    this.local = options.local === true;
     this.product = commandUrl.pathname === "/product/commands";
     this.views = new ControlViewClient({
       endpoint: commandUrl.href,
