@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index c8b580b62400227c47a3f36b1383708f6da183f5..8bd843c6f3e77e085674676296c651bf64385554 100644
+index c8b580b62400227c47a3f36b1383708f6da183f5..01aa8b9806310716ff0c1619fe8fbf3101f7e529 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -211,6 +211,12 @@
@@ -32,14 +32,14 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..8bd843c6f3e77e085674676296c651bf
 +    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_TITLE" desc="Label for the cloud browsing toggle on the Labs settings page.">
 +      Cloud browsing
 +    </message>
-+    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION" desc="Description for the experimental cloud browsing toggle on the Labs settings page. Explains that it adds the cloud features (cloud tabs and moving a tab to a Cloud Space) on top of Spaces, which are a separate, default-on setting, and when the change applies.">
-+      Experimental: adds cloud tabs and moving a tab to a Cloud Space to the command bar, plus the cloud browsing status page. Spaces themselves are a separate setting under Appearance. The command bar change applies to new windows and after you relaunch CloudChromium.
++    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_DESCRIPTION" desc="Description for the experimental cloud browsing toggle on the Labs settings page. Explains that it lets a tab be moved to the cloud, that Spaces are a separate, default-on setting, and when the command bar change applies.">
++      Experimental: move a tab to the cloud and keep using it in the same place. Spaces themselves are a separate setting under Appearance. Command bar changes apply to new windows and after you relaunch CloudChromium.
 +    </message>
 +    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_WHAT_ON" desc="Honest list of what turning on cloud browsing actually enables, kept within the verified prototype scope.">
-+      What turns on: cloud tab and Move rows in the command bar (Cmd+T on macOS, Ctrl+T on Linux), the Cloud browsing button at the bottom of the Space sidebar, and the cloud browsing status page.
++      What turns on: "Move tab to Cloud" in the menu you get by right-clicking a tab, a cloud button at the top of the Space sidebar that opens the cloud browsing status page, and cloud rows in the command bar (Cmd+T on macOS, Ctrl+T on Linux). Moving a tab needs no sign-in, but a new browser or account has to be approved first.
 +    </message>
 +    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_NOT_YET" desc="Honest list of cloud browsing features that do not work yet in this build, so the guide never overpromises.">
-+      Not available yet: signing in, cloud-hosted Spaces and cloud tabs. This build has no product sign-in or control plane, so the cloud rows in the command bar stay visible but disabled, with an explanation. Spaces are separate local profiles on this device.
++      Not available yet: the cloud tab and Move to Cloud Space rows in the command bar are shown but cannot be used, and you cannot sign in from the command bar. To sign in, open CloudChromium account in Settings. Spaces are separate local profiles on this device.
 +    </message>
 +    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_DOCS_LINK" desc="Link text that opens the cloud browsing guide on the product site.">
 +      Read the cloud browsing guide
