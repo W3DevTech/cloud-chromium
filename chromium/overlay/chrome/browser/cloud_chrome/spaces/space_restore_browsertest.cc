@@ -447,6 +447,11 @@ IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest, SpacesOfTwoProfilesReopen) {
                                     switcher()->GetName(spaces[1])};
   EXPECT_EQ((std::set<std::u16string>{u"Personal", u"Work"}), names);
   EXPECT_EQ(1, VisibleSpaceCount());
+  // Personal was on screen at the end, although Work is restored after it.
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return switcher()->GetName(switcher()->visible_space()) == u"Personal" &&
+           VisibleSpaceCount() == 1;
+  }));
 }
 
 }  // namespace cloud_chrome::spaces

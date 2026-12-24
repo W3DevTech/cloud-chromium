@@ -22,6 +22,9 @@ struct FakeOnboardingModel {
   ~FakeOnboardingModel();
 
   cloud_chrome_onboarding::mojom::OnboardingStatePtr state;
+  // What asking to become the default browser leads to.
+  cloud_chrome_onboarding::mojom::DefaultBrowserState default_browser_result =
+      cloud_chrome_onboarding::mojom::DefaultBrowserState::kDefault;
   cloud_chrome_onboarding::mojom::ImportResult import_result =
       cloud_chrome_onboarding::mojom::ImportResult::kSucceeded;
   // Templates that CreateSpaces reports as failed.

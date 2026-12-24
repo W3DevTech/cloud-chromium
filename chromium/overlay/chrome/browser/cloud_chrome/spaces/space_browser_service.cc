@@ -41,6 +41,8 @@ constexpr char kLocalSpacesPref[] = "cloud_chrome.local_spaces";
 // Names given to Spaces, oldest first: {id, name}. They stay on this computer.
 constexpr char kSpaceNamesPref[] = "cloud_chrome.space_names";
 constexpr size_t kMaxSpaceNames = 100;
+// The Space that was last on screen, shown again after a restart.
+constexpr char kLastSpacePref[] = "cloud_chrome.last_space";
 constexpr char kNativeSpaceBindingsPref[] =
     "cloud_chrome.native_space_bindings";
 
@@ -98,6 +100,23 @@ SpaceWindowSwitcher* SpaceBrowserService::window_switcher() {
                             base::Unretained(this)),
         base::BindRepeating(&SpaceBrowserService::SaveSpaceName,
                             base::Unretained(this)));
+    if (g_browser_process && g_browser_process->local_state()) {
+      const std::string last_space =
+          g_browser_process->local_state()->GetString(kLastSpacePref);
+      SpaceWindowSwitcher::IsLastSpaceCallback is_last;
+      if (!last_space.empty()) {
+        is_last = base::BindRepeating(
+            [](SpaceBrowserService* service, const std::string& space_id,
+               BrowserWindowInterface* window) {
+              return service->GetSpaceForWindow(window) == space_id;
+            },
+            base::Unretained(this), last_space);
+      }
+      window_switcher_->SetLastSpaceStore(
+          std::move(is_last),
+          base::BindRepeating(&SpaceBrowserService::SaveLastSpace,
+                              base::Unretained(this)));
+    }
     keep_live_lease_subscription_ =
         control_leases_.RegisterOnChanged(base::BindRepeating(
             &SpaceWindowSwitcher::UpdateKeepLive,
@@ -288,11 +307,19 @@ void SpaceBrowserService::SaveSpaceName(BrowserWindowInterface* window,
   }
 }
 
+void SpaceBrowserService::SaveLastSpace(BrowserWindowInterface* window) {
+  const std::optional<std::string> space_id = GetSpaceForWindow(window);
+  if (space_id && g_browser_process && g_browser_process->local_state()) {
+    g_browser_process->local_state()->SetString(kLastSpacePref, *space_id);
+  }
+}
+
 void SpaceBrowserService::RegisterLocalStatePrefs(
     PrefRegistrySimple* registry) {
   registry->RegisterListPref(kLocalSpacesPref);
   registry->RegisterListPref(kNativeSpaceBindingsPref);
   registry->RegisterListPref(kSpaceNamesPref);
+  registry->RegisterStringPref(kLastSpacePref, std::string());
 }
 
 void SpaceBrowserService::LoadLocalSpaces() {

@@ -201,6 +201,7 @@ class SpaceBrowserService {
   std::u16string LoadSpaceName(BrowserWindowInterface* window) const;
   void SaveSpaceName(BrowserWindowInterface* window,
                      const std::u16string& name);
+  void SaveLastSpace(BrowserWindowInterface* window);
   // Prunes bindings for window-scoped Spaces the registry dropped.
   void OnRegistryChanged();
 

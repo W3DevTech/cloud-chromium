@@ -141,13 +141,6 @@ std::vector<Profile*> OnboardingActionsImpl::TargetProfiles() const {
 }
 
 void OnboardingActionsImpl::GetState(GetStateCallback callback) {
-  account::CloudAccountService* account = account::CloudAccountService::Get();
-  if (account && !account->loaded()) {
-    account->WhenLoaded(base::BindOnce(&OnboardingActionsImpl::GetState,
-                                       weak_factory_.GetWeakPtr(),
-                                       std::move(callback)));
-    return;
-  }
   auto list = std::make_unique<ImporterList>();
   ImporterList* detector = list.get();
   detector->DetectSourceProfiles(
@@ -268,6 +261,9 @@ void OnboardingActionsImpl::Import(
     return;
   }
   import_did_succeed_ = false;
+  // From here on the import carries on even if the page goes away, so a reload
+  // must not offer it again. Taken back if it fails.
+  ImportedSources().insert(import_key_);
   importer_host_ = new ExternalProcessImporterHost();
   importer_host_->set_observer(this);
   importer_host_->set_parent_window(web_contents_->GetTopLevelNativeWindow());
@@ -303,10 +299,11 @@ void OnboardingActionsImpl::FileSelectionCanceled() {
 
 void OnboardingActionsImpl::FinishImport(mojom::ImportResult result) {
   importing_ = false;
-  if (result == mojom::ImportResult::kSucceeded) {
-    ImportedSources().insert(import_key_);
+  if (result != mojom::ImportResult::kSucceeded) {
+    ImportedSources().erase(import_key_);
   }
-  observers_.Notify(&OnboardingActions::Observer::OnImportFinished, import_source_id_, result);
+  observers_.Notify(&OnboardingActions::Observer::OnImportFinished,
+                    import_source_id_, result);
 }
 
 void OnboardingActionsImpl::SetDefaultBrowser(DefaultBrowserCallback callback) {
@@ -385,7 +382,9 @@ void OnboardingActionsImpl::SetCloudBrowsingEnabled(bool enabled,
 mojom::AccountStatePtr OnboardingActionsImpl::Account() const {
   auto state = mojom::AccountState::New();
   account::CloudAccountService* account = account::CloudAccountService::Get();
-  if (!account) {
+  // The saved account is read through the system's keyring, which can be waiting
+  // for a password. The page shows meanwhile, and hears when it is read.
+  if (!account || !account->loaded()) {
     return state;
   }
   state->available = true;

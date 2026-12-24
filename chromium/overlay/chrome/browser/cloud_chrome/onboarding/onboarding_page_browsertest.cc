@@ -19,10 +19,13 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/reload_type.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/webui_config_map.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/test_navigation_observer.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -274,6 +277,60 @@ IN_PROC_BROWSER_TEST_F(OnboardingPageTest, ShortcutLabelsMatchPlatform) {
   Open();
   Click("rail-ready");
   EXPECT_EQ("⌘ T ⌥ S ⌘ ⇧ L ⌘ L", Eval(keys));
+}
+
+// The second click of a double click must not press the next step's button,
+// which could create Spaces nobody confirmed.
+IN_PROC_BROWSER_TEST_F(OnboardingPageTest, DoubleClickMovesOneStep) {
+  Open();
+  Click("rail-spaces");
+  Click("space-work");
+  EXPECT_EQ("ok", Eval("(() => { for (const detail of [1, 2]) "
+                       "document.querySelector('[data-key=\"primary\"]')"
+                       ".dispatchEvent(new MouseEvent('click', {detail})); "
+                       "return 'ok'; })()"));
+  FlushPage();
+  WaitForStep("accounts");
+  EXPECT_THAT(model_.calls, IsEmpty());
+}
+
+IN_PROC_BROWSER_TEST_F(OnboardingPageTest, ReloadComesBackToTheStep) {
+  Open();
+  Click("rail-cloud");
+  WaitForStep("cloud");
+  content::TestNavigationObserver reloaded(contents());
+  contents()->GetController().Reload(content::ReloadType::NORMAL, false);
+  reloaded.Wait();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return Eval("String(document.body.dataset.ready || '')") == "true";
+  }));
+  WaitForStep("cloud");
+  EXPECT_THAT(model_.calls, IsEmpty());
+}
+
+IN_PROC_BROWSER_TEST_F(OnboardingPageTest, SaysWhenDefaultBrowserWasRefused) {
+  model_.default_browser_result = mojom::DefaultBrowserState::kNotDefault;
+  Open();
+  Click("make-default");
+  Click("primary");
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return Text("#status").find("was not made your default browser") !=
+           std::string::npos;
+  }));
+  EXPECT_EQ("import", Eval("document.body.dataset.step"));
+  Click("primary");
+  WaitForStep("spaces");
+  EXPECT_THAT(model_.calls, ElementsAre("SetDefaultBrowser"));
+}
+
+IN_PROC_BROWSER_TEST_F(OnboardingPageTest, SwitchStepOffersSpacesToPick) {
+  Open();
+  Click("rail-switch");
+  Click("preview-work");
+  EXPECT_THAT(Text("#step"),
+              ::testing::HasSubstr("In the preview you are in Work"));
+  FlushPage();
+  EXPECT_THAT(model_.calls, IsEmpty());
 }
 
 IN_PROC_BROWSER_TEST_F(OnboardingPageTest, UnavailableInIncognito) {

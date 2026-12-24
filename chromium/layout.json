@@ -157,6 +157,13 @@
       ]
     },
     {
+      "name": "0760-x11-hidden-window-activation.patch",
+      "description": "Tell a window that it lost activation when it is hidden (X11), so that a hidden Space takes keyboard input again when it is shown.",
+      "paths": [
+        "ui/ozone/platform/x11/x11_window.cc"
+      ]
+    },
+    {
       "name": "0800-shared-wiring.patch",
       "description": "Shared patch: files that serve several features at once (build targets, global features, prefs, switches, commands, browser window features, app menu, strings, tab strip model). Kept whole so each Chromium file lives in exactly one patch.",
       "paths": [

@@ -49,7 +49,7 @@ void FakeOnboardingActions::FinishImport(int32_t source_id) {
 
 void FakeOnboardingActions::SetDefaultBrowser(DefaultBrowserCallback callback) {
   model_->calls.push_back("SetDefaultBrowser");
-  model_->state->default_browser = mojom::DefaultBrowserState::kDefault;
+  model_->state->default_browser = model_->default_browser_result;
   std::move(callback).Run(model_->state->default_browser);
 }
 

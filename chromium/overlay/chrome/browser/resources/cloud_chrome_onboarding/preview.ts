@@ -152,6 +152,12 @@ function browserWindow(model: PreviewModel): HTMLElement {
 
 export function renderPreview(container: HTMLElement, model: PreviewModel) {
   container.style.background = model.current.tint;
-  container.replaceChildren(
-      model.overview ? overview(model) : browserWindow(model));
+  const content = model.overview ? overview(model) : browserWindow(model);
+  // Moves in only when the picture changes, not on every redraw.
+  const view = model.overview ? 'overview' : `window-${model.current.key}`;
+  if (container.dataset['view'] !== view) {
+    content.classList.add('in');
+    container.dataset['view'] = view;
+  }
+  container.replaceChildren(content);
 }

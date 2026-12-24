@@ -16,19 +16,71 @@ index a3f355e8e394a4082f818fa8716d1c32211b19af..0780a27606c53244eb56be4dbccde227
      "//chrome/browser/devtools",
      "//chrome/browser/first_run",
      "//chrome/browser/headless",
+diff --git a/chrome/browser/ui/startup/first_run_service.cc b/chrome/browser/ui/startup/first_run_service.cc
+index 0ab672afcd6f86bb7e778a7d97176a575e86fcd0..1b84cc38fffdd724b8faa8c5f7bdb043de9364ca 100644
+--- a/chrome/browser/ui/startup/first_run_service.cc
++++ b/chrome/browser/ui/startup/first_run_service.cc
+@@ -14,6 +14,7 @@
+ #include "base/no_destructor.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/first_run_landing.h"
+ #include "chrome/browser/first_run/first_run.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_selections.h"
+@@ -53,6 +54,12 @@ bool IsFirstRunEligibleProcess() {
+     return false;
+   }
+ 
++  // Cloud Chromium has its own first-run page. Chromium's screen in front of it
++  // would ask twice, with the default browser switched on beforehand.
++  if (cloud_chrome::ShouldAddFirstRunLandingTab(/*is_first_run=*/true)) {
++    return false;
++  }
++
+   // TODO(crbug.com/40232971): `IsChromeFirstRun()` should be a sufficient check
+   // for Dice platforms. We currently keep this because some tests add
+   // `--force-first-run` while keeping `--no-first-run`. We should updated the
+diff --git a/chrome/browser/ui/startup/first_run_test_util.cc b/chrome/browser/ui/startup/first_run_test_util.cc
+index b52ddd93abbbbcbde4e94ba617ca26b81bd06430..e5b718e1fe274a45e5ef1af40c483f43b3aa3d58 100644
+--- a/chrome/browser/ui/startup/first_run_test_util.cc
++++ b/chrome/browser/ui/startup/first_run_test_util.cc
+@@ -32,7 +32,13 @@ void SetIsFirstRun(bool is_first_run) {
+   if (is_first_run) {
+     // This switch is added by InProcessBrowserTest
+     base::CommandLine::ForCurrentProcess()->RemoveSwitch(switches::kNoFirstRun);
++    // Without this switch the Cloud Chromium onboarding replaces the screen
++    // these tests are about.
++    base::CommandLine::ForCurrentProcess()->AppendSwitch(
++        switches::kForceFirstRun);
+   } else {
++    base::CommandLine::ForCurrentProcess()->RemoveSwitch(
++        switches::kForceFirstRun);
+     base::CommandLine::ForCurrentProcess()->AppendSwitch(switches::kNoFirstRun);
+   }
+ 
 diff --git a/chrome/browser/ui/startup/startup_tab_provider.cc b/chrome/browser/ui/startup/startup_tab_provider.cc
-index df5b77eccfcf7deb7f027a51e60d5ff3412bc3f5..55f50628ae230f6e38f887057dd1d643be68fedd 100644
+index df5b77eccfcf7deb7f027a51e60d5ff3412bc3f5..39e642f790e98036715782b046062090fa7f1eae 100644
 --- a/chrome/browser/ui/startup/startup_tab_provider.cc
 +++ b/chrome/browser/ui/startup/startup_tab_provider.cc
-@@ -18,6 +18,7 @@
+@@ -18,6 +18,8 @@
  #include "base/strings/string_util.h"
  #include "base/threading/thread_restrictions.h"
  #include "build/build_config.h"
++#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/cloud_chrome/first_run_landing.h"
  #include "chrome/browser/first_run/first_run.h"
  #include "chrome/browser/prefs/session_startup_pref.h"
  #include "chrome/browser/profile_resetter/triggered_profile_resetter.h"
-@@ -110,9 +111,15 @@ StartupTabs StartupTabProviderImpl::GetDistributionFirstRunTabs(
+@@ -55,7 +57,6 @@
+ #if BUILDFLAG(IS_WIN)
+ #include "base/strings/string_util_win.h"
+ #include "base/win/windows_version.h"
+-#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/shell_integration.h"
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+@@ -110,9 +111,21 @@ StartupTabs StartupTabProviderImpl::GetDistributionFirstRunTabs(
    if (!browser_creator) {
      return StartupTabs();
    }
@@ -41,6 +93,12 @@ index df5b77eccfcf7deb7f027a51e60d5ff3412bc3f5..55f50628ae230f6e38f887057dd1d643
 +  // of a user data dir, regardless of the Labs state; see first_run_landing.h.
 +  if (cloud_chrome::ShouldAddFirstRunLandingTab(is_first_run)) {
 +    tabs.insert(tabs.begin(), StartupTab(cloud_chrome::GetFirstRunLandingUrl()));
++    // The onboarding explains Spaces, so the sidebar's older hint about them
++    // does not come up next to it.
++    if (g_browser_process && g_browser_process->local_state()) {
++      g_browser_process->local_state()->SetBoolean(
++          prefs::kCloudChromeStatusHintDismissed, true);
++    }
 +  }
    return tabs;
  }

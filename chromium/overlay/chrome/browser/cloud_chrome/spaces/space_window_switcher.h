@@ -150,6 +150,14 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
                                                  const std::u16string&)>;
   void SetNameStore(NameLoader loader, NameSaver saver);
 
+  // Which Space to show once startup has restored every profile's windows.
+  // `is_last` says whether a window is the Space that was on screen at the last
+  // quit; `saver` is told whenever another Space comes on screen.
+  using IsLastSpaceCallback =
+      base::RepeatingCallback<bool(BrowserWindowInterface*)>;
+  using LastSpaceSaver = base::RepeatingCallback<void(BrowserWindowInterface*)>;
+  void SetLastSpaceStore(IsLastSpaceCallback is_last, LastSpaceSaver saver);
+
   // Last captured frame of a Space, used for overview thumbnails of hidden
   // Spaces. Empty until a frame has been captured.
   gfx::ImageSkia GetThumbnail(BrowserWindowInterface* window) const;
@@ -255,6 +263,13 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   // requested before the hide is still in flight on X11).
   void ScheduleSettleCheck();
   void MarkUsed(BrowserWindowInterface* window);
+  // Tells the last-Space store about `visible_space_`, unless the browser is
+  // quitting or startup is still choosing the Space to show.
+  void SaveLastSpace();
+  // Counts down to EndStartupRestore() again, while startup is not over.
+  void ExtendStartupRestore();
+  // Startup is over: windows restored later do not bring back the last Space.
+  void EndStartupRestore();
   void NotifyChanged();
 
   // Background thumbnail refresh (spaces layout spec §3).
@@ -296,6 +311,11 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   WakeHiddenSpaceCallback wake_callback_;
   NameLoader name_loader_;
   NameSaver name_saver_;
+  // Set until startup has settled or the person chose a Space.
+  IsLastSpaceCallback is_last_space_;
+  LastSpaceSaver last_space_saver_;
+  base::OneShotTimer startup_restore_timer_;
+  bool startup_restored_ = false;
   base::RepeatingClosureList change_callbacks_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       browser_collection_observation_{this};

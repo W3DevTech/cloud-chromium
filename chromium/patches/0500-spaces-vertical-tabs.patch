@@ -1246,7 +1246,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a9
        vertical_tab_strip_background_blur_backdrop_ = nullptr;
  
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index 9a3cbaabc1fc2dc165101dd58b86b833459377e5..4a87b445b95476de2e62eaecac1e448c49e1a357 100644
+index 9a3cbaabc1fc2dc165101dd58b86b833459377e5..8c66029884fd9562ea937387b536414d43e39165 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 @@ -87,6 +87,11 @@ constexpr double kVerticalTabStripOutlineFadeOnHover = 0.5;
@@ -1273,7 +1273,18 @@ index 9a3cbaabc1fc2dc165101dd58b86b833459377e5..4a87b445b95476de2e62eaecac1e448c
        } else {
          unclipped_contents_region.Inset(gfx::Insets::TLBR(
              0, horizontal_layout.vertical_tab_strip_width, 0, 0));
-@@ -1286,11 +1292,32 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -1092,7 +1098,9 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     } else {
+       main_background_bounds = params.visual_client_area;
+     }
+-    const bool main_background_visibility = horizontal_layout.has_side_panel();
++    // The Space layout's contents card leaves a margin that nothing else paints.
++    const bool main_background_visibility =
++        horizontal_layout.has_side_panel() || IsSpaceContentCard();
+     main_background_layout =
+         &layout.AddChild(views().main_background_region, main_background_bounds,
+                          main_background_visibility);
+@@ -1286,11 +1294,28 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
      content_right =
          std::min(content_right, browser_params.visual_client_area.right());
    }
@@ -1283,11 +1294,7 @@ index 9a3cbaabc1fc2dc165101dd58b86b833459377e5..4a87b445b95476de2e62eaecac1e448c
 +  // card inset from the trailing and bottom window edges. The leading edge
 +  // stays flush with the expanded sidebar; with the sidebar collapsed it is
 +  // inset too. Fullscreen keeps the stock edge-to-edge contents.
-+  const bool space_content_card =
-+      layout_data_->tab_strip_type == TabStripType::kVertical &&
-+      views().vertical_tab_strip_region_view &&
-+      views().vertical_tab_strip_region_view->space_layout() &&
-+      !is_fullscreen(layout_data_->window_state);
++  const bool space_content_card = IsSpaceContentCard();
 +  gfx::Rect contents_bounds(content_left, params.visual_client_area.y(),
 +                            content_right - content_left,
 +                            params.visual_client_area.height());
@@ -1310,7 +1317,7 @@ index 9a3cbaabc1fc2dc165101dd58b86b833459377e5..4a87b445b95476de2e62eaecac1e448c
  
    // Maybe expand and clip the web contents to avoid issues during animation.
    if (browser_animations::GetPanelAnimationType() ==
-@@ -1586,23 +1613,44 @@ void BrowserViewTabbedLayoutImpl::DoPreLayoutComputations(
+@@ -1586,23 +1611,40 @@ void BrowserViewTabbedLayoutImpl::DoPreLayoutComputations(
  
  void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
      const BrowserLayoutParams& params) {
@@ -1332,11 +1339,7 @@ index 9a3cbaabc1fc2dc165101dd58b86b833459377e5..4a87b445b95476de2e62eaecac1e448c
 +  // radii cascade through the existing rounded-contents machinery
 +  // (MultiContentsView -> ContentsContainerView), so docked devtools and side
 +  // panels inside the contents container follow the card shape.
-+  const bool space_content_card =
-+      layout_data_->tab_strip_type == TabStripType::kVertical &&
-+      views().vertical_tab_strip_region_view &&
-+      views().vertical_tab_strip_region_view->space_layout() &&
-+      !is_fullscreen(layout_data_->window_state);
++  const bool space_content_card = IsSpaceContentCard();
 +  if (space_content_card) {
 +    views().multi_contents_view->SetBackgroundRadii(
 +        gfx::RoundedCornersF(kSpaceContentCardCornerRadius));
@@ -1370,14 +1373,48 @@ index 9a3cbaabc1fc2dc165101dd58b86b833459377e5..4a87b445b95476de2e62eaecac1e448c
    }
  
    // Want to cut the vertical tabstrip and its decorations out of the top
+@@ -1990,6 +2032,15 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+     CHECK(main_background)
+         << "Expected main background region to have a CustomCornersBackground.";
+ 
++    // Around the Space layout's contents card the frame shows, as in the
++    // sidebar. A side panel keeps the stock colour behind it.
++    const bool shows_frame =
++        IsSpaceContentCard() &&
++        !(views().side_panel && views().side_panel->GetVisible());
++    main_background->SetPrimaryColor(
++        shows_frame ? CustomCorners::ColorChoice(CustomCorners::FrameTheme())
++                    : CustomCorners::ColorChoice(CustomCorners::ToolbarTheme()));
++
+     // Do the main area cutouts. These adjustments need to be made regardless of
+     // whether the current window is in glass mode.
+     if (features::IsGlassFrameEnabled()) {
+@@ -2031,6 +2082,13 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+   }
+ }
+ 
++bool BrowserViewTabbedLayoutImpl::IsSpaceContentCard() const {
++  return layout_data_->tab_strip_type == TabStripType::kVertical &&
++         views().vertical_tab_strip_region_view &&
++         views().vertical_tab_strip_region_view->space_layout() &&
++         !is_fullscreen(layout_data_->window_state);
++}
++
+ void BrowserViewTabbedLayoutImpl::DoPostLayoutCleanup() {
+   layout_data_.reset();
+ }
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
-index 462a89218b72ff56237a4cdddfdad9b080bc64aa..e3cb12dba8c00ea75389a9959b474e5bc541f909 100644
+index 462a89218b72ff56237a4cdddfdad9b080bc64aa..d87c7631cbb23e0b29ebfe41ca9a3156e1c536af 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
-@@ -98,6 +98,11 @@ class BrowserViewTabbedLayoutImpl : public BrowserViewLayoutImpl {
+@@ -98,6 +98,15 @@ class BrowserViewTabbedLayoutImpl : public BrowserViewLayoutImpl {
  
    // Ensure that the tab strip width changes monotonically when expanding.
    mutable int last_vertical_tab_strip_width_ = 0;
++
++  // Cloud Chromium Space layout: whether the web contents are drawn as a
++  // rounded card inset from the window edges. Only valid during layout.
++  bool IsSpaceContentCard() const;
 +
 +  // Cloud Chromium Space layout: true when the last layout rounded the web
 +  // contents as a card, so leaving the card (e.g. entering fullscreen) can

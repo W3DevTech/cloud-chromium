@@ -9,10 +9,12 @@
 #include "base/path_service.h"
 #include "base/test/run_until.h"
 #include "base/threading/thread_restrictions.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/first_run_landing.h"
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/startup/first_run_service.h"
 #include "chrome/browser/ui/startup/startup_browser_creator.h"
 #include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
 #include "chrome/browser/ui/startup/startup_types.h"
@@ -20,8 +22,10 @@
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -89,6 +93,9 @@ IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, FirstRunOpensOnboarding) {
   content::WebContents* first =
       launched->GetTabStripModel()->GetWebContentsAt(0);
   EXPECT_EQ(GURL(kOnboardingUrl), first->GetVisibleURL());
+  // The sidebar's own introduction to Spaces stays out of its way.
+  EXPECT_TRUE(g_browser_process->local_state()->GetBoolean(
+      prefs::kCloudChromeStatusHintDismissed));
   // The page is there and has read the real browser's state.
   EXPECT_TRUE(content::WaitForLoadStop(first));
   EXPECT_TRUE(base::test::RunUntil([&] {
@@ -96,6 +103,14 @@ IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, FirstRunOpensOnboarding) {
                            "String(document.body.dataset.ready || '')") ==
            "true";
   }));
+}
+
+// Chromium's own first-run screen, which has the default browser switched on
+// beforehand, does not come up in front of the page.
+IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, ReplacesChromiumFirstRunScreen) {
+  BecomeFirstRun();
+  ASSERT_TRUE(ReadFirstRunState());
+  EXPECT_FALSE(ShouldOpenFirstRun(browser()->GetProfile()));
 }
 
 IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, SwitchOverridesOnboarding) {

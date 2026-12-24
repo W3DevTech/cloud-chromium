@@ -41,6 +41,8 @@ namespace {
 
 constexpr char16_t kDefaultSpaceName[] = u"Space";
 constexpr base::TimeDelta kSettleCheckDelay = base::Milliseconds(300);
+// Startup is over this long after its last window or finished restore.
+constexpr base::TimeDelta kStartupRestoreSettle = base::Seconds(1);
 constexpr base::TimeDelta kKeepLiveRefresh = base::Seconds(2);
 // Background thumbnail refresh target size (spaces layout spec §3).
 constexpr int kMaxThumbnailWidthPx = 960;
@@ -165,6 +167,8 @@ SpaceWindowSwitcher::SpaceWindowSwitcher()
       SessionRestore::RegisterOnSessionRestoredCallback(base::BindRepeating(
           [](base::WeakPtr<SpaceWindowSwitcher> self, Profile*, int) {
             if (self) {
+              self->startup_restored_ = true;
+              self->ExtendStartupRestore();
               // Settle right away, in the task that finished the restore:
               // focus events for the restored windows can still arrive
               // afterwards and must find the other Spaces already hidden.
@@ -320,6 +324,7 @@ void SpaceWindowSwitcher::Track(BrowserWindowInterface* window) {
   }
   order_.push_back(window);
   state_[window];
+  ExtendStartupRestore();
   if (!visible_space_ && IsOnScreen(window)) {
     visible_space_ = window;
     MarkUsed(window);
@@ -332,12 +337,47 @@ void SpaceWindowSwitcher::MarkUsed(BrowserWindowInterface* window) {
   if (it != state_.end()) {
     it->second.last_used = ++use_counter_;
   }
+  if (window == visible_space_) {
+    SaveLastSpace();
+  }
+}
+
+void SpaceWindowSwitcher::SetLastSpaceStore(IsLastSpaceCallback is_last,
+                                            LastSpaceSaver saver) {
+  is_last_space_ = std::move(is_last);
+  last_space_saver_ = std::move(saver);
+  ExtendStartupRestore();
+}
+
+void SpaceWindowSwitcher::ExtendStartupRestore() {
+  if (is_last_space_) {
+    startup_restore_timer_.Start(FROM_HERE, kStartupRestoreSettle, this,
+                                 &SpaceWindowSwitcher::EndStartupRestore);
+  }
+}
+
+void SpaceWindowSwitcher::SaveLastSpace() {
+  if (!visible_space_ || !last_space_saver_ || is_last_space_ ||
+      browser_shutdown::IsTryingToQuit() ||
+      browser_shutdown::HasShutdownStarted()) {
+    return;
+  }
+  last_space_saver_.Run(visible_space_);
+}
+
+void SpaceWindowSwitcher::EndStartupRestore() {
+  startup_restore_timer_.Stop();
+  if (is_last_space_) {
+    is_last_space_.Reset();
+    SaveLastSpace();
+  }
 }
 
 void SpaceWindowSwitcher::SwitchTo(BrowserWindowInterface* target) {
   if (!IsSpace(target) || target->IsDeleteScheduled()) {
     return;
   }
+  EndStartupRestore();
   if (target == visible_space_ && IsOnScreen(target)) {
     target->GetWindow()->Activate();
     return;
@@ -442,7 +482,19 @@ void SpaceWindowSwitcher::EnforceSingleVisibleSpace(bool restore_finished) {
     return;
   }
   BrowserWindowInterface* keep = visible_space_;
-  if (!keep || !IsOnScreen(keep)) {
+  // Startup restores one profile after the other, and each brings its own
+  // window to the front. Show the Space the person left, whichever came last.
+  bool is_last_space = false;
+  if (is_last_space_ && startup_restored_) {
+    for (BrowserWindowInterface* window : GetSpaces()) {
+      if (!window->IsDeleteScheduled() && is_last_space_.Run(window)) {
+        keep = window;
+        is_last_space = true;
+        break;
+      }
+    }
+  }
+  if (!is_last_space && (!keep || !IsOnScreen(keep))) {
     keep = nullptr;
     for (BrowserWindowInterface* window : GetSpacesByRecency()) {
       if (IsOnScreen(window)) {

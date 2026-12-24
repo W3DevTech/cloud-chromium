@@ -275,7 +275,9 @@ void SpaceSetup::OnProfileCreated(Profile* profile) {
   if (profile) {
     const mojom::SpaceTemplate id = run_->requests[run_->index]->template_id;
     // Recorded before a window is opened, so a retry cannot make a second one.
+    // On disk at once: after a crash it would be the only trace of the profile.
     Save(id, {std::string(), profile->GetPath(), true});
+    LocalState()->CommitPendingWrite();
     ThemeServiceFactory::GetForProfile(profile)
         ->SetUserColorAndBrowserColorVariant(
             TemplateFor(id).color,
@@ -334,6 +336,7 @@ void SpaceSetup::Finish() {
       ReopenLastSession(LoadedProfile(record->profile_path));
     }
   }
+  LocalState()->CommitPendingWrite();
   // Each new window was shown in turn; go back to the one with the page.
   spaces::SpaceWindowSwitcher* switcher = SpaceService()->window_switcher();
   if (BrowserWindowInterface* window = run->window.get();

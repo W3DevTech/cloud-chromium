@@ -442,6 +442,8 @@ kbd {
 }
 
 .stage-inner {
+  --room: calc(100vw - 580px);
+
   align-items: center;
   background: rgba(255, 255, 255, 0.55);
   border-radius: 24px;
@@ -464,15 +466,38 @@ kbd {
   height: 520px;
   overflow: hidden;
   width: 720px;
+  /* Keeps its proportions and shrinks to the room there is. */
+  zoom: min(1, calc(var(--room) / 720px));
 }
 
-@media (max-width: 1219px) {
-  .stage {
-    display: none;
+/* Too narrow for two columns: the preview goes below the step. */
+@media (max-width: 959px) {
+  .layout {
+    align-items: center;
+    flex-direction: column;
   }
 
   .column {
-    margin: 0 auto;
+    max-width: 100%;
+  }
+
+  .stage {
+    flex: none;
+    padding: 0 20px 20px;
+    width: 100%;
+  }
+
+  .stage-inner {
+    /* Short enough to see most of it without scrolling. */
+    --room: min(100vw - 80px, max(400px, (100vh - 560px) * 720 / 520));
+
+    padding: 14px 0 20px;
+  }
+}
+
+@media (max-width: 480px) {
+  .column {
+    padding: 20px;
   }
 }
 

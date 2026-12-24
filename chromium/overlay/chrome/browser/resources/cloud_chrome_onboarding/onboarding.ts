@@ -52,6 +52,7 @@ let chosenSource: number|'fresh'|null = null;
 let makeDefault = false;
 let importing: number|null = null;
 let settingDefault = false;
+let defaultRefused = false;
 let importFailed = false;
 
 // Steps 2 and 3.
@@ -91,12 +92,20 @@ function goTo(index: number) {
   }
   stepIndex = to;
   message = '';
-  previewOverview = false;
+  showStep();
   if (move === 'moving') {
     clearTimeout(moveTimer);
     move = 'no';
   }
   render();
+}
+
+// The switching step starts with every Space in view, to pick one from.
+function showStep() {
+  const step = currentStep().id;
+  previewOverview = step === 'switch';
+  // Kept in the address, so a reload or a restart comes back to this step.
+  history.replaceState(null, '', stepIndex ? `#${step}` : location.pathname);
 }
 
 function next() {
@@ -148,18 +157,35 @@ async function runImportStep() {
     settingDefault = false;
     makeDefault = false;
     state.defaultBrowser = result;
+    if (result !== DefaultBrowserState.kDefault) {
+      defaultRefused = true;
+    }
   }
   const source = selectedSource();
   if (source && !source.imported) {
     importing = source.id;
-    message = `Importing from ${source.name}…`;
+    message = `Importing from ${
+        source.isBookmarksFile ? 'a bookmarks file' : source.name}…`;
     render();
     handler.startImport(source.id);
     return;
   }
-  if (currentStep().id === 'import') {
-    next();
+  finishImportStep();
+}
+
+function finishImportStep() {
+  if (currentStep().id !== 'import') {
+    return;
   }
+  if (defaultRefused) {
+    // Asked for and not done: say so before moving on.
+    defaultRefused = false;
+    message = 'Cloud Chromium was not made your default browser. You can do ' +
+        'this later in Settings, Default browser.';
+    render();
+    return;
+  }
+  next();
 }
 
 function onImportFinished(id: number, result: ImportResult) {
@@ -173,7 +199,7 @@ function onImportFinished(id: number, result: ImportResult) {
     source.imported = true;
     chosenSource = null;
     if (currentStep().id === 'import') {
-      next();
+      finishImportStep();
       return;
     }
   } else if (result === ImportResult.kFailed) {
@@ -203,22 +229,32 @@ async function createSpaces() {
   message = 'Creating your Spaces…';
   render();
   const {results} = await handler.createSpaces(requests);
+  const busy = results.some(r => r.code === SpaceResultCode.kBusy);
+  if (busy ||
+      results.some(r => r.code === SpaceResultCode.kAlreadyCreated)) {
+    // Made from another tab, or before a reload: show what is really there.
+    await refresh();
+  }
   creating = false;
   failed = [];
   for (const result of results) {
     if (result.code === SpaceResultCode.kCreated ||
-        result.code === SpaceResultCode.kAlreadyCreated) {
+        created.has(result.templateId)) {
       const request = requests.find(r => r.templateId === result.templateId);
-      if (request) {
+      if (request && !created.has(request.templateId)) {
         created.set(request.templateId, request.ownSignIns);
       }
+      // Chosen and done: closing the Space later does not choose it again.
+      chosen.delete(result.templateId);
     } else {
       failed.push(result.templateId);
     }
   }
   if (failed.length) {
     const names = SPACES.filter(s => failed.includes(s.id)).map(s => s.name);
-    message = `Could not create: ${names.join(', ')}.`;
+    message = busy ?
+        'Your Spaces are still being created. Try again in a moment.' :
+        `Could not create: ${names.join(', ')}.`;
     render();
     return;
   }
@@ -293,6 +329,10 @@ function tile(
   return element;
 }
 
+function sourceName(source: ImportSource): string {
+  return source.isBookmarksFile ? 'Bookmarks file' : source.name;
+}
+
 function sourceContents(source: ImportSource): string {
   const items = [];
   if (source.bookmarks) {
@@ -322,9 +362,10 @@ function importStep(): HTMLElement[] {
   const tiles = el('div', 'tiles');
   const busy = importing !== null || settingDefault;
   for (const source of state.sources) {
+    const label = sourceName(source);
     const element = tile(
         source.isBookmarksFile ? 'source-file' : `source-${source.id}`,
-        source.name.charAt(0).toUpperCase(), sourceColor(source), source.name,
+        label.charAt(0).toUpperCase(), sourceColor(source), label,
         source.imported ? 'Imported' : sourceContents(source),
         chosenSource === source.id, () => {
           chosenSource = chosenSource === source.id ? null : source.id;
@@ -440,7 +481,8 @@ function accountsStep(): HTMLElement[] {
           'profile: its own cookies, history and extensions.'),
       fine(
           'Your Spaces and their tabs reopen each time you start Cloud ' +
-          'Chromium. You can change this in Settings, On startup.'));
+          'Chromium, unless you already chose something else in Settings, On ' +
+          'startup. You can change it there.'));
   return nodes;
 }
 
@@ -618,10 +660,17 @@ function readyStep(): HTMLElement[] {
     lead(`${rows.length === 4 ? 'Four' : 'Three'} shortcuts cover most of it.`),
     shortcuts,
   ];
-  if (state.spacesAvailable && !created.size) {
-    nodes.push(el(
-        'p', 'note',
-        'No Spaces were created. You can make them from the Spaces button.'));
+  if (state.spacesAvailable) {
+    const missing = pendingSpaces().map(s => s.name).join(', ');
+    if (!created.size) {
+      nodes.push(el(
+          'p', 'note',
+          'No Spaces were created. You can make them from the Spaces button.'));
+    } else if (missing) {
+      nodes.push(el(
+          'p', 'note',
+          `Not created: ${missing}. Go back to Accounts to create them.`));
+    }
   }
   nodes.push(fine(
       'Developers: a script or agent can work in a cloud Space through our ' +
@@ -666,7 +715,11 @@ function primary(): {label: string, disabled: boolean, run: () => void} {
   switch (currentStep().id) {
     case 'import': {
       if (importing !== null || settingDefault) {
-        return {label: 'Importing…', disabled: true, run: () => {}};
+        return {
+          label: settingDefault ? 'Setting default…' : 'Importing…',
+          disabled: true,
+          run: () => {},
+        };
       }
       const source = selectedSource();
       const label = source && !source.imported ?
@@ -714,20 +767,34 @@ function primary(): {label: string, disabled: boolean, run: () => void} {
   }
 }
 
+// A footer button. The next step's button takes the same place at once, so the
+// second click of a double click must not press that one too.
+function action(
+    key: string, className: string, text: string,
+    run: () => void): HTMLButtonElement {
+  const element = button(key, className, text, () => {});
+  element.addEventListener('click', event => {
+    if (event.detail <= 1) {
+      run();
+    }
+  });
+  return element;
+}
+
 function renderActions() {
-  const back = button('back', 'back', '←', () => goTo(stepIndex - 1));
+  const back = action('back', 'back', '←', () => goTo(stepIndex - 1));
   back.setAttribute('aria-label', 'Back');
   back.disabled = stepIndex === 0 || creating;
   const main = primary();
-  const go = button('primary', 'primary', main.label, main.run);
+  const go = action('primary', 'primary', main.label, main.run);
   go.disabled = main.disabled;
   const nodes = [back, go];
   if (currentStep().id === 'accounts' && !creating &&
       pendingSpaces().some(s => failed.includes(s.id))) {
-    nodes.push(button('continue', 'secondary', 'Continue', next));
+    nodes.push(action('continue', 'secondary', 'Continue', next));
   }
   if (currentStep().id !== 'ready') {
-    const skip = button('skip', 'skip', 'Skip', next);
+    const skip = action('skip', 'skip', 'Skip', next);
     skip.disabled = creating;
     nodes.push(skip);
   }
@@ -800,7 +867,8 @@ function render() {
   renderPreview($('preview'), model);
 
   if (changed && shownStep !== null) {
-    heading.focus();
+    heading.focus({preventScroll: true});
+    window.scrollTo(0, 0);
   } else if (focused) {
     document.querySelector<HTMLElement>(`[data-key="${focused}"]`)?.focus();
   }
@@ -808,15 +876,33 @@ function render() {
   document.body.dataset['step'] = step.id;
 }
 
-async function load() {
-  proxy.callbackRouter.onImportFinished.addListener(onImportFinished);
-  proxy.callbackRouter.onAccountChanged.addListener(onAccountChanged);
-  const response = await handler.getState();
-  state = response.state;
+// Reads the browser's state again. The step and the choices stay.
+async function refresh() {
+  state = (await handler.getState()).state;
+  created.clear();
   for (const space of state.createdSpaces) {
     created.set(space.templateId, space.ownSignIns);
   }
+}
+
+async function onVisibilityChange() {
+  // Something may have changed in another window, such as a closed Space.
+  if (document.visibilityState === 'visible' && !creating && !settingDefault) {
+    await refresh();
+    render();
+  }
+}
+
+async function load() {
+  proxy.callbackRouter.onImportFinished.addListener(onImportFinished);
+  proxy.callbackRouter.onAccountChanged.addListener(onAccountChanged);
+  await refresh();
+  const step = steps().findIndex(s => `#${s.id}` === location.hash);
+  stepIndex = Math.max(0, step);
+  showStep();
   render();
+  document.addEventListener(
+      'visibilitychange', () => void onVisibilityChange());
   document.body.dataset['ready'] = 'true';
 }
 
