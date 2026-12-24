@@ -74,7 +74,8 @@ function overview(model: PreviewModel): HTMLElement {
         `preview-${space.key}`, 'space', '', () => model.onOpen(space));
     const thumb = el('span', 'thumb');
     if (space === model.current) {
-      thumb.style.border = `3px solid ${space.strong}`;
+      thumb.style.borderColor = space.strong;
+      thumb.style.boxShadow = `0 0 0 1px ${space.strong}`;
     }
     const side = el('span', 'thumb-side');
     side.style.background = space.tint;

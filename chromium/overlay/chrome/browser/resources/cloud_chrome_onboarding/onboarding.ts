@@ -811,7 +811,11 @@ function renderRail() {
       item.setAttribute('aria-current', 'step');
     }
     item.disabled = creating;
-    item.append(el('span', 'bar'), el('span', '', step.short));
+    const from = steps().findIndex(s => s.id === shownStep);
+    const filling = from !== -1 && i > from && i <= stepIndex;
+    item.append(
+        el('span', filling ? 'bar filling' : 'bar'),
+        el('span', '', step.short));
     return item;
   }));
 }
@@ -844,6 +848,22 @@ function previewModel() {
   };
 }
 
+// A picture of the step being left, which fades out over the new one.
+function leavingCopy(old: HTMLElement|null): HTMLElement[] {
+  if (!old || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return [];
+  }
+  const copy = old.cloneNode(true) as HTMLElement;
+  copy.className = 'step out';
+  copy.inert = true;
+  copy.style.top = `${old.offsetTop}px`;
+  for (const control of copy.querySelectorAll('[data-key]')) {
+    control.removeAttribute('data-key');
+  }
+  copy.addEventListener('animationend', () => copy.remove());
+  return [copy];
+}
+
 function render() {
   const step = currentStep();
   const changed = shownStep !== step.id;
@@ -863,7 +883,10 @@ function render() {
   heading.tabIndex = -1;
   const content = el('div', changed ? 'step in' : 'step');
   content.append(heading, ...STEP_CONTENT[step.id]());
-  $('step').replaceChildren(content);
+  const leaving = changed && shownStep !== null ?
+      leavingCopy($('step').querySelector<HTMLElement>('.step')) :
+      [];
+  $('step').replaceChildren(content, ...leaving);
   $('status').textContent = message;
   renderActions();
 

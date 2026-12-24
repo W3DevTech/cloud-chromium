@@ -27,6 +27,9 @@ class OnboardingHost {
   virtual content::WebContents* contents() = 0;
   // The browser window the onboarding was asked for from; null on a first run.
   virtual BrowserWindowInterface* opener_window() = 0;
+  // Whether it stands in front of the first browser window, rather than having
+  // been opened from a running browser.
+  virtual bool first_run() const = 0;
   // Whether the last session is still to be restored, once the window closes.
   virtual bool session_deferred() const = 0;
   virtual void Activate() = 0;

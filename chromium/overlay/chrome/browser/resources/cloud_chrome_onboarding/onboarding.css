@@ -56,6 +56,19 @@ button:focus-visible {
   }
 }
 
+@keyframes step-out {
+  to {
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--from, 24px)));
+  }
+}
+
+@keyframes fill {
+  from {
+    background: var(--line);
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -75,19 +88,27 @@ body[data-direction='back'] {
 }
 
 .step.in > * {
-  animation: step-in 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: step-in 0.36s cubic-bezier(0.2, 0.7, 0.2, 1) 90ms both;
+}
+
+/* The step being left, out of the layout and gone before the new one shows. */
+.step.out {
+  animation: step-out 0.12s ease-out both;
+  left: 0;
+  position: absolute;
+  right: 0;
 }
 
 .step.in > :nth-child(2) {
-  animation-delay: 40ms;
+  animation-delay: 130ms;
 }
 
 .step.in > :nth-child(3) {
-  animation-delay: 80ms;
+  animation-delay: 170ms;
 }
 
 .step.in > :nth-child(n + 4) {
-  animation-delay: 120ms;
+  animation-delay: 210ms;
 }
 
 .spin {
@@ -97,6 +118,7 @@ body[data-direction='back'] {
 @media (prefers-reduced-motion: reduce) {
   .in,
   .step.in > *,
+  .rail .bar.filling,
   .spin {
     animation: none;
   }
@@ -167,17 +189,26 @@ body[data-direction='back'] {
   background: var(--ink);
 }
 
+.rail .bar.filling {
+  animation: fill 0.35s ease both;
+}
+
 .middle {
   display: flex;
   flex: 1;
   flex-direction: column;
   justify-content: center;
+  position: relative;
 }
 
 .step {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+p {
+  text-wrap: pretty;
 }
 
 /* Focused to announce a new step; it is not a control. */
@@ -201,6 +232,7 @@ h1 {
 
 .lead {
   color: var(--muted);
+  text-wrap: balance;
   font-size: 14px;
   line-height: 1.55;
 }
@@ -272,7 +304,9 @@ h1 {
 .choice[aria-pressed='true'],
 .option[aria-pressed='true'] {
   background: #fff;
-  border: 2px solid var(--ink);
+  border-color: var(--ink);
+  /* Not a thicker border: that would move everything below it. */
+  box-shadow: inset 0 0 0 1px var(--ink);
 }
 
 .tile {
@@ -358,7 +392,8 @@ h1 {
 }
 
 .mode[aria-pressed='true'] {
-  border: 2px solid var(--ink);
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
 }
 
 .outline,
@@ -517,6 +552,38 @@ kbd {
 }
 
 /* Too narrow for two columns: the preview goes below the step. */
+/* The window on a small laptop screen: the longest step still fits. */
+@media (min-width: 960px) and (max-height: 779px) {
+  .column {
+    gap: 12px;
+    padding-block: 20px;
+  }
+
+  .step {
+    gap: 12px;
+  }
+
+  .rail button {
+    height: 36px;
+  }
+
+  .row {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-block: 4px;
+  }
+
+  .mode {
+    min-height: 36px;
+  }
+}
+
+@media (min-width: 960px) and (max-height: 659px) {
+  h1 {
+    font-size: 22px;
+  }
+}
+
 @media (max-width: 959px) {
   .layout {
     align-items: center;

@@ -28,9 +28,12 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/no_renderer_crashes_assertion.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "chrome/browser/cloud_chrome/onboarding/onboarding_host.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
@@ -68,11 +71,12 @@ class FirstRunLandingTest : public InProcessBrowserTest {
   void Launch(const base::CommandLine& launch_command_line = base::CommandLine(
                   base::CommandLine::NO_PROGRAM),
               chrome::startup::IsProcessStartup process_startup =
-                  chrome::startup::IsProcessStartup::kYes) {
+                  chrome::startup::IsProcessStartup::kYes,
+              chrome::startup::IsFirstRun is_first_run =
+                  chrome::startup::IsFirstRun::kYes) {
     StartupBrowserCreator creator;
     creator.LaunchBrowser(launch_command_line, browser()->GetProfile(),
-                          base::FilePath(), process_startup,
-                          chrome::startup::IsFirstRun::kYes,
+                          base::FilePath(), process_startup, is_first_run,
                           /*restore_tabbed_browser=*/true);
   }
 
@@ -104,6 +108,17 @@ class FirstRunLandingTest : public InProcessBrowserTest {
     ASSERT_TRUE(base::test::RunUntil([&] {
       return content::EvalJs(contents, press).ExtractBool();
     })) << key;
+  }
+
+  // Presses the last step's button. The page can be gone before it answers.
+  static void StartBrowsing() {
+    content::WebContents* contents = Host()->contents();
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return content::EvalJs(contents, "document.body.dataset.step") ==
+             "ready";
+    }));
+    content::ExecuteScriptAsync(
+        contents, "document.querySelector('[data-key=\"primary\"]').click()");
   }
 
   static void WaitForClosed() {
@@ -189,7 +204,7 @@ IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, FinishingOpensTheBrowser) {
   WaitForPage();
 
   Click("rail-ready");
-  Click("primary");
+  StartBrowsing();
   WaitForClosed();
   EXPECT_EQ(browsers + 1, BrowserCount());
   EXPECT_FALSE(IsOnboardingPending());
@@ -307,6 +322,39 @@ IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, LaterLaunchesWaitForIt) {
   }));
 }
 
+// The guide opened from Settings does not hold back the running browser.
+IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, GuideFromSettingsHoldsNothingBack) {
+  onboarding_window::Show(browser()->GetProfile());
+  ASSERT_TRUE(Host());
+  EXPECT_FALSE(Host()->first_run());
+  const size_t browsers = BrowserCount();
+  Launch(base::CommandLine(base::CommandLine::NO_PROGRAM),
+         chrome::startup::IsProcessStartup::kNo,
+         chrome::startup::IsFirstRun::kNo);
+  EXPECT_EQ(browsers + 1, BrowserCount());
+  EXPECT_TRUE(Host());
+
+  onboarding_window::GetWidgetForTesting()->Close();
+  WaitForClosed();
+  EXPECT_EQ(browsers + 1, BrowserCount());
+}
+
+IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, ComesBackAfterItsPageCrashes) {
+  onboarding_window::Show(browser()->GetProfile());
+  ASSERT_TRUE(Host());
+  WaitForPage();
+  content::WebContents* contents = Host()->contents();
+  {
+    content::ScopedAllowRendererCrashes allow_crashes(contents);
+    content::RenderProcessHostWatcher gone(
+        contents, content::RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+    contents->GetPrimaryMainFrame()->GetProcess()->Shutdown(1);
+    gone.Wait();
+  }
+  ASSERT_TRUE(base::test::RunUntil([&] { return !contents->IsCrashed(); }));
+  WaitForPage();
+}
+
 IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, NewTabsFromItGetAWindow) {
   BecomeFirstRun();
   ASSERT_TRUE(ReadFirstRunState());
@@ -359,12 +407,38 @@ IN_PROC_BROWSER_TEST_F(FirstRunLandingSpacesTest, NewSpacesStayHiddenUntilItClos
   EXPECT_FALSE(created[0]->GetWindow()->IsVisible());
 
   Click("rail-ready");
-  Click("primary");
+  StartBrowsing();
   WaitForClosed();
   EXPECT_TRUE(base::test::RunUntil([&] {
     return switcher->visible_space() &&
            switcher->visible_space()->GetWindow()->IsVisible();
   }));
+}
+
+// A Space made in an onboarding that came back after a restart does not keep
+// the last session from being opened.
+IN_PROC_BROWSER_TEST_F(FirstRunLandingSpacesTest, NewSpaceKeepsTheLastSession) {
+  MarkOnboardingPending();
+  command_line()->RemoveSwitch(switches::kNoFirstRun);
+  Launch(base::CommandLine(base::CommandLine::NO_PROGRAM),
+         chrome::startup::IsProcessStartup::kYes,
+         chrome::startup::IsFirstRun::kNo);
+  ASSERT_TRUE(Host());
+  EXPECT_TRUE(Host()->session_deferred());
+  WaitForPage();
+  Click("rail-spaces");
+  Click("space-work");
+  Click("primary");
+  Click("primary");
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return content::EvalJs(Host()->contents(),
+                           "document.body.dataset.step") == "switch";
+  }));
+  const size_t browsers = BrowserCount();
+  onboarding_window::GetWidgetForTesting()->Close();
+  WaitForClosed();
+  // The launch itself still happened.
+  EXPECT_EQ(browsers + 1, BrowserCount());
 }
 
 IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, SwitchOverridesOnboarding) {

@@ -5,23 +5,39 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 4772cd2202fc0931fba308dfa8ec5d36299459e7..67eb2fe84f7b2e586b9f753c618ab8053bcc2dd4 100644
+index 4772cd2202fc0931fba308dfa8ec5d36299459e7..6c3f0f66f90c9ea3b39b00a43cb801f4c3005279 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
-@@ -44,6 +44,7 @@
- #include "chrome/browser/apps/platform_apps/app_window_registry_util.h"
+@@ -45,6 +45,7 @@
  #include "chrome/browser/browser_features.h"
  #include "chrome/browser/browser_process.h"
-+#include "chrome/browser/cloud_chrome/onboarding/onboarding_host.h"
  #include "chrome/browser/browser_process_platform_part.h"
++#include "chrome/browser/cloud_chrome/onboarding/onboarding_host.h"
  #include "chrome/browser/command_updater_impl.h"
  #include "chrome/browser/download/download_core_service.h"
-@@ -1864,6 +1865,12 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
+ #include "chrome/browser/download/download_core_service_factory.h"
+@@ -1725,6 +1726,14 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
+     return;
+   }
+ 
++  // The rest needs a browser window, which waits for Cloud Chromium's first-run
++  // onboarding.
++  if (auto* onboarding = cloud_chrome::onboarding::OnboardingHost::Get();
++      onboarding && onboarding->first_run()) {
++    onboarding->Activate();
++    return;
++  }
++
+   if (unsafeLastProfile && !lastProfile) {
+     // The profile is disallowed by policy (locked or guest mode disabled).
+     ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+@@ -1864,6 +1873,13 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
    if (browser_shutdown::IsTryingToQuit())
      return NO;
  
 +  // Cloud Chromium's onboarding window stands alone until it is closed.
-+  if (auto* onboarding = cloud_chrome::onboarding::OnboardingHost::Get()) {
++  if (auto* onboarding = cloud_chrome::onboarding::OnboardingHost::Get();
++      onboarding && onboarding->first_run()) {
 +    onboarding->Activate();
 +    return NO;
 +  }
@@ -123,7 +139,7 @@ index b52ddd93abbbbcbde4e94ba617ca26b81bd06430..e5b718e1fe274a45e5ef1af40c483f43
    }
  
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
-index e9687f7f8b507e77fc60fd43984ae55790b2d533..a5c7a930ee04a490ee68df95be33ddc474c32245 100644
+index e9687f7f8b507e77fc60fd43984ae55790b2d533..17289676884411afa90c0c2fc7fdaf16cc7c8809 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator.cc
 @@ -47,6 +47,9 @@
@@ -136,7 +152,7 @@ index e9687f7f8b507e77fc60fd43984ae55790b2d533..a5c7a930ee04a490ee68df95be33ddc4
  #include "chrome/browser/first_run/first_run.h"
  #include "chrome/browser/global_features.h"
  #include "chrome/browser/lifetime/browser_shutdown.h"
-@@ -564,6 +567,38 @@ void OpenNewWindowForFirstRun(const base::CommandLine& command_line,
+@@ -564,6 +567,47 @@ void OpenNewWindowForFirstRun(const base::CommandLine& command_line,
  }
  #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
  
@@ -152,17 +168,26 @@ index e9687f7f8b507e77fc60fd43984ae55790b2d533..a5c7a930ee04a490ee68df95be33ddc4
 +  if (!proceed) {
 +    return;
 +  }
-+  // The Spaces made during the onboarding are waiting, still hidden.
-+  auto* switcher = g_browser_process->GetFeatures()
-+                       ->space_browser_service()
-+                       ->window_switcher();
-+  if (command_line.GetArgs().empty()) {
++  // The Spaces made during the onboarding are waiting, still hidden. On a first
++  // run one of them is the browser window; a link given at the start opens in
++  // it. After a restart the last session has to come back next to them.
++  if (is_first_run == chrome::startup::IsFirstRun::kYes) {
++    auto* switcher = g_browser_process->GetFeatures()
++                         ->space_browser_service()
++                         ->window_switcher();
 +    for (BrowserWindowInterface* space : switcher->GetSpaces()) {
-+      if (space->GetProfile() == profile) {
++      if (space->GetProfile() != profile) {
++        continue;
++      }
++      if (!switcher->visible_space()) {
 +        switcher->SwitchTo(space);
++      }
++      if (command_line.GetArgs().empty()) {
 +        ProfileLaunchObserver::AddLaunched(profile);
 +        return;
 +      }
++      process_startup = chrome::startup::IsProcessStartup::kNo;
++      break;
 +    }
 +  }
 +  StartupBrowserCreator browser_creator;
@@ -175,7 +200,7 @@ index e9687f7f8b507e77fc60fd43984ae55790b2d533..a5c7a930ee04a490ee68df95be33ddc4
  #if BUILDFLAG(IS_CHROMEOS)
  // Returns the app id of the kiosk app associated with the current user session.
  // Returns nullopt for non-kiosk user sessions and for ARCVM kiosk sessions,
-@@ -831,6 +866,19 @@ void StartupBrowserCreator::LaunchBrowser(
+@@ -831,6 +875,19 @@ void StartupBrowserCreator::LaunchBrowser(
      }
  #endif
  

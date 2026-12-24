@@ -6,7 +6,7 @@ Facts marked **[code]** were read in the source. Items marked **[check]** were n
 
 ## 1. Decisions in short
 
-1. A built-in page, `chrome://cloud-chrome-onboarding/`, replaces the website tab on first run. It is an ordinary tab in the first window.
+1. A built-in page, `chrome://cloud-chrome-onboarding/`, replaces the website tab on first run. It was designed as an ordinary tab in the first window; since then it has a window of its own (see README.md, "Own window"), which replaces what is said below about its tab.
 2. Every action happens at a named button press. Skip never applies the step it skips.
 3. Spaces are created when the user leaves step 3 (Accounts), not step 2 (Spaces), because the profile choice is made on step 3.
 4. A Space that shares sign-ins is a new window of the current profile. A Space with its own sign-ins is a new, named, visible profile plus one window.

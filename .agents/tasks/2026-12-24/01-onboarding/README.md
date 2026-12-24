@@ -16,8 +16,8 @@ Remote-debugging and automation switches hide only the statistics question.
 ## Own window, 2026-12-24
 
 The review below ran with the page in a browser tab. The owner said that did not feel like onboarding, so it now
-shows in a window of its own with no browser controls (`ui/views/cloud_chrome/onboarding_window.cc`), where
-DESIGN.md still says "an ordinary tab".
+shows in a window of its own with no browser controls (`ui/views/cloud_chrome/onboarding_window.cc`).
+DESIGN.md describes the earlier tab.
 
 - 1280x800, fixed, smaller on smaller screens. On a first run the browser opens after "Start browsing" or after
   the window is closed. Quitting instead brings it back at its step on the next start, at most three times.
@@ -25,14 +25,46 @@ DESIGN.md still says "an ordinary tab".
 - "Show the welcome guide" in `chrome://settings/labs` opens the same window.
 - `--no-first-run`, `--force-first-run`, `--app`, `--app-id`, `--headless` and `--cloudchromium-first-run-url` keep it away.
 
-Checked on a private headless Sway (1920x1080 and 1366x768). Not run: macOS, a real sign-in, the file dialog and a
-default-browser change from this window.
+### Review of the window, 2026-12-24
+
+The built browser was driven with real mouse clicks and keys on fresh profiles in a private Sway (Wayland), offline.
+Pictures are `screenshots/window-*`; `window-transition.png` is one step change, frame by frame at 30 per second.
+
+Fixed:
+
+- **Lost Spaces.** Quitting midway, coming back and adding another Space opened only the new one; the earlier ones were gone. They now come back too.
+- With the guide open from Settings, starting the browser again or opening a link from another app did nothing until the guide was closed.
+- The window had a scrollbar and a cut-off button on small screens with four Spaces. It fits at 1366x768 and at 1280x720 (1920x1080 at 150%).
+- On 1366x768 the title bar lay over Sway's bar.
+- The old step vanished at once. It now fades out before the next one slides in.
+- Choosing a tile moved everything below it by a pixel.
+- A crashed page left an empty window. It now reloads once at its step.
+- A link given on the very first start opened an extra unnamed Space when Spaces had been made. It opens in the first Space.
+- macOS: a wrong include would have broken the build. The menu bar's New Window and similar commands now bring the first-run window forward instead of opening a browser behind it. The Dock no longer brings only the guide forward when it was opened from Settings. None of this was compiled.
+
+Also seen working: the bookmarks file dialog, closing the window while that dialog is open, closing early and
+restarting (it stays away), Ctrl+W, quitting with the guide open, the guide from Labs, and plain X11 without a window
+manager (centred, Ctrl+W opens the browser).
+
+Tests:
+
+- `FirstRunLanding*` and `Onboarding*`: 45 of 45 on the final build, and in three full runs just before it.
+- Wider run (first run, startup, Spaces, account, analytics): 387 tests, 372 passed, 15 did not. It ran shortly before the final build.
+  - `OnboardingPageTest.NothingIsChosenAtStart` failed on a label changed during this review. The label was put back and it passes.
+  - Four are the first-run screen tests listed further down.
+  - Five expect Chromium's profile picker at startup, which this browser turns off by default: `StartupBrowserCreatorPickerUnknownProfileEmail.TestSetup`, `StartupBrowserCreatorPickerNoParamsTest.ShowPickerWhenAlreadyLaunched`, `StartupBrowserCreatorIwaCommandLineInstallProfilePickerErrorTest.DoesNotInstallIwaIfProfilePickerOpens` and two `StartupBrowserCreatorPickerInfobarTest`.
+  - Five check warning bars. One of them found the bar for `--no-sandbox`, which running as root needs; that is the likely cause for the others too, not proven: `StartupBrowserCreatorChromeDriverExtensionApiTest.CheckInfobar` and four `StartupBrowserCreatorInfobarsTest` with `disable_web_security`.
+
+Not run: macOS, Windows (it has no onboarding window), a real sign-in, a successful default-browser change, a GNOME
+or KDE session, the owner's own Sway setup.
+
+Known: closing the window early leaves the statistics question unanswered, so the browser asks it a moment later.
 
 ## Review, 2026-12-24
 
 The built Linux browser was driven with real mouse clicks and keys on fresh profiles in a private X display,
-without access to our services. Pictures are in `screenshots/`: `01` to `26` have a 1280x809 page, `small-*`
-the default first window (1050x880).
+without access to our services. Its pictures of the page in a tab were replaced by `window-*`; `19` to `26` show the
+browser afterwards.
 
 ### Fixed
 
@@ -77,4 +109,4 @@ No automated test covers the X11 keyboard fix; it was checked in the real browse
 - The order of Spaces is not kept: Personal, Work, Study came back as Personal, Study, Work.
 - The Spaces overview can show an old picture of a Space until it is refreshed.
 - Chrome and Arc have no direct import on Linux; the page points to a bookmarks file.
-- macOS, Windows and a Wayland session were not run.
+- macOS and Windows were not run.

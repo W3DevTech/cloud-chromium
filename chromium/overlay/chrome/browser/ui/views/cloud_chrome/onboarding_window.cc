@@ -4,7 +4,7 @@
 
 #include "chrome/browser/ui/views/cloud_chrome/onboarding_window.h"
 
-#include <algorithm>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -15,6 +15,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/process/kill.h"
 #include "base/scoped_observation.h"
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
@@ -25,6 +26,7 @@
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -43,6 +45,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
+#include "content/public/browser/reload_type.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -68,7 +71,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/ui/cocoa/accelerators_cocoa.h"
+#include "chrome/browser/global_keyboard_shortcuts_mac.h"
 #endif
 
 namespace cloud_chrome::onboarding_window {
@@ -79,8 +82,10 @@ constexpr char16_t kTitle[] = u"Welcome to Cloud Chromium";
 // The mockup's layout.
 constexpr int kWidth = 1280;
 constexpr int kHeight = 800;
-// Kept free around the window on a screen too small for that.
-constexpr int kScreenMargin = 48;
+// Kept free around the window on a screen too small for that. Wayland does not
+// say how much of the screen panels take, and the window has a title bar.
+constexpr int kScreenMarginWidth = 48;
+constexpr int kScreenMarginHeight = 96;
 // The page's own background, so nothing flashes white while it loads.
 constexpr SkColor kBackground = SkColorSetRGB(0xee, 0xf4, 0xff);
 
@@ -181,7 +186,7 @@ class Window : public onboarding::OnboardingHost,
     gfx::Size size(kWidth, kHeight);
     if (display::Screen* screen = display::Screen::Get()) {
       gfx::Size room = screen->GetPrimaryDisplay().work_area_size();
-      room.Enlarge(-kScreenMargin, -kScreenMargin);
+      room.Enlarge(-kScreenMarginWidth, -kScreenMarginHeight);
       if (!room.IsEmpty()) {
         size.SetToMin(room);
       }
@@ -240,6 +245,7 @@ class Window : public onboarding::OnboardingHost,
   // onboarding::OnboardingHost:
   content::WebContents* contents() override { return contents_.get(); }
   BrowserWindowInterface* opener_window() override { return opener_.get(); }
+  bool first_run() const override { return first_run_; }
   bool session_deferred() const override { return session_deferred_; }
   void Activate() override {
     widget_->Show();
@@ -294,6 +300,18 @@ class Window : public onboarding::OnboardingHost,
     }
   }
 
+  // There is no reload button here: a page that crashed comes back at its step,
+  // once.
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override {
+    if (!reloaded_after_crash_ && !browser_shutdown::HasShutdownStarted()) {
+      reloaded_after_crash_ = true;
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&Window::Reload,
+                                    weak_factory_.GetWeakPtr()));
+    }
+  }
+
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile* profile) override {
     Destroy(/*quitting=*/true);
@@ -305,6 +323,11 @@ class Window : public onboarding::OnboardingHost,
             profile, ProfileKeepAliveOrigin::kCloudChromeSpace)) {
       profile_holds_.push_back(std::move(hold));
     }
+  }
+
+  void Reload() {
+    contents_->GetController().Reload(content::ReloadType::NORMAL,
+                                      /*check_for_repost=*/false);
   }
 
   void OpenInBrowser(const GURL& url) {
@@ -377,6 +400,7 @@ class Window : public onboarding::OnboardingHost,
 
   const bool first_run_;
   const bool session_deferred_;
+  bool reloaded_after_crash_ = false;
   // Released last, after the browser has its windows.
   std::unique_ptr<ScopedKeepAlive> keep_alive_;
   std::vector<std::unique_ptr<ScopedProfileKeepAlive>> profile_holds_;
@@ -410,6 +434,10 @@ bool MaybeHoldBrowserLaunch(const base::CommandLine& command_line,
     return false;
   }
   if (Window* window = Window::current()) {
+    // The guide opened from Settings is next to a running browser.
+    if (!window->first_run()) {
+      return false;
+    }
     if (is_process_startup || !command_line.GetArgs().empty()) {
       window->AddLaunch(profile, std::move(launch));
     }
