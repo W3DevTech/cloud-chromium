@@ -80,11 +80,11 @@ constexpr int kGridTop = 56;
 constexpr int kColumnGap = 22;
 constexpr int kRowGap = 26;
 constexpr int kLabelHeight = 28;
-// The profile pill: its widest (a long name is elided), how far it reaches
-// past the "+" tile, and how close it may come to the window's edges.
+// The profile pill: its widest (a longer name is elided) and how far it
+// reaches past the "+" tile, which the side inset leaves room for.
 constexpr int kProfilePillMaxWidth = 280;
 constexpr int kProfilePillOverhang = 28;
-constexpr int kProfilePillMargin = 8;
+static_assert(kProfilePillOverhang < kGridSideInset);
 constexpr int kThumbRadius = 10;
 constexpr int kMaxThumbnailWidthPx = 960;
 constexpr base::TimeDelta kZoomDuration = base::Milliseconds(400);
@@ -502,18 +502,7 @@ class SpaceOverviewView::AddTileView : public ::views::Button {
     overview_->profile_pill_->SetVisible(true);
   }
   void OnMouseExited(const ui::MouseEvent& event) override {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(
-            [](base::WeakPtr<SpaceOverviewView> overview) {
-              if (!overview || overview->menu_runner_) {
-                return;
-              }
-              const bool keep = overview->add_tile_->IsMouseHovered() ||
-                                overview->profile_pill_->IsMouseHovered();
-              overview->profile_pill_->SetVisible(keep);
-            },
-            overview_->weak_ptr_factory_.GetWeakPtr()));
+    overview_->ScheduleProfilePillUpdate();
   }
 
  private:
@@ -722,6 +711,13 @@ SpaceOverviewView::SpaceOverviewView(BrowserWindowInterface* browser,
   pill->SetPaintToLayer();
   pill->layer()->SetFillsBoundsOpaquely(false);
   pill->SetTextSubpixelRenderingEnabled(false);
+  // Keeps the arrow at the end of a long name.
+  pill->SetElideBehavior(gfx::ELIDE_MIDDLE);
+  // The pill reaches past the tile, so the pointer can leave it without
+  // entering the tile again.
+  profile_pill_state_subscription_ = pill->AddStateChangedCallback(
+      base::BindRepeating(&SpaceOverviewView::ScheduleProfilePillUpdate,
+                          base::Unretained(this)));
   profile_pill_ = AddChildView(std::move(pill));
 
   // SP-04: a tab dropped on another profile's Space tile transfers through the
@@ -1001,18 +997,16 @@ void SpaceOverviewView::Layout(PassKey) {
   if (add_tile_) {
     const gfx::Rect add_thumb = GetTileThumbBoundsInOverview(tiles_.size());
     const gfx::Size pill_size = profile_pill_->GetPreferredSize();
-    // Kept inside the window. These are logical coordinates, which Views
-    // mirrors in RTL, so the same limits hold on both sides.
-    const int pill_width = std::max(
-        0, std::min({pill_size.width(), kProfilePillMaxWidth,
-                     bounds.width() - 2 * kProfilePillMargin}));
-    const int pill_x = std::max(
-        kProfilePillMargin,
-        std::min(add_thumb.right() + kProfilePillOverhang - pill_width,
-                 bounds.width() - kProfilePillMargin - pill_width));
-    profile_pill_->SetBounds(pill_x,
-                             add_thumb.bottom() - pill_size.height() / 2,
-                             pill_width, pill_size.height());
+    // No wider than the "+" tile and its overhang, so that a long name covers
+    // neither the tile before it nor the window's edge. These are logical
+    // coordinates, which Views mirrors in RTL.
+    const int pill_width =
+        std::min({pill_size.width(), kProfilePillMaxWidth,
+                  add_thumb.width() + kProfilePillOverhang});
+    profile_pill_->SetBounds(
+        add_thumb.right() + kProfilePillOverhang - pill_width,
+        add_thumb.bottom() - pill_size.height() / 2, pill_width,
+        pill_size.height());
   }
 
   const gfx::Size hint_size = hint_->GetPreferredSize();
@@ -1310,6 +1304,7 @@ void SpaceOverviewView::ShowCreateMenu() {
           [](base::WeakPtr<SpaceOverviewView> overview) {
             if (overview) {
               overview->menu_runner_.reset();
+              overview->ScheduleProfilePillUpdate();
             }
           },
           weak_ptr_factory_.GetWeakPtr()));
@@ -1320,6 +1315,22 @@ void SpaceOverviewView::ShowCreateMenu() {
                           profile_pill_->GetAnchorBoundsInScreen(),
                           ::views::MenuAnchorPosition::kTopLeft,
                           ui::mojom::MenuSourceType::kMouse);
+}
+
+void SpaceOverviewView::ScheduleProfilePillUpdate() {
+  // Posted, so that a move between the tile and the pill has arrived.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&SpaceOverviewView::UpdateProfilePill,
+                                weak_ptr_factory_.GetWeakPtr()));
+}
+
+void SpaceOverviewView::UpdateProfilePill() {
+  // The menu is anchored to the pill and hides it when it closes.
+  if (menu_runner_) {
+    return;
+  }
+  profile_pill_->SetVisible((add_tile_ && add_tile_->IsMouseHovered()) ||
+                            profile_pill_->IsMouseHovered());
 }
 
 void SpaceOverviewView::ShowCreateMenuForTesting() {

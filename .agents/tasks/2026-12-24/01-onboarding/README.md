@@ -11,7 +11,7 @@ runtime code. Design and results are recorded next to it.
 ```
 
 Add `--no-sandbox` when running as root. `--no-first-run` and `--force-first-run` both keep the window away.
-Remote-debugging and automation switches hide only the statistics question.
+Remote-debugging and automation switches hide only the statistics choice on the last step.
 
 ## Own window, 2026-12-24
 
@@ -58,7 +58,8 @@ Tests:
 Not run: macOS, Windows (it has no onboarding window), a real sign-in, a successful default-browser change, a GNOME
 or KDE session, the owner's own Sway setup.
 
-Known: closing the window early leaves the statistics question unanswered, so the browser asks it a moment later.
+Closing the window early leaves the statistics question unanswered. The browser does not ask it afterwards (changed
+later on 2026-12-24): statistics stay off until switched on in Settings.
 
 ## Review, 2026-12-24
 

@@ -327,6 +327,8 @@ requests are at least 8 s apart (the first one 20 s after the start): far under 
 
 ### The real-browser network capture
 
+(Since 2026-12-24 the runs also pass `--enable-features=CloudChromeAnalyticsPrompt`, because the question is off by default.)
+
 A person's launch of the real build under `xvfb-run` and `openbox`: no automation flag, no test flag, nothing set except
 where the launcher is. The product's real default launcher origin (`https://cloudchromium.w3dev.app`) is pointed at a local
 HTTPS server with `--host-resolver-rules` (every other name resolves to nothing) and an SPKI-pinned self-signed certificate,

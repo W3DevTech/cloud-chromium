@@ -162,6 +162,10 @@ class SpaceOverviewView : public ::views::View {
   void ZoomIntoAndFinish(size_t index, base::OnceClosure finish);
   void FinishClose(BrowserWindowInterface* target);
   void ShowCreateMenu();
+  // Shows the profile pill while the pointer is over the "+" tile or the pill,
+  // or its menu is open; hides it otherwise.
+  void ScheduleProfilePillUpdate();
+  void UpdateProfilePill();
   void OnCreateMenuCommand(int command_id);
   std::vector<base::FilePath> GetProfilePaths() const;
 
@@ -188,6 +192,7 @@ class SpaceOverviewView : public ::views::View {
   std::vector<raw_ptr<TileView>> tiles_;
   raw_ptr<AddTileView> add_tile_ = nullptr;
   raw_ptr<::views::LabelButton> profile_pill_ = nullptr;
+  base::CallbackListSubscription profile_pill_state_subscription_;
 
   std::vector<base::FilePath> menu_profile_paths_;
   std::unique_ptr<ui::SimpleMenuModel> menu_model_holder_;

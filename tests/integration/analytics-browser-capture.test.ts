@@ -2,7 +2,7 @@
 // browser recorded.
 //
 // The browser is started the way a person starts it: no automation flag, no test flag, nothing set for this test
-// except where the launcher is. The real default launcher origin (https://cloudchromium.w3dev.app) is pointed at a
+// except where the launcher is and that the usage statistics question (off by default) is enabled. The real default launcher origin (https://cloudchromium.w3dev.app) is pointed at a
 // local HTTPS server with --host-resolver-rules, and every other name resolves to nothing, so the browser cannot
 // reach any outside host from here (and the product code carries no test exception for any of this). The local
 // server is the real launcher handler (createLauncherHandler) with a fake PostHog behind it.
@@ -47,11 +47,13 @@ const LAUNCHER_ORIGIN = "https://" + LAUNCHER_HOST;
 const PROJECT_KEY = "phc_fake_project_key_for_tests_only";
 
 /** Where things are in the 1200x800 window at 0,0 (see the screenshots). */
-const SHARE_BUTTON = { x: 883, y: 380 };
-const NO_THANKS_BUTTON = { x: 755, y: 380 };
+const SHARE_BUTTON = { x: 885, y: 409 };
+const NO_THANKS_BUTTON = { x: 760, y: 409 };
 /** A point on the page, outside the prompt: the prompt dims the page behind it, a plain page is white. */
 const PAGE_BEHIND_PROMPT = { x: 300, y: 600 };
-const SETTINGS_SWITCH = { x: 1015, y: 707 };
+const SETTINGS_SWITCH = { x: 1015, y: 728 };
+/** The question is off by default; these runs turn it on to check that asking sends nothing and that blocked runs never ask. */
+const PROMPT_FLAGS = ["--enable-features=CloudChromeAnalyticsPrompt"];
 const SETTINGS_PAGE = "chrome://settings/cloudAccount";
 
 /** The prompt is up when the page behind it is dimmed. */
@@ -200,7 +202,7 @@ async function startBrowser(name: string, extraFlags: string[] = [], extraEnviro
     "--window-position=0,0", "--window-size=1200,800",
     "--ignore-certificate-errors-spki-list=" + launcher.spki,
     "--host-resolver-rules=MAP " + LAUNCHER_HOST + " 127.0.0.1:" + launcher.port + ",MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
-    "--log-net-log=" + netLog, ...extraFlags, "about:blank"
+    "--log-net-log=" + netLog, ...PROMPT_FLAGS, ...extraFlags, "about:blank"
   ];
   const useStrace = Bun.which("strace") !== null && process.env.ANALYTICS_NO_STRACE === undefined;
   const straceLog = useStrace ? join(directory, "connect.strace") : undefined;
