@@ -66,7 +66,7 @@ try {
   if (workingTree) {
     const root = fileURLToPath(new URL("../..", import.meta.url));
     const tar = Bun.spawnSync(["tar", "czf", "-", "--exclude=node_modules", "--exclude=*.local.md", "--exclude=.env*",
-      "package.json", "tsconfig.base.json", "tsconfig.json", "SKILL.md", "apps/site/package.json",
+      "package.json", "tsconfig.base.json", "tsconfig.json", "SKILL.md", "apps/site/package.json", "apps/cli/package.json",
       "packages", "services", "infra"], { cwd: root });
     if (tar.exitCode !== 0) throw new Error("tar failed: " + tar.stderr.toString());
     await run(id, "set -e; rm -rf ~/cc; mkdir -p ~/cc; base64 -d | tar xzf - -C ~/cc", tar.stdout.toString("base64"));
