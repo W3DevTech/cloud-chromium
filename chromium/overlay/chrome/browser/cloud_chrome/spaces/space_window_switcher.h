@@ -107,8 +107,11 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   void SwitchTo(BrowserWindowInterface* target);
 
   // Opens a new Space window for `profile` with one new tab and switches to
-  // it. `callback` receives the window, or null on failure.
-  void CreateSpace(Profile* profile, CreateCallback callback);
+  // it, or with `show` false leaves it hidden until it is switched to.
+  // `callback` receives the window, or null on failure.
+  void CreateSpace(Profile* profile,
+                   CreateCallback callback,
+                   bool show = true);
 
   // Closes a Space window (and its tabs). Closing the visible Space reveals the
   // most recently used remaining one.

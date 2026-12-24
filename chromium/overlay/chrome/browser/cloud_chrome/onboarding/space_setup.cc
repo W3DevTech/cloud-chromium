@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/cloud_chrome/onboarding/onboarding_host.h"
 #include "chrome/browser/cloud_chrome/onboarding/profile_choices.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 #include "chrome/browser/cloud_chrome/spaces/space_registry.h"
@@ -152,7 +153,13 @@ void SpaceSetup::Save(mojom::SpaceTemplate id, const Record& record) {
 
 // static
 bool SpaceSetup::IsLive(const Record& record) {
-  return !record.space_id.empty() &&
+  if (record.space_id.empty()) {
+    return false;
+  }
+  // An onboarding brought back after a restart shows before the last session
+  // does: its Spaces are on their way back.
+  OnboardingHost* host = OnboardingHost::Get();
+  return (host && host->session_deferred()) ||
          SpaceService()->registry()->Find(record.space_id);
 }
 
@@ -301,7 +308,9 @@ void SpaceSetup::CreateWindowIn(Profile* profile) {
     window_creator_.Run(profile, std::move(done));
     return;
   }
-  SpaceService()->window_switcher()->CreateSpace(profile, std::move(done));
+  // Behind the onboarding window a new Space stays hidden until that closes.
+  SpaceService()->window_switcher()->CreateSpace(
+      profile, std::move(done), /*show=*/!OnboardingHost::Get());
 }
 
 void SpaceSetup::OnWindowCreated(BrowserWindowInterface* window) {
@@ -340,7 +349,7 @@ void SpaceSetup::Finish() {
   // Each new window was shown in turn; go back to the one with the page.
   spaces::SpaceWindowSwitcher* switcher = SpaceService()->window_switcher();
   if (BrowserWindowInterface* window = run->window.get();
-      window && switcher->IsSpace(window)) {
+      !OnboardingHost::Get() && window && switcher->IsSpace(window)) {
     switcher->SwitchTo(window);
   }
   std::move(run->callback).Run(std::move(run->results));

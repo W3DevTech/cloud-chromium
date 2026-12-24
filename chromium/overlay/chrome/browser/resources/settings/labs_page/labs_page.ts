@@ -37,6 +37,12 @@ export class SettingsLabsPageElement extends CrLitElement implements
     return getHtml.bind(this)();
   }
 
+  // The welcome guide has a window of its own, not this tab.
+  protected onWelcomeGuideClick_(e: Event) {
+    e.preventDefault();
+    chrome.send('cloudAccountShowWelcomeGuide');
+  }
+
   // SettingsPlugin implementation. The Labs page is not searchable yet.
   searchContents(): Promise<SearchResult> {
     return Promise.resolve(

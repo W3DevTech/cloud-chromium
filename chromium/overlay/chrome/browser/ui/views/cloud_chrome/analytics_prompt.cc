@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
 #include "chrome/browser/cloud_chrome/first_run_landing.h"
+#include "chrome/browser/cloud_chrome/onboarding/onboarding_host.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
@@ -53,7 +54,8 @@ constexpr char16_t kLinkLabel[] = u"What is collected and how it is handled";
 // question itself, and another tab is active during its sign-in.
 bool IsOnboardingOpen() {
   const GURL onboarding(cloud_chrome::kOnboardingUrl);
-  bool open = false;
+  // In its own window, or in a tab.
+  bool open = cloud_chrome::onboarding::OnboardingHost::Get() != nullptr;
   GlobalBrowserCollection::GetInstance()->ForEach(
       [&](BrowserWindowInterface* window) {
         if (TabListInterface* tabs = TabListInterface::From(window)) {

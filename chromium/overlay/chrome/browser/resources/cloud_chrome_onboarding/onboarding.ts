@@ -266,8 +266,7 @@ async function setCloudBrowsing(enabled: boolean) {
   const {enabledNow} = await handler.setCloudBrowsingEnabled(enabled);
   state.cloudBrowsingEnabled = enabledNow;
   cloudMessage = enabledNow ?
-      'On now, in the windows you have open. To use it, right-click a tab ' +
-          'and choose Move tab to Cloud.' :
+      'On now. To use it, right-click a tab and choose Move tab to Cloud.' :
       (enabled ? 'Cloud browsing could not be turned on.' : '');
   render();
 }
@@ -588,7 +587,7 @@ function syncStep(): HTMLElement[] {
   const signIn = button(
       'sign-in', 'outline sign-in',
       account.signedIn ? 'Signed in' :
-          account.inProgress ? 'Finish signing in in the other tab' :
+          account.inProgress ? 'Finish signing in in the other window' :
                                'Sign in',
       () => handler.signIn());
   signIn.disabled =
@@ -848,6 +847,12 @@ function previewModel() {
 function render() {
   const step = currentStep();
   const changed = shownStep !== step.id;
+  // Which way the new step comes in from.
+  if (changed) {
+    const before = steps().findIndex(s => s.id === shownStep);
+    document.body.dataset['direction'] =
+        before > stepIndex ? 'back' : 'forward';
+  }
   // Rebuilding the controls must not lose the keyboard's place.
   const focused = document.activeElement instanceof HTMLElement ?
       document.activeElement.dataset['key'] :

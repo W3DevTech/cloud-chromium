@@ -95,7 +95,7 @@ index abee8d241a993c49deb55c27054ccdf465261a44..aa432776dd68f5d9f8738b374de7772c
            {NUM_TABS, plural,
            =1 {Move Tab to Another Window}
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 24b6bb06717957bece5a2cb75d2d82106de43b9f..5d370cf97011710efaef211856c9a708a378ff96 100644
+index 24b6bb06717957bece5a2cb75d2d82106de43b9f..7225874fbefa8784837a2268e68f711628d048ee 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
 @@ -510,6 +510,10 @@ if (!is_android) {
@@ -118,18 +118,19 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..5d370cf97011710efaef211856c9a708
        "//chrome/browser/ui/webui/feedback",
        "//chrome/browser/ui/webui/feedback/report_unsafe_site:mojo_bindings",
        "//chrome/browser/ui/webui/history",
-@@ -1048,6 +1054,10 @@ source_set("core") {
+@@ -1048,6 +1054,11 @@ source_set("core") {
    }
  
    deps = [
 +    "//chrome/browser/ui/webui/cloud_chrome_onboarding:cloud_chrome_onboarding",
++    "//chrome/browser/cloud_chrome:onboarding_host",
 +    "//chrome/browser/ui/webui/cloud_chrome_onboarding:mojo_bindings",
 +    "//chrome/browser/ui/webui/cloud_chrome_status:cloud_chrome_status",
 +    "//chrome/browser/ui/webui/cloud_chrome_status:mojo_bindings",
      ":active_use_util",
      ":after_startup_task_utils",
      ":bad_message",
-@@ -1108,6 +1118,13 @@ source_set("core") {
+@@ -1108,6 +1119,13 @@ source_set("core") {
      "//chrome/browser/browsing_data:constants",
      "//chrome/browser/btm",
      "//chrome/browser/component_updater",
@@ -143,7 +144,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..5d370cf97011710efaef211856c9a708
      "//chrome/browser/content_settings",
      "//chrome/browser/content_settings:content_settings_factory",
      "//chrome/browser/context_hub",
-@@ -1478,6 +1495,13 @@ source_set("core") {
+@@ -1478,6 +1496,13 @@ source_set("core") {
      ]
    }
  
@@ -157,7 +158,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..5d370cf97011710efaef211856c9a708
    if (is_android) {
      sources += [
        "after_startup_task_utils_android.cc",
-@@ -2349,6 +2373,7 @@ source_set("browser") {
+@@ -2349,6 +2374,7 @@ source_set("browser") {
      "//chrome/browser/btm",
      "//chrome/browser/btm:impl",
      "//chrome/browser/client_hints",
@@ -165,7 +166,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..5d370cf97011710efaef211856c9a708
      "//chrome/browser/collaboration:impl",
      "//chrome/browser/collaboration/comments:impl",
      "//chrome/browser/collaboration/messaging:impl",
-@@ -3181,6 +3206,7 @@ source_set("browser") {
+@@ -3181,6 +3207,7 @@ source_set("browser") {
        "//chrome/browser/ui/views:tab_modal_confirm_dialog_views",
        "//chrome/browser/ui/views/app_menu",
        "//chrome/browser/ui/views/app_menu:impl",
@@ -173,7 +174,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..5d370cf97011710efaef211856c9a708
        "//chrome/browser/ui/views/contextual_tasks",
        "//chrome/browser/ui/views/contextual_tasks:impl",
        "//chrome/browser/ui/views/data_sharing",
-@@ -3251,6 +3277,7 @@ source_set("browser") {
+@@ -3251,6 +3278,7 @@ source_set("browser") {
        "//chrome/browser/ui/webui/downloads",
        "//chrome/browser/ui/webui/drive_picker_host",
        "//chrome/browser/ui/webui/drive_picker_host/untrusted",
@@ -372,10 +373,10 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..2bdbe3dca841f3804981e633c0c703fa
        custom_form_control_script_index_;
  #endif  // !BUILDFLAG(IS_ANDROID)
 diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
-index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..3a3bd2e41ed15bfc7981acbe7ae2a1b365ea27d7 100644
+index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..ff148a167fbdc93b14ac984a04719713933ae621 100644
 --- a/chrome/browser/prefs/BUILD.gn
 +++ b/chrome/browser/prefs/BUILD.gn
-@@ -57,10 +57,16 @@ source_set("impl") {
+@@ -57,10 +57,17 @@ source_set("impl") {
    ]
  
    deps = [
@@ -387,16 +388,17 @@ index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..3a3bd2e41ed15bfc7981acbe7ae2a1b3
      "//chrome/browser:browser_process_impl",
 +    "//chrome/browser/cloud_chrome:account",
 +    "//chrome/browser/cloud_chrome:analytics",
++    "//chrome/browser/cloud_chrome:first_run_landing",
 +    "//chrome/browser/cloud_chrome:onboarding_actions",
 +    "//chrome/browser/cloud_chrome:spaces",
      "//chrome/browser:chrome_content_browser_client",
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 9a3e612b5203b112d7aa874489940a4b32c2bce7..af4e3c2b397cecdcd1034a4936aa0ff835a740aa 100644
+index 9a3e612b5203b112d7aa874489940a4b32c2bce7..c38584fce9ae07fa7c05284fdeae42e36b32fdc1 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -26,6 +26,16 @@
+@@ -26,6 +26,17 @@
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/accessibility/prefers_default_scrollbar_styles_prefs.h"
  #include "chrome/browser/browser_process_impl.h"
@@ -404,6 +406,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..af4e3c2b397cecdcd1034a4936aa0ff8
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
 +#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
++#include "chrome/browser/cloud_chrome/first_run_landing.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 +#include "chrome/browser/cloud_chrome/onboarding/space_setup.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
@@ -413,13 +416,14 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..af4e3c2b397cecdcd1034a4936aa0ff8
  #include "chrome/browser/chrome_content_browser_client.h"
  #include "chrome/browser/component_updater/component_updater_prefs.h"
  #include "chrome/browser/context_hub/prefs.h"
-@@ -1835,6 +1845,19 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1835,6 +1846,20 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    autofill::prefs::RegisterLocalStatePrefs(registry);
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
 +#if !BUILDFLAG(IS_ANDROID)
 +  cloud_chrome::spaces::SpaceBrowserService::RegisterLocalStatePrefs(registry);
 +  cloud_chrome::onboarding::SpaceSetup::RegisterLocalStatePrefs(registry);
++  cloud_chrome::RegisterOnboardingLocalStatePrefs(registry);
 +  cloud_chrome::update::CloudUpdateService::RegisterLocalStatePrefs(registry);
 +  // Usage statistics: off, unanswered, no id, until the person says yes.
 +  cloud_chrome::analytics::RegisterLocalStatePrefs(registry);
@@ -433,7 +437,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..af4e3c2b397cecdcd1034a4936aa0ff8
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -2150,7 +2173,23 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -2150,7 +2175,23 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  // Register prefs applicable to all profiles.
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {

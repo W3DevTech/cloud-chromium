@@ -10,8 +10,23 @@ runtime code. Design and results are recorded next to it.
 /data/chromium-160/src/out/Release/CloudChromium --user-data-dir="$(mktemp -d)"
 ```
 
-Add `--no-sandbox` when running as root. `--no-first-run` and `--force-first-run` both keep the page away.
+Add `--no-sandbox` when running as root. `--no-first-run` and `--force-first-run` both keep the window away.
 Remote-debugging and automation switches hide only the statistics question.
+
+## Own window, 2026-12-24
+
+The review below ran with the page in a browser tab. The owner said that did not feel like onboarding, so it now
+shows in a window of its own with no browser controls (`ui/views/cloud_chrome/onboarding_window.cc`), where
+DESIGN.md still says "an ordinary tab".
+
+- 1280x800, fixed, smaller on smaller screens. On a first run the browser opens after "Start browsing" or after
+  the window is closed. Quitting instead brings it back at its step on the next start, at most three times.
+- Sign-in and other links open in a small browser window. Spaces made during onboarding stay hidden until it closes.
+- "Show the welcome guide" in `chrome://settings/labs` opens the same window.
+- `--no-first-run`, `--force-first-run`, `--app`, `--app-id`, `--headless` and `--cloudchromium-first-run-url` keep it away.
+
+Checked on a private headless Sway (1920x1080 and 1366x768). Not run: macOS, a real sign-in, the file dialog and a
+default-browser change from this window.
 
 ## Review, 2026-12-24
 

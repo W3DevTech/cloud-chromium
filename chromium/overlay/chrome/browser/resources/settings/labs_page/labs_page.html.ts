@@ -40,6 +40,7 @@ export function getHtml(this: SettingsLabsPageElement) {
             >$i18n{labsCloudBrowsingStatusLink}</a>
         &nbsp;&nbsp;
         <a id="welcomeGuideLink" href="chrome://cloud-chrome-onboarding/"
+            @click="${this.onWelcomeGuideClick_}"
             >$i18n{labsWelcomeGuideLink}</a>
       </div>
     </div>

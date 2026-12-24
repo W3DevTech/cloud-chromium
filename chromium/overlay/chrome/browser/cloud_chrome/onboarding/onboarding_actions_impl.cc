@@ -17,6 +17,7 @@
 #include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
 #include "chrome/browser/cloud_chrome/analytics/analytics_service.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
+#include "chrome/browser/cloud_chrome/onboarding/onboarding_host.h"
 #include "chrome/browser/cloud_chrome/onboarding/profile_choices.h"
 #include "chrome/browser/cloud_chrome/onboarding/space_setup.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
@@ -346,8 +347,14 @@ void OnboardingActionsImpl::CreateSpaces(
     std::move(callback).Run(std::move(results));
     return;
   }
+  OnboardingHost* host = OnboardingHost::Get();
+  BrowserWindowInterface* window =
+      host && host->contents() == web_contents_
+          ? host->opener_window()
+          : GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+                web_contents_);
   SpaceSetup::Get()->CreateSpaces(
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents_),
+      window,
       profile(), std::move(requests),
       base::BindOnce(
           [](base::WeakPtr<OnboardingActionsImpl> self,
@@ -495,6 +502,11 @@ void OnboardingActionsImpl::OnSignInFinished(bool success,
 }
 
 void OnboardingActionsImpl::ShowPage() {
+  if (OnboardingHost* host = OnboardingHost::Get();
+      host && host->contents() == web_contents_) {
+    host->Activate();
+    return;
+  }
   BrowserWindowInterface* window =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents_);
   if (!window) {
@@ -540,6 +552,11 @@ void OnboardingActionsImpl::SetAnalyticsEnabled(bool enabled,
 }
 
 void OnboardingActionsImpl::Finish() {
+  if (OnboardingHost* host = OnboardingHost::Get();
+      host && host->contents() == web_contents_) {
+    host->Finish();
+    return;
+  }
   web_contents_->GetController().LoadURL(GURL("chrome://newtab/"), {},
                                          ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
                                          std::string());

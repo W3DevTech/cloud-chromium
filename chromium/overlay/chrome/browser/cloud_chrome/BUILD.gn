@@ -37,7 +37,17 @@ source_set("first_run_landing") {
   public_deps = [ "//url" ]
   deps = [
     "//base",
+    "//chrome/browser:browser_process",
     "//chrome/common:non_code_constants",
+    "//components/prefs",
+  ]
+}
+
+# The onboarding window as the code behind the page sees it.
+source_set("onboarding_host") {
+  sources = [
+    "onboarding/onboarding_host.cc",
+    "onboarding/onboarding_host.h",
   ]
 }
 
@@ -64,6 +74,7 @@ source_set("onboarding_actions") {
   deps = [
     ":analytics",
     ":cloud_browsing",
+    ":onboarding_host",
     ":spaces",
     "//chrome/browser:browser_process",
     "//chrome/browser:global_features",
@@ -899,6 +910,7 @@ if (!is_android) {
       ":first_run_landing",
       ":launcher",
       ":onboarding_actions",
+      ":onboarding_host",
       ":spaces",
       ":tab_sync",
       ":update",

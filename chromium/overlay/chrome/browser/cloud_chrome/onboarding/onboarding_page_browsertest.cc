@@ -14,9 +14,12 @@
 #include "base/test/run_until.h"
 #include "chrome/browser/cloud_chrome/onboarding/fake_onboarding_actions.h"
 #include "chrome/browser/cloud_chrome/onboarding/onboarding_actions.h"
+#include "chrome/browser/cloud_chrome/onboarding/onboarding_host.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/cloud_chrome/onboarding_window.h"
+#include "ui/views/widget/widget.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "content/public/browser/navigation_controller.h"
@@ -340,7 +343,7 @@ IN_PROC_BROWSER_TEST_F(OnboardingPageTest, UnavailableInIncognito) {
   EXPECT_FALSE(map.GetConfig(incognito->GetProfile(), GURL(kUrl)));
 }
 
-IN_PROC_BROWSER_TEST_F(OnboardingPageTest, LabsLinkOpensPage) {
+IN_PROC_BROWSER_TEST_F(OnboardingPageTest, LabsLinkOpensOneWindow) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
                                            GURL("chrome://settings/labs")));
   constexpr char kClick[] = R"JS(
@@ -360,8 +363,16 @@ IN_PROC_BROWSER_TEST_F(OnboardingPageTest, LabsLinkOpensPage) {
       return 'ok';
     })())JS";
   ASSERT_TRUE(base::test::RunUntil([&] { return Eval(kClick) == "ok"; }));
-  EXPECT_TRUE(base::test::RunUntil(
-      [&] { return contents()->GetLastCommittedURL() == GURL(kUrl); }));
+  ASSERT_TRUE(
+      base::test::RunUntil([] { return OnboardingHost::Get() != nullptr; }));
+  OnboardingHost* host = OnboardingHost::Get();
+  EXPECT_EQ("ok", Eval(kClick));
+  EXPECT_EQ("chrome://settings/labs", contents()->GetLastCommittedURL());
+  EXPECT_EQ(host, OnboardingHost::Get());
+
+  onboarding_window::GetWidgetForTesting()->Close();
+  EXPECT_TRUE(
+      base::test::RunUntil([] { return OnboardingHost::Get() == nullptr; }));
 }
 
 }  // namespace

@@ -16,6 +16,9 @@ body {
   background: #eef4ff;
   color: var(--ink);
   font-family: system-ui, sans-serif;
+  /* It is a window of the app, not a document. */
+  transition: background-color 0.4s ease;
+  user-select: none;
 }
 
 button {
@@ -29,8 +32,7 @@ button:disabled {
   opacity: 0.55;
 }
 
-button:focus-visible,
-h1:focus-visible {
+button:focus-visible {
   outline: 3px solid var(--ink);
   outline-offset: 2px;
 }
@@ -46,6 +48,14 @@ h1:focus-visible {
   }
 }
 
+/* A step's parts arrive from the side it was reached from, one after another. */
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--from, 24px));
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -53,7 +63,31 @@ h1:focus-visible {
 }
 
 .in {
-  animation: in 0.3s ease-out;
+  animation: in 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+body[data-direction='back'] {
+  --from: -24px;
+}
+
+.step.in {
+  animation: none;
+}
+
+.step.in > * {
+  animation: step-in 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.step.in > :nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.step.in > :nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.step.in > :nth-child(n + 4) {
+  animation-delay: 120ms;
 }
 
 .spin {
@@ -62,8 +96,14 @@ h1:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .in,
+  .step.in > *,
   .spin {
     animation: none;
+  }
+
+  body,
+  .card {
+    transition: none;
   }
 }
 
@@ -138,6 +178,11 @@ h1:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* Focused to announce a new step; it is not a control. */
+h1:focus {
+  outline: none;
 }
 
 h1 {
@@ -462,6 +507,7 @@ kbd {
 .card {
   border-radius: 16px;
   box-shadow: 0 24px 60px rgba(20, 26, 42, 0.18);
+  transition: background-color 0.4s ease;
   box-sizing: border-box;
   height: 520px;
   overflow: hidden;

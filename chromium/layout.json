@@ -151,8 +151,11 @@
     },
     {
       "name": "0750-first-run-landing.patch",
-      "description": "First-run landing tab.",
+      "description": "First run: the onboarding window in front of the browser, and the first-run landing tab.",
       "paths": [
+        "chrome/browser/app_controller_mac.mm",
+        "chrome/browser/ui/profiles/BUILD.gn",
+        "chrome/browser/ui/profiles/profile_picker.cc",
         "chrome/browser/ui/startup/"
       ]
     },

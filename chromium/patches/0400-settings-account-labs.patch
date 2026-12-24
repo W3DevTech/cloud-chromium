@@ -338,7 +338,7 @@ index 1323457cd9314b62e9235633e628ac072b281a17..271aeccf509e1dae0ba637e129ec588c
        ['/search', 'SettingsMenu_SearchClicked'],
        ['/defaultBrowser', 'SettingsMenu_DefaultBrowserClicked'],
 diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
-index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..38ac31f72a50f2a595f60b016d9c64f12bc47e2c 100644
+index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..b3d84b67bc5c7cd923d48f0fefead6fb431d9553 100644
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
 @@ -31,6 +31,7 @@ source_set("settings") {
@@ -367,13 +367,14 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..38ac31f72a50f2a595f60b016d9c64f1
      "about_handler.cc",
      "accessibility_main_handler.cc",
      "appearance_handler.cc",
-@@ -203,6 +208,9 @@ source_set("impl") {
+@@ -203,6 +208,10 @@ source_set("impl") {
  
    deps = [
      ":settings",
 +    "//chrome/browser/cloud_chrome:account",
 +    "//chrome/browser/cloud_chrome:launcher",
 +    "//chrome/browser/cloud_chrome:update",
++    "//chrome/browser/ui/views/cloud_chrome",
      "//chrome/app:command_ids",
      "//chrome/app:generated_resources",
      "//chrome/app/vector_icons",

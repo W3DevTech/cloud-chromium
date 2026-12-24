@@ -517,7 +517,8 @@ void SpaceWindowSwitcher::EnforceSingleVisibleSpace(bool restore_finished) {
 }
 
 void SpaceWindowSwitcher::CreateSpace(Profile* profile,
-                                      CreateCallback callback) {
+                                      CreateCallback callback,
+                                      bool show) {
   if (!profile || !IsSpaceLayoutEnabled(profile)) {
     if (callback) {
       std::move(callback).Run(nullptr);
@@ -531,7 +532,8 @@ void SpaceWindowSwitcher::CreateSpace(Profile* profile,
       std::move(create_params),
       base::BindOnce(
           [](base::WeakPtr<SpaceWindowSwitcher> switcher,
-             CreateCallback callback, BrowserWindowInterface* window) {
+             CreateCallback callback, bool show,
+             BrowserWindowInterface* window) {
             if (switcher && window) {
               if (TabListInterface* tab_list =
                       TabListInterface::From(window);
@@ -539,7 +541,9 @@ void SpaceWindowSwitcher::CreateSpace(Profile* profile,
                 tab_list->OpenTab(GURL(), /*index=*/-1, /*foreground=*/true);
               }
               switcher->Track(window);
-              switcher->SwitchTo(window);
+              if (show) {
+                switcher->SwitchTo(window);
+              }
               // Usage statistics, if the person agreed.
               analytics::Record(analytics::Event::kSpaceCreated);
             }
@@ -547,7 +551,7 @@ void SpaceWindowSwitcher::CreateSpace(Profile* profile,
               std::move(callback).Run(switcher ? window : nullptr);
             }
           },
-          weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
+          weak_ptr_factory_.GetWeakPtr(), std::move(callback), show));
 }
 
 void SpaceWindowSwitcher::CloseSpace(BrowserWindowInterface* window) {

@@ -12,6 +12,7 @@
 #include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
 #include "chrome/browser/cloud_chrome/sync/cloud_sync_account_source.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/views/cloud_chrome/onboarding_window.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/common/referrer.h"
@@ -86,6 +87,10 @@ void CloudAccountHandler::RegisterMessages() {
       base::BindRepeating(&CloudAccountHandler::HandleTurnOnProfileSync,
                           base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
+      "cloudAccountShowWelcomeGuide",
+      base::BindRepeating(&CloudAccountHandler::HandleShowWelcomeGuide,
+                          base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
       "cloudAccountSignOut",
       base::BindRepeating(&CloudAccountHandler::HandleSignOut,
                           base::Unretained(this)));
@@ -122,6 +127,10 @@ void CloudAccountHandler::OnCloudSyncChanged() {
 
 void CloudAccountHandler::OnAnalyticsStateChanged() {
   FireState();
+}
+
+void CloudAccountHandler::HandleShowWelcomeGuide(const base::ListValue& args) {
+  cloud_chrome::onboarding_window::Show(Profile::FromWebUI(web_ui()));
 }
 
 void CloudAccountHandler::HandleSetAnalyticsEnabled(

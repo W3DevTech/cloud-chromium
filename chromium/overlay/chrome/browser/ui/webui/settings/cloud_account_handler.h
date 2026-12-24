@@ -55,6 +55,7 @@ class CloudAccountHandler
   void HandleSignIn(const base::ListValue& args);
   void HandleSignOut(const base::ListValue& args);
   void HandleCreateProfile(const base::ListValue& args);
+  void HandleShowWelcomeGuide(const base::ListValue& args);
   void HandleSetAnalyticsEnabled(const base::ListValue& args);
   void HandleDeleteProfileData(const base::ListValue& args);
   void HandleTurnOnProfileSync(const base::ListValue& args);
