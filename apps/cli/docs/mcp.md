@@ -252,6 +252,8 @@ server gives it three things:
   paired browser on the person's computer does not have them yet: there the
   snapshot is an outline without refs and element actions fail with
   `UNSUPPORTED_ENDPOINT` (as they do against an older worker).
+- The product endpoint opens `http(s)` addresses and `about:blank` only. A
+  `javascript:`, `data:`, `file:` or `chrome:` address is refused.
 - On the product endpoint `page_errors`, `screenshot` and `wait_for` with
   `text`, `textGone` or `networkIdle` fail with `UNSUPPORTED_ENDPOINT`
   (`wait_for` with a selector works). They work on the operator endpoint

@@ -27,7 +27,7 @@ export function markAttribute(ns: string): string {
 
 export type AgentFailureReason =
   | "not_found" | "gone" | "changed" | "ambiguous" | "not_visible" | "disabled"
-  | "obscured" | "not_editable" | "not_select" | "option_not_found" | "timeout"
+  | "obscured" | "focus_moved" | "not_editable" | "not_select" | "option_not_found" | "timeout"
   | "invalid_selector" | "unknown";
 
 export interface AgentTarget {
@@ -276,14 +276,15 @@ export async function pageAgent(cmd: any): Promise<any> {
   }
 
   function collect(root: any, out: any[], max: number) {
-    for (const child of Array.from(root.children as ArrayLike<any>)) {
-      if (out.length >= max) return;
-      if (child.matches?.(CANDIDATES)) {
+    // A walker, not `children`: a form's named controls (name="children") replace the form's own properties.
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    for (let child: any = walker.nextNode(); child && out.length < max; child = walker.nextNode()) {
+      if (child instanceof HTMLFormElement) continue;
+      if (child.matches(CANDIDATES)) {
         const role = roleOf(child);
         if (role && isRendered(child)) out.push(child);
       }
       if (child.shadowRoot) collect(child.shadowRoot, out, max);
-      collect(child, out, max);
     }
   }
 
@@ -387,8 +388,9 @@ export async function pageAgent(cmd: any): Promise<any> {
 
   const TEXT_INPUT_TYPES = ["text", "search", "url", "tel", "email", "password", "number", ""];
 
-  function prepare(el: any, purpose: string) {
-    if (purpose === "read") return;
+  /** Checks the element, brings it into view and returns where to point at it. */
+  function prepare(el: any, purpose: string): { x: number; y: number } {
+    if (purpose === "read") return { x: 0, y: 0 };
     if (!isRendered(el)) fail("not_visible");
     if (el.disabled || el.getAttribute("aria-disabled") === "true") fail("disabled");
     if (purpose === "type") {
@@ -397,15 +399,28 @@ export async function pageAgent(cmd: any): Promise<any> {
       const editable = (tag === "input" && TEXT_INPUT_TYPES.includes(type)) || tag === "textarea" || el.isContentEditable;
       if (!editable || el.readOnly) fail("not_editable", { tag, type });
     }
-    el.scrollIntoView({ block: "center", inline: "center" });
+    // Instant: on a page with smooth scrolling the element would still be moving when it is measured and clicked.
+    el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) fail("not_visible");
-    if (purpose === "click") {
-      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      if (!hit || !(hit === el || el.contains(hit) || hit.contains(el) || (el.labels && Array.from(el.labels as ArrayLike<any>).some((label: any) => label.contains(hit))))) {
-        fail("obscured", { by: hit ? clip(hit.tagName.toLowerCase() + (hit.id ? "#" + hit.id : ""), 100) : "nothing" });
+    const middle = (box: any) => ({ x: box.left + box.width / 2, y: box.top + box.height / 2 });
+    const center = middle(rect);
+    if (purpose !== "click") return center;
+    const contains = (outer: any, inner: any) => Node.prototype.contains.call(outer, inner);
+    const hitAt = (point: { x: number; y: number }): any =>
+      (cmd.direct ? el.getRootNode() : document).elementFromPoint(point.x, point.y);
+    const reaches = (hit: any) => hit && (contains(el, hit) ||
+      (el.labels && Array.from(el.labels as ArrayLike<any>).some((label: any) => contains(label, hit))));
+    const hit = hitAt(center);
+    if (reaches(hit)) return center;
+    if (cmd.direct) {
+      // The middle of a link that wraps over two lines can lie outside the link: point at one of its lines.
+      for (const box of Array.from(el.getClientRects() as ArrayLike<any>).slice(0, 20)) {
+        if (box.width > 0 && box.height > 0 && reaches(hitAt(middle(box)))) return middle(box);
       }
     }
+    if (hit && contains(hit, el)) return center;
+    return fail("obscured", { by: hit ? clip(hit.tagName.toLowerCase() + (hit.id ? "#" + hit.id : ""), 100) : "nothing" });
   }
 
   function mark(el: any, token: string) {
@@ -447,9 +462,7 @@ export async function pageAgent(cmd: any): Promise<any> {
 
     case "point": {
       const el = resolve(cmd.target);
-      prepare(el, cmd.purpose);
-      const rect = el.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, viewportWidth: window.innerWidth, viewportHeight: window.innerHeight };
+      return { ...prepare(el, cmd.purpose), viewportWidth: window.innerWidth, viewportHeight: window.innerHeight };
     }
 
     case "focus": {
@@ -457,6 +470,10 @@ export async function pageAgent(cmd: any): Promise<any> {
       prepare(el, "type");
       el.focus();
       if (typeof el.select === "function") el.select();
+      else window.getSelection()?.selectAllChildren(el);
+      // The page's own focus handler can move focus on: the text would then go into another field.
+      const focused = el.getRootNode().activeElement;
+      if (!focused || !Node.prototype.contains.call(focused, el)) fail("focus_moved");
       state.held = el;
       return;
     }
@@ -597,7 +614,8 @@ export async function pageAgent(cmd: any): Promise<any> {
       // Chromium ignores a bare DevTools key event for default actions. Perform the
       // common ones here unless the page handled the key itself.
       if (!armed || armed.key !== cmd.key.replace(/^Shift\+/, "") || !armed.seen || armed.prevented || armed.effects > 0) return;
-      const active: any = document.activeElement;
+      let active: any = document.activeElement;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
       const tag = active?.tagName?.toLowerCase();
       const type = (active?.getAttribute?.("type") || "").toLowerCase();
       const editable = active && ((tag === "input" && TEXT_INPUT_TYPES.includes(type)) || tag === "textarea" || active.isContentEditable);

@@ -161,10 +161,11 @@ export class ChromiumElementCommands {
         arguments: [{ value: { ...body, ns, direct: true } }],
         awaitPromise: true,
         returnByValue: true,
-        userGesture: true
+        // Only a key's default action is a person's gesture; reading a page must not grant it one.
+        userGesture: body.op === "keyApply"
       }, page.sessionId, command.deadlineMs - Date.now());
     } catch (error) {
-      if (error instanceof Error && /context/i.test(error.message)) {
+      if (error instanceof Error && /context|navigated or closed/i.test(error.message)) {
         this.pages.delete(page.pageId);
         throw new ContractErrorException("REF_STALE", "The element's document changed");
       }

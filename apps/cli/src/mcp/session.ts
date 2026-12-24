@@ -1183,6 +1183,9 @@ export class McpSession {
       case "obscured":
         return new McpToolError("TARGET_OBSCURED", who + " is covered by another element (" + String(failure.by) + ").",
           "Close the dialog or banner that covers it, then retry.");
+      case "focus_moved":
+        return new McpToolError("VALUE_NOT_APPLIED", what + " failed: the page moved focus to another element, so nothing was typed.",
+          "Call page_snapshot to see which field the page wants to be used.");
       case "not_editable":
         return new McpToolError("TARGET_NOT_EDITABLE", who + " is not a text field you can type into (" + String(failure.tag) +
           (failure.type ? "[" + String(failure.type) + "]" : "") + ").", "Use click for checkboxes and buttons, select_option for selects.");
@@ -1275,8 +1278,17 @@ export class McpSession {
 
   // ----- pages -----
 
+  /** The product endpoint opens web pages only; name that here instead of as a bare HTTP 400. */
+  private requireWebAddress(url: string): void {
+    const parsed = URL.parse(url);
+    if (this.options.controlPlane.product && parsed?.protocol !== "http:" && parsed?.protocol !== "https:" && parsed?.href !== "about:blank") {
+      throw new McpToolError("INVALID_INPUT", "Only http(s) addresses and about:blank can be opened.");
+    }
+  }
+
   async openPage(input: { taskId?: string; url: string }): Promise<PageInfo> {
     return this.act("page_open", input.taskId, this.navigateMs, async (task, signal) => {
+      this.requireWebAddress(input.url);
       const receipt = await this.ok(await task.handle.createPage(input.url, this.opts(signal)), "Opening " + input.url);
       const created = (receipt.result as { page?: PageSummary } | undefined)?.page;
       if (created === undefined) throw new McpToolError("INTERNAL", "The browser opened a page but did not name it.");
@@ -1354,6 +1366,7 @@ export class McpSession {
 
   async navigate(input: { taskId?: string; pageId?: string; url: string; adopt?: boolean }): Promise<PageInfo> {
     return this.act("page_navigate", input.taskId, this.navigateMs, async (task, signal) => {
+      this.requireWebAddress(input.url);
       const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true);
       const receipt = await this.ok(await this.handle(task, state.pageId, summary.documentGeneration).goto(input.url, this.opts(signal, 40_000)), "Navigating to " + input.url);
       delete state.snapshot;

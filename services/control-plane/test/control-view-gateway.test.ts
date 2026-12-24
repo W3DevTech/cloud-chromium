@@ -297,6 +297,20 @@ for (const mode of ["native", "cloud"] as const) {
       expect(await t.view()).toMatchObject({ action: { label: "Clicking Pay" } });
     });
 
+    test("only web addresses can be opened: an address is not a way to run a script", async () => {
+      const t = await setup(mode);
+      await t.delegate();
+      for (const url of ["javascript:alert(1)", "\tjava\nscript:alert(1)", "data:text/html,x", "file:///etc/passwd", "chrome://settings", "x", 7]) {
+        for (const method of ["page.goto", "pages.create"]) {
+          expect((await t.post("/product/commands", t.agentCommand(method, { url }), "agent")).status, method + " " + url).toBe(400);
+        }
+      }
+      // A paired browser would only queue these.
+      for (const url of mode === "cloud" ? ["https://example.com/", "about:blank"] : []) {
+        expect((await t.post("/product/commands", t.agentCommand("pages.create", { url }), "agent")).status).not.toBe(400);
+      }
+    });
+
     if (mode === "native") {
       test("element commands are refused as unsupported instead of being queued for the paired browser", async () => {
         const t = await setup(mode);

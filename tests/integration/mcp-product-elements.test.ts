@@ -60,6 +60,26 @@ const HOSTILE = html("hostile", `
   document.title = 'hostile armed';
 </script>`);
 
+// Pages that make a careless script hit the wrong element, or miss the right one.
+const button = (id: string, name: string) => `<button type="button" id="${id}" onclick="document.title+=' ${id}'">${name}</button>`;
+const TRICKY: Record<string, string> = {
+  "/smooth": html("smooth", `<style>html{scroll-behavior:smooth}button{height:40px;margin:0!important}</style><div style="height:3000px"></div>
+    ${Array.from({ length: 30 }, (_, index) => button("b" + index, "Row " + index)).join("")}<div style="height:3000px"></div>`),
+  "/names": html("names", `<img name="querySelectorAll"><img name="elementFromPoint"><form><select name="children" aria-label="Children"><option>1<option>2</select>
+    <input name="matches" aria-label="Matches"><input name="contains">${button("in", "Inside")}</form>`),
+  "/wrapped": html("wrapped", `<p id="p" style="width:300px;font:20px monospace" onclick="if(event.target===this)document.title+=' paragraph'">aaaaaaaaaaaaaaaaaa
+    <a style="display:inline" href="#x" onclick="document.title+=' link'">bb ccc</a> dddddddddd</p>`),
+  "/shadow": html("shadow", `<div id="host" style="position:relative"></div><div id="cover" style="display:none;position:fixed;inset:0;background:#f00"></div><script>
+    const root = document.getElementById('host').attachShadow({ mode: 'open' });
+    root.innerHTML = '<form><input aria-label="Deep field"><button type="button">Deep</button></form>';
+    root.querySelector('button').onclick = () => { document.title += ' deep'; document.getElementById('cover').style.display = 'block'; };
+    root.querySelector('form').onsubmit = (event) => { event.preventDefault(); document.title += ' sent'; };</script>`),
+  "/focus": html("focus", `<div id="editor" contenteditable="true" role="textbox" aria-label="Editor">old text</div>
+    <input id="thief" aria-label="Thief"><input id="other" aria-label="Other"><script>
+    document.getElementById('thief').onfocus = () => document.getElementById('other').focus();
+    setInterval(() => { document.title = 'activated=' + navigator.userActivation.hasBeenActive; }, 20);</script>`)
+};
+
 async function connect(url: URL, token: string) {
   const transport = new StdioClientTransport({
     command: process.execPath, args: [cliEntry, "mcp"], stderr: "pipe",
@@ -78,7 +98,7 @@ async function connect(url: URL, token: string) {
 }
 
 async function start() {
-  const world = await startProductPlane((path) => path === "/hostile" ? HOSTILE : path === "/next" ? html("next", "<p>Next</p>") : FORM);
+  const world = await startProductPlane((path) => TRICKY[path] ?? (path === "/hostile" ? HOSTILE : path === "/next" ? html("next", "<p>Next</p><button onclick=\"history.back()\">Back to form</button>") : FORM));
   const { owner, spaceId, product, control, lease, send, agent } = world;
   expect((await product("/product/membership", { spaceId, operation: "grant-agent", subjectId: AGENT }, owner)).status).toBe(200);
   expect((await control("delegate", { subjectId: AGENT })).status).toBe(200);
@@ -191,6 +211,71 @@ describe.skipIf(process.platform !== "linux" || browserBinary === undefined)("el
     }
   }, 120_000);
 
+  test("the element that was named is the one that is used, or nothing is", async () => {
+    const world = await start();
+    const { ok, failsWith, title, open, snapshot } = world;
+    try {
+      let pageId = await open("/smooth");
+      let page = await snapshot();
+      await ok("click", { ref: page.ref("Row 7") });
+      await ok("click", { ref: page.ref("Row 25") });
+      expect(await title(pageId)).toBe("smooth b7 b25");
+
+      pageId = await open("/names");
+      page = await snapshot();
+      await ok("select_option", { ref: page.ref("Children"), label: "2" });
+      await ok("click", { ref: page.ref("Inside") });
+      expect(await title(pageId)).toBe("names in");
+
+      pageId = await open("/wrapped");
+      page = await snapshot();
+      await ok("click", { ref: page.ref("bb ccc") });
+      expect(await title(pageId)).toBe("wrapped link");
+
+      pageId = await open("/shadow");
+      page = await snapshot();
+      await ok("type", { ref: page.ref("Deep field"), text: "in the shadow", submit: true });
+      await ok("click", { ref: page.ref("Deep") });
+      expect(await title(pageId)).toBe("shadow sent deep");
+      await failsWith("TARGET_OBSCURED", "click", { ref: page.ref("Deep") });
+
+      pageId = await open("/focus");
+      page = await snapshot();
+      await Bun.sleep(100);
+      // Reading is not a person's gesture: the page may not open windows or use the clipboard because of it.
+      expect(await title(pageId)).toBe("activated=false");
+      await ok("type", { ref: page.ref("Editor"), text: "new text" });
+      const refused = await failsWith("VALUE_NOT_APPLIED", "type", { ref: page.ref("Thief"), text: "for the thief only" });
+      expect(refused.text).toContain("nothing was typed");
+      const after = (await snapshot()).text;
+      expect(after).toContain('value="new text"');
+      expect(after).not.toContain("old text");
+      expect(after).not.toContain("for the thief only");
+    } finally {
+      await world.stop();
+    }
+  }, 150_000);
+
+  test("refs end with their document, also when history brings the document back", async () => {
+    const world = await start();
+    const { ok, failsWith, open, snapshot, title } = world;
+    try {
+      const pageId = await open("/");
+      const first = await snapshot();
+      await ok("page_navigate", { url: new URL("/next", world.website.url).href });
+      await failsWith("REF_UNKNOWN", "click", { ref: first.ref("Book") });
+      const next = await snapshot();
+      await ok("click", { ref: next.ref("Back to form") });
+      await Bun.sleep(500);
+      const again = await snapshot();
+      await ok("click", { ref: again.ref("Rename me") });
+      expect((await snapshot()).text).toContain("Confirm delete");
+      expect(await title(pageId)).toBe("form");
+    } finally {
+      await world.stop();
+    }
+  }, 120_000);
+
   test("the gateway still refuses scripts, and element commands keep every fence of page.click", async () => {
     const world = await start();
     const { mcp, ok, failsWith, title, open, snapshot, control, lease, send, agent, owner, product, spaceId, website } = world;
@@ -207,6 +292,16 @@ describe.skipIf(process.platform !== "linux" || browserBinary === undefined)("el
         const refused = await send(agent, method, { expression: "document.title='evaluated'" }, fence);
         expect(refused.status, method).toBe(400);
       }
+      // An address is not a way around it either: javascript: would run in the open page.
+      for (const url of ["javascript:document.title='evaluated'", " java\nscript:document.title='evaluated'", "JavaScript:1",
+        "data:text/html,x", "file:///etc/passwd", "chrome://version", "view-source:" + website.url.href, "not an address", 7]) {
+        for (const method of ["page.goto", "pages.create"]) {
+          expect((await send(agent, method, { url }, fence)).status, method + " " + url).toBe(400);
+        }
+      }
+      await failsWith("INVALID_INPUT", "page_navigate", { url: "javascript:document.title='evaluated'" });
+      await failsWith("INVALID_INPUT", "page_open", { url: "file:///etc/passwd" });
+      expect(await title(pageId)).toBe("form");
       // Extra parameters are never script, and malformed targets and keys are refused.
       for (const [method, params] of [
         ["page.element_click", {}], ["page.element_click", { target: { ref: "e1); alert(1" } }],

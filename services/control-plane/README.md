@@ -213,7 +213,9 @@ page.element_press    {key}                           a listed key with its defa
 `target` is `{ref}` or `{selector}` (CSS). The caller's input is validated,
 bounded and passed to the worker's own script
 (`packages/contracts/src/page-agent.ts`) as a data argument, in an isolated
-world. A command that does nothing returns a failed receipt with `failure.reason`.
+world. `page.goto` and `pages.create` accept only `http(s)` addresses and
+`about:blank` on the product route, because a `javascript:` address is a script
+in the open page. A command that does nothing returns a failed receipt with `failure.reason`.
 Paired native Spaces answer `unsupported_runtime`: the browser's dispatcher has
 no element commands yet.
 

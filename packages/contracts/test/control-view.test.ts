@@ -178,6 +178,10 @@ describe("action descriptions", () => {
     expect(described.label).toBe("Typing in Password");
     expect(JSON.stringify(described)).not.toContain(secret);
     expect(describeAction({ method: "page.key_press", params: { key: "Enter" } }).label).toBe("Pressing Enter");
+    for (const method of ["page.key_press", "page.element_press"]) {
+      for (const key of ["h", "7", "\u{1f511}"]) expect(describeAction({ method, params: { key } }).label).toBe("Pressing a key");
+    }
+    expect(describeAction({ method: "page.element_fill", params: { target: { selector: "#pw" }, value: "hunter2" } }).label).toBe("Typing");
   });
 
   test("a coordinate click carries its position and a hint names the target", () => {

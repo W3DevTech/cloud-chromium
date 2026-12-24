@@ -52,6 +52,20 @@ const PRODUCT_BROWSER_METHODS: ReadonlySet<string> = new Set([
   "browser.events.read", "page.dialog.accept", "page.dialog.dismiss", "page.file_upload", "page.file_download",
   "page.frame_snapshot", "page.frame_click", "page.frame_fill"
 ]);
+
+/**
+ * A caller may open web pages only, as in a paired browser. A `javascript:` address would run the caller's
+ * script in the open page, and `data:`, `file:` or `chrome:` reach what this endpoint does not offer.
+ */
+function requireWebAddress(params: unknown): void {
+  const url = typeof params === "object" && params !== null ? (params as Record<string, unknown>).url : undefined;
+  if (url === undefined) return;
+  const parsed = typeof url === "string" ? URL.parse(url) : null;
+  if (parsed?.protocol !== "http:" && parsed?.protocol !== "https:" && parsed?.href !== "about:blank") {
+    throw new ContractErrorException("INVALID_ARGUMENT", "Only http and https addresses can be opened");
+  }
+}
+
 const WORKER_AUDIENCE = "cloud-chromium-local-worker";
 
 interface ActiveDispatch {
@@ -952,6 +966,7 @@ export class ProductGateway {
       (this.runtime === undefined && !this.management?.nativeControl?.binding(spaceId))) {
       throw new ContractErrorException("INVALID_ARGUMENT", "Unsupported product command");
     }
+    if (method === "page.goto" || method === "pages.create") requireWebAddress(body.params);
     return body as unknown as CommandEnvelope;
   }
 

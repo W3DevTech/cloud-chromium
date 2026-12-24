@@ -26,6 +26,8 @@ export const ELEMENT_LIMITS = {
 
 export type ElementFailureReason =
   | "not_found" | "gone" | "changed" | "ambiguous" | "not_visible" | "disabled" | "obscured"
+  /** The page moved focus to another element, so nothing was typed. */
+  | "focus_moved"
   | "not_editable" | "not_select" | "option_not_found" | "invalid_selector"
   /** The Space's runtime (a paired native browser) has no element commands. */
   | "unsupported_runtime";

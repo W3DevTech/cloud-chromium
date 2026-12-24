@@ -454,6 +454,8 @@ export function describeAction(
     case "page.element_press":
     case "page.key_press": {
       const key = sanitizeLabelText(params.key, 20);
+      // A single character is typed text: a password could be spelled out key by key.
+      if (Array.from(key).length === 1) return { kind: "key", label: "Pressing a key" };
       return { kind: "key", label: key === "" ? "Pressing a key" : `Pressing ${key}` };
     }
     case "page.goto": {
