@@ -18,12 +18,14 @@
 #include "base/command_line.h"
 #include "base/environment.h"
 #include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
 #include "base/files/file_path.h"
 #include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
+#include "base/test/icu_test_util.h"
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
@@ -88,6 +90,7 @@
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/url_loader_interceptor.h"
 #include "net/base/net_errors.h"
+#include "ui/views/controls/button/label_button.h"
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkPath.h"
@@ -952,6 +955,65 @@ IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, OverviewOpensAndCloses) {
   OpenOverview(browser());
   view_for(browser())->ToggleSpacesOverview();
   WaitForOverviewClosed(browser());
+}
+
+// The profile pill overlaps the "+" tile's corner and has to be above it: the
+// grid paints to its own layer, which used to cover the pill.
+IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,
+                       ProfilePillIsAboveTheGridAndInsideTheWindow) {
+  SpaceOverviewView* overview = OpenOverview(browser());
+  ASSERT_TRUE(overview);
+  ::views::View* add_tile = overview->add_tile_for_testing();
+  ::views::LabelButton* pill = overview->profile_pill_for_testing();
+  ASSERT_TRUE(add_tile);
+  ASSERT_TRUE(pill);
+  pill->SetVisible(true);
+
+  ui::Layer* grid_layer = add_tile->parent()->layer();
+  ASSERT_TRUE(grid_layer);
+  ASSERT_TRUE(pill->layer());
+  ASSERT_EQ(grid_layer->parent(), pill->layer()->parent());
+  const auto& layers = pill->layer()->parent()->children();
+  EXPECT_LT(std::ranges::find(layers, grid_layer),
+            std::ranges::find(layers, pill->layer()));
+  EXPECT_FALSE(pill->layer()->fills_bounds_opaquely());
+
+  const std::u16string long_name =
+      std::u16string(120, u'W') + u" \u2304";
+  for (const char* locale : {"en_US", "he"}) {
+    base::test::ScopedRestoreICUDefaultLocale scoped_locale(locale);
+    EXPECT_EQ(std::string(locale) == "he", base::i18n::IsRTL());
+    for (const std::u16string& name : {std::u16string(u"Ann \u2304"), long_name}) {
+      SCOPED_TRACE(std::string(locale) + " " +
+                   base::NumberToString(name.size()));
+      pill->SetText(name);
+      // 2, 2 and 4 columns: the "+" tile at and away from the window's edge.
+      for (int width : {500, 700, 1200}) {
+      SCOPED_TRACE(width);
+      overview->SetSize(gfx::Size(width, overview->height()));
+      overview->InvalidateLayout();
+      overview->DeprecatedLayoutImmediately();
+
+      // All of it is inside the window.
+      EXPECT_TRUE(overview->GetLocalBounds().Contains(pill->bounds()))
+          << pill->bounds().ToString() << " in "
+          << overview->GetLocalBounds().ToString();
+      // It still overlaps the "+" tile it belongs to, as drawn.
+      EXPECT_TRUE(pill->GetBoundsInScreen().Intersects(
+          add_tile->GetBoundsInScreen()));
+      // A click anywhere along it reaches the pill, also over the tile.
+      const gfx::Rect local = pill->GetLocalBounds();
+      for (int x : {2, local.width() / 2, local.width() - 3}) {
+        for (int y : {2, local.height() / 2, local.height() - 3}) {
+          gfx::Point point(x, y);
+          ::views::View::ConvertPointToTarget(pill, overview, &point);
+          ::views::View* hit = overview->GetEventHandlerForPoint(point);
+          EXPECT_TRUE(hit && pill->Contains(hit)) << point.ToString();
+        }
+      }
+      }
+    }
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest,

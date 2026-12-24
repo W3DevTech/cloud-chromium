@@ -140,7 +140,7 @@ describe("the built site", () => {
     expect(text).toContain("No CloudChromium release asks about, collects or sends usage statistics today");
     // Claims the browser cannot back yet, in the present tense. Each has a "will" form on the page instead.
     for (const claim of [
-      "CloudChromium shows one clear question", "they stay off until you answer", "You can turn it off at any time",
+      "No pop-up asks you", "they stay off until you turn statistics on", "You can turn it off at any time",
       "with the usage statistics switch in Settings", "The copy on your computer is erased", "It lives in the browser's local state",
       "It contains no analytics code", "The browser enforces this itself", "and the browser code are open source",
       "testing, never send statistics", "When you agree, CloudChromium makes a new random id",
@@ -148,7 +148,7 @@ describe("the built site", () => {
     ]) {
       expect(text.toLowerCase()).not.toContain(claim.toLowerCase());
     }
-    for (const future of ["will show one clear question", "will stay off until you answer", "will be erased", "will enforce this itself"]) {
+    for (const future of ["no pop-up will ask you", "will stay off until you turn statistics on", "will be erased", "will enforce this itself"]) {
       expect(text).toContain(future);
     }
   });

@@ -80,6 +80,11 @@ constexpr int kGridTop = 56;
 constexpr int kColumnGap = 22;
 constexpr int kRowGap = 26;
 constexpr int kLabelHeight = 28;
+// The profile pill: its widest (a long name is elided), how far it reaches
+// past the "+" tile, and how close it may come to the window's edges.
+constexpr int kProfilePillMaxWidth = 280;
+constexpr int kProfilePillOverhang = 28;
+constexpr int kProfilePillMargin = 8;
 constexpr int kThumbRadius = 10;
 constexpr int kMaxThumbnailWidthPx = 960;
 constexpr base::TimeDelta kZoomDuration = base::Milliseconds(400);
@@ -711,6 +716,12 @@ SpaceOverviewView::SpaceOverviewView(BrowserWindowInterface* browser,
   pill->SetEnabledTextColors(ui::kColorSysOnSurface);
   pill->SetVisible(false);
   pill->GetViewAccessibility().SetName(u"Create Space with");
+  // grid_ has its own layer, which covers anything painted into this view's
+  // layer. The pill overlaps a tile, so it needs a layer of its own, above the
+  // grid's (it is added after grid_).
+  pill->SetPaintToLayer();
+  pill->layer()->SetFillsBoundsOpaquely(false);
+  pill->SetTextSubpixelRenderingEnabled(false);
   profile_pill_ = AddChildView(std::move(pill));
 
   // SP-04: a tab dropped on another profile's Space tile transfers through the
@@ -990,9 +1001,18 @@ void SpaceOverviewView::Layout(PassKey) {
   if (add_tile_) {
     const gfx::Rect add_thumb = GetTileThumbBoundsInOverview(tiles_.size());
     const gfx::Size pill_size = profile_pill_->GetPreferredSize();
-    profile_pill_->SetBounds(add_thumb.right() - pill_size.width() + 28,
+    // Kept inside the window. These are logical coordinates, which Views
+    // mirrors in RTL, so the same limits hold on both sides.
+    const int pill_width = std::max(
+        0, std::min({pill_size.width(), kProfilePillMaxWidth,
+                     bounds.width() - 2 * kProfilePillMargin}));
+    const int pill_x = std::max(
+        kProfilePillMargin,
+        std::min(add_thumb.right() + kProfilePillOverhang - pill_width,
+                 bounds.width() - kProfilePillMargin - pill_width));
+    profile_pill_->SetBounds(pill_x,
                              add_thumb.bottom() - pill_size.height() / 2,
-                             pill_size.width(), pill_size.height());
+                             pill_width, pill_size.height());
   }
 
   const gfx::Size hint_size = hint_->GetPreferredSize();

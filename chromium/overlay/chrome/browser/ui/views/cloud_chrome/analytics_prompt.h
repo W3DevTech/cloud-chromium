@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "base/feature_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
@@ -24,7 +25,13 @@ class TabInterface;
 
 namespace cloud_chrome::views {
 
-// The one question about usage statistics. Shown once, as a tab dialog over
+// Whether the browser asks about usage statistics on its own. Disabled by
+// default: no dialog appears, and statistics stay off unless the person turns
+// them on in Settings or on the first-run page. Tests of the dialog enable it.
+BASE_DECLARE_FEATURE(kCloudChromeAnalyticsPrompt);
+
+// The one question about usage statistics, when the feature above is enabled.
+// Shown once, as a tab dialog over
 // the page of the active window, never pre-ticked and with no default button:
 //
 //   "Share statistics" turns it on (a new random id is made).
@@ -49,7 +56,8 @@ class AnalyticsPromptController
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kPrivacyLinkId);
 
   // A window exists. Creates the controller on first use and (when the person
-  // still has to be asked) schedules the dialog.
+  // still has to be asked) schedules the dialog. Does nothing while
+  // kCloudChromeAnalyticsPrompt is disabled.
   static void MaybeStart(BrowserWindowInterface* browser);
 
   // The running controller, or null (nothing to ask, not started).

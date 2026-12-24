@@ -18,7 +18,8 @@ namespace cloud_chrome::analytics {
 // The person's answer about usage statistics and the random id that goes with
 // a yes. All of it lives in Local State (the browser, not a profile):
 //
-//   cloud_chrome.analytics.answered      the prompt (or Settings) was answered
+//   cloud_chrome.analytics.answered      Settings, the first-run page or the
+//                                        prompt (off by default) was answered
 //   cloud_chrome.analytics.enabled       the answer was yes
 //   cloud_chrome.analytics.id            the random analytics id; empty unless
 //                                        enabled

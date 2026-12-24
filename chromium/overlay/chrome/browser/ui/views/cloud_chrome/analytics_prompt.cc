@@ -32,6 +32,8 @@
 
 namespace cloud_chrome::views {
 
+BASE_FEATURE(kCloudChromeAnalyticsPrompt, base::FEATURE_DISABLED_BY_DEFAULT);
+
 namespace {
 
 constexpr char16_t kTitle[] = u"Share anonymous usage statistics?";
@@ -85,6 +87,9 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AnalyticsPromptController,
 
 // static
 void AnalyticsPromptController::MaybeStart(BrowserWindowInterface* browser) {
+  if (!base::FeatureList::IsEnabled(kCloudChromeAnalyticsPrompt)) {
+    return;
+  }
   cloud_chrome::analytics::AnalyticsService* service =
       cloud_chrome::analytics::GetAnalyticsService();
   if (!service || !service->started() || !service->ShouldAsk()) {

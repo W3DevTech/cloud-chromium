@@ -23,6 +23,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
@@ -536,7 +537,17 @@ IN_PROC_BROWSER_TEST_F(OnboardingActionsTest, AnalyticsAnswerStopsPrompt) {
   EXPECT_FALSE(service()->enabled());
 }
 
-IN_PROC_BROWSER_TEST_F(OnboardingActionsTest,
+class OnboardingAnalyticsPromptTest : public OnboardingActionsTest {
+ public:
+  OnboardingAnalyticsPromptTest() {
+    prompt_feature_.InitAndEnableFeature(views::kCloudChromeAnalyticsPrompt);
+  }
+
+ private:
+  base::test::ScopedFeatureList prompt_feature_;
+};
+
+IN_PROC_BROWSER_TEST_F(OnboardingAnalyticsPromptTest,
                        PromptWaitsWhileOnboardingIsOpen) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kOnboardingUrl)));
   MakeEligible();

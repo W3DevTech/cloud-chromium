@@ -157,7 +157,7 @@ Shortcut labels come from `GetState().platform`. All four were checked in code:
 
 On macOS ⌥S types a character while a text field has focus. That is existing behaviour.
 
-Analytics card: two equal buttons, neither selected. Each calls `SetAnalyticsEnabled(bool)`, which calls `AnalyticsService::SetEnabled`. That records the answer in Local State, so `ShouldAsk()` becomes false and `AnalyticsPromptController` stops **[code]**. If the service is missing or this build is not eligible, the card is hidden and nothing is recorded. "Start browsing" without an answer is not an answer: the normal prompt asks later.
+Analytics card: two equal buttons, neither selected. Each calls `SetAnalyticsEnabled(bool)`, which calls `AnalyticsService::SetEnabled`. That records the answer in Local State, so `ShouldAsk()` becomes false and `AnalyticsPromptController` stops **[code]**. If the service is missing or this build is not eligible, the card is hidden and nothing is recorded. "Start browsing" without an answer is not an answer: the normal prompt asks later. (Since 2026-12-24 the prompt is disabled by default, so statistics simply stay off.)
 
 "Start browsing" calls `Finish`, which navigates this tab to the New Tab page. It applies nothing else.
 

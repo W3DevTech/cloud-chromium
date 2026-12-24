@@ -115,7 +115,7 @@ AgentControlWindowController::AgentControlWindowController(
     service_->MaybeAttachTestWindow(browser_);
   }
   // Every normal window can ask the one question about usage statistics (a
-  // no-op when it was answered or this launch may never send).
+  // no-op unless the prompt's feature is enabled, which it is not by default).
   AnalyticsPromptController::MaybeStart(browser_);
   Rebuild();
 }

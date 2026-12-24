@@ -229,6 +229,10 @@ cannot be expressed; the builder also re-checks the id, the version and the OS s
 
 ### The question
 
+**Since 2026-12-24 this dialog is not shown.** It is behind the `CloudChromeAnalyticsPrompt` feature, which is disabled
+by default (its browser tests enable it). Statistics stay off unless the person turns them on in Settings or chooses to
+share on the first-run page. What follows describes the dialog with the feature enabled.
+
 One tab dialog (`AnalyticsPromptController`, owned by the service as its `PromptHost`), shown over the active page of the
 active normal window of a regular (not incognito or guest) profile about 3 s after a window appears:
 

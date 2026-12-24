@@ -27,6 +27,7 @@
 #include "base/synchronization/lock.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
@@ -91,6 +92,13 @@ struct Recorded {
 };
 
 class AnalyticsBrowserTest : public InProcessBrowserTest {
+ public:
+  // The dialog is disabled by default; these tests cover it.
+  AnalyticsBrowserTest() {
+    features_.InitAndEnableFeature(
+        cloud_chrome::views::kCloudChromeAnalyticsPrompt);
+  }
+
  protected:
   void SetUpCommandLine(base::CommandLine* command_line) override {
     InProcessBrowserTest::SetUpCommandLine(command_line);
@@ -236,6 +244,7 @@ class AnalyticsBrowserTest : public InProcessBrowserTest {
         .ExtractString();
   }
 
+  base::test::ScopedFeatureList features_;
   net::EmbeddedTestServer launcher_;
   base::Lock lock_;
   std::vector<Recorded> recorded_;
@@ -304,6 +313,40 @@ IN_PROC_BROWSER_TEST_F(AnalyticsBrowserTest, TestRunsAreNeverAskedAndNeverSend) 
   EXPECT_EQ(service()->queued_events_for_testing(), 0u);
   EXPECT_TRUE(local_state()->GetString(kIdPref).empty());
   EXPECT_FALSE(local_state()->GetBoolean(kEnabledPref));
+}
+
+// As shipped: the dialog's feature is off, so a launch that could send still
+// shows no question, has statistics off and contacts nothing.
+class AnalyticsDefaultsBrowserTest : public AnalyticsBrowserTest {
+ public:
+  AnalyticsDefaultsBrowserTest() {
+    features_.Reset();
+    features_.Init();
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(AnalyticsDefaultsBrowserTest,
+                       NoDialogAndStatisticsOff) {
+  EXPECT_FALSE(base::FeatureList::IsEnabled(
+      cloud_chrome::views::kCloudChromeAnalyticsPrompt));
+  MakeEligible();
+
+  // A new window goes through the same start as the first one.
+  BrowserWindowInterface* second = CreateBrowser(browser()->GetProfile());
+  cloud_chrome::views::AnalyticsPromptController::MaybeStart(second);
+  EXPECT_FALSE(cloud_chrome::views::AnalyticsPromptController::Get());
+  EXPECT_FALSE(service()->prompt_host());
+
+  Record(Event::kSpaceCreated);
+  RecordError(ErrorCode::kUnknown);
+  RunFor(base::Milliseconds(300));
+  EXPECT_FALSE(service()->enabled());
+  EXPECT_FALSE(service()->answered());
+  EXPECT_EQ(service()->queued_events_for_testing(), 0u);
+  EXPECT_EQ(service()->requests_sent_for_testing(), 0);
+  EXPECT_TRUE(local_state()->GetString(kIdPref).empty());
+  EXPECT_FALSE(local_state()->GetBoolean(kEnabledPref));
+  EXPECT_TRUE(AllRequests().empty());
 }
 
 // The question is shown over the page, sends nothing while it is open, and

@@ -12,7 +12,7 @@ const neverList = renderNeverList();
 <Base
   title="Privacy and usage statistics"
   description={live
-    ? "CloudChromium sends nothing about how you use it unless you agree. This page lists every statistic it can send, what it never collects, and how to turn it off."
+    ? "CloudChromium sends nothing about how you use it unless you turn statistics on. This page lists every statistic it can send, what it never collects, and how to turn it off."
     : "CloudChromium does not collect usage statistics today. This page lists every statistic it could ever send, what it never collects, and the rules that will apply."}
 >
   <section class="page-head">
@@ -20,8 +20,8 @@ const neverList = renderNeverList();
       <p class="eyebrow">Privacy</p>
       <h1>{live ? "Usage statistics are off until you say yes" : "No usage statistics today, and opt-in only if they come"}</h1>
       <p class="lede">
-        A browser sees everything you do online, so CloudChromium counts almost nothing and
-        asks first. {live
+        A browser sees everything you do online, so CloudChromium counts almost nothing, and
+        nothing at all unless you choose to share. {live
           ? "If you agree, it sends a short list of anonymous counts that help us see what is used and what breaks. This page is the complete list."
           : "If a release ever adds statistics, they will be a short list of anonymous counts, sent only if you agree. This page is the complete list and the rules."}
       </p>
@@ -35,7 +35,7 @@ const neverList = renderNeverList();
           <p class="eyebrow" style="margin: 0;">Not collecting yet</p>
           <p>
             No CloudChromium release asks about, collects or sends usage statistics today. The
-            question you would be asked, the Settings switch and the code that sends anything are
+            first-run choice, the Settings switch and the code that sends anything are
             not in any release yet, so nothing leaves your browser for this purpose. Everything
             below describes what we commit to before they ship, and the list of events is the most
             that could ever be sent. This notice goes away in the release that adds them.
@@ -49,19 +49,19 @@ const neverList = renderNeverList();
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow">Your say</p>
-        <h2>Ask first, and off by default</h2>
+        <h2>Your choice, and off by default</h2>
       </div>
       {live ? (
         <ul class="checklist">
-          <li><span><b>Nothing is sent until you agree.</b> CloudChromium shows one clear question, once, with a link to this page. Nothing is pre-ticked.</span></li>
-          <li><span><b>Off for everyone to start with.</b> That includes profiles that already exist: they stay off until you answer.</span></li>
+          <li><span><b>Nothing is sent until you agree.</b> No pop-up asks you. You can choose to share on the first-run setup page, where nothing is pre-ticked, or with the switch in Settings.</span></li>
+          <li><span><b>Off for everyone to start with.</b> That includes profiles that already exist: they stay off until you turn statistics on.</span></li>
           <li><span><b>You can turn it off at any time</b> with the usage statistics switch in Settings. Turning it off stops sending at once.</span></li>
           <li><span><b>The website itself has no analytics.</b> These pages are static HTML and load no analytics or tracking scripts.</span></li>
         </ul>
       ) : (
         <ul class="checklist">
-          <li><span><b>Nothing is sent today, and nothing will be until you agree.</b> When statistics ship, CloudChromium will show one clear question, once, with a link to this page. Nothing will be pre-ticked.</span></li>
-          <li><span><b>Off for everyone to start with.</b> That will include profiles that already exist: they will stay off until you answer.</span></li>
+          <li><span><b>Nothing is sent today, and nothing will be until you agree.</b> When statistics ship, no pop-up will ask you. You will be able to choose to share on the first-run setup page, where nothing will be pre-ticked, or with a switch in Settings.</span></li>
+          <li><span><b>Off for everyone to start with.</b> That will include profiles that already exist: they will stay off until you turn statistics on.</span></li>
           <li><span><b>You will be able to turn it off at any time</b> with a usage statistics switch in Settings.</span></li>
           <li><span><b>The website itself has no analytics.</b> These pages are static HTML and load no analytics or tracking scripts.</span></li>
         </ul>
