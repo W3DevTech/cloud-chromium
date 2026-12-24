@@ -198,6 +198,25 @@ page.goto, page.click, page.fill, page.key_press, page.mouse_click,
 page.evaluate, page.snapshot, page.screenshot
 ```
 
+The product route (`POST /product/commands`) does not accept `page.evaluate`.
+Its element refs and actions are typed commands instead, which also work on
+`/commands`; each needs `pageId` and `expectedDocumentGeneration`:
+
+```text
+page.element_snapshot {max?}                          outline plus elements with refs
+page.element_click    {target}
+page.element_fill     {target, value, leaveField?}    fills and reads back
+page.element_select   {target, value?|label?|index?}
+page.element_press    {key}                           a listed key with its default action
+```
+
+`target` is `{ref}` or `{selector}` (CSS). The caller's input is validated,
+bounded and passed to the worker's own script
+(`packages/contracts/src/page-agent.ts`) as a data argument, in an isolated
+world. A command that does nothing returns a failed receipt with `failure.reason`.
+Paired native Spaces answer `unsupported_runtime`: the browser's dispatcher has
+no element commands yet.
+
 Screenshots can be downloaded as PNG bytes through `POST /screenshot` using the
 same command envelope with `method: "page.screenshot"`. The command must pass
 the Space lease and runtime-generation checks first.

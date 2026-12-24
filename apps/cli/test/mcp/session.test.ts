@@ -312,20 +312,51 @@ test("request_takeover reports who is in control and resume_control asks the per
   }
 });
 
-test("a product gateway that refuses page.evaluate gives a plain outline and a precise error for ref actions", async () => {
+const productPlane = (plane: FakePlane) =>
+  makeSession(plane, { controlPlane: new ControlPlane(new URL("http://127.0.0.1:1/product/commands"), plane.fetch) });
+
+test("an older product gateway without element commands gives a plain outline and a precise error for ref actions", async () => {
   const plane = new FakePlane();
-  plane.replies.set("page.evaluate", { http: 400, body: { errorCode: "INVALID_ARGUMENT", message: "Unsupported product command" } });
+  for (const method of ["page.evaluate", "page.element_snapshot", "page.element_click", "page.element_press"]) {
+    plane.replies.set(method, { http: 400, body: { errorCode: "INVALID_ARGUMENT", message: "Unsupported product command" } });
+  }
   plane.replies.set("page.snapshot", {
     result: { page: plane.page(), snapshot: { nodes: [{ role: "heading", name: "Welcome", depth: 0 }, { role: "button", name: "Go", depth: 0 }] } }
   });
-  const session = makeSession(plane, { controlPlane: new ControlPlane(new URL("http://127.0.0.1:1/product/commands"), plane.fetch) });
+  const session = productPlane(plane);
   await session.createTask({});
   await session.openPage({ url: "http://127.0.0.1/x" });
   const snap = await session.snapshot({});
   expect(snap.text).toContain("Welcome");
-  expect(snap.text).toContain("does not allow the page helper script");
-  const error = await expectToolError(session.click({ selector: "#go" }), "UNSUPPORTED_ENDPOINT");
+  expect(snap.text).toContain("elements have no refs here");
+  await expectToolError(session.click({ selector: "#go" }), "UNSUPPORTED_ENDPOINT");
+  await expectToolError(session.pressKey({ key: "Enter" }), "UNSUPPORTED_ENDPOINT");
+  const error = await expectToolError(session.pageErrors({}), "UNSUPPORTED_ENDPOINT");
   expect(error.message).toContain("page.evaluate");
+});
+
+test("on the product endpoint refs and actions are typed commands, never page.evaluate, and failures keep their codes", async () => {
+  const plane = new FakePlane();
+  plane.replies.set("page.element_snapshot", { result: {
+    page: plane.page(), nonce: "n", elementsTruncated: false,
+    snapshot: { nodes: [{ role: "textbox", name: "Name", depth: 0 }] },
+    elements: [{ id: "n.e1", role: "textbox", name: "Name", tag: "input" }]
+  } });
+  const session = productPlane(plane);
+  await session.createTask({});
+  await session.openPage({ url: "http://127.0.0.1/x" });
+  const ref = (await session.snapshot({})).elements[0]!.ref;
+  expect((await session.type({ ref, text: "secret words", submit: true })).submitted).toBe(true);
+  const fill = plane.commands.find((command) => command.method === "page.element_fill")!;
+  expect(fill.params).toEqual({ target: { ref: "n.e1" }, value: "secret words", leaveField: false, presentation: { targetName: "Name" } });
+  expect(plane.methods()).toContain("page.element_press");
+  expect(plane.methods()).not.toContain("page.evaluate");
+  for (const [reason, code] of [["changed", "REF_CHANGED"], ["disabled", "TARGET_DISABLED"], ["obscured", "TARGET_OBSCURED"]] as const) {
+    plane.replies.set("page.element_click", { status: "failed", errorCode: "INVALID_ARGUMENT", failure: { reason, by: "div" } });
+    await expectToolError(session.click({ ref }), code);
+  }
+  plane.replies.set("page.element_fill", { result: { verified: false, found: true, length: 2, actual: "ab" } });
+  await expectToolError(session.type({ ref, text: "abc" }), "VALUE_NOT_APPLIED");
 });
 
 // ----- dialogs, page ownership and navigation, against the fake plane -----

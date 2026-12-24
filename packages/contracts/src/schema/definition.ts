@@ -46,7 +46,7 @@ export const protocolSchemaV1 = {
       "params",
       "deadlineMs"
     ],
-    Receipt: ["requestId", "status", "errorCode", "eventCursor", "result", "runtimeGeneration", "refusal"],
+    Receipt: ["requestId", "status", "errorCode", "eventCursor", "result", "runtimeGeneration", "refusal", "failure"],
     ViewerGrant: [
       "viewerId",
       "subjectId",

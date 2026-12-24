@@ -135,6 +135,10 @@ const EFFECTFUL_METHODS: ReadonlySet<string> = new Set([
   "page.goto",
   "page.click",
   "page.fill",
+  "page.element_click",
+  "page.element_fill",
+  "page.element_select",
+  "page.element_press",
   "page.key_press",
   "page.mouse_click",
   "page.evaluate",
@@ -150,6 +154,7 @@ const EFFECTFUL_METHODS: ReadonlySet<string> = new Set([
 /** Methods that show the agent the page. After a hand back, one of these must succeed first. */
 const LOOK_METHODS: ReadonlySet<string> = new Set([
   "page.snapshot",
+  "page.element_snapshot",
   "page.frame_snapshot",
   "page.screenshot"
 ]);
@@ -433,6 +438,7 @@ export function describeAction(
   };
   switch (command.method) {
     case "page.click":
+    case "page.element_click":
     case "page.frame_click":
       return { kind: "click", label: withName("Clicking", "Clicking") };
     case "page.mouse_click": {
@@ -440,8 +446,12 @@ export function describeAction(
       return { kind: "click", label: "Clicking", ...(position === undefined ? {} : { position }) };
     }
     case "page.fill":
+    case "page.element_fill":
     case "page.frame_fill":
       return { kind: "type", label: withName("Typing in", "Typing") };
+    case "page.element_select":
+      return { kind: "other", label: withName("Selecting in", "Selecting an option") };
+    case "page.element_press":
     case "page.key_press": {
       const key = sanitizeLabelText(params.key, 20);
       return { kind: "key", label: key === "" ? "Pressing a key" : `Pressing ${key}` };
@@ -457,6 +467,7 @@ export function describeAction(
     case "page.close":
       return { kind: "other", label: "Closing a tab" };
     case "page.snapshot":
+    case "page.element_snapshot":
     case "page.frame_snapshot":
       return { kind: "look", label: "Reading the page" };
     case "page.screenshot":

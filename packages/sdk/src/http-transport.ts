@@ -138,7 +138,8 @@ function parseReceipt(input: unknown, requestId: string): Receipt {
     ...(value.eventCursor === undefined ? {} : { eventCursor: value.eventCursor as number }),
     ...(value.result === undefined ? {} : { result: value.result }),
     runtimeGeneration: value.runtimeGeneration as number,
-    ...(refusal === undefined ? {} : { refusal })
+    ...(refusal === undefined ? {} : { refusal }),
+    ...(isElementFailure(value.failure) ? { failure: value.failure } : {})
   };
 }
 
@@ -181,4 +182,9 @@ function isNonNegativeInteger(value: unknown): value is number {
 
 function malformedReceipt(message: string): ContractErrorException {
   return new ContractErrorException("INVALID_ARGUMENT", message);
+}
+
+/** Why an element command did nothing (receipt.failure). Anything without a reason is dropped. */
+function isElementFailure(value: unknown): value is NonNullable<Receipt["failure"]> {
+  return typeof value === "object" && value !== null && typeof (value as { reason?: unknown }).reason === "string";
 }

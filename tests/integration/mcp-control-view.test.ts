@@ -8,21 +8,17 @@
 //
 // 2 and 3 need a browser binary:
 //   CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium bun test tests/integration/mcp-control-view.test.ts
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { DeterministicTestProvider } from "../../packages/identity/src";
 import { describeAction, type CommandEnvelope, type ControlView, type PageSummary } from "../../packages/contracts/src";
 import { CloudChromeClient, HttpCommandTransport, SpaceHandle } from "../../packages/sdk/src";
-import { createStandaloneControlPlaneAsync } from "../../services/control-plane/src";
 import { ControlPlane } from "../../apps/cli/src/mcp/control-plane";
 import { McpSession } from "../../apps/cli/src/mcp/session";
 import { FakePlane } from "../../apps/cli/test/mcp/fake-plane";
 import { browserBinary, cliEntry, startMcpHarness, type McpHarness } from "../fixtures/mcp-harness";
+import { AGENT, startProductPlane } from "../fixtures/product-plane";
 import { startMcpTestSite, type McpTestSite } from "../fixtures/mcp-site";
 
 interface Mcp {
@@ -92,8 +88,8 @@ describe("stdio against the fake control plane", () => {
   }, 60_000);
 });
 
-// Fixed positions, so that the agent can click without reading the page: the product gateway has no page.evaluate yet,
-// so the MCP server's ref helpers are not available there, but clicks by x/y and the plain outline are.
+// Fixed positions, so that the agent can click by x/y without reading the page. (Refs and element actions on the
+// product endpoint are in mcp-product-elements.test.ts.)
 const FORM = `<!doctype html><meta charset="utf-8"><title>form</title>
 <style>body{margin:0;font:16px sans-serif}.c{position:absolute;left:20px;width:240px;height:36px;box-sizing:border-box}</style>
 <label class="c" style="top:20px"><input type="radio" name="seat" id="window" value="window"> Window seat</label>
@@ -108,68 +104,9 @@ const FORM = `<!doctype html><meta charset="utf-8"><title>form</title>
   document.getElementById('pay').addEventListener('click', () => { document.body.dataset.paid = 'yes'; document.title = state(); });
 </script>`;
 
-const ISSUER = "https://issuer.test";
-const AGENT = ISSUER + "#agent-mcp";
-
-/** The real standalone control plane with the product gateway (as in agent-control-journey.test.ts) and a real browser. */
-async function startProductPlane() {
-  const directory = await mkdtemp(join(tmpdir(), "cloud-chromium-mcp-control-"));
-  const website = Bun.serve({
-    hostname: "127.0.0.1", port: 0, fetch: () => new Response(FORM, { headers: { "content-type": "text/html; charset=utf-8" } })
-  });
-  const provider = new DeterministicTestProvider();
-  provider.capabilities.issuer = ISSUER;
-  const signIn = async (subjectId: string) => {
-    const flow = provider.beginLogin({ redirectUri: "cloud-chrome://mcp" });
-    const code = provider.approveLogin({ flowId: flow.flowId, subjectId });
-    return provider.completeLogin({ flowId: flow.flowId, state: flow.state, redirectUri: "cloud-chrome://mcp", code });
-  };
-  const owner = await signIn("space-owner");
-  const agent = await signIn(AGENT);
-  const plane = await createStandaloneControlPlaneAsync({
-    authToken: "mcp-fixture-token", runtime: "chromium", chromeBinary: browserBinary, hostname: "127.0.0.1", port: 0,
-    principalId: "space-owner", noSandbox: true, headless: true, userDataRoot: join(directory, "profiles"),
-    workerLocation: "cloud", productIdentityProvider: provider
-  });
-  const spaceId = plane.spaceId;
-  const product = async (path: string, body: unknown, who: typeof owner) => {
-    const response = await fetch(new URL(path, plane.commandUrl), {
-      method: "POST", headers: { authorization: "Bearer " + who.sessionId, "content-type": "application/json" }, body: JSON.stringify(body ?? {})
-    });
-    return { status: response.status, body: await response.json() as Record<string, any> };
-  };
-  const lease = async () => ((await (await fetch(new URL("/product/spaces", plane.commandUrl), {
-    headers: { authorization: "Bearer " + owner.sessionId }
-  })).json()) as { id: string; lease: { epoch: number; runtimeGeneration: number; heldByYou: boolean } }[]).find((entry) => entry.id === spaceId)!.lease;
-  const control = async (operation: string, extra: Record<string, unknown> = {}) => {
-    const current = await lease();
-    return product("/product/control", {
-      spaceId, operation, expectedEpoch: current.epoch, expectedRuntimeGeneration: current.runtimeGeneration, ...extra
-    }, owner);
-  };
-  const view = async () => (await product("/product/control/view", { spaceId }, owner)).body.controlView as ControlView;
-  /** A command of the person (the owner) or of the agent through the product gateway. */
-  const send = async (who: typeof owner, method: string, params: unknown, extra: Record<string, unknown> = {}) => {
-    const current = await lease();
-    return product("/product/commands", {
-      protocolVersion: "v1", requestId: "t-" + crypto.randomUUID(), spaceId, expectedEpoch: extra.expectedEpoch ?? current.epoch,
-      expectedRuntimeGeneration: current.runtimeGeneration, method, params, deadlineMs: Date.now() + 20_000, ...extra
-    }, who);
-  };
-  return {
-    plane, owner, agent, spaceId, website, product, lease, control, view, send,
-    productUrl: new URL("/product/commands", plane.commandUrl),
-    stop: async () => {
-      await plane.stop();
-      website.stop(true);
-      await rm(directory, { recursive: true, force: true });
-    }
-  };
-}
-
 describe.skipIf(process.platform !== "linux" || browserBinary === undefined)("with a real browser", () => {
   test("stdio MCP on the product gateway: the agent fills a form, the person takes over and hands back, SNAPSHOT_REQUIRED, snapshot, continue", async () => {
-    const world = await startProductPlane();
+    const world = await startProductPlane(FORM);
     const { owner, agent, spaceId, product, lease, control, view, send, website } = world;
     let mcp: Mcp | undefined;
     try {
@@ -249,7 +186,7 @@ describe.skipIf(process.platform !== "linux" || browserBinary === undefined)("wi
   }, 150_000);
 
   test("the SDK's task name and action label reach the browser's control view; a typed value never does", async () => {
-    const world = await startProductPlane();
+    const world = await startProductPlane(FORM);
     const { owner, agent, spaceId, product, control, view, send, website } = world;
     try {
       expect((await product("/product/membership", { spaceId, operation: "grant-agent", subjectId: AGENT }, owner)).status).toBe(200);
@@ -278,7 +215,7 @@ describe.skipIf(process.platform !== "linux" || browserBinary === undefined)("wi
   }, 120_000);
 
   test("operator endpoint, real refs and typing: a person's takeover and the resume that follows cost one snapshot", async () => {
-    const world = await startProductPlane();
+    const world = await startProductPlane(FORM);
     const { plane, owner, spaceId, control, send, website } = world;
     try {
       // The operator token acts as the Space's owner, who holds the lease as a person: no agent session, so no

@@ -717,6 +717,7 @@ function param(command: CommandEnvelope, name: string): unknown {
 
 function isReadOnlyCommand(method: string): boolean {
   return method === "pages.list" || method === "page.snapshot" || method === "page.screenshot" ||
+    method === "page.element_snapshot" ||
     method === "page.frame_snapshot" || method === "browser.events.read" ||
     method === "page.wait_for" || method === "page.dom_snapshot";
 }

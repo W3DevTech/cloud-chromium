@@ -6,6 +6,7 @@ import {
   type CommandEnvelope,
   type ContractErrorCode,
   type ControlRefusal,
+  type ElementFailure,
   type PageSummary,
   type Receipt
 } from "@cloud-chrome/contracts";
@@ -57,6 +58,13 @@ export interface ActionObserver {
 export class ControlRefusalError extends ContractErrorException {
   constructor(code: ContractErrorCode, readonly refusal: ControlRefusal) {
     super(code, refusal.message);
+  }
+}
+
+/** An element command that did nothing, carrying the reason for the receipt. */
+export class ElementFailureError extends ContractErrorException {
+  constructor(readonly failure: ElementFailure) {
+    super("INVALID_ARGUMENT", "Element command failed: " + failure.reason);
   }
 }
 
@@ -128,6 +136,11 @@ const PAGE_METHODS = new Set([
   "page.screenshot",
   "page.click",
   "page.fill",
+  "page.element_snapshot",
+  "page.element_click",
+  "page.element_fill",
+  "page.element_select",
+  "page.element_press",
   "page.key_press",
   "page.mouse_click",
   "page.evaluate",
@@ -365,6 +378,11 @@ export class LocalCommandTransport {
       handle?.finish(code === "OUTCOME_UNKNOWN" ? "unknown" : "failed");
       if (error instanceof ControlRefusalError) {
         return { ...failedReceipt(command, code, leaseReceipt.runtimeGeneration), refusal: error.refusal };
+      }
+      if (error instanceof ElementFailureError) {
+        return this.remember(receiptKey, fingerprint, {
+          ...failedReceipt(command, code, leaseReceipt.runtimeGeneration), failure: error.failure
+        });
       }
       if (code === "OUTCOME_UNKNOWN") {
         return this.remember(receiptKey, fingerprint, {

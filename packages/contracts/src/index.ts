@@ -3,6 +3,7 @@ export * from "./lease";
 export * from "./control-view";
 export * from "./command";
 export * from "./error";
+export * from "./element";
 export * from "./events";
 export * from "./browser-events";
 export * from "./file";

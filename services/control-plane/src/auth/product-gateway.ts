@@ -1,9 +1,9 @@
 import {
-  ContractErrorException, type CommandEnvelope
+  ContractErrorException, ELEMENT_METHODS, type CommandEnvelope
 } from "@cloud-chrome/contracts";
 import { IdentityProviderError, type LoginProvider } from "@cloud-chrome/identity";
 import type { LeaseService } from "../leases";
-import { LocalCommandTransport, type NativeCommandRuntime } from "../local-command-transport";
+import { ElementFailureError, LocalCommandTransport, type NativeCommandRuntime } from "../local-command-transport";
 import type { AuthorizationActor, SpaceAuthorizationService } from "../authorization";
 import type { TaskRegistry } from "../tasks";
 import { SpaceAclService } from "./space_acl";
@@ -40,7 +40,9 @@ export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
 
 const PRODUCT_PAGE_METHODS: ReadonlySet<string> = new Set([
   "pages.list", "pages.create", "page.goto", "page.activate", "page.close",
-  "page.fill", "page.click", "page.key_press", "page.mouse_click", "page.snapshot", "page.wait_for"
+  "page.fill", "page.click", "page.key_press", "page.mouse_click", "page.snapshot", "page.wait_for",
+  // Typed element commands: the caller sends a ref or a CSS selector as data, never script (see contracts/element.ts).
+  ...ELEMENT_METHODS
 ]);
 const PRODUCT_TASK_METHODS: ReadonlySet<string> = new Set([
   "task.create", "task.list", "task.get", "task.interrupt", "task.resume",
@@ -965,6 +967,10 @@ export class ProductGateway {
       apply: (command, assertAuthority, observer) => {
         const binding = registry?.binding(command.spaceId);
         if (binding) {
+          // The paired browser's own dispatcher has no element commands: say so instead of queueing one.
+          if ((ELEMENT_METHODS as readonly string[]).includes(command.method)) {
+            throw new ElementFailureError({ reason: "unsupported_runtime" });
+          }
           return this.nativeCommands.apply(binding, actor.subjectId, command, () => {
             this.assertActive(session);
             this.assertNoPendingNativeTransition(command.spaceId);

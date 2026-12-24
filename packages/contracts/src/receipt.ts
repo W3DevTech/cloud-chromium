@@ -1,4 +1,5 @@
 import type { ControlRefusal } from "./control-view";
+import type { ElementFailure } from "./element";
 import type { ContractErrorCode } from "./error";
 
 export type ReceiptStatus = "accepted" | "applied" | "failed" | "cancelled" | "unknown";
@@ -16,6 +17,8 @@ export interface Receipt {
    * takeover pending, snapshot required). Optional and additive.
    */
   refusal?: ControlRefusal;
+  /** Why a page.element_* command did nothing (not found, changed, disabled, obscured ...). Optional and additive. */
+  failure?: ElementFailure;
 }
 
 export function isTerminalReceipt(receipt: Receipt): boolean {
@@ -34,6 +37,7 @@ export function createReceipt(input: Receipt): Receipt {
     ...(input.eventCursor === undefined ? {} : { eventCursor: input.eventCursor }),
     ...(input.result === undefined ? {} : { result: input.result }),
     runtimeGeneration: input.runtimeGeneration,
-    ...(input.refusal === undefined ? {} : { refusal: input.refusal })
+    ...(input.refusal === undefined ? {} : { refusal: input.refusal }),
+    ...(input.failure === undefined ? {} : { failure: input.failure })
   };
 }

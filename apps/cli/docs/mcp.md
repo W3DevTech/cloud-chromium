@@ -96,7 +96,7 @@ In `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
 Against a local control plane started with `bun run control-plane:serve`, use
 `CLOUD_CHROME_COMMAND_URL=http://127.0.0.1:8787/commands` with
 `CLOUD_CHROME_AUTH_TOKEN`, or `/product/commands` with a product session. See
-the limits below for what the product endpoint cannot do yet.
+the limits below for what the product endpoint does not do.
 
 ## Tools
 
@@ -243,15 +243,19 @@ server gives it three things:
 
 ## Limits
 
-- The product gateway currently allows neither `page.evaluate` nor
-  `page.screenshot`. On `/product/commands`, `page_snapshot` returns the
-  outline without refs, and `click` and `type` by ref or selector, `select_option`,
-  `press_key` defaults, `page_errors` and `screenshot` fail with
-  `UNSUPPORTED_ENDPOINT`. They work on the operator endpoint
-  (`CLOUD_CHROME_AUTH_TOKEN` with `/commands`). Task and page management,
-  `page_navigate`, the plain snapshot and clicks by `x`/`y` work on both.
-  Allowing `page.evaluate` in the gateway is the follow-up that removes this
-  limit.
+- The product gateway never allows `page.evaluate` or any other script from a
+  caller. On `/product/commands`, refs and element actions are the typed
+  `page.element_*` commands (snapshot, click, fill, select, press): the caller
+  sends a ref or CSS selector and a value as data, and the script that uses
+  them is the worker's own, run in an isolated world that the page's scripts
+  cannot change. They need a cloud Space on a worker that has these commands. A
+  paired browser on the person's computer does not have them yet: there the
+  snapshot is an outline without refs and element actions fail with
+  `UNSUPPORTED_ENDPOINT` (as they do against an older worker).
+- On the product endpoint `page_errors`, `screenshot` and `wait_for` with
+  `text`, `textGone` or `networkIdle` fail with `UNSUPPORTED_ENDPOINT`
+  (`wait_for` with a selector works). They work on the operator endpoint
+  (`CLOUD_CHROME_AUTH_TOKEN` with `/commands`).
 - The runtime caps a snapshot at 200 nodes and depth 12. Ref data shares that
   budget; long pages are reported as truncated.
 - Console and network errors are collected from the first `page_errors` call on
@@ -287,6 +291,9 @@ tests skip. The control view has its own files:
   gate, phases, task name; the fake plane
   (`apps/cli/test/mcp/fake-plane.ts`) runs the real state machine of
   `packages/contracts`.
+- `tests/integration/mcp-product-elements.test.ts`: refs and element actions
+  on the real product gateway, their refusals, and a page that rewrites its own
+  scripting (needs a browser).
 - `tests/integration/mcp-control-view.test.ts` (not in the `test:mcp` list,
   run it directly): stdio against the fake plane over HTTP; with a browser
   (`CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium`)

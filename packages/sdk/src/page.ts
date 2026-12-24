@@ -3,6 +3,7 @@ import {
   isSafeInlineFileName,
   MAX_INLINE_DOWNLOAD_BYTES,
   MAX_INLINE_UPLOAD_BYTES,
+  type ElementTarget,
   type FileGrantRef,
   type InlineFileDownload,
   type Receipt
@@ -86,6 +87,33 @@ export class PageHandle {
       value,
       ...presentationParams(options?.actionLabel)
     }, options);
+  }
+
+  /** The outline plus the elements that can be named by ref in the element commands below. */
+  elementSnapshot(max?: number, options?: CommandDispatchOptions): Promise<Receipt> {
+    return this.dispatch("page.element_snapshot", max === undefined ? {} : { max }, options);
+  }
+
+  elementClick(target: ElementTarget, options?: CommandDispatchOptions): Promise<Receipt> {
+    return this.dispatch("page.element_click", { target, ...presentationParams(options?.actionLabel) }, options);
+  }
+
+  /** Replaces a field's content and reads it back; `leaveField` then blurs it so `change` fires. */
+  elementFill(
+    target: ElementTarget, value: string, leaveField: boolean, options?: CommandDispatchOptions
+  ): Promise<Receipt> {
+    return this.dispatch("page.element_fill", { target, value, leaveField, ...presentationParams(options?.actionLabel) }, options);
+  }
+
+  elementSelect(
+    target: ElementTarget, option: { value?: string; label?: string; index?: number }, options?: CommandDispatchOptions
+  ): Promise<Receipt> {
+    return this.dispatch("page.element_select", { target, ...option, ...presentationParams(options?.actionLabel) }, options);
+  }
+
+  /** A key with its usual default action (Enter submits, Tab moves focus). */
+  elementPress(key: string, options?: CommandDispatchOptions): Promise<Receipt> {
+    return this.dispatch("page.element_press", { key }, options);
   }
 
   keyPress(key: string, options?: CommandDispatchOptions): Promise<Receipt> {

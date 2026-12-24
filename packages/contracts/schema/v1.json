@@ -67,7 +67,8 @@
       "eventCursor",
       "result",
       "runtimeGeneration",
-      "refusal"
+      "refusal",
+      "failure"
     ],
     "ViewerGrant": [
       "viewerId",

@@ -131,6 +131,10 @@ export class FakePlane {
       case "task.resume": this.taskState = "active"; return { status: "applied", result: { task: task() } };
       case "task.finish": this.taskState = "finished"; return { status: "applied", result: { task: task("finished"), closedPageIds: ["page-2"], retainedTaskPageIds: [] } };
       case "page.snapshot": return { status: "applied", result: { page: this.page(), snapshot: { nodes: [], truncated: false } } };
+      case "page.element_snapshot": return { status: "applied", result: {
+        page: this.page(), snapshot: { nodes: [], truncated: false }, elements: [], elementsTruncated: false, nonce: "n"
+      } };
+      case "page.element_fill": return { status: "applied", result: { verified: true, found: true } };
       case "pages.list": return { status: "applied", result: { pages: [this.page()] } };
       case "pages.create": return { status: "applied", result: { page: this.page() } };
       default: return { status: "applied" };

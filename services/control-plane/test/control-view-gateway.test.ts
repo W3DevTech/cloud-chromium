@@ -297,6 +297,18 @@ for (const mode of ["native", "cloud"] as const) {
       expect(await t.view()).toMatchObject({ action: { label: "Clicking Pay" } });
     });
 
+    if (mode === "native") {
+      test("element commands are refused as unsupported instead of being queued for the paired browser", async () => {
+        const t = await setup(mode);
+        await t.delegate();
+        const refused = (await t.post("/product/commands",
+          t.agentCommand("page.element_click", { target: { selector: "#x" } }), "agent")).body;
+        expect(refused).toMatchObject({ status: "failed", failure: { reason: "unsupported_runtime" } });
+        const evaluate = await t.post("/product/commands", t.agentCommand("page.evaluate", { expression: "1" }), "agent");
+        expect(evaluate.status).toBe(400);
+      });
+    }
+
     test("Stop ends the session: the Task is cancelled and the person keeps the browser", async () => {
       const t = await setup(mode);
       await t.delegate();

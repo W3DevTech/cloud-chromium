@@ -3,6 +3,9 @@ import {
   type ControlRefusal,
   type ControlView,
   type ControlViewPhase,
+  type ElementFailure,
+  type ElementFillResult,
+  type ElementTarget,
   type PageSummary,
   type Receipt,
   type Task
@@ -217,6 +220,22 @@ function describeTarget(target: { ref?: string; selector?: string }, role?: { ro
     return role === undefined ? "ref " + target.ref : "ref " + target.ref + " (" + role.role + (role.name ? " " + JSON.stringify(role.name) : "") + ")";
   }
   return "selector " + JSON.stringify(target.selector);
+}
+
+function elementTarget(target: AgentTarget): ElementTarget {
+  return target.ref !== undefined ? { ref: target.ref } : { selector: target.selector! };
+}
+
+function valueNotApplied(result: { found: boolean; actual?: string; length?: number }, text: string, what: string): McpToolError {
+  const recovery = "Call page_snapshot to see the field. The page may reformat, limit or reset what is typed (masks, length limits, scripts); try again or use another way, such as select_option or click.";
+  if (!result.found) {
+    return new McpToolError("VALUE_NOT_APPLIED", what + " failed: the field is no longer in the page after typing (the page replaced it), so the text was lost.", recovery);
+  }
+  const holds = result.actual === undefined
+    ? result.length + " characters"
+    : JSON.stringify(result.actual) + (result.actual.length < (result.length ?? 0) ? " (shortened)" : "");
+  return new McpToolError("VALUE_NOT_APPLIED",
+    what + " failed: afterwards the field holds " + holds + ", not the " + text.length + " characters typed (the page changed or rejected the text).", recovery);
 }
 
 export interface PageInfo extends PageSummary {
@@ -1038,11 +1057,38 @@ export class McpSession {
       // the helper script only ever sends page.evaluate, so a 400 there means "not allowed on this endpoint".
       if (error instanceof HttpCommandTransportError && error.status === 400 && this.options.controlPlane.product) {
         throw new McpToolError("UNSUPPORTED_ENDPOINT",
-          "The product gateway does not allow page.evaluate, which element refs, select_option, key defaults and page_errors depend on.",
-          "Use page_snapshot for the outline, and the tools that need no helper script: page_open, page_navigate, wait_for with a selector. Refs and typing need the operator endpoint until the gateway allows page.evaluate.");
+          "The product gateway does not allow page.evaluate, which page_errors and wait_for with text, textGone or networkIdle depend on.",
+          "Use page_snapshot to read the page, or wait_for with a selector. These need the operator endpoint.");
       }
       throw error;
     }
+  }
+
+  /**
+   * The product endpoint does not run caller scripts, so refs and element actions there are the typed
+   * page.element_* commands. A control plane or runtime without them is named as such.
+   */
+  private async element(sent: Promise<Receipt>): Promise<Receipt> {
+    const unsupported = (why: string) => new McpToolError("UNSUPPORTED_ENDPOINT", why + ", so elements cannot be named by ref or selector here.",
+      "Use page_snapshot for the outline and click by x and y.");
+    let receipt: Receipt;
+    try {
+      receipt = await sent;
+    } catch (error) {
+      if (error instanceof HttpCommandTransportError && error.status === 400) throw unsupported("This control plane has no element commands");
+      throw error;
+    }
+    if (receipt.failure?.reason === "unsupported_runtime") throw unsupported("This Space's browser has no element commands");
+    return receipt;
+  }
+
+  /** Turn a failed element command into the same precise error the operator endpoint gives. */
+  private async elementError(
+    task: TaskState, located: Located, receipt: Receipt, signal: AbortSignal, what: string
+  ): Promise<McpToolError> {
+    if (receipt.failure === undefined) return receiptError(receipt, what);
+    return this.failureError(task, located.page.pageId, located.generation, receipt.failure, receipt, signal,
+      located.target, what, located.display);
   }
 
   private async ok(receipt: Receipt, what: string): Promise<Receipt> {
@@ -1100,6 +1146,14 @@ export class McpSession {
       }
     }
     if (failure === undefined) return receiptError(receipt, what);
+    return this.failureError(task, pageId, generation, failure, receipt, signal, target, what, display);
+  }
+
+  /** The tool error for the cause the page script reported (the same script on both endpoints). */
+  private async failureError(
+    task: TaskState, pageId: string, generation: number, failure: ElementFailure | { reason: string; [key: string]: unknown },
+    receipt: Receipt, signal: AbortSignal, target: AgentTarget, what: string, display: string
+  ): Promise<McpToolError> {
     if (target.ref !== undefined && ["not_found", "gone", "changed"].includes(failure.reason) &&
       await this.navigatedSince(task, pageId, generation, signal)) {
       return new McpToolError("REF_STALE", what + " failed: the page navigated since the snapshot, so its refs no longer point at anything.",
@@ -1236,7 +1290,16 @@ export class McpSession {
 
   private async waitForLoad(task: TaskState, pageId: string, signal: AbortSignal, notBlank: boolean): Promise<PageSummary> {
     let summary: PageSummary | undefined;
-    for (let attempt = 0; attempt < 40 && !signal.aborted; attempt += 1) {
+    // The product endpoint has no load wait that runs in the page: wait for the first navigation to commit.
+    if (this.options.controlPlane.product) {
+      for (let attempt = 0; attempt < 40 && !signal.aborted; attempt += 1) {
+        summary = (await this.listPageSummaries(task, signal)).find((page) => page.pageId === pageId);
+        if (summary === undefined) throw new McpToolError("UNKNOWN_PAGE", "Page " + pageId + " closed while loading.");
+        if (!notBlank || summary.url !== "about:blank") return summary;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+    }
+    for (let attempt = 0; attempt < 40 && !signal.aborted && !this.options.controlPlane.product; attempt += 1) {
       summary = (await this.listPageSummaries(task, signal)).find((page) => page.pageId === pageId);
       if (summary === undefined) throw new McpToolError("UNKNOWN_PAGE", "Page " + pageId + " closed while loading.");
       const receipt = await this.agent(task, this.handle(task, pageId, summary.documentGeneration),
@@ -1325,8 +1388,10 @@ export class McpSession {
       const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true);
       let read: Awaited<ReturnType<McpSession["readBridge"]>> & { payload: { elements: EnumeratedElement[]; truncated: boolean; nonce?: string } | undefined };
       try {
-        read = await this.readBridge<{ elements: EnumeratedElement[]; truncated: boolean; nonce?: string }>(
-          task, state.pageId, summary.documentGeneration, signal, (token) => ({ op: "enumerate", token, max: 120 }));
+        read = this.options.controlPlane.product
+          ? await this.readElements(task, state.pageId, summary.documentGeneration, signal)
+          : await this.readBridge<{ elements: EnumeratedElement[]; truncated: boolean; nonce?: string }>(
+            task, state.pageId, summary.documentGeneration, signal, (token) => ({ op: "enumerate", token, max: 120 }));
       } catch (error) {
         if (!(error instanceof McpToolError) || error.code !== "UNSUPPORTED_ENDPOINT") throw error;
         // The outline alone still works: no refs, no helper script.
@@ -1336,7 +1401,7 @@ export class McpSession {
         delete state.snapshot;
         return {
           page: result.page, elements: [], truncated: result.snapshot.truncated === true,
-          text: outline.text + "\n\nNotes: this endpoint does not allow the page helper script, so elements have no refs. " + error.message
+          text: outline.text + "\n\nNotes: elements have no refs here. " + error.message
         };
       }
       const generation = read.summary.documentGeneration;
@@ -1374,6 +1439,20 @@ export class McpSession {
     }, { remedy: true });
   }
 
+  /** page.element_snapshot, shaped like a read of the page script. */
+  private async readElements(task: TaskState, pageId: string, generation: number, signal: AbortSignal) {
+    const receipt = await this.ok(await this.element(
+      this.handle(task, pageId, generation).elementSnapshot(120, this.opts(signal))), "Taking the snapshot");
+    const result = receipt.result as {
+      page: PageSummary; snapshot: { nodes: AccessibilitySnapshotNode[]; truncated?: boolean };
+      elements: EnumeratedElement[]; elementsTruncated: boolean; nonce: string;
+    };
+    return {
+      payload: { elements: result.elements, truncated: result.elementsTruncated, nonce: result.nonce },
+      nodes: result.snapshot.nodes, truncated: result.snapshot.truncated === true, summary: result.page
+    };
+  }
+
   async click(input: { taskId?: string; pageId?: string; ref?: string; selector?: string; x?: number; y?: number; adopt?: boolean }): Promise<{ target: string; pageId: string }> {
     if (input.x !== undefined || input.y !== undefined) {
       const { x, y } = input;
@@ -1388,6 +1467,12 @@ export class McpSession {
     return this.act("click", input.taskId, this.quickMs, async (task, signal) => {
       const located = await this.locate(task, input, signal);
       const what = "Clicking " + located.display;
+      if (this.options.controlPlane.product) {
+        const receipt = await this.element(this.handle(task, located.page.pageId, located.generation)
+          .elementClick(elementTarget(located.target), this.opts(signal, undefined, located.label)));
+        if (receipt.status !== "applied") throw await this.elementError(task, located, receipt, signal, what);
+        return { target: located.display, pageId: located.page.pageId };
+      }
       const { selector } = await this.markTarget(task, located, "click", signal, what);
       await this.ok(await this.handle(task, located.page.pageId, located.generation)
         .click(selector, this.opts(signal, undefined, located.label)), what);
@@ -1404,6 +1489,7 @@ export class McpSession {
       // Remembered before the field is filled, so even a failed or partial attempt never reaches a later label.
       this.rememberTyped(task, input.text);
       const what = "Typing into " + located.display;
+      if (this.options.controlPlane.product) return this.typeElement(task, located, input, what, signal);
       const { selector, mark } = await this.markTarget(task, located, "type", signal, what);
       const handle = this.handle(task, page.pageId, generation);
       const filled = await handle.fill(selector, input.text, this.opts(signal, undefined, located.label));
@@ -1435,6 +1521,34 @@ export class McpSession {
     });
   }
 
+  /** `type` through page.element_fill, which fills, reads the field back and leaves it in one command. */
+  private async typeElement(
+    task: TaskState, located: Located, input: { text: string; submit?: boolean; leaveField?: boolean },
+    what: string, signal: AbortSignal
+  ) {
+    const { page, generation } = located;
+    const submitted = input.submit === true;
+    const leave = input.leaveField !== false && !submitted;
+    const receipt = await this.element(this.handle(task, page.pageId, generation)
+      .elementFill(elementTarget(located.target), input.text, leave, this.opts(signal, undefined, located.label)));
+    if (receipt.status !== "applied") {
+      if (receipt.failure !== undefined) throw await this.elementError(task, located, receipt, signal, what);
+      if (receipt.errorCode === "REF_STALE" ||
+        (receipt.errorCode === "INVALID_ARGUMENT" && await this.navigatedSince(task, page.pageId, generation, signal))) {
+        throw this.navigatedError(what);
+      }
+      throw receiptError(receipt, what);
+    }
+    const result = receipt.result as ElementFillResult;
+    if (!result.verified) {
+      if (await this.navigatedSince(task, page.pageId, generation, signal)) throw this.navigatedError(what);
+      throw valueNotApplied(result, input.text, what);
+    }
+    // Enter is a command of its own, so a takeover between typing and submitting refuses it.
+    const navigated = submitted ? (await this.pressKeyOn(task, page.pageId, generation, "Enter", signal)).navigated : false;
+    return { target: located.display, pageId: page.pageId, submitted, leftField: leave, verified: true, navigated };
+  }
+
   /** Reads the field back. Throws NAVIGATED or VALUE_NOT_APPLIED when the typed text is not in it. */
   private async verifyTyped(
     task: TaskState, pageId: string, generation: number, mark: string, text: string, what: string, signal: AbortSignal
@@ -1453,15 +1567,7 @@ export class McpSession {
     if (result === undefined) return false;
     if (result.ok) return true;
     if (await this.navigatedSince(task, pageId, generation, signal)) throw this.navigatedError(what);
-    const recovery = "Call page_snapshot to see the field. The page may reformat, limit or reset what is typed (masks, length limits, scripts); try again or use another way, such as select_option or click.";
-    if (!result.found) {
-      throw new McpToolError("VALUE_NOT_APPLIED", what + " failed: the field is no longer in the page after typing (the page replaced it), so the text was lost.", recovery);
-    }
-    const holds = result.actual === undefined
-      ? result.length + " characters"
-      : JSON.stringify(result.actual) + (result.actual.length < result.length ? " (shortened)" : "");
-    throw new McpToolError("VALUE_NOT_APPLIED",
-      what + " failed: afterwards the field holds " + holds + ", not the " + text.length + " characters typed (the page changed or rejected the text).", recovery);
+    throw valueNotApplied(result, text, what);
   }
 
   async selectOption(input: {
@@ -1473,6 +1579,16 @@ export class McpSession {
     return this.act("select_option", input.taskId, this.quickMs, async (task, signal) => {
       const located = await this.locate(task, input, signal);
       const what = "Selecting an option in " + located.display;
+      if (this.options.controlPlane.product) {
+        const receipt = await this.element(this.handle(task, located.page.pageId, located.generation).elementSelect(
+          elementTarget(located.target), {
+            ...(input.value === undefined ? {} : { value: input.value }),
+            ...(input.label === undefined ? {} : { label: input.label }),
+            ...(input.index === undefined ? {} : { index: input.index })
+          }, this.opts(signal, undefined, located.label)));
+        if (receipt.status !== "applied") throw await this.elementError(task, located, receipt, signal, what);
+        return { target: located.display, pageId: located.page.pageId };
+      }
       const receipt = await this.agent(task, this.handle(task, located.page.pageId, located.generation), {
         op: "select", mark: "m" + randomToken(), target: located.target,
         ...(input.value === undefined ? {} : { value: input.value }),
@@ -1489,6 +1605,10 @@ export class McpSession {
   /** Presses one key. `navigated` is true when the key made the page load another document (Enter in a form). */
   private async pressKeyOn(task: TaskState, pageId: string, generation: number, key: string, signal: AbortSignal): Promise<{ navigated: boolean }> {
     const handle = this.handle(task, pageId, generation);
+    if (this.options.controlPlane.product) {
+      await this.ok(await this.element(handle.elementPress(key, this.opts(signal))), "Pressing " + key);
+      return { navigated: await this.navigatedSince(task, pageId, generation, signal) };
+    }
     const sent = key === "Shift+Tab" ? "Tab" : key === "Space" ? " " : key;
     await this.ok(await this.agent(task, handle, { op: "keyArm", key: sent }, signal), "Pressing " + key);
     await this.ok(await handle.keyPress(sent, this.opts(signal)), "Pressing " + key);

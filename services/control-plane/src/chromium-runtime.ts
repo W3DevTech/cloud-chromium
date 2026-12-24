@@ -4,6 +4,7 @@ import { TransferOutcomeUnknownError, type TransferSourceTab } from "./transfers
 import { ChromiumFileUpload } from "./chromium-file-upload";
 import { downloadPageFile } from "./chromium-file-download";
 import { ChromiumPageEvents, type ChromiumEventScope } from "./chromium-page-events";
+import { ChromiumElementCommands } from "./chromium-element-commands";
 import { ChromiumFrameRefs } from "./chromium-frame-refs";
 import type { SpaceTabCheckpoint, TabCheckpointPage } from "./tab-checkpoints";
 import {
@@ -190,6 +191,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   private readonly viewerFrameSamplers = new ViewerFrameSamplers();
   private readonly fileUploads = new ChromiumFileUpload();
   private readonly frameRefs = new ChromiumFrameRefs();
+  private readonly elements = new ChromiumElementCommands();
   private readonly pageEvents: ChromiumPageEvents;
   private readonly attachingPages = new Map<string, Promise<ChromiumPageTarget>>();
   private readonly transferAllocations = new Map<string, Promise<string>>();
@@ -655,6 +657,41 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       case "page.fill":
         await this.fill(command, page, observer);
         return {};
+      case "page.element_snapshot":
+      case "page.element_click":
+      case "page.element_fill":
+      case "page.element_select":
+      case "page.element_press": {
+        const { loaderId, mainFrameId, documentGeneration } = page;
+        const fence = () => {
+          if (assertAuthority === undefined) {
+            throw new ContractErrorException("NOT_AUTHORIZED", "Element commands require a Space authority check");
+          }
+          assertAuthority();
+          if (Date.now() >= command.deadlineMs) {
+            throw new ContractErrorException("DEADLINE_EXCEEDED", "Element command deadline expired");
+          }
+          if (this.pages.get(page.pageId) !== page || page.lifecycleState !== "open" ||
+            page.documentGeneration !== documentGeneration || page.loaderId !== loaderId ||
+            page.mainFrameId !== mainFrameId || command.expectedDocumentGeneration !== documentGeneration) {
+            throw new ContractErrorException("REF_STALE", "The element's document changed");
+          }
+        };
+        fence();
+        if (command.method === "page.element_snapshot") {
+          const found = await this.elements.enumerate(this.connection, page, command, fence);
+          const snapshot = await this.accessibilitySnapshot(command, page, assertAuthority);
+          return {
+            result: {
+              page: this.pageSummary(page, command.spaceId, command.expectedRuntimeGeneration),
+              snapshot, ...found
+            }
+          };
+        }
+        return this.elements.act(this.connection, page, command, fence, {
+          observer, click: (x, y) => this.mouseClickAt(x, y, page.sessionId)
+        });
+      }
       case "page.frame_snapshot":
       case "page.frame_click":
       case "page.frame_fill": {
