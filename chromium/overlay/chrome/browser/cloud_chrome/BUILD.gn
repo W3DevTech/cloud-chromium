@@ -41,6 +41,23 @@ source_set("first_run_landing") {
   ]
 }
 
+# The browser actions behind chrome://cloud-chrome-onboarding.
+source_set("onboarding_actions") {
+  sources = [
+    "onboarding/onboarding_actions.cc",
+    "onboarding/onboarding_actions.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/webui/cloud_chrome_onboarding:mojo_bindings",
+  ]
+  deps = [
+    "//content/public/browser",
+    "//ui/base",
+    "//url",
+  ]
+}
+
 source_set("identity") {
   sources = [
     "identity/login_callback.cc",
@@ -809,6 +826,9 @@ if (!is_android) {
         "account/cloud_account_settings_browsertest.cc",
         "cloud_tabs/cloud_tab_browsertest.cc",
         "launcher/cloud_launcher_browsertest.cc",
+        "onboarding/fake_onboarding_actions.cc",
+        "onboarding/fake_onboarding_actions.h",
+        "onboarding/onboarding_page_browsertest.cc",
         "status/cloud_status_browsertest.cc",
         "sync/cloud_account_sync_browsertest.cc",
         "sync/cloud_tab_sync_browsertest.cc",
@@ -843,6 +863,7 @@ if (!is_android) {
       ":cloud_tabs",
       ":command_bar",
       ":launcher",
+      ":onboarding_actions",
       ":spaces",
       ":tab_sync",
       ":update",

@@ -1,0 +1,87 @@
+// Copyright 2026 The Cloud Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module cloud_chrome_onboarding.mojom;
+
+enum Platform { kLinux, kMac };
+enum SpaceTemplate { kPersonal, kWork, kStudy, kSideProject };
+enum SpaceResultCode { kCreated, kAlreadyCreated, kFailed, kBusy };
+enum ImportResult { kSucceeded, kFailed, kCancelled };
+enum DefaultBrowserState { kUnavailable, kNotDefault, kDefault };
+enum AnalyticsState { kUnavailable, kUnanswered, kSharing, kNotSharing };
+enum SyncChoice { kOpenTabs, kBookmarksAndHistory, kPasswords };
+
+struct ImportSource {
+  int32 id;  // Index in the handler's list.
+  string name;
+  bool is_bookmarks_file;
+  bool bookmarks;
+  bool history;
+  bool passwords;
+  bool form_data;
+  bool imported;
+};
+
+struct SpaceRequest {
+  SpaceTemplate template_id;
+  bool own_sign_ins;
+};
+
+struct SpaceResult {
+  SpaceTemplate template_id;
+  SpaceResultCode code;
+};
+
+struct CreatedSpace {
+  SpaceTemplate template_id;
+  bool own_sign_ins;
+};
+
+struct AccountState {
+  bool available;
+  bool signed_in;
+  bool in_progress;
+  bool sync_ready;
+  string email;
+  string error;
+  bool open_tabs;
+  bool bookmarks_and_history;
+  bool passwords;
+};
+
+struct OnboardingState {
+  Platform platform;
+  array<ImportSource> sources;
+  DefaultBrowserState default_browser;
+  bool spaces_available;
+  array<CreatedSpace> created_spaces;
+  bool cloud_browsing_enabled;
+  AccountState account;
+  AnalyticsState analytics;
+};
+
+interface PageHandlerFactory {
+  CreatePageHandler(pending_remote<Page> page,
+                    pending_receiver<PageHandler> handler);
+};
+
+// The page never sends a name, path or URL. Its input is still untrusted: the
+// handler checks source ids and drops duplicate templates.
+interface PageHandler {
+  GetState() => (OnboardingState state);
+  StartImport(int32 source_id);
+  SetDefaultBrowser() => (DefaultBrowserState state);
+  CreateSpaces(array<SpaceRequest> requests) => (array<SpaceResult> results);
+  SetCloudBrowsingEnabled(bool enabled) => (bool enabled_now);
+  SignIn();
+  CancelSignIn();
+  SetSyncChoice(SyncChoice choice, bool enabled) => (AccountState account);
+  SetAnalyticsEnabled(bool enabled) => (AnalyticsState state);
+  Finish();
+};
+
+interface Page {
+  OnImportFinished(int32 source_id, ImportResult result);
+  OnAccountChanged(AccountState account);
+};

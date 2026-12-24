@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Copyright 2026 The Cloud Chromium Authors
+     Use of this source code is governed by a BSD-style license that can be
+     found in the LICENSE file. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light">
+  <title>Welcome to Cloud Chromium</title>
+  <link rel="stylesheet" href="onboarding.css">
+  <script type="module" src="onboarding.js"></script>
+</head>
+<body>
+  <div class="layout">
+    <main class="column">
+      <div class="top">
+        <span class="brand">Cloud Chromium</span>
+        <span id="progress" class="muted"></span>
+      </div>
+      <nav id="rail" class="rail" aria-label="Steps"></nav>
+      <div class="middle">
+        <div id="step"></div>
+        <p id="status" class="status" aria-live="polite"></p>
+      </div>
+      <div id="actions" class="actions"></div>
+    </main>
+    <aside class="stage" aria-label="Preview">
+      <div class="stage-inner">
+        <p class="caption">Preview</p>
+        <div id="preview" class="card"></div>
+      </div>
+    </aside>
+  </div>
+</body>
+</html>

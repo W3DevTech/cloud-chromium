@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index c8b580b62400227c47a3f36b1383708f6da183f5..01aa8b9806310716ff0c1619fe8fbf3101f7e529 100644
+index c8b580b62400227c47a3f36b1383708f6da183f5..39d3c97276c93ff24e3d42e1268ba4f6822e55f5 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -211,6 +211,12 @@
@@ -21,7 +21,7 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..01aa8b9806310716ff0c1619fe8fbf31
      <message name="IDS_SETTINGS_CTRL_TAB_MRU" desc="Label for the checkbox which enables or disables switching between the two most recently used tabs with Ctrl+Tab.">
        Switch between two most recently used tabs with Ctrl+Tab
      </message>
-@@ -952,6 +958,151 @@
+@@ -952,6 +958,154 @@
        Please enter a shorter URL
      </message>
  
@@ -46,6 +46,9 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..01aa8b9806310716ff0c1619fe8fbf31
 +    </message>
 +    <message name="IDS_SETTINGS_LABS_CLOUD_BROWSING_STATUS_LINK" desc="Link text that opens the in-browser cloud browsing status page (chrome://cloud-chrome-status) to check what works.">
 +      Check cloud browsing status
++    </message>
++    <message name="IDS_SETTINGS_LABS_WELCOME_GUIDE_LINK" desc="Cloud Chromium: Link on the Labs settings page that opens the first-run welcome guide again.">
++      Show the welcome guide
 +    </message>
 +
 +    <!-- CloudChromium account page -->
@@ -375,7 +378,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..38ac31f72a50f2a595f60b016d9c64f1
      "//chrome/app:generated_resources",
      "//chrome/app/vector_icons",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..1f3c022a3a807b2f8cf5f9b5f6c781aa2b7fbbe3 100644
+index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..edd8ae3321e66815659c9915f8ab187617b77cd2 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -23,6 +23,7 @@
@@ -434,7 +437,7 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..1f3c022a3a807b2f8cf5f9b5f6c781aa
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1386,6 +1421,56 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1386,6 +1421,57 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
        {"performanceGeneralPageTitle",
         IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
@@ -488,10 +491,11 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..1f3c022a3a807b2f8cf5f9b5f6c781aa
 +       IDS_SETTINGS_LABS_CLOUD_BROWSING_DOCS_LINK},
 +      {"labsCloudBrowsingStatusLink",
 +       IDS_SETTINGS_LABS_CLOUD_BROWSING_STATUS_LINK},
++      {"labsWelcomeGuideLink", IDS_SETTINGS_LABS_WELCOME_GUIDE_LINK},
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
        {"memorySaverModeLabel",
-@@ -1462,6 +1547,22 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1462,6 +1548,22 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"cpuPerformanceTierUltra", IDS_SETTINGS_CPU_PERFORMANCE_TIER_ULTRA},
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);

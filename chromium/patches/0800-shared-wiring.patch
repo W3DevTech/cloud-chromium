@@ -95,7 +95,7 @@ index abee8d241a993c49deb55c27054ccdf465261a44..aa432776dd68f5d9f8738b374de7772c
            {NUM_TABS, plural,
            =1 {Move Tab to Another Window}
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 24b6bb06717957bece5a2cb75d2d82106de43b9f..3a6f04dffc188d0c56f9404cde1da5960e489016 100644
+index 24b6bb06717957bece5a2cb75d2d82106de43b9f..5d370cf97011710efaef211856c9a708a378ff96 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
 @@ -510,6 +510,10 @@ if (!is_android) {
@@ -118,16 +118,18 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..3a6f04dffc188d0c56f9404cde1da596
        "//chrome/browser/ui/webui/feedback",
        "//chrome/browser/ui/webui/feedback/report_unsafe_site:mojo_bindings",
        "//chrome/browser/ui/webui/history",
-@@ -1048,6 +1054,8 @@ source_set("core") {
+@@ -1048,6 +1054,10 @@ source_set("core") {
    }
  
    deps = [
++    "//chrome/browser/ui/webui/cloud_chrome_onboarding:cloud_chrome_onboarding",
++    "//chrome/browser/ui/webui/cloud_chrome_onboarding:mojo_bindings",
 +    "//chrome/browser/ui/webui/cloud_chrome_status:cloud_chrome_status",
 +    "//chrome/browser/ui/webui/cloud_chrome_status:mojo_bindings",
      ":active_use_util",
      ":after_startup_task_utils",
      ":bad_message",
-@@ -1108,6 +1116,13 @@ source_set("core") {
+@@ -1108,6 +1118,13 @@ source_set("core") {
      "//chrome/browser/browsing_data:constants",
      "//chrome/browser/btm",
      "//chrome/browser/component_updater",
@@ -141,7 +143,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..3a6f04dffc188d0c56f9404cde1da596
      "//chrome/browser/content_settings",
      "//chrome/browser/content_settings:content_settings_factory",
      "//chrome/browser/context_hub",
-@@ -1478,6 +1493,13 @@ source_set("core") {
+@@ -1478,6 +1495,13 @@ source_set("core") {
      ]
    }
  
@@ -155,7 +157,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..3a6f04dffc188d0c56f9404cde1da596
    if (is_android) {
      sources += [
        "after_startup_task_utils_android.cc",
-@@ -2349,6 +2371,7 @@ source_set("browser") {
+@@ -2349,6 +2373,7 @@ source_set("browser") {
      "//chrome/browser/btm",
      "//chrome/browser/btm:impl",
      "//chrome/browser/client_hints",
@@ -163,7 +165,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..3a6f04dffc188d0c56f9404cde1da596
      "//chrome/browser/collaboration:impl",
      "//chrome/browser/collaboration/comments:impl",
      "//chrome/browser/collaboration/messaging:impl",
-@@ -3181,6 +3204,7 @@ source_set("browser") {
+@@ -3181,6 +3206,7 @@ source_set("browser") {
        "//chrome/browser/ui/views:tab_modal_confirm_dialog_views",
        "//chrome/browser/ui/views/app_menu",
        "//chrome/browser/ui/views/app_menu:impl",
@@ -171,7 +173,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..3a6f04dffc188d0c56f9404cde1da596
        "//chrome/browser/ui/views/contextual_tasks",
        "//chrome/browser/ui/views/contextual_tasks:impl",
        "//chrome/browser/ui/views/data_sharing",
-@@ -3251,6 +3275,7 @@ source_set("browser") {
+@@ -3251,6 +3277,7 @@ source_set("browser") {
        "//chrome/browser/ui/webui/downloads",
        "//chrome/browser/ui/webui/drive_picker_host",
        "//chrome/browser/ui/webui/drive_picker_host/untrusted",
