@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cloud Chromium first run</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Space+Grotesk:wght@600&display=swap">
+<style>
+body{margin:0}
+a{color:#2f5bd3}a:hover{color:#1f3f99}
+button:focus-visible{outline:3px solid #141a2a;outline-offset:2px}
+@keyframes in{from{opacity:0;transform:translateY(12px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.in{animation:in .3s ease-out}
+.spin{animation:spin .8s linear infinite}
+@media (prefers-reduced-motion: reduce){.in,.spin{animation:none}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; display: flex; background: {{ wash }}; font-family: Inter, system-ui, sans-serif; color: #141a2a">
+<div style="width: 500px; box-sizing: border-box; padding: 28px 44px; display: flex; flex-direction: column; gap: 18px">
+<div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px"><span style="font-weight: 700">Cloud Chromium</span><span style="color: #465066">{{ progress }}</span></div>
+<div style="display: flex; gap: 4px"><sc-for list="{{ rail }}" as="r" hint-placeholder-count="7"><button type="button" aria-label="{{ r.name }}" onClick="{{ r.go }}" style="flex: 1; height: 44px; border: 0; background: transparent; padding: 0; cursor: pointer; display: flex; flex-direction: column; justify-content: center; gap: 6px; font: inherit; font-size: 11px; color: #141a2a"><span style="height: 4px; border-radius: 2px; background: {{ r.bar }}"></span>{{ r.short }}</button></sc-for></div>
+<div style="flex-grow: 1; display: flex; flex-direction: column; justify-content: center">
+<sc-if value="{{ s0 }}" hint-placeholder-val="{{ true }}">
+<div class="in" style="display: flex; flex-direction: column; gap: 14px">
+<h1 style="font-family: 'Space Grotesk', system-ui, sans-serif; font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0; letter-spacing: -0.01em">Bring your things over</h1>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #465066">Start with what you already have. Your old browser stays as it is.</p>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{ sources }}" as="t" hint-placeholder-count="4">
+<button type="button" aria-pressed="{{ t.on }}" onClick="{{ t.pick }}" style="min-height: 48px; border-radius: 12px; font: inherit; font-size: 14px; color: #141a2a; cursor: pointer; min-height: 64px; border: {{ t.border }}; background: {{ t.bg }}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 12.5px"><span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 7px; background: {{ t.dot }}; color: #ffffff; font-weight: 700; display: flex; align-items: center; justify-content: center">{{ t.letter }}</span>{{ t.label }}</button>
+</sc-for>
+</div><p style="margin: 0; font-size: 12.5px; line-height: 1.5; color: #465066">Coming from Chrome or Arc? Export your bookmarks there, then choose Bookmarks file.</p><div style="display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{ defaults }}" as="c" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{ c.on }}" onClick="{{ c.pick }}" style="min-height: 48px; border-radius: 12px; font: inherit; font-size: 14px; color: #141a2a; cursor: pointer; border: {{ c.border }}; background: {{ c.bg }}; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 14px; text-align: left"><span><span style="display: block; font-weight: 600">{{ c.label }}</span><span style="display: block; font-size: 12px; color: #465066">{{ c.hint }}</span></span><span aria-hidden="true" style="font-weight: 700">{{ c.mark }}</span></button>
+</sc-for>
+</div>
+</div>
+</sc-if><sc-if value="{{ s1 }}" hint-placeholder-val="{{ false }}">
+<div class="in" style="display: flex; flex-direction: column; gap: 14px">
+<h1 style="font-family: 'Space Grotesk', system-ui, sans-serif; font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0; letter-spacing: -0.01em">Give each part of life a Space</h1>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #465066">A Space is its own window of tabs and pinned sites. Pick the ones you want; switching takes one click.</p>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{ spaceChoices }}" as="c" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{ c.on }}" onClick="{{ c.pick }}" style="min-height: 48px; border-radius: 12px; font: inherit; font-size: 14px; color: #141a2a; cursor: pointer; border: {{ c.border }}; background: {{ c.bg }}; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 14px; text-align: left"><span><span style="display: block; font-weight: 600">{{ c.label }}</span><span style="display: block; font-size: 12px; color: #465066">{{ c.hint }}</span></span><span aria-hidden="true" style="font-weight: 700">{{ c.mark }}</span></button>
+</sc-for>
+</div>
+</div>
+</sc-if><sc-if value="{{ s2 }}" hint-placeholder-val="{{ false }}">
+<div class="in" style="display: flex; flex-direction: column; gap: 14px">
+<h1 style="font-family: 'Space Grotesk', system-ui, sans-serif; font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0; letter-spacing: -0.01em">Which account does each Space use?</h1>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #465066">Spaces can share your sign-ins, or keep their own. Separate means a second account on the same site, side by side.</p>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<sc-for list="{{ accounts }}" as="a" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; border-radius: 12px; background: rgba(255,255,255,0.6); padding: 6px 8px 6px 14px"><span style="font-weight: 600; font-size: 14px">{{ a.name }}</span>
+<sc-if value="{{ a.first }}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; color: #465066; padding-right: 8px">Your main sign-ins</span></sc-if>
+<sc-if value="{{ a.other }}" hint-placeholder-val="{{ true }}"><button type="button" aria-pressed="{{ a.separate }}" onClick="{{ a.flip }}" style="min-height: 44px; min-width: 190px; border-radius: 10px; border: {{ a.border }}; background: #ffffff; font: inherit; font-size: 13px; color: #141a2a; cursor: pointer">{{ a.mode }}</button></sc-if></div>
+</sc-for>
+</div>
+<p style="margin: 0; font-size: 12.5px; line-height: 1.5; color: #465066">Behind the scenes, separate sign-ins means a separate browser profile: its own cookies, history and extensions.</p>
+</div>
+</sc-if><sc-if value="{{ s3 }}" hint-placeholder-val="{{ false }}">
+<div class="in" style="display: flex; flex-direction: column; gap: 14px">
+<h1 style="font-family: 'Space Grotesk', system-ui, sans-serif; font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0; letter-spacing: -0.01em">Try switching</h1>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #465066">Click a Space in the preview. In the browser, hold ⌥ and tap S, or use the Spaces button at the top right.</p>
+<div role="status" style="border-radius: 12px; background: rgba(255,255,255,0.7); padding: 14px; font-size: 14px; line-height: 1.5">{{ switchMsg }}</div>
+<p style="margin: 0; font-size: 12.5px; line-height: 1.5; color: #465066">You can also drag a tab onto a Space to send it there, and drag Spaces to reorder them.</p>
+<button type="button" onClick="{{ toggleOverview }}" style="min-height: 48px; border-radius: 12px; font: inherit; font-size: 14px; color: #141a2a; cursor: pointer; border: 1px solid #9aa3b8; background: transparent">{{ overviewLabel }}</button>
+</div>
+</sc-if><sc-if value="{{ s4 }}" hint-placeholder-val="{{ false }}">
+<div class="in" style="display: flex; flex-direction: column; gap: 14px">
+<h1 style="font-family: 'Space Grotesk', system-ui, sans-serif; font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0; letter-spacing: -0.01em">Move a tab to the cloud</h1>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #465066">The page runs on a cloud computer and you keep using it here, in the same tab. No sign-in needed.</p>
+<sc-if value="{{ canMove }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ move }}" style="min-height: 48px; border-radius: 12px; font: inherit; font-size: 14px; color: #141a2a; cursor: pointer; border: 0; background: {{ strong }}; color: #ffffff; font-weight: 600">Move this tab to cloud</button></sc-if>
+<sc-if value="{{ moving }}" hint-placeholder-val="{{ false }}"><div role="status" style="min-height: 48px; display: flex; align-items: center; gap: 12px; font-size: 14px"><span aria-hidden="true" class="spin" style="width: 16px; height: 16px; border-radius: 8px; border: 2px solid #c5cbd8; border-top-color: {{ strong }}"></span>Starting the cloud. You can keep reading.</div></sc-if>
+<sc-if value="{{ moved }}" hint-placeholder-val="{{ false }}"><div role="status" style="border-radius: 12px; background: #e3f4ea; color: #14532d; padding: 12px 14px; font-weight: 600; font-size: 14px">Running in the cloud. Note the Cloud label by the address.</div><button type="button" onClick="{{ bringBack }}" style="min-height: 48px; border-radius: 12px; font: inherit; font-size: 14px; color: #141a2a; cursor: pointer; border: 1px solid #9aa3b8; background: transparent">Bring back to this Mac</button></sc-if>
+<p style="margin: 0; font-size: 12.5px; line-height: 1.5; color: #465066">Early access: a new browser has to be approved before its first cloud tab. Text you have typed on the page does not move with it.</p>
+</div>
+</sc-if><sc-if value="{{ s5 }}" hint-placeholder-val="{{ false }}">
+<div class="in" style="display: flex; flex-direction: column; gap: 14px">
+<h1 style="font-family: 'Space Grotesk', system-ui, sans-serif; font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0; letter-spacing: -0.01em">Keep devices in step</h1>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #465066">Optional. Sign in to see your open tabs on your other devices. Choose anything more yourself.</p>
+<button type="button" aria-pressed="{{ signed }}" onClick="{{ signIn }}" style="min-height: 48px; border-radius: 12px; font: inherit; font-size: 14px; color: #141a2a; cursor: pointer; border: 1px solid #141a2a; background: #ffffff; font-weight: 600">{{ signLabel }}</button>
+<sc-if value="{{ signed }}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{ syncs }}" as="c" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{ c.on }}" onClick="{{ c.pick }}" style="min-height: 48px; border-radius: 12px; font: inherit; font-size: 14px; color: #141a2a; cursor: pointer; border: {{ c.border }}; background: {{ c.bg }}; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 14px; text-align: left"><span><span style="display: block; font-weight: 600">{{ c.label }}</span><span style="display: block; font-size: 12px; color: #465066">{{ c.hint }}</span></span><span aria-hidden="true" style="font-weight: 700">{{ c.mark }}</span></button>
+</sc-for>
+</div></sc-if>
+</div>
+</sc-if><sc-if value="{{ s6 }}" hint-placeholder-val="{{ false }}">
+<div class="in" style="display: flex; flex-direction: column; gap: 14px">
+<h1 style="font-family: 'Space Grotesk', system-ui, sans-serif; font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0; letter-spacing: -0.01em">You're ready</h1>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #465066">Four shortcuts cover most of it.</p>
+<div style="display: flex; flex-direction: column; gap: 7px; font-size: 14px">
+<div style="display: flex; gap: 12px"><kbd style="min-width: 62px; font-family: inherit; font-weight: 700">⌘ T</kbd>Command bar: tabs and Spaces</div>
+<div style="display: flex; gap: 12px"><kbd style="min-width: 62px; font-family: inherit; font-weight: 700">⌥ S</kbd>Switch Space</div>
+<div style="display: flex; gap: 12px"><kbd style="min-width: 62px; font-family: inherit; font-weight: 700">⌘ ⇧ L</kbd>Hide or show the sidebar</div>
+<div style="display: flex; gap: 12px"><kbd style="min-width: 62px; font-family: inherit; font-weight: 700">⌘ L</kbd>Address bar</div>
+</div>
+<p style="margin: 0; font-size: 12.5px; line-height: 1.5; color: #465066">Developers: a script or agent can work in a cloud Space through our SDK and CLI, and you can take over at any time.</p>
+<div style="border-radius: 12px; background: rgba(255,255,255,0.7); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+<p style="margin: 0; font-size: 13px; line-height: 1.5"><strong>Share anonymous usage statistics?</strong> Feature counts and error codes. Never addresses, titles, searches or Space names.</p>
+<div style="display: flex; gap: 8px"><sc-for list="{{ stats }}" as="o" hint-placeholder-count="2"><button type="button" aria-pressed="{{ o.on }}" onClick="{{ o.pick }}" style="flex: 1; min-height: 44px; border-radius: 10px; border: {{ o.border }}; background: #ffffff; font: inherit; font-size: 13px; color: #141a2a; cursor: pointer">{{ o.label }}</button></sc-for></div>
+</div>
+</div>
+</sc-if>
+</div>
+<div style="display: flex; gap: 10px; align-items: center">
+<button type="button" aria-label="Back" onClick="{{ back }}" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid #9aa3b8; background: transparent; color: #141a2a; font: inherit; cursor: pointer">←</button>
+<button type="button" onClick="{{ next }}" style="min-width: 160px; height: 44px; border-radius: 22px; border: 0; background: #141a2a; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">{{ primary }}</button>
+<sc-if value="{{ canSkip }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ next }}" style="height: 44px; padding: 0 18px; border-radius: 22px; border: 0; background: transparent; color: #465066; font: inherit; cursor: pointer">Skip</button></sc-if>
+</div>
+</div>
+<div style="flex-grow: 1; box-sizing: border-box; padding: 20px 20px 20px 0; display: flex">
+<div style="flex-grow: 1; border-radius: 24px; background: rgba(255,255,255,0.55); display: flex; align-items: center; justify-content: center">
+<div style="width: 720px; height: 520px; border-radius: 16px; background: {{ side }}; box-shadow: 0 24px 60px rgba(20,26,42,0.18); box-sizing: border-box; overflow: hidden">
+<sc-if value="{{ overview }}" hint-placeholder-val="{{ false }}">
+<div class="in" style="width: 720px; height: 520px; box-sizing: border-box; padding: 40px; display: flex; flex-direction: column; justify-content: center; gap: 20px">
+<div style="text-align: center; font-size: 13px; color: #465066">{{ countLabel }}</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px">
+<sc-for list="{{ spaces }}" as="sp" hint-placeholder-count="3">
+<button type="button" onClick="{{ sp.open }}" style="display: flex; flex-direction: column; gap: 8px; border: 0; background: transparent; padding: 0; font: inherit; color: #141a2a; cursor: pointer">
+<span style="height: 130px; border-radius: 12px; border: {{ sp.ring }}; background: #ffffff; display: flex; overflow: hidden"><span style="width: 26%; background: {{ sp.tint }}"></span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 8px; padding: 14px; text-align: left"><span style="font-size: 13px; font-weight: 700">{{ sp.page }}</span><span style="height: 7px; width: 80%; border-radius: 4px; background: #e6e9f0"></span><span style="height: 7px; width: 62%; border-radius: 4px; background: #e6e9f0"></span><span style="font-size: 12px; color: #465066">{{ sp.account }}</span></span></span>
+<span style="display: flex; justify-content: space-between; font-size: 13px"><span style="font-weight: 600">{{ sp.name }}</span><span style="color: #465066">{{ sp.profile }}</span></span>
+</button>
+</sc-for>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ browserView }}" hint-placeholder-val="{{ true }}">
+<div class="in" style="width: 720px; height: 520px; box-sizing: border-box; padding: 10px; display: flex; gap: 10px; font-size: 12.5px">
+<div style="width: 176px; display: flex; flex-direction: column; gap: 7px">
+<div style="height: 28px; display: flex; align-items: center; gap: 14px; padding: 0 6px"><span style="width: 14px; height: 12px; border: 1.5px solid #141a2a; border-radius: 3px"></span><svg width="18" height="14" viewBox="0 0 24 18" fill="none" stroke="#141a2a" stroke-width="2" aria-hidden="true"><path d="M7 16h11a4 4 0 0 0 .5-8A6 6 0 0 0 7 7a4.5 4.5 0 0 0 0 9z"></path></svg></div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; min-height: 34px"><sc-for list="{{ pins }}" as="p" hint-placeholder-count="3"><span style="height: 34px; border-radius: 9px; background: rgba(255,255,255,0.65); display: flex; align-items: center; justify-content: center"><span style="width: 18px; height: 18px; border-radius: 5px; background: {{ p.dot }}; color: #ffffff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center">{{ p.letter }}</span></span></sc-for></div>
+<div style="background: #ffffff; border-radius: 10px; padding: 8px 10px; display: flex; gap: 8px; align-items: center"><sc-if value="{{ moved }}" hint-placeholder-val="{{ false }}"><svg width="15" height="12" viewBox="0 0 24 18" fill="none" stroke="#141a2a" stroke-width="2.4" aria-hidden="true"><path d="M7 16h11a4 4 0 0 0 .5-8A6 6 0 0 0 7 7a4.5 4.5 0 0 0 0 9z"></path></svg></sc-if>{{ cur.page }}</div>
+<sc-for list="{{ cur.others }}" as="o" hint-placeholder-count="2"><div style="padding: 6px 10px">{{ o.title }}</div></sc-for>
+<div style="flex-grow: 1"></div>
+<div style="text-align: center; font-weight: 600">{{ cur.name }}</div>
+<div style="height: 34px; border-radius: 17px; background: rgba(255,255,255,0.65); display: flex; align-items: center; justify-content: center; font-size: 18px">+</div>
+</div>
+<div style="flex-grow: 1; border-radius: 10px; background: #ffffff; display: flex; flex-direction: column; overflow: hidden">
+<div style="height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-bottom: 1px solid #e6e9f0; color: #465066"><span>←</span><span>→</span><span>↻</span><span style="flex-grow: 1; background: #f1f3f8; border-radius: 14px; padding: 6px 12px">{{ cur.url }}</span><sc-if value="{{ moved }}" hint-placeholder-val="{{ false }}"><span class="in" style="background: {{ side }}; color: #141a2a; border-radius: 14px; padding: 6px 12px; font-weight: 600">Cloud</span></sc-if><button type="button" aria-label="Show all Spaces" onClick="{{ showOverview }}" style="width: 30px; height: 30px; border-radius: 15px; border: 1px solid #9aa3b8; background: #ffffff; cursor: pointer; color: #141a2a">▦</button></div>
+<div style="padding: 22px; display: flex; flex-direction: column; gap: 14px">
+<div style="height: 160px; border-radius: 10px; background: {{ cur.tint }}"></div>
+<div style="font-size: 20px; font-weight: 700">{{ cur.page }}</div>
+<div style="font-size: 13px; color: #465066">{{ cur.account }}</div>
+<div style="height: 9px; width: 90%; border-radius: 5px; background: #e6e9f0"></div>
+<div style="height: 9px; width: 74%; border-radius: 5px; background: #e6e9f0"></div>
+</div>
+</div>
+</div>
+</sc-if>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+state = { step: 0, source: null, isDefault: false, chosen: ['Personal', 'Work'], separate: { Work: true }, current: 'Personal', overview: false, switched: false, move: 'no', signed: false, syncs: { tabs: true }, stats: null };
+componentWillUnmount() { clearTimeout(this.timer); }
+renderVals() {
+const s = this.state;
+const set = (o) => this.setState(o);
+const look = (on) => ({ on: on, border: on ? '2px solid #141a2a' : '1px solid #c5cbd8', bg: on ? '#ffffff' : 'rgba(255,255,255,0.55)', mark: on ? '✓' : '' });
+const all = {
+Personal: { tint: '#d3e3fd', wash: '#eef4ff', strong: '#2f5bd3', url: 'mail.example', page: 'Inbox', who: 'you@home.example', others: ['Trail map', 'Recipes'], pins: [['M','#b3362c'],['C','#2f5bd3'],['U','#1f6b45']], hint: 'Mail, plans and everyday browsing' },
+Work: { tint: '#d5e8dc', wash: '#eef6f1', strong: '#1f6b45', url: 'mail.example', page: 'Work inbox', who: 'you@company.example', others: ['Team board', 'Roadmap'], pins: [['M','#b3362c'],['D','#12667a'],['H','#5a41a8']], hint: 'Company accounts and documents' },
+Study: { tint: '#f1e2c6', wash: '#faf4e8', strong: '#8a5a10', url: 'library.example', page: 'Reading list', who: 'you@school.example', others: ['Lecture notes', 'Citations'], pins: [['L','#8a5a10'],['D','#12667a']], hint: 'Courses, research and notes' },
+'Side project': { tint: '#e2dcf5', wash: '#f4f2fc', strong: '#5a41a8', url: 'code.example', page: 'Pull requests', who: 'you@project.example', others: ['Docs', 'Deploy log'], pins: [['K','#141a2a'],['D','#12667a']], hint: 'Code, docs and dashboards' }
+};
+const names = Object.keys(all).filter((k) => s.chosen.includes(k));
+const main = names[0];
+const current = names.includes(s.current) ? s.current : main;
+const isSep = (k) => k !== main && !!s.separate[k];
+const info = (k) => ({ name: k, ...all[k], profile: isSep(k) ? k + ' profile' : main + ' profile', account: 'Signed in as ' + (isSep(k) ? all[k].who : all[main].who) });
+const c = info(current);
+const open = (k) => () => set({ current: k, switched: true, overview: false, move: 'no' });
+const spaces = names.map((k) => ({ ...info(k), ring: k === current ? '3px solid ' + all[k].strong : '1px solid #c5cbd8', open: open(k) }));
+const spaceChoices = Object.keys(all).map((k) => { const on = s.chosen.includes(k); return { label: k, hint: all[k].hint, ...look(on), pick: () => { const nx = on ? s.chosen.filter((x) => x !== k) : s.chosen.concat(k); if (nx.length) set({ chosen: nx }); } }; });
+const accounts = names.map((k) => ({ name: k, first: k === main, other: k !== main, separate: isSep(k), mode: isSep(k) ? 'Its own sign-ins' : 'Same as ' + main, border: isSep(k) ? '2px solid #141a2a' : '1px solid #c5cbd8', flip: () => set({ separate: { ...s.separate, [k]: !s.separate[k] } }) }));
+const sources = [['Safari','S','#2f5bd3'],['Firefox','F','#b4530a'],['Bookmarks file','B','#3c4761'],['Start fresh','+','#141a2a']].map((b) => ({ label: b[0], letter: b[1], dot: b[2], ...look(s.source === b[0]), pick: () => set({ source: b[0] }) }));
+const defaults = [{ label: 'Make this my default browser', hint: 'Off unless you choose it', ...look(s.isDefault), pick: () => set({ isDefault: !s.isDefault }) }];
+const syncs = [['tabs','Open tabs','On when you sign in'],['marks','Bookmarks and history','Off until you turn it on'],['pass','Passwords','Off until you turn it on']].map((x) => ({ label: x[1], hint: x[2], ...look(!!s.syncs[x[0]]), pick: () => set({ syncs: { ...s.syncs, [x[0]]: !s.syncs[x[0]] } }) }));
+const stats = [['share','Share statistics'],['no','No thanks']].map((x) => ({ label: x[1], on: s.stats === x[0], border: s.stats === x[0] ? '2px solid #141a2a' : '1px solid #c5cbd8', pick: () => set({ stats: x[0] }) }));
+const n = s.step;
+const titles = [['Import','Bring your things over'],['Spaces','Choose your Spaces'],['Accounts','Accounts for each Space'],['Switch','Try switching'],['Cloud','Move a tab to the cloud'],['Sync','Keep devices in step'],['Ready','Ready']];
+const go = (to) => { clearTimeout(this.timer); const t = Math.max(0, Math.min(6, to)); set({ step: t, overview: t === 3, move: s.move === 'moving' ? 'no' : s.move }); };
+const rail = titles.map((t, i) => ({ short: t[0], name: 'Go to step: ' + t[1], bar: i <= n ? '#141a2a' : '#c5cbd8', go: () => go(i) }));
+const overview = n === 1 || n === 2 || s.overview;
+let primary = 'Continue';
+if (n === 0 && s.source && s.source !== 'Start fresh') primary = 'Import from ' + (s.source === 'Bookmarks file' ? 'file' : s.source);
+if (n === 1) primary = 'Create ' + names.length + (names.length === 1 ? ' Space' : ' Spaces');
+if (n === 6) primary = 'Start browsing';
+const o = { sources: sources, defaults: defaults, spaceChoices: spaceChoices, accounts: accounts, spaces: spaces, syncs: syncs, stats: stats, rail: rail,
+cur: { name: c.name, page: c.page, url: c.url, tint: c.tint, account: c.account, others: c.others.map((t) => ({ title: t })) },
+pins: c.pins.map((p) => ({ letter: p[0], dot: p[1] })),
+side: c.tint, wash: c.wash, strong: c.strong,
+overview: overview, browserView: !overview, countLabel: names.length + (names.length === 1 ? ' Space' : ' Spaces'),
+overviewLabel: s.overview ? 'Back to the window' : 'Show all Spaces', toggleOverview: () => set({ overview: !s.overview }), showOverview: () => set({ overview: true }),
+switchMsg: s.switched ? 'You are in ' + current + '. ' + c.account + '. Its tabs and pinned sites came with it.' : 'Pick a different Space in the preview.',
+progress: (n + 1) + ' of 7', primary: primary, canSkip: n < 6,
+next: n === 6 ? () => set({ step: 0, source: null, isDefault: false, chosen: ['Personal','Work'], separate: { Work: true }, current: 'Personal', overview: false, switched: false, move: 'no', signed: false, syncs: { tabs: true }, stats: null }) : () => go(n + 1),
+back: () => go(n - 1),
+canMove: s.move === 'no', moving: s.move === 'moving', moved: s.move === 'yes',
+move: () => { set({ move: 'moving' }); this.timer = setTimeout(() => set({ move: 'yes' }), 1800); },
+bringBack: () => set({ move: 'no' }),
+signed: s.signed, signIn: () => set({ signed: true }), signLabel: s.signed ? 'Signed in (simulated)' : 'Sign in (simulated)' };
+for (let i = 0; i < 7; i++) o['s' + i] = n === i;
+return o;
+}
+}
+</script>
+</body>
+</html>
