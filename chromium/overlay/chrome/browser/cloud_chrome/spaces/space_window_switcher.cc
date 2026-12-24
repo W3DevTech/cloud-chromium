@@ -564,10 +564,24 @@ void SpaceWindowSwitcher::SetCloseConfirmationResponseForTesting(
 std::u16string SpaceWindowSwitcher::GetName(
     BrowserWindowInterface* window) const {
   auto it = state_.find(window);
-  if (it == state_.end() || it->second.name.empty()) {
+  if (it == state_.end()) {
     return kDefaultSpaceName;
   }
-  return it->second.name;
+  if (!it->second.name.empty()) {
+    return it->second.name;
+  }
+  // Read when asked for, so it does not matter whether the switcher or the
+  // registry saw a restored window first.
+  std::u16string saved =
+      name_loader_ ? name_loader_.Run(window) : std::u16string();
+  return saved.empty() ? kDefaultSpaceName : saved;
+}
+
+bool SpaceWindowSwitcher::HasName(BrowserWindowInterface* window) const {
+  auto it = state_.find(window);
+  return it != state_.end() &&
+         (!it->second.name.empty() ||
+          (name_loader_ && !name_loader_.Run(window).empty()));
 }
 
 void SpaceWindowSwitcher::SetName(BrowserWindowInterface* window,
@@ -577,7 +591,15 @@ void SpaceWindowSwitcher::SetName(BrowserWindowInterface* window,
     return;
   }
   it->second.name = std::move(name);
+  if (name_saver_) {
+    name_saver_.Run(window, it->second.name);
+  }
   NotifyChanged();
+}
+
+void SpaceWindowSwitcher::SetNameStore(NameLoader loader, NameSaver saver) {
+  name_loader_ = std::move(loader);
+  name_saver_ = std::move(saver);
 }
 
 gfx::ImageSkia SpaceWindowSwitcher::GetThumbnail(

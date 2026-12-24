@@ -372,10 +372,10 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..2bdbe3dca841f3804981e633c0c703fa
        custom_form_control_script_index_;
  #endif  // !BUILDFLAG(IS_ANDROID)
 diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
-index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..4fc7a02ae43491aa04754f7fe19cf17847206097 100644
+index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..3a3bd2e41ed15bfc7981acbe7ae2a1b365ea27d7 100644
 --- a/chrome/browser/prefs/BUILD.gn
 +++ b/chrome/browser/prefs/BUILD.gn
-@@ -57,10 +57,15 @@ source_set("impl") {
+@@ -57,10 +57,16 @@ source_set("impl") {
    ]
  
    deps = [
@@ -387,15 +387,16 @@ index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..4fc7a02ae43491aa04754f7fe19cf178
      "//chrome/browser:browser_process_impl",
 +    "//chrome/browser/cloud_chrome:account",
 +    "//chrome/browser/cloud_chrome:analytics",
++    "//chrome/browser/cloud_chrome:onboarding_actions",
 +    "//chrome/browser/cloud_chrome:spaces",
      "//chrome/browser:chrome_content_browser_client",
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 9a3e612b5203b112d7aa874489940a4b32c2bce7..0d90dc96aafd24d41e2e55251e429f1d84b2f686 100644
+index 9a3e612b5203b112d7aa874489940a4b32c2bce7..af4e3c2b397cecdcd1034a4936aa0ff835a740aa 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -26,6 +26,15 @@
+@@ -26,6 +26,16 @@
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/accessibility/prefers_default_scrollbar_styles_prefs.h"
  #include "chrome/browser/browser_process_impl.h"
@@ -404,6 +405,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..0d90dc96aafd24d41e2e55251e429f1d
 +#include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
 +#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "chrome/browser/cloud_chrome/onboarding/space_setup.h"
 +#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 +#include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
 +#include "chrome/browser/cloud_chrome/update/cloud_update_service.h"
@@ -411,12 +413,13 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..0d90dc96aafd24d41e2e55251e429f1d
  #include "chrome/browser/chrome_content_browser_client.h"
  #include "chrome/browser/component_updater/component_updater_prefs.h"
  #include "chrome/browser/context_hub/prefs.h"
-@@ -1835,6 +1844,18 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1835,6 +1845,19 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    autofill::prefs::RegisterLocalStatePrefs(registry);
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
 +#if !BUILDFLAG(IS_ANDROID)
 +  cloud_chrome::spaces::SpaceBrowserService::RegisterLocalStatePrefs(registry);
++  cloud_chrome::onboarding::SpaceSetup::RegisterLocalStatePrefs(registry);
 +  cloud_chrome::update::CloudUpdateService::RegisterLocalStatePrefs(registry);
 +  // Usage statistics: off, unanswered, no id, until the person says yes.
 +  cloud_chrome::analytics::RegisterLocalStatePrefs(registry);
@@ -430,7 +433,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..0d90dc96aafd24d41e2e55251e429f1d
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -2150,7 +2171,23 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -2150,7 +2173,23 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  // Register prefs applicable to all profiles.
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {

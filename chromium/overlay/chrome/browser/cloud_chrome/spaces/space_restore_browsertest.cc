@@ -11,12 +11,21 @@
 // restored windows. Only the Space layout is covered here; Labs off stays stock
 // Chromium (see space_layout_browsertest.cc).
 
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
 #include <vector>
 
 #include "base/command_line.h"
 #include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/cloud_chrome/onboarding/space_setup.h"
+#include "chrome/browser/cloud_chrome/spaces/space_registry.h"
+#include "chrome/browser/ui/browser_live_tab_context.h"
+#include "chrome/test/base/ui_test_utils.h"
+#include "components/sessions/core/session_types.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 #include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
 #include "chrome/browser/global_features.h"
@@ -352,6 +361,92 @@ IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
   EXPECT_EQ(1, second_tabs->IndexOfFirstNonPinnedTab());
   EXPECT_EQ(GURL(kSpaceBPinOne), second_tabs->GetWebContentsAt(0)->GetURL());
   EXPECT_TRUE(second_tabs->IsTabPinned(0));
+}
+
+// Names given to Spaces come back with their windows.
+IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest, PRE_SpaceNamesSurviveRestart) {
+  RestoreLastSessionOnRestart(browser()->GetProfile());
+
+  BrowserWindowInterface* first = browser();
+  BrowserWindowInterface* second = CreateSpace(first->GetProfile());
+  switcher()->SetName(first, u"Alpha");
+  switcher()->SetName(second, u"Beta");
+  switcher()->SwitchTo(first);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return switcher()->visible_space() == first && first->IsActive();
+  }));
+  FlushSession(browser()->GetProfile());
+}
+
+IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest, SpaceNamesSurviveRestart) {
+  WaitUntilSettled(switcher(), /*expected_spaces=*/2);
+  std::vector<BrowserWindowInterface*> spaces = switcher()->GetSpaces();
+  ASSERT_EQ(2u, spaces.size());
+  EXPECT_EQ(u"Alpha", switcher()->GetName(spaces[0]));
+  EXPECT_EQ(u"Beta", switcher()->GetName(spaces[1]));
+}
+
+// A closed Space window that is reopened has its name again.
+IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest, ReopenedSpaceKeepsItsName) {
+  SpaceBrowserService* service =
+      g_browser_process->GetFeatures()->space_browser_service();
+  Profile* profile = browser()->GetProfile();
+  BrowserWindowInterface* second = CreateSpace(profile);
+  switcher()->SetName(second, u"Gamma");
+  const std::optional<std::string> space_id =
+      service->GetSpaceForWindow(second);
+  ASSERT_TRUE(space_id);
+  const std::map<std::string, std::string> extra_data =
+      BrowserLiveTabContext::From(second)->GetExtraDataForWindow();
+
+  CloseBrowserSynchronously(second);
+  ASSERT_FALSE(service->registry()->Find(*space_id));
+  ASSERT_TRUE(BrowserLiveTabContext::Create(
+      profile, sessions::SessionWindow::TYPE_NORMAL, /*app_name=*/"",
+      /*bounds=*/gfx::Rect(), ui::mojom::WindowShowState::kDefault,
+      /*workspace=*/"", /*user_title=*/"", extra_data));
+  BrowserWindowInterface* restored = nullptr;
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    restored = service->registry()->GetBrowserWindow(*space_id);
+    return restored != nullptr;
+  }));
+  EXPECT_EQ(u"Gamma", switcher()->GetName(restored));
+}
+
+// Spaces made by the first-run page, one with its own sign-ins, both come back
+// after a quit: each profile involved reopens its last session.
+IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest,
+                       PRE_SpacesOfTwoProfilesReopen) {
+  namespace mojom = cloud_chrome_onboarding::mojom;
+  std::vector<mojom::SpaceRequestPtr> requests;
+  requests.push_back(
+      mojom::SpaceRequest::New(mojom::SpaceTemplate::kPersonal, false));
+  requests.push_back(
+      mojom::SpaceRequest::New(mojom::SpaceTemplate::kWork, true));
+  base::test::TestFuture<std::vector<mojom::SpaceResultPtr>> results;
+  onboarding::SpaceSetup::Get()->CreateSpaces(
+      browser(), browser()->GetProfile(), std::move(requests),
+      results.GetCallback());
+  ASSERT_EQ(2u, results.Get().size());
+  ASSERT_EQ(2u, switcher()->GetSpaces().size());
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return switcher()->visible_space() ==
+           static_cast<BrowserWindowInterface*>(browser());
+  }));
+  for (BrowserWindowInterface* space : switcher()->GetSpaces()) {
+    FlushSession(space->GetProfile());
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(SpaceRestoreBrowserTest, SpacesOfTwoProfilesReopen) {
+  WaitUntilSettled(switcher(), /*expected_spaces=*/2);
+  std::vector<BrowserWindowInterface*> spaces = switcher()->GetSpaces();
+  ASSERT_EQ(2u, spaces.size());
+  EXPECT_NE(spaces[0]->GetProfile(), spaces[1]->GetProfile());
+  std::set<std::u16string> names = {switcher()->GetName(spaces[0]),
+                                    switcher()->GetName(spaces[1])};
+  EXPECT_EQ((std::set<std::u16string>{u"Personal", u"Work"}), names);
+  EXPECT_EQ(1, VisibleSpaceCount());
 }
 
 }  // namespace cloud_chrome::spaces

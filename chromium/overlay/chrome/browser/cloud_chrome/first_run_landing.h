@@ -9,11 +9,13 @@
 
 namespace cloud_chrome {
 
+// The built-in first-run onboarding page.
+inline constexpr char kOnboardingUrl[] = "chrome://cloud-chrome-onboarding/";
+
 // The page Cloud Chromium opens as the first tab of the very first launch of a
-// user data dir, so a new user learns what the browser adds over stock
+// user data dir, so a new user can set up what the browser adds over stock
 // Chromium. It is shown once per user data dir, regardless of the Labs state.
-// A release that ships this tab must wait until the site is live at this URL.
-inline constexpr char kFirstRunLandingUrl[] = "https://cloudchromium.w3dev.app/";
+inline constexpr const char* kFirstRunLandingUrl = kOnboardingUrl;
 
 // Returns the URL to open as the first-run landing tab: the value of the
 // --cloudchromium-first-run-url command-line override when it holds a valid

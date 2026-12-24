@@ -135,9 +135,20 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
     return close_confirmation_count_;
   }
 
-  // Display name; "Space" unless renamed. Names live for the session.
+  // Display name; "Space" unless renamed.
   std::u16string GetName(BrowserWindowInterface* window) const;
   void SetName(BrowserWindowInterface* window, std::u16string name);
+  // Whether `window`'s Space was given a name (now or before a restart).
+  bool HasName(BrowserWindowInterface* window) const;
+
+  // Where names are kept between sessions. The loader returns "" for a Space
+  // without a saved name; the saver gets "" to forget one. Without them names
+  // live for the session only.
+  using NameLoader =
+      base::RepeatingCallback<std::u16string(BrowserWindowInterface*)>;
+  using NameSaver = base::RepeatingCallback<void(BrowserWindowInterface*,
+                                                 const std::u16string&)>;
+  void SetNameStore(NameLoader loader, NameSaver saver);
 
   // Last captured frame of a Space, used for overview thumbnails of hidden
   // Spaces. Empty until a frame has been captured.
@@ -283,6 +294,8 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   int close_confirmation_count_ = 0;
   std::set<raw_ptr<BrowserWindowInterface>> closing_confirmations_;
   WakeHiddenSpaceCallback wake_callback_;
+  NameLoader name_loader_;
+  NameSaver name_saver_;
   base::RepeatingClosureList change_callbacks_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       browser_collection_observation_{this};

@@ -9,8 +9,10 @@
 
 #include "base/functional/bind.h"
 #include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
+#include "chrome/browser/cloud_chrome/first_run_landing.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
 #include "components/tabs/public/tab_interface.h"
@@ -46,6 +48,29 @@ constexpr char16_t kYouChoose[] =
 constexpr char16_t kShareLabel[] = u"Share statistics";
 constexpr char16_t kNoThanksLabel[] = u"No thanks";
 constexpr char16_t kLinkLabel[] = u"What is collected and how it is handled";
+
+// Whether any tab of any window shows the first-run page. It asks the same
+// question itself, and another tab is active during its sign-in.
+bool IsOnboardingOpen() {
+  const GURL onboarding(cloud_chrome::kOnboardingUrl);
+  bool open = false;
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [&](BrowserWindowInterface* window) {
+        if (TabListInterface* tabs = TabListInterface::From(window)) {
+          for (tabs::TabInterface* tab : tabs->GetAllTabs()) {
+            content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+            if (!contents) {
+              continue;
+            }
+            const GURL& url = contents->GetLastCommittedURL();
+            open |= url.SchemeIs(onboarding.scheme()) &&
+                    url.host() == onboarding.host();
+          }
+        }
+        return !open;
+      });
+  return open;
+}
 
 }  // namespace
 
@@ -146,6 +171,10 @@ void AnalyticsPromptController::Schedule(base::TimeDelta delay) {
 
 void AnalyticsPromptController::TryShow() {
   if (!service_->ShouldAsk() || HasOpenDialog()) {
+    return;
+  }
+  if (IsOnboardingOpen()) {
+    Schedule(retry_delay_);
     return;
   }
   BrowserWindowInterface* browser =

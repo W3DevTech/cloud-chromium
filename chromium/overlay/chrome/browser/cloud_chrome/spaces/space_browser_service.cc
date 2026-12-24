@@ -30,6 +30,7 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "content/public/browser/web_contents.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "ui/base/base_window.h"
 
 namespace cloud_chrome::spaces {
@@ -37,6 +38,9 @@ namespace cloud_chrome::spaces {
 namespace {
 
 constexpr char kLocalSpacesPref[] = "cloud_chrome.local_spaces";
+// Names given to Spaces, oldest first: {id, name}. They stay on this computer.
+constexpr char kSpaceNamesPref[] = "cloud_chrome.space_names";
+constexpr size_t kMaxSpaceNames = 100;
 constexpr char kNativeSpaceBindingsPref[] =
     "cloud_chrome.native_space_bindings";
 
@@ -89,6 +93,11 @@ SpaceWindowSwitcher* SpaceBrowserService::window_switcher() {
     // would act on stale frames.
     window_switcher_->SetKeepLiveCallback(base::BindRepeating(
         &SpaceBrowserService::ShouldKeepSpaceLive, base::Unretained(this)));
+    window_switcher_->SetNameStore(
+        base::BindRepeating(&SpaceBrowserService::LoadSpaceName,
+                            base::Unretained(this)),
+        base::BindRepeating(&SpaceBrowserService::SaveSpaceName,
+                            base::Unretained(this)));
     keep_live_lease_subscription_ =
         control_leases_.RegisterOnChanged(base::BindRepeating(
             &SpaceWindowSwitcher::UpdateKeepLive,
@@ -220,12 +229,70 @@ void SpaceBrowserService::RemoveLocalSpace(std::string_view space_id) {
   native_command_consumers_.erase(std::string(space_id));
   local_spaces_.erase(entry);
   PersistLocalSpaces();
+  if (g_browser_process && g_browser_process->local_state()) {
+    ScopedListPrefUpdate names(g_browser_process->local_state(),
+                               kSpaceNamesPref);
+    names->EraseIf([&](const base::Value& value) {
+      const std::string* id =
+          value.is_dict() ? value.GetDict().FindString("id") : nullptr;
+      return id && *id == space_id;
+    });
+  }
+}
+
+std::u16string SpaceBrowserService::LoadSpaceName(
+    BrowserWindowInterface* window) const {
+  const std::optional<std::string> space_id = GetSpaceForWindow(window);
+  if (!space_id || !g_browser_process || !g_browser_process->local_state()) {
+    return std::u16string();
+  }
+  for (const base::Value& value :
+       g_browser_process->local_state()->GetList(kSpaceNamesPref)) {
+    const base::DictValue* entry = value.GetIfDict();
+    const std::string* id = entry ? entry->FindString("id") : nullptr;
+    if (id && *id == *space_id) {
+      const std::string* name = entry->FindString("name");
+      return name ? base::UTF8ToUTF16(*name) : std::u16string();
+    }
+  }
+  return std::u16string();
+}
+
+void SpaceBrowserService::SaveSpaceName(BrowserWindowInterface* window,
+                                        const std::u16string& name) {
+  const std::optional<std::string> space_id = GetSpaceForWindow(window);
+  if (!space_id || !g_browser_process || !g_browser_process->local_state()) {
+    return;
+  }
+  ScopedListPrefUpdate names(g_browser_process->local_state(), kSpaceNamesPref);
+  names->EraseIf([&](const base::Value& value) {
+    const std::string* id =
+        value.is_dict() ? value.GetDict().FindString("id") : nullptr;
+    return !id || *id == *space_id;
+  });
+  if (name.empty()) {
+    return;
+  }
+  names->Append(base::DictValue()
+                    .Set("id", *space_id)
+                    .Set("name", base::UTF16ToUTF8(name)));
+  // A closed window keeps its name, because reopening it restores its id. Only
+  // a long list is trimmed, oldest first, sparing the Spaces that are open.
+  for (size_t i = 0; i < names->size() && names->size() > kMaxSpaceNames;) {
+    const std::string* id = (*names)[i].GetDict().FindString("id");
+    if (id && registry_.GetBrowserWindow(*id)) {
+      ++i;
+    } else {
+      names->erase(names->begin() + i);
+    }
+  }
 }
 
 void SpaceBrowserService::RegisterLocalStatePrefs(
     PrefRegistrySimple* registry) {
   registry->RegisterListPref(kLocalSpacesPref);
   registry->RegisterListPref(kNativeSpaceBindingsPref);
+  registry->RegisterListPref(kSpaceNamesPref);
 }
 
 void SpaceBrowserService::LoadLocalSpaces() {

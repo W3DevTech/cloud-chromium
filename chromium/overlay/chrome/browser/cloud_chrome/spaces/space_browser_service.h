@@ -197,6 +197,10 @@ class SpaceBrowserService {
   void RestoreLocalSpaceProfiles();
   bool KeepLocalSpaceProfileAlive(std::string_view space_id, Profile* profile);
   std::string GetLocalSpaceName(std::string_view space_id) const;
+  // Space names in Local State, by Space id.
+  std::u16string LoadSpaceName(BrowserWindowInterface* window) const;
+  void SaveSpaceName(BrowserWindowInterface* window,
+                     const std::u16string& name);
   // Prunes bindings for window-scoped Spaces the registry dropped.
   void OnRegistryChanged();
 

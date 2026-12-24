@@ -42,6 +42,8 @@ source_set("cloud_chrome") {
     "//base",
     "//chrome/browser/cloud_chrome:agent_control",
     "//chrome/browser/cloud_chrome:analytics",
+    "//chrome/browser/cloud_chrome:first_run_landing",
+    "//chrome/browser/tab_list",
     "//chrome/browser/cloud_chrome:command_bar",
     "//chrome/browser/cloud_chrome:spaces",
     "//chrome/browser/ui/tabs",
