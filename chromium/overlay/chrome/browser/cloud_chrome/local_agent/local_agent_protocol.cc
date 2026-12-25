@@ -301,8 +301,11 @@ Admission Admit(std::string_view method,
   if (phase == agent_control::Phase::kHandedBack) {
     // Asking the person to take over again is always allowed, as the control
     // plane allows it.
+    // So is answering a dialog: a page that waits cannot be looked at, so
+    // the look could never come first.
     if (!ends_or_reads_task && method != "task.interrupt" &&
-        method != "pages.list" && method != "page.snapshot") {
+        method != "pages.list" && method != "page.snapshot" &&
+        method != "page.dialog") {
       return Admission::kSnapshotRequired;
     }
     // A look with the old epoch is told the new one.
@@ -461,6 +464,31 @@ std::optional<ActionRequest> ParseAction(const Command& command) {
     return std::nullopt;
   }
   return request;
+}
+
+DialogAnswer::DialogAnswer() = default;
+DialogAnswer::DialogAnswer(const DialogAnswer&) = default;
+DialogAnswer::~DialogAnswer() = default;
+
+std::optional<DialogAnswer> ParseDialogAnswer(const Command& command) {
+  constexpr size_t kMaxId = 64;
+  constexpr size_t kMaxText = 50000;
+  const std::string* id = command.params.FindString("dialogId");
+  const std::string* action = command.params.FindString("action");
+  const base::Value* text = command.params.Find("text");
+  if (!command.envelope.FindDouble("expectedDocumentGeneration") || !id ||
+      id->empty() || id->size() > kMaxId || !action ||
+      (*action != "accept" && *action != "dismiss") ||
+      (text && (!text->is_string() || text->GetString().size() > kMaxText))) {
+    return std::nullopt;
+  }
+  DialogAnswer answer;
+  answer.dialog_id = *id;
+  answer.accept = *action == "accept";
+  if (text) {
+    answer.text = text->GetString();
+  }
+  return answer;
 }
 
 SecretRequest::SecretRequest() = default;

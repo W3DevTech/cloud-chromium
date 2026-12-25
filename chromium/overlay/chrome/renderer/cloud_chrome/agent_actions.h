@@ -74,6 +74,9 @@ class AgentActions final : public content::RenderFrameObserver,
   // Where a press would land on the target, or why it cannot be pressed.
   std::optional<gfx::PointF> ClickPoint(std::string* failure);
   bool IsHit(const gfx::PointF& point) const;
+  // Whether what lies there belongs to a frame of another site, which the agent
+  // can neither read nor click: a cookie notice, most of the time.
+  bool IsUnderAnotherSitesFrame(const gfx::PointF& point) const;
   void Click(base::OnceClosure done);
   void Press(base::OnceClosure done);
   void ReleaseThen(base::OnceClosure done);
@@ -91,6 +94,13 @@ class AgentActions final : public content::RenderFrameObserver,
   void Fill();
   // Whether keys sent now would reach the target.
   bool TargetHasFocus() const;
+  // A page may put another field in the place of the one named, as search boxes
+  // do that load when they are first used, and move the focus there. Makes that
+  // one the target.
+  bool FollowReplacedField();
+  // Whether the target can take keys now, or what replaced it. When neither is
+  // there yet, `step` runs again a little later, a few times.
+  bool ReadyForKeys(void (AgentActions::*step)(), bool* waits);
   void TypeFocused();
   void TypeNext();
   void FinishFill();
@@ -122,6 +132,7 @@ class AgentActions final : public content::RenderFrameObserver,
   bool button_down_ = false;
   std::u16string text_;
   size_t typed_ = 0;
+  int waits_for_field_ = 0;
 
   // Every node that is or was a password field. A node never leaves the set.
   std::set<int32_t> password_nodes_;

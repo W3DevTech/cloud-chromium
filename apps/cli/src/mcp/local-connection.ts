@@ -259,7 +259,11 @@ async function httpError(response: Response, what: string, holding = false): Pro
     return new McpToolError("BROWSER_VERSION", "This browser speaks another version of the local agent protocol. " + message,
       "Update CloudChromium and this MCP server so that they match.");
   }
-  if (code === "TOO_MANY") return new McpToolError("TOO_MANY", what + " failed: " + message, tooMany(message, holding));
+  // The limit on tabs has one code, however it is met: page_open here, a click in an answer.
+  if (code === "TOO_MANY") {
+    return new McpToolError(/\btabs\b/i.test(message) ? "TOO_MANY_TABS" : "TOO_MANY", what + " failed: " + message,
+      tooMany(message, holding));
+  }
   const known = code !== undefined && code in HTTP_ERRORS;
   return new McpToolError(known ? code as McpErrorCode : "ENDPOINT_REJECTED", what + " failed: " + message,
     known ? HTTP_ERRORS[code!] : undefined);

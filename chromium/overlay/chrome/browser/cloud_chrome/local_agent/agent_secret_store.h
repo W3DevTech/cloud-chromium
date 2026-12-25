@@ -102,6 +102,10 @@ class SecretStore {
   void UncountTry(const base::FilePath& profile,
                   const url::Origin& origin,
                   const password_manager::PasswordString& value);
+  // The value was seen to sign in: none of its tries at the site count.
+  void ForgetTries(const base::FilePath& profile,
+                   const url::Origin& origin,
+                   const password_manager::PasswordString& value);
 
  private:
   struct Tries {

@@ -114,6 +114,11 @@ std::unique_ptr<net::test_server::HttpResponse> SignInPages(
     // A wrong password brings the form back.
     form("Again", Input("text", "Username") + Input("password", "Password"),
          "/retry");
+  } else if (path == "/retry-asks") {
+    // As "/retry", on a page the browser asks before it closes.
+    form("Again", Input("text", "Username") + Input("password", "Password"),
+         "/retry-asks");
+    body += "<script>addEventListener('beforeunload', () => {})</script>";
   } else if (path == "/number") {
     form("Bank",
          Input("number", "Username") + Input("password", "Password"));
@@ -148,6 +153,33 @@ std::unique_ptr<net::test_server::HttpResponse> SignInPages(
         "host.attachShadow({mode: 'open'}); root.innerHTML = \"<input "
         "type=password id=pw aria-label=Hidden>\"; window.field = "
         "root.getElementById('pw')</script>";
+  } else if (path == "/opener") {
+    // Sign-in with another provider, in a pop-up that reports back.
+    body +=
+        "<title>Opener</title><button onclick=\"window.open("
+        "location.origin.replace('site.com', 'other.com') + '/provider', 'p', "
+        "'width=400,height=500')\">Sign in with Provider</button><script>"
+        "window.log = []; addEventListener('message', e => log.push(e.data));"
+        "</script>";
+  } else if (path == "/provider") {
+    form("Provider", Input("text", "Username") + Input("password", "Password"),
+         "/provider-done");
+  } else if (path == "/provider-done") {
+    body +=
+        "<title>Done</title><script>opener.postMessage('signed in', '*'); "
+        "window.close()</script>";
+  } else if (path == "/repeat") {
+    // A page that puts the password wherever it can.
+    form("Repeat", Input("text", "Username") + Input("password", "Password"));
+    body += R"HTML(
+<button onclick="alert('You typed ' + Password.value + ' '
+    + 'x'.repeat(5000))">Repeat it</button>
+<button onclick="prompt('Again?', Password.value)">Ask again</button>
+<button id=named>Log in as</button>
+<button onclick="window.open('/sent?Password=' + Password.value)">Open sent
+</button>
+<script>addEventListener('input',
+    () => named.textContent = 'Log in as ' + Password.value)</script>)HTML";
   } else if (path == "/done") {
     body += "<title>Welcome</title><p>Welcome in</p>";
   } else {
@@ -547,10 +579,13 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, AsksThePersonWhenNothingIsSaved) {
   EXPECT_EQ("no_card", Result(Ask("password", {{"Password", "password"}})));
 
   AttachCard();
+  service()->ClearActivity();
   const base::DictValue waiting = Login();
   ASSERT_EQ("waiting", Result(waiting)) << Text(waiting);
   const std::string ask = Field(waiting, "result.askId");
   EXPECT_GT(card_changes_, 0);
+  ASSERT_EQ(1u, service()->activity().size());
+  EXPECT_EQ(u"asked you for a password", service()->activity().back().what);
   const SecretAsk& card = Card();
   EXPECT_EQ(ask, card.id);
   EXPECT_EQ(SecretAsk::Kind::kLogin, card.kind);
@@ -970,6 +1005,163 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, AFieldShownAsTextAndTooManyTries) {
     ASSERT_EQ("filled", Result(Login())) << i;
   }
   EXPECT_EQ("too_many_tries", Result(Login()));
+}
+
+// Only tries that were not seen to sign in count against the limit.
+IN_PROC_BROWSER_TEST_F(AgentSignInTest, SignInsThatWorkedAreNotCounted) {
+  UseMyProfile();
+  Save(u"ada", kSaved16);
+  Start();
+  for (size_t i = 0; i < SecretStore::kMaxTries + 2; ++i) {
+    SCOPED_TRACE(i);
+    if (i) {
+      Go(Https("/login"));
+    }
+    ASSERT_EQ("filled", Result(Login()));
+    ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
+    ASSERT_TRUE(Committed(Https("/done")));
+    Look();
+  }
+}
+
+// A password that brings the form back stays counted.
+IN_PROC_BROWSER_TEST_F(AgentSignInTest, SignInsThatFailedAreCounted) {
+  UseMyProfile();
+  Save(u"ada", kSaved16);
+  Start("/retry");
+  for (size_t i = 0; i < SecretStore::kMaxTries; ++i) {
+    SCOPED_TRACE(i);
+    ASSERT_EQ("filled", Result(Login()));
+    ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
+    ASSERT_TRUE(Committed(Https("/retry")));
+    Look();
+  }
+  EXPECT_EQ("too_many_tries", Result(Login()));
+}
+
+// Closing the tab is not the page saying that the password was right, also
+// where the close runs the page's handlers as a page's own close does.
+IN_PROC_BROWSER_TEST_F(AgentSignInTest, ClosingTheTabForgetsNoTries) {
+  UseMyProfile();
+  Save(u"ada", kSaved16);
+  Start("/retry-asks");
+  auto open = [&] {
+    page_ = Open(*client_, Https("/retry-asks"));
+    ASSERT_TRUE(Committed(Https("/retry-asks")));
+    Look();
+  };
+  for (size_t i = 0; i < SecretStore::kMaxTries; ++i) {
+    SCOPED_TRACE(i);
+    if (i) {
+      open();
+    }
+    ASSERT_EQ("filled", Result(Login()));
+    ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
+    ASSERT_TRUE(Committed(Https("/retry-asks")));
+    ASSERT_EQ("applied", Field(Run(*client_, "page.close", base::DictValue(),
+                                   page_),
+                               "status"));
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return AgentContents()->GetLastCommittedURL().spec() != Https("/retry-asks");
+    }));
+  }
+  open();
+  EXPECT_EQ("too_many_tries", Result(Login()));
+}
+
+// The provider's page is a tab like any other: its saved login is used there,
+// it closes itself, and a sign-in that worked is not counted as a try.
+IN_PROC_BROWSER_TEST_F(AgentSignInTest, SignsInAtAProviderInAPopup) {
+  UseMyProfile();
+  Save(u"ada", kSaved16, "other.com");
+  Start("/opener");
+  const std::string opener = page_;
+  for (size_t i = 0; i < SecretStore::kMaxTries + 1; ++i) {
+    SCOPED_TRACE(i);
+    const base::DictValue opened = Click("Sign in with Provider");
+    const std::string popup = Field(opened, "result.opened.pageId");
+    ASSERT_FALSE(popup.empty()) << Text(opened);
+    page_ = popup;
+    ASSERT_TRUE(Committed(Https("/provider", "other.com")));
+    Look();
+    const base::DictValue filled = Login();
+    ASSERT_EQ("filled", Result(filled)) << Text(filled);
+    EXPECT_EQ("other.com", Field(filled, "result.savedFor"));
+    Look();
+    EXPECT_EQ(std::string::npos, Text(look_).find(kSaved)) << Text(look_);
+    ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
+    // The pop-up closes itself once it is done.
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return AgentWindow()->GetTabStripModel()->count() == 1; }));
+    page_ = opener;
+    EXPECT_TRUE(base::test::RunUntil([&] {
+      return Eval("log.length == " + base::NumberToString(i + 1)).ExtractBool();
+    }));
+    Look();
+  }
+  EXPECT_EQ(1u, Saved("other.com").size());
+}
+
+// A password the page repeats is hidden in a dialog, in the list of what
+// agents did and in a tab it opens, which is the agent's from its first load.
+IN_PROC_BROWSER_TEST_F(AgentSignInTest, HidesAPasswordInDialogsTabsAndTheList) {
+  UseMyProfile();
+  Save(u"ada", kSaved16);
+  service()->ClearActivity();
+  Start("/repeat");
+  ASSERT_EQ("filled", Result(Login()));
+  Look();
+  auto answer = [&](const base::DictValue& receipt) {
+    return Field(
+        Act("page.dialog",
+            base::DictValue()
+                .Set("dialogId", Field(receipt, "result.dialog.dialogId"))
+                .Set("action", "dismiss")),
+        "status");
+  };
+
+  const base::DictValue told = Click("Repeat it");
+  const std::string message = Field(told, "result.dialog.message");
+  EXPECT_EQ(std::string::npos, message.find(kSaved)) << message;
+  EXPECT_NE(std::string::npos, message.find("[hidden]")) << message;
+  EXPECT_EQ(2000u, base::UTF8ToUTF16(message).size());
+  EXPECT_EQ("applied", answer(told));
+  Look();
+  const base::DictValue asked = Click("Ask again");
+  EXPECT_EQ("[hidden]", Field(asked, "result.dialog.defaultValue"))
+      << Text(asked);
+  EXPECT_EQ("applied", answer(asked));
+  Look();
+  // A button that is called by the password now.
+  ASSERT_EQ("applied", Field(Click("Log in as [hidden]"), "status"));
+  std::u16string did;
+  for (const AgentActivity& line : service()->activity()) {
+    base::StrAppend(&did, {line.what, u"\n"});
+  }
+  EXPECT_EQ(std::u16string::npos, did.find(kSaved16)) << did;
+  EXPECT_NE(std::u16string::npos,
+            did.find(u"filled in the password for \"\u2068ada\u2069\" (saved for "
+                     u"site.com)"))
+      << did;
+  EXPECT_NE(std::u16string::npos,
+            did.find(u"pressed \"\u2068Log in as [hidden]\u2069\""))
+      << did;
+  Look();
+
+  const base::DictValue opened = Click("Open sent");
+  const std::string tab = Field(opened, "result.opened.pageId");
+  ASSERT_FALSE(tab.empty()) << Text(opened);
+  const std::string sent = Https(base::StrCat({"/sent?Password=", kSaved}));
+  ASSERT_TRUE(Committed(sent));
+  page_ = tab;
+  Look();
+  EXPECT_EQ(std::string::npos, Text(look_).find(kSaved)) << Text(look_);
+  EXPECT_EQ(std::string::npos, Text(ListedPage(*client_, tab)).find(kSaved));
+  ui_test_utils::WaitForHistoryToLoad(HistoryServiceFactory::GetForProfile(
+      browser()->GetProfile(), ServiceAccessType::EXPLICIT_ACCESS));
+  EXPECT_TRUE(InHistory(Https("/repeat")));
+  EXPECT_FALSE(InHistory(sent));
+  EXPECT_FALSE(ShouldTrackURLForRestore(GURL(sent)));
 }
 
 // What a form sent with GET put into the address stays out of the records.

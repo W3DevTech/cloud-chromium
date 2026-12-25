@@ -16,7 +16,7 @@ stderr.
 The server can drive the CloudChromium you are already running, with no control
 plane and no sign-in. An agent works in a Space of its own that opens in the
 background: it opens pages there, reads them, clicks, types, chooses, presses
-keys, scrolls and signs in, without asking you before any of it. The browser does not
+keys, scrolls, opens and closes tabs, answers dialogs and signs in, without asking you before any of it. The browser does not
 switch to it; you do, when you want to look, and Take over or Stop work at once.
 The browser and the MCP file speak protocol version 3 and ship together; a
 mismatch is refused with `BROWSER_VERSION`, which says which of the two to
@@ -87,13 +87,14 @@ combined with `CLOUD_CHROME_COMMAND_URL`, `--space`, `--epoch` or
 | `click`, `select_option` | By `ref` only: no CSS selector, no coordinates. A list is not opened on screen. |
 | `type` | By `ref`. Replaces the content; line breaks never press Enter. A date or time field takes its HTML value. `submit: true` presses Enter as a second command. |
 | `press_key` | `Enter`, `Tab`, `Shift+Tab`, `Space`, `Escape`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown`. Letters go through `type`. |
+| `dialog` | Answers an `alert`, `confirm` or `prompt`: see Dialogs on this computer. |
 | `scroll` | Only on this connection. `direction` (`up`, `down`, `left`, `right`) and optionally a `ref`, to scroll the box that holds it. |
 | `sign_in`, `ask_secret`, `secret_status`, `fill_secret` | Only on this connection: see Signing in. |
 | `request_takeover` | `reason` (at most 200 characters) is shown to you in a small notice. It returns at once. |
 | `control_status` | With `waitSeconds` (0 to 25) it waits while you have control and answers when you hand back. |
 | `wait_for` | `text` only. The text must be within one element: text split by a link is not found. |
 | `resume_control` | Only reports. You give control back with Hand back in the browser. |
-| `screenshot`, `page_errors`, `dialog`, `wait_for` with `textGone`, `selector` or `networkIdle` | Refused with `UNSUPPORTED_ENDPOINT`; nothing is sent to the browser. |
+| `screenshot`, `page_errors`, `wait_for` with `textGone`, `selector` or `networkIdle` | Refused with `UNSUPPORTED_ENDPOINT`; nothing is sent to the browser. |
 
 An action is never repeated by the server. `OUTCOME_UNKNOWN`, `TOOL_TIMEOUT` and
 a `SESSION_ENDED` that says so mean that it may have happened: the agent has to
@@ -107,24 +108,32 @@ The browser on this computer also refuses with:
 | `FILE_NEEDED` | The page asks for a file. Agents cannot choose files yet. |
 | `SECRET_IN_FORM` | A form never holds both a kept secret (filled, or typed by you) and agent text in password fields. |
 | `WRONG_FIELD` | The field did not take the whole value and was emptied, or a secret or code was aimed at a field not meant for it. |
+| `DIALOG_OPEN` | A dialog blocks the page. Nothing was done, or `something had already reached the page` is added. |
+| `NO_DIALOG` | `dialog` with no dialog open. |
 | `HTTP_SIGN_IN` | The browser's own sign-in box. The agent asks you to sign in. |
 | `SITE_CHANGED` | The page is not on the site the secret or the question belongs to. |
 | `SHOWN_AS_TEXT` | The password field was switched to show its text, so nothing is filled. |
 | `NOT_SECURE` | Plain http (except this computer), a certificate error or a warned-about page: no fill and no card. |
 | `SECRET_GONE` | The `secretRef` no longer works: a used code, Stop, a switch off, 8 hours unused or a restart. |
-| `TOO_MANY_TRIES` | The same password was filled 5 times in 10 minutes. |
+| `TOO_MANY_TRIES` | The same password was filled 5 times in 10 minutes without a sign-in being seen to work. |
 | `NO_QUESTION` | `secret_status` for a question the browser does not have. |
-| `NEW_TAB` | The page wanted to open a new tab, which a click cannot do yet. The address is given, for `page_open`. |
-| `POPUP_LIST` | The page wanted a list or picker of the browser's own. |
-| `PAGE_DIALOG` | An `alert` that was closed, or a `confirm` or `prompt` that was answered "no". |
+| `NEW_TAB` | A tab the browser does not open at all, such as one no click asked for. The address is given. |
+| `TOO_MANY_TABS` | The Space has 20 tabs. Nothing opened, from a click (the address is given) or from `page_open`. |
+| `POPUP_LIST` | The page wanted a list, picker or colour dropper of the browser's own. |
+| `DIALOG_TIMEOUT` | A dialog was left for 60 seconds and dismissed, so a `confirm` got "no". |
+| `SCREEN_SHARE_REFUSED` | The page asked to share the screen. |
+| `PAYMENT_SHEET_REFUSED` | The page wanted the browser's payment sheet. |
+| `CLIPBOARD_REFUSED` | The page wanted your clipboard. |
+| `DEVICE_REFUSED` | The page asked for a USB, serial, HID or Bluetooth device. |
+| `CLIENT_CERTIFICATE_REFUSED` | The site asked for a certificate that identifies you. None was sent. |
+| `INSTALL_REFUSED` | The page wanted to install itself or another app on this computer. |
 | `DOWNLOAD_REFUSED` | A download. Agents cannot download files yet. |
 | `OTHER_PROGRAM` | A link that opens another program, such as `mailto:`. The page stays. |
 | `TOO_MANY_PASSWORDS` | The site had more passwords typed into it than the browser can keep out of what the agent reads, so it is not read until a restart. |
 | `FOCUS_ELSEWHERE` | A key or scroll without `ref`, while the focus is in a frame of another site. |
 
 A passkey, a picture puzzle, a security question and a file are still yours: the
-agent calls `request_takeover`. It cannot answer a JavaScript `confirm` dialog
-yet.
+agent calls `request_takeover`.
 
 A snapshot says which boxes are checked, what is selected, disabled, expanded,
 required or invalid, and where each link leads. When a page is still loading
@@ -133,13 +142,55 @@ after an action was already answered is told with the next look.
 
 Only `http`, `https` and `about:blank` addresses can be opened and read. A
 snapshot is cut at 2048 nodes, and at `maxLines` lines (default 400, up to
-1000).
+1000) or 80,000 characters. A paragraph is shown up to 2,000 characters. What
+lies after the 2048 nodes, the end of a long article for one, cannot be read.
+
+A frame of another site is neither read nor clicked. Many cookie notices are one.
+When it covers what the agent wants to click, `TARGET_OBSCURED` says so; reading
+the page and opening other addresses still work.
 
 `page_open` waits for the page to arrive. If it has not after about 35 seconds,
 or the address gives no page (a download, an empty answer), it says so instead
-of reporting success. A page that shows a JavaScript dialog or never stops
-running a script cannot be read: the call fails with `DEADLINE_EXCEEDED`, other
-pages still work, and you can press Take over to close the dialog.
+of reporting success. A page that never stops running a script cannot be read:
+the call fails with `DEADLINE_EXCEEDED`, other pages still work, and the agent can
+close it with `page_close` and open the address again. A dialog is not such a
+case: see Dialogs on this computer.
+
+### Tabs
+
+A link or `window.open` of a page the agent holds opens a tab in the same Space,
+never a window (at most 20). The answer of the action names it (`opened`), it is
+the task's, and page tools without `pageId` use it from then on; `pageId`
+switches back. A tab a page of the task opened later is the task's too:
+`page_list` shows each with `openerPageId`, and the next look says so. A tab that
+closes itself, as a sign-in pop-up does, is reported (`closed`), and the agent
+goes on in the page that opened it. After a pop-up closed without an action,
+`page_snapshot` and `wait_for` without `pageId` move there by themselves; other
+tools say `UNKNOWN_PAGE` once and name it. "Sign in with another provider" works
+this way: the agent signs in inside the pop-up with `sign_in` and leaves the
+opener alone until it is closed.
+
+### Dialogs on this computer
+
+The browser holds an `alert`, `confirm` or `prompt` open for the agent. The
+answer of the action that caused it carries it (`dialog`: `pageId`, `kind`,
+`message`, `defaultValue`), `page_list` shows it, and until `dialog` answers it
+the page tools on that page, and on other tabs of the same site, fail with
+`DIALOG_OPEN`. `action` is `accept` or `dismiss`; `promptText` answers a prompt,
+without it the default is sent. Text typed with `submit` is not followed by Enter
+when typing already opened a dialog. After 60 seconds, at Take over, at Stop and
+when the task ends the browser dismisses it. "Leave this page?" is not asked: the
+page is left. A kept secret reads `[hidden]` in a message. Right after Hand back
+`dialog` and `page_list` work at once, because a page with a dialog cannot be
+looked at; the next action still needs a `page_snapshot`.
+
+### What you can see afterwards
+
+Settings > Labs > Local agents lists what agents did: the last 500 steps, until
+the browser closes. The same step again in a row is one line with a count. A step
+that was cut short, or whose outcome is unknown, is listed as tried. Reading,
+scrolling and the text agents type are not listed. Names that come from a page
+stand in quotation marks. Agents have no tool that reads the list.
 
 ### Signing in
 

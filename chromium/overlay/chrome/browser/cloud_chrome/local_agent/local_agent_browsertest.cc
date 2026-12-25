@@ -497,10 +497,13 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, InterruptSaysWhy) {
   auto client = Connect();
   ASSERT_TRUE(CreateSpace(*client));
   const std::string task = CreateTask(*client);
+  service()->ClearActivity();
   const base::DictValue paused =
       Run(*client, "task.interrupt",
           Param("reason", "Please sign in\nto the shop"), "", task);
   EXPECT_EQ("applied", Field(paused, "status")) << Text(paused);
+  ASSERT_EQ(1u, service()->activity().size());
+  EXPECT_EQ(u"asked for your help", service()->activity().back().what);
   WaitForPhase(*client, agent_control::Phase::kPerson);
   const auto state = service()->GetAgentSpace(client->space_id);
   EXPECT_EQ(NeedsPerson::kAsked, state->needs);
@@ -1222,8 +1225,21 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SettingsPage) {
   content::RunAllTasksUntilIdle();
   EXPECT_FALSE(allowed());
 
-  // Nor does a page an agent has control of turn one.
+  // What agents did is listed, without the page's full address.
+  service()->ClearActivity();
+  EXPECT_TRUE(says("localAgentsActivity", "-"));
+  // Empty, it says so and has no button.
+  ASSERT_TRUE(shown("localAgentsActivityEmpty"));
+  EXPECT_EQ("-", run("localAgentsActivityClear", ""));
   ASSERT_TRUE(CreateSpace(*client));
+  ASSERT_FALSE(Open(*client, Url("/title1.html")).empty());
+  ASSERT_TRUE(shown("localAgentsActivity"));
+  const std::string listed = run("localAgentsActivity", "");
+  EXPECT_NE(std::string::npos, listed.find("opened")) << listed;
+  EXPECT_NE(std::string::npos, listed.find("127.0.0.1")) << listed;
+  EXPECT_EQ(std::string::npos, listed.find("title1")) << listed;
+
+  // Nor does a page an agent has control of turn one.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(AgentWindow(),
                                            GURL("chrome://settings/labs")));
   content::WebContents* held =
@@ -1235,6 +1251,23 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SettingsPage) {
   content::RunAllTasksUntilIdle();
   EXPECT_TRUE(content::ExecJs(held, "0"));
   EXPECT_FALSE(allowed());
+  // Or empty the list.
+  ASSERT_TRUE(
+      content::ExecJs(held, "chrome.send('cloudLocalAgentClearActivity');"));
+  content::RunAllTasksUntilIdle();
+  EXPECT_TRUE(content::ExecJs(held, "0"));
+  EXPECT_FALSE(service()->activity().empty());
+  run("localAgentsActivityClear", "element.click();");
+  EXPECT_TRUE(says("localAgentsActivity", "-"));
+  EXPECT_TRUE(shown("localAgentsActivityEmpty"));
+  EXPECT_TRUE(service()->activity().empty());
+  // The button went with the list: the focus is on what took its place, which
+  // says so.
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return run("localAgentsActivityEmpty",
+               "return element.getRootNode().activeElement === element "
+               "? element.getAttribute('role') : 'elsewhere';") == "status";
+  }));
 
   run("localAgentsToggle", "element.click();");
   EXPECT_EQ("disabled", EndReason(*client));
@@ -1394,12 +1427,8 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, TakeOverStopsTheAgentsLoads) {
   EXPECT_TRUE(base::test::RunUntil([&] { return !contents->IsLoading(); }));
 }
 
-IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, AlertDoesNotBlockTheSession) {
-  StuckPageDoesNotBlockTheSession("/alert");
-}
-
-IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest,
-                       AlertInAHiddenSpaceHoldsNothingUp) {
+// An alert waits for the agent: nothing comes up, and the session goes on.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, AlertWaitsForTheAgent) {
   TurnOn();
   auto client = Connect();
   ASSERT_TRUE(CreateSpace(*client));
@@ -1407,7 +1436,10 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest,
   ASSERT_TRUE(Committed(Url("/alert")));
   WaitUntilStuck();
   const base::DictValue look = Snapshot(*client, page);
-  EXPECT_EQ("applied", Field(look, "status")) << Text(look);
+  EXPECT_EQ("dialog_open", Field(look, "failure.reason")) << Text(look);
+  EXPECT_EQ("hi", Field(look, "failure.dialog.message"));
+  const std::string other = Open(*client, Url("/title1.html"));
+  EXPECT_FALSE(other.empty());
   EXPECT_FALSE(AgentWindow()->GetWindow()->IsVisible());
 }
 

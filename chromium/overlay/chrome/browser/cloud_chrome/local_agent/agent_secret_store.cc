@@ -11,6 +11,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_secrets.h"
 #include "components/password_manager/core/browser/password_store/psl_matching_helper.h"
 #include "crypto/random.h"
 #include "crypto/sha2.h"
@@ -38,6 +39,7 @@ SecretStore::SecretStore() = default;
 SecretStore::~SecretStore() = default;
 
 std::string SecretStore::Add(Secret secret) {
+  KeepHeapOutOfCrashDumps();
   std::array<uint8_t, 16> random;
   crypto::RandBytes(random);
   std::string ref = base::StrCat({"secret-", base::HexEncodeLower(random)});
@@ -140,6 +142,17 @@ bool SecretStore::CountTry(const base::FilePath& profile,
   }
   tries_.push_back({profile, origin, hash, base::Time::Now()});
   return true;
+}
+
+void SecretStore::ForgetTries(const base::FilePath& profile,
+                              const url::Origin& origin,
+                              const password_manager::PasswordString& value) {
+  const std::string hash =
+      crypto::SHA256HashString(base::UTF16ToUTF8(value.value()));
+  std::erase_if(tries_, [&](const Tries& one) {
+    return one.profile == profile && one.value == hash &&
+           IsSameSecretSite(one.origin, origin);
+  });
 }
 
 void SecretStore::UncountTry(const base::FilePath& profile,

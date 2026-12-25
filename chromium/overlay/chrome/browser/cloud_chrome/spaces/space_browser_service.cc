@@ -28,6 +28,7 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
@@ -762,9 +763,87 @@ void SpaceBrowserService::SetAgentOnlyCallback(AgentOnlyCallback callback) {
   agent_only_ = std::move(callback);
 }
 
+void SpaceBrowserService::SetAgentSpaceCallback(AgentOnlyCallback callback) {
+  agent_space_ = std::move(callback);
+}
+
 void SpaceBrowserService::SetAgentRefusedCallback(
     AgentRefusedCallback callback) {
   agent_refused_ = std::move(callback);
+}
+
+void SpaceBrowserService::SetAgentDialogsCallback(
+    AgentDialogsCallback callback) {
+  agent_dialogs_ = std::move(callback);
+}
+
+void SpaceBrowserService::SetAgentTabClosingCallback(
+    AgentTabClosingCallback callback) {
+  agent_tab_closing_ = std::move(callback);
+}
+
+// static
+content::JavaScriptDialogManager* SpaceBrowserService::AgentDialogManager(
+    content::WebContents* contents) {
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  SpaceBrowserService* service =
+      features ? features->space_browser_service() : nullptr;
+  return service && service->agent_dialogs_ && contents
+             ? service->agent_dialogs_.Run(contents)
+             : nullptr;
+}
+
+// static
+void SpaceBrowserService::ReportAgentTabClosing(content::WebContents* contents,
+                                                bool by_script) {
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  SpaceBrowserService* service =
+      features ? features->space_browser_service() : nullptr;
+  if (service && service->agent_tab_closing_ && contents) {
+    service->agent_tab_closing_.Run(contents, by_script);
+  }
+}
+
+// static
+bool SpaceBrowserService::IsAgentsPage(content::WebContents* contents) {
+  return IsInUnseenAgentWindow(contents) || IsAgentHeldContents(contents) ||
+         IsLeftInAgentSpace(contents);
+}
+
+// static
+bool SpaceBrowserService::IsLeftInAgentSpace(content::WebContents* contents) {
+  tabs::TabInterface* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  BrowserWindowInterface* window =
+      tab ? tab->GetBrowserWindowInterface() : nullptr;
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  SpaceBrowserService* service =
+      features ? features->space_browser_service() : nullptr;
+  return window && service && service->agent_space_ &&
+         service->agent_space_.Run(window) &&
+         local_agent::SecretHideList::IsLeftByAgent(contents);
+}
+
+// static
+bool SpaceBrowserService::MayAgentPageOpenTab(content::WebContents* contents,
+                                              bool user_gesture,
+                                              const GURL& address) {
+  tabs::TabInterface* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  TabListInterface* tabs =
+      tab && tab->GetBrowserWindowInterface()
+          ? TabListInterface::From(tab->GetBrowserWindowInterface())
+          : nullptr;
+  const bool full = !tabs || tabs->GetTabCount() >= kMaxAgentTabs;
+  if (user_gesture && !full) {
+    return true;
+  }
+  ReportAgentRefusal(contents, user_gesture ? "too_many_tabs" : "new_tab",
+                     /*main_navigation=*/false, address);
+  return false;
 }
 
 // static
@@ -794,8 +873,17 @@ bool SpaceBrowserService::IsHeldByLocalAgent(
   // go on running after the agent has finished or left.
   if (tabs::TabInterface* tab =
           tabs::TabInterface::MaybeGetFromContents(contents);
-      tab && IsAgentOnly(tab->GetBrowserWindowInterface())) {
-    return true;
+      tab) {
+    BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+    if (IsAgentOnly(window)) {
+      return true;
+    }
+    // Also off screen again after the person had a look and did not use the
+    // page. On screen it is theirs to use: an address they type must load.
+    if (window && window->GetWindow() && !window->GetWindow()->IsVisible() &&
+        IsLeftInAgentSpace(contents)) {
+      return true;
+    }
   }
   const std::optional<std::string> space_id = GetSpaceForWebContents(contents);
   if (!space_id || !IsLocalAgentSpace(*space_id)) {
@@ -840,7 +928,7 @@ bool SpaceBrowserService::IsInUnseenAgentWindow(
   BrowserWindowInterface* window =
       tab ? tab->GetBrowserWindowInterface() : nullptr;
   return window && window->GetWindow() && !window->GetWindow()->IsVisible() &&
-         IsAgentOnlyWindow(window);
+         (IsAgentOnlyWindow(window) || IsLeftInAgentSpace(contents));
 }
 
 // static

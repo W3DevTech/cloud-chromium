@@ -92,6 +92,41 @@ ${this.showLocalAgents_() ? html`
         </div>
       </div>
     </div>` : ''}
+  ${this.localAgents_?.enabled || this.localAgents_?.activity.length ? html`
+    <div class="cr-row">
+      <div class="flex cr-padded-text">
+        <div id="localAgentsActivityTitle">$i18n{localAgentsActivityTitle}</div>
+        <div class="secondary">$i18n{localAgentsActivityNote}</div>
+      </div>
+      ${this.localAgents_.activity.length ? html`
+        <cr-button id="localAgentsActivityClear"
+            @click="${this.onClearActivityClick_}">
+          $i18n{localAgentsActivityClear}
+        </cr-button>` : ''}
+    </div>
+    ${this.localAgents_.activity.length ? html`
+      <div id="localAgentsActivity" role="list" tabindex="0"
+          aria-labelledby="localAgentsActivityTitle"
+          style="max-height: 320px; overflow-y: auto">
+        ${this.localAgents_.activity.map(item => html`
+          <div class="cr-row" role="listitem">
+            <div class="secondary"
+                style="min-width: 72px; margin-inline-end: 12px">
+              ${item.time}
+            </div>
+            <div class="flex cr-padded-text"
+                style="min-width: 0; overflow-wrap: anywhere">
+              <div>${item.what}</div>
+              <div class="secondary">${item.where}</div>
+            </div>
+          </div>`)}
+      </div>` : html`
+      <div class="cr-row">
+        <div class="flex cr-padded-text secondary"
+            id="localAgentsActivityEmpty" role="status" tabindex="-1">
+          $i18n{localAgentsActivityEmpty}
+        </div>
+      </div>`}` : ''}
   ${this.profileToAllow_ ? html`
     <cr-dialog id="localAgentsAllowDialog" show-on-attach
         @close="${this.onAllowDialogClose_}">

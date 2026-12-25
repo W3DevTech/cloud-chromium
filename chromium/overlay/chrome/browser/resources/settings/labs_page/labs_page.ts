@@ -40,10 +40,19 @@ export interface LocalAgentProfile {
   confirmTitle: string;
 }
 
+// One line of what agents did: when, what, and for which task, profile and
+// site.
+export interface LocalAgentActivity {
+  time: string;
+  what: string;
+  where: string;
+}
+
 export interface LocalAgentState {
   enabled: boolean;
   profiles: LocalAgentProfile[];
   status: string;
+  activity: LocalAgentActivity[];
 }
 
 const SettingsLabsPageElementBase = WebUiListenerMixinLit(CrLitElement);
@@ -112,6 +121,9 @@ export class SettingsLabsPageElement extends SettingsLabsPageElementBase
     });
   }
 
+  // The person deleted the list, and the button that did it goes with it.
+  private listCleared_: boolean = false;
+
   override updated(changedProperties: PropertyValues<this>) {
     super.updated(changedProperties);
     // A switch the person has used no longer follows the attribute, so it is
@@ -125,6 +137,15 @@ export class SettingsLabsPageElement extends SettingsLabsPageElementBase
       }
       if (this.switchWanted_) {
         this.showWantedSwitch_();
+      }
+      if (this.listCleared_ && !this.localAgents_?.activity.length) {
+        this.listCleared_ = false;
+        // Where the list was, or with agents off the section has no such
+        // place left: the focus is not dropped to the top of the page.
+        (this.shadowRoot.querySelector<HTMLElement>(
+             '#localAgentsActivityEmpty') ??
+         this.shadowRoot.querySelector<HTMLElement>(
+             '#localAgentsToggle')!).focus();
       }
     }
   }
@@ -166,6 +187,11 @@ export class SettingsLabsPageElement extends SettingsLabsPageElementBase
   // Escape closes the dialog without a button.
   protected onAllowDialogClose_() {
     this.profileToAllow_ = null;
+  }
+
+  protected onClearActivityClick_() {
+    this.listCleared_ = true;
+    chrome.send('cloudLocalAgentClearActivity');
   }
 
   // The welcome guide has a window of its own, not this tab.

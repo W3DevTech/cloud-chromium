@@ -112,6 +112,11 @@ TEST(LocalAgentProtocolTest, Admission) {
             Admit("page.snapshot", Phase::kHandedBack, 1, 3));
   EXPECT_EQ(Admission::kAllow,
             Admit("page.snapshot", Phase::kHandedBack, 3, 3));
+  // A page that waits for an answer cannot be looked at first.
+  EXPECT_EQ(Admission::kAllow,
+            Admit("page.dialog", Phase::kHandedBack, 3, 3));
+  EXPECT_EQ(Admission::kStaleEpoch,
+            Admit("page.dialog", Phase::kHandedBack, 1, 3));
   EXPECT_EQ(Admission::kAllow,
             Admit("task.interrupt", Phase::kHandedBack, 3, 3));
   // A task is made before the agent may look, to say it is waiting.

@@ -19,7 +19,24 @@ interface Page {
   controls: FakeControl[];
   /** What the browser refused the page, said with the next answer about it. */
   refused?: { refused: string; refusedUrl?: string };
+  /** For a tab a page opened. */
+  openerPageId?: string;
+  /** The dialog the page holds open, and what answering it leads to. */
+  dialog?: FakeDialog;
 }
+
+/** A dialog a page asks. `then` is the next one, asked when it is accepted. */
+export interface FakeAsks {
+  kind: "alert" | "confirm" | "prompt";
+  message: string;
+  defaultValue?: string;
+  then?: FakeAsks;
+  /** Accepting it loads this address, or closes the tab. */
+  href?: string;
+  closes?: boolean;
+}
+
+export interface FakeDialog extends FakeAsks { dialogId: string }
 
 export interface FakeControl {
   /** The DOM node id: with the document it makes the ref. */
@@ -36,8 +53,12 @@ export interface FakeControl {
   options?: string[];
   /** A click on it loads this address. */
   href?: string;
-  /** A link that wants a new tab: the click is refused one. */
-  newTab?: boolean;
+  /** A link or button that opens a new tab with this address. */
+  opens?: string;
+  /** A button that closes its own tab, as the last step of a sign-in pop-up does. */
+  closes?: boolean;
+  /** A click on it, or text typed into it, makes the page ask this. */
+  asks?: FakeAsks;
   checked?: "true" | "false" | "mixed";
   disabled?: boolean;
   /** Takes this many characters and then moves the focus on, as a box of a code does. */
@@ -48,7 +69,9 @@ export interface FakeAction { method: string; params: Record<string, any>; pageI
 
 /** A receipt the next action gets instead of running: a refusal, or no knowledge of what happened. */
 export interface FakeActionFailure {
-  status?: "failed" | "unknown";
+  /** "applied" with a `result` stands for an answer the fake would not give by itself. */
+  status?: "applied" | "failed" | "unknown";
+  result?: Record<string, unknown>;
   errorCode?: string;
   failure?: Record<string, unknown>;
 }
@@ -167,6 +190,13 @@ export class FakeLocalBrowser {
   focusElsewhere = false;
   /** An address that answers with the browser's sign-in box, or sends on to a closed page. */
   readonly refuses = new Map<string, "http_sign_in" | "not_for_agents">();
+  /** What the tabs that open with an address offer to act on, instead of `controls`. */
+  readonly controlsAt = new Map<string, FakeControl[]>();
+  /** How each dialog was answered, in order. */
+  readonly answers: Array<{ message: string; action: "accept" | "dismiss"; text?: string }> = [];
+  /** An address whose page asks this as it loads. */
+  readonly asksOnLoad = new Map<string, FakeAsks>();
+  private dialogCount = 0;
   /** Runs when an action arrives; true when it has answered for itself. */
   beforeAction?: (session: FakeSession) => boolean;
   private pageCount = 0;
@@ -305,6 +335,35 @@ export class FakeLocalBrowser {
     if (phase !== "person") session.asked = false;
     session.epoch += 1;
     session.sequence += 1;
+  }
+
+  /** The page of the newest Space asks, without a command. */
+  ask(page: Page, asks: FakeAsks): FakeDialog {
+    return page.dialog = { ...asks, dialogId: "dialog-" + (this.dialogCount += 1) };
+  }
+
+  /** A page of a Space opens a tab, without a command. */
+  open(url: string, openerPageId?: string, space = this.session!.space!): Page {
+    const page: Page = { pageId: "native-" + (this.pageCount += 1), url: "about:blank", title: "", documentGeneration: 0, texts: [], controls: [],
+      ...(openerPageId === undefined ? {} : { openerPageId }) };
+    space.pages.set(page.pageId, page);
+    this.load(page, url);
+    return page;
+  }
+
+  private load(page: Page, url: string): void {
+    page.url = url;
+    page.title = "Title of " + url;
+    page.documentGeneration += 1;
+    page.texts = [...this.texts];
+    page.controls = (this.controlsAt.get(url) ?? this.controls).map((control) => ({ ...control }));
+    const asks = this.asksOnLoad.get(url);
+    if (asks !== undefined) this.ask(page, asks);
+  }
+
+  private dialogOf(page: Page): Body {
+    const { dialogId, kind, message, defaultValue } = page.dialog!;
+    return { dialogId, pageId: page.pageId, kind, message, ...(defaultValue === undefined ? {} : { defaultValue }) };
   }
 
   private send(response: ServerResponse, status: number, body: unknown): void {
@@ -498,7 +557,7 @@ export class FakeLocalBrowser {
         refused("person_in_control");
         return true;
       }
-      if (session.phase === "handed_back" && !task && (!["task.interrupt", "pages.list", "page.snapshot"].includes(method) ||
+      if (session.phase === "handed_back" && !task && (!["task.interrupt", "pages.list", "page.snapshot", "page.dialog"].includes(method) ||
         (method === "page.snapshot" && command.expectedEpoch !== session.epoch))) {
         refused("snapshot_required");
         return true;
@@ -518,23 +577,25 @@ export class FakeLocalBrowser {
       return {
         pageId: page.pageId, spaceId: space.spaceId, runtimeGeneration: 1, documentGeneration: page.documentGeneration,
         url: page.url, title: page.title, active: true, lifecycleState: "open",
+        ...(page.openerPageId === undefined ? {} : { openerPageId: page.openerPageId }),
+        ...(page.dialog === undefined ? {} : { dialog: this.dialogOf(page) }),
         ...(page.loading === true ? { loading: true } : {}), ...refused
       };
     };
     const task = (entry: { id: string; name?: string; state: string }) =>
       ({ ...entry, ...(entry.state === "active" && session.phase === "person" ? { state: "interrupted" } : {}), spaceId: space.spaceId, createdBy: "local-agent:" + session.id, pages: {} });
-    const load = (page: Page, url: string) => {
-      page.url = url;
-      page.title = "Title of " + url;
-      page.documentGeneration += 1;
-      page.texts = [...this.texts];
-      page.controls = this.controls.map((control) => ({ ...control }));
-    };
+    const load = (page: Page, url: string) => this.load(page, url);
     const page = space.pages.get(command.pageId);
     // A snapshot names no refs, so the browser does not hold it to a document generation.
     if (command.pageId !== undefined && (page === undefined || (method !== "page.snapshot" &&
       command.expectedDocumentGeneration !== undefined && page.documentGeneration !== command.expectedDocumentGeneration))) {
       return failed("REF_STALE");
+    }
+    // A dialog blocks its page and the other tabs of the same site.
+    if (page !== undefined && method.startsWith("page.") && method !== "page.dialog" && method !== "page.close") {
+      const blocking = [...space.pages.values()].find((other) => other.dialog !== undefined &&
+        (other === page || new URL(other.url).origin === new URL(page.url).origin));
+      if (blocking !== undefined) return failed("INVALID_ARGUMENT", { failure: { reason: "dialog_open", dialog: this.dialogOf(blocking) } });
     }
     switch (method) {
       case "task.create": {
@@ -578,6 +639,7 @@ export class FakeLocalBrowser {
         return applied({ pages: listed.map(summary) });
       }
       case "pages.create": {
+        if (space.pages.size >= 20) return this.error(response, 429, "TOO_MANY", "Too many tabs are open.");
         const created: Page = { pageId: "native-" + (this.pageCount += 1), url: "about:blank", title: "", documentGeneration: 0, texts: [], controls: [] };
         space.pages.set(created.pageId, created);
         const url = command.params.url as string;
@@ -662,6 +724,31 @@ export class FakeLocalBrowser {
           (result) => applied({ ...result, ...this.actionExtra.shift() }),
           (reason) => failed("INVALID_ARGUMENT", { failure: { reason } }), () => failed("INVALID_ARGUMENT"));
       }
+      case "page.dialog": {
+        if (command.expectedDocumentGeneration === undefined) return failed("INVALID_ARGUMENT");
+        this.actions.push({ method, params: command.params, pageId: page!.pageId, document: command.expectedDocumentGeneration });
+        const planned = this.actionFailures.shift();
+        if (planned !== undefined) {
+          return this.send(response, 200, { ...base, status: "failed", errorCode: "INVALID_ARGUMENT", ...planned });
+        }
+        const { dialogId, action, text } = command.params as { dialogId?: string; action?: string; text?: string };
+        if (Object.keys(command.params).some((name) => !["dialogId", "action", "text"].includes(name)) ||
+          (action !== "accept" && action !== "dismiss")) return failed("INVALID_ARGUMENT");
+        const dialog = page!.dialog;
+        if (dialog === undefined || dialog.dialogId !== dialogId) return failed("INVALID_ARGUMENT", { failure: { reason: "no_dialog" } });
+        this.answers.push({ message: dialog.message, action, ...(text === undefined ? {} : { text }) });
+        delete page!.dialog;
+        let led: Body = {};
+        if (action === "accept") {
+          if (dialog.then !== undefined) {
+            this.ask(page!, dialog.then);
+            led = { dialog: this.dialogOf(page!) };
+          }
+          if (dialog.href !== undefined) load(page!, dialog.href);
+          if (dialog.closes === true) led = this.closeTab(space, page!);
+        }
+        return applied({ ...led, ...this.actionExtra.shift() });
+      }
       case "page.element_click":
       case "page.element_fill":
       case "page.element_select":
@@ -690,7 +777,15 @@ export class FakeLocalBrowser {
         if (control === undefined && !link) return notFound();
         if (method === "page.element_click") {
           if (control?.disabled === true) return no("disabled");
-          if (control?.newTab === true) return done({ refused: "new_tab", refusedUrl: control.href });
+          if (control?.asks !== undefined) {
+            this.ask(page!, control.asks);
+            return done({ dialog: this.dialogOf(page!) });
+          }
+          if (control?.opens !== undefined) {
+            if (space.pages.size >= 20) return done({ refused: "too_many_tabs", refusedUrl: control.opens });
+            return done({ opened: { pageId: this.open(control.opens, page!.pageId, space).pageId } });
+          }
+          if (control?.closes === true) return done(this.closeTab(space, page!));
           if (control?.checked !== undefined) control.checked = control.checked === "true" ? "false" : "true";
           if (control?.href !== undefined && this.clickLoadDelayMs > 0) {
             const next = control.href;
@@ -712,6 +807,11 @@ export class FakeLocalBrowser {
             return no("focus_moved", { inputSent: true, typed: control.movesFocusAfter, of: text.length });
           }
           control.value = text;
+          // A handler of the field asks: the command ends before the field is read back.
+          if (control.asks !== undefined) {
+            this.ask(page!, control.asks);
+            return done({ dialog: this.dialogOf(page!) });
+          }
           return done({ verified: true, found: true, length: text.length, ...(control.password === true ? {} : { actual: text }) });
         }
         const options = control?.options;
@@ -724,6 +824,13 @@ export class FakeLocalBrowser {
       }
       default: return failed("INVALID_ARGUMENT", method === "page.element_snapshot" ? { failure: { reason: "unsupported_runtime" } } : {});
     }
+  }
+
+  /** A tab closes itself; the Space keeps one. */
+  private closeTab(space: FakeSpace, page: Page): Body {
+    space.pages.delete(page.pageId);
+    if (space.pages.size === 0) this.open("about:blank", undefined, space);
+    return { closed: true };
   }
 
   private secretCommand(

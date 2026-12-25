@@ -962,7 +962,7 @@ void AgentSignIn::FillCode(Context context,
   if (context.contents) {
     SecretHideList::Get().Add(
         context.shared_profile.BaseName().AsUTF8Unsafe(),
-        SecretHideList::SiteOf(context.contents->GetLastCommittedURL()),
+        SecretHideList::SiteOfPage(context.contents.get()),
         value);
   }
   const std::string token = request.document_token;
@@ -989,8 +989,7 @@ void AgentSignIn::Put(Context context,
   base::ListValue kinds;
   const std::string profile =
       context.shared_profile.BaseName().AsUTF8Unsafe();
-  const std::string site =
-      SecretHideList::SiteOf(contents->GetLastCommittedURL());
+  const std::string site = SecretHideList::SiteOfPage(contents);
   // The values counted here, to be taken back if the page never gets them.
   std::vector<password_manager::PasswordString> counted;
   auto uncount = [](AgentSignIn* self, const base::FilePath& shared_profile,
@@ -1035,6 +1034,7 @@ void AgentSignIn::Put(Context context,
         wanted != wishes_.end() && wanted->second.password.value() == value;
   }
   context.will_input.Run();
+  std::vector<password_manager::PasswordString> values = counted;
   auto take_back =
       base::BindOnce(uncount, base::Unretained(this), context.shared_profile,
                      origin, std::move(counted));
@@ -1045,8 +1045,9 @@ void AgentSignIn::Put(Context context,
              base::WeakPtr<content::WebContents> contents,
              base::OnceClosure take_back, base::DictValue result, Done done,
              std::string document_token, std::set<int32_t> password_nodes,
-             std::string hash, bool of_wish, const std::string& failure,
-             bool input_sent) {
+             std::string hash, bool of_wish, url::Origin origin,
+             std::vector<password_manager::PasswordString> values,
+             const std::string& failure, bool input_sent) {
             if (!failure.empty()) {
               if (self && !input_sent) {
                 std::move(take_back).Run();
@@ -1056,6 +1057,21 @@ void AgentSignIn::Put(Context context,
             }
             if (self && !password_nodes.empty()) {
               self->last_filled_[key] = hash;
+              // Filled again here: what was there before did not sign in.
+              std::erase_if(self->attempts_, [&](const Attempt& attempt) {
+                return attempt.contents.get() == contents.get();
+              });
+              for (password_manager::PasswordString& value : values) {
+                Attempt attempt;
+                attempt.key = key;
+                attempt.origin = origin;
+                attempt.value = std::move(value);
+                attempt.contents = contents;
+                self->attempts_.push_back(std::move(attempt));
+              }
+              if (self->attempts_.size() > kMaxAttempts) {
+                self->attempts_.erase(self->attempts_.begin());
+              }
               if (const auto wish = self->wishes_.find(key);
                   wish != self->wishes_.end()) {
                 SaveWish& saving = wish->second;
@@ -1084,7 +1100,7 @@ void AgentSignIn::Put(Context context,
           weak_factory_.GetWeakPtr(), key, context.contents,
           std::move(take_back), std::move(result), std::move(done),
           document_token, std::move(password_nodes), std::move(hash),
-          of_wish));
+          of_wish, origin, std::move(values)));
 }
 
 std::optional<AgentSignIn::Outcome> AgentSignIn::Status(
@@ -1127,7 +1143,36 @@ void AgentSignIn::Withdraw(const std::string& program,
   }
 }
 
+AgentSignIn::Attempt::Attempt() = default;
+AgentSignIn::Attempt::Attempt(Attempt&&) = default;
+AgentSignIn::Attempt& AgentSignIn::Attempt::operator=(Attempt&&) = default;
+AgentSignIn::Attempt::~Attempt() = default;
+
+void AgentSignIn::SignedIn(content::WebContents* contents) {
+  std::erase_if(attempts_, [&](const Attempt& attempt) {
+    if (attempt.contents.get() != contents || !attempt.sent) {
+      return false;
+    }
+    store_.ForgetTries(std::get<1>(attempt.key), attempt.origin,
+                       attempt.value);
+    return true;
+  });
+}
+
+void AgentSignIn::OnClosedItself(content::WebContents* contents) {
+  SignedIn(contents);
+}
+
+void AgentSignIn::OnLeftByAgent(content::WebContents* contents) {
+  std::erase_if(attempts_, [&](const Attempt& attempt) {
+    return attempt.contents.get() == contents;
+  });
+}
+
 void AgentSignIn::OnInput(content::WebContents* contents) {
+  for (Attempt& attempt : attempts_) {
+    attempt.sent |= attempt.contents.get() == contents;
+  }
   for (auto& [key, wish] : wishes_) {
     if (wish.filled && wish.contents.get() == contents) {
       wish.sent = true;
@@ -1139,7 +1184,11 @@ void AgentSignIn::OnLook(const std::string& program,
                          const base::FilePath& shared_profile,
                          content::WebContents* contents,
                          bool has_password_field) {
-  if (has_password_field || wishes_.empty() || !contents) {
+  if (has_password_field || !contents) {
+    return;
+  }
+  SignedIn(contents);
+  if (wishes_.empty()) {
     return;
   }
   const url::Origin origin =
@@ -1190,6 +1239,9 @@ void AgentSignIn::OnSessionEnded(const std::string& session_id,
     };
     std::erase_if(wishes_,
                   [&](const auto& entry) { return theirs(entry.first); });
+    std::erase_if(attempts_, [&](const Attempt& attempt) {
+      return theirs(attempt.key);
+    });
     std::erase_if(chosen_,
                   [&](const auto& entry) { return theirs(entry.first); });
     std::erase_if(last_filled_,
@@ -1206,6 +1258,9 @@ void AgentSignIn::DropProfile(const base::FilePath& shared_profile) {
   store_.DropProfile(shared_profile);
   std::erase_if(wishes_, [&](const auto& entry) {
     return std::get<1>(entry.first) == shared_profile;
+  });
+  std::erase_if(attempts_, [&](const Attempt& attempt) {
+    return std::get<1>(attempt.key) == shared_profile;
   });
   std::erase_if(chosen_, [&](const auto& entry) {
     return std::get<1>(entry.first) == shared_profile;
@@ -1226,6 +1281,7 @@ void AgentSignIn::DropProfile(const base::FilePath& shared_profile) {
 void AgentSignIn::DropAll() {
   store_.Clear();
   wishes_.clear();
+  attempts_.clear();
   chosen_.clear();
   unlocked_.clear();
   last_filled_.clear();

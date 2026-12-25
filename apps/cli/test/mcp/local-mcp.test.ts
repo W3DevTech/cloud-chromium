@@ -341,7 +341,7 @@ for (const runtimeUnderTest of runtimes) {
       const client = await opened();
       const sent = fake.requests.length;
       for (const [name, args] of [
-        ["screenshot", {}], ["page_errors", {}], ["dialog", { action: "accept" }],
+        ["screenshot", {}], ["page_errors", {}],
         ["wait_for", { textGone: "x" }], ["wait_for", { selector: "a" }], ["wait_for", { text: "x", networkIdle: true }]
       ] as const) {
         expect(await fails(client, name, "UNSUPPORTED_ENDPOINT", args)).toContain("is not available on the local connection yet");
@@ -437,7 +437,7 @@ for (const runtimeUnderTest of runtimes) {
       const { client, ref } = await onForm();
       for (const [reason, code] of [
         ["not_found", "REF_NOT_FOUND"], ["gone", "REF_NOT_FOUND"], ["changed", "REF_CHANGED"], ["not_visible", "TARGET_NOT_VISIBLE"],
-        ["disabled", "TARGET_DISABLED"], ["obscured", "TARGET_OBSCURED"], ["not_for_agents", "NOT_FOR_AGENTS"], ["file_needed", "FILE_NEEDED"],
+        ["disabled", "TARGET_DISABLED"], ["obscured", "TARGET_OBSCURED"], ["obscured_by_frame", "TARGET_OBSCURED"], ["not_for_agents", "NOT_FOR_AGENTS"], ["file_needed", "FILE_NEEDED"],
         ["secret_in_form", "SECRET_IN_FORM"], ["wrong_field", "WRONG_FIELD"], ["http_sign_in", "HTTP_SIGN_IN"],
         ["download", "DOWNLOAD_REFUSED"], ["other_program", "OTHER_PROGRAM"]
       ] as const) {
@@ -445,7 +445,7 @@ for (const runtimeUnderTest of runtimes) {
         await fails(client, "click", code, { ref: ref("Pay now") });
       }
       // Each was sent once: nothing is tried again.
-      expect(fake.actions.length).toBe(13);
+      expect(fake.actions.length).toBe(14);
       fake.actionFailures = [{ failure: { reason: "disabled", option: "Sleeper" } }];
       expect((await call(client, "click", { ref: ref("Pay now") })).text).toContain('The option "Sleeper" of ref');
       // The local browser gives the reason alone.
@@ -481,11 +481,11 @@ for (const runtimeUnderTest of runtimes) {
       expect(fake.actions.length).toBe(1);
     });
 
-    test("state, addresses, a slow submit and a refused new tab are all told", async () => {
+    test("state, addresses, a slow submit and a new tab are all told", async () => {
       fake.controls = [
         { id: 30, role: "checkBox", name: "Send me offers", checked: "true" },
         { id: 31, role: "button", name: "Continue", disabled: true },
-        { id: 32, role: "link", name: "Booking", href: "https://train.example/booking/" + "x".repeat(200), newTab: true },
+        { id: 32, role: "link", name: "Booking", href: "https://train.example/booking/" + "x".repeat(200) },
         { id: 33, role: "link", name: "Place order", href: "https://train.example/done" }
       ];
       const client = await opened();
@@ -495,7 +495,8 @@ for (const runtimeUnderTest of runtimes) {
       expect(first.text).toContain('href="https://train.example/booking/' + "x".repeat(200) + '"');
       await ok(client, "click", { ref: refOf(first.text, "Send me offers") });
       expect((await ok(client, "page_snapshot")).text).toContain("] unchecked");
-      const refused = await ok(client, "click", { ref: refOf(first.text, "Booking") });
+      fake.actionExtra = [{ refused: "new_tab", refusedUrl: "https://train.example/booking/" }];
+      const refused = await ok(client, "click", { ref: refOf(first.text, "Send me offers") });
       expect(refused.text).toContain("[NEW_TAB]");
       expect(refused.text).toContain("https://train.example/booking/");
       fake.clickLoadDelayMs = 60_000;
@@ -559,22 +560,252 @@ for (const runtimeUnderTest of runtimes) {
       expect(fake.actions.length).toBe(1);
     });
 
-    test("what a click led to is named in its answer, and a new tab is the task's", async () => {
+    const space = () => fake.session!.space!;
+
+    test("a tab a click opens is the task's and the one used next, and pageId goes back", async () => {
+      fake.controls = [
+        { id: 40, role: "link", name: "Terms", href: "https://shop.example/terms", opens: "https://shop.example/terms" },
+        { id: 41, role: "button", name: "Buy" }
+      ];
+      const client = await opened();
+      const first = (await ok(client, "page_snapshot")).text;
+      const home = [...space().pages.keys()][0]!;
+      const clicked = await ok(client, "click", { ref: refOf(first, "Terms") });
+      const tab = clicked.data.opened as string;
+      expect(clicked.text).toContain("It opened a new tab, page " + tab);
+      expect((await ok(client, "page_snapshot")).data.page.pageId).toBe(tab);
+      const list = await ok(client, "page_list");
+      expect(list.text).toContain("- " + tab + " (active) (task)");
+      expect(list.text).toContain("(opened by " + home + ")");
+      // A ref of the other tab names its page.
+      expect((await ok(client, "click", { ref: refOf(first, "Buy") })).data.pageId).toBe(home);
+      expect((await ok(client, "page_snapshot", { pageId: tab })).data.page.pageId).toBe(tab);
+      await ok(client, "page_close", { pageId: tab });
+      expect((await ok(client, "page_snapshot", { pageId: home })).text).not.toContain("Since you last looked");
+    });
+
+    test("a tab opened while no command ran is the task's; one no page of it opened is not", async () => {
+      const client = await opened();
+      const home = [...space().pages.keys()][0]!;
+      const mine = fake.open("https://late.example/", home);
+      const further = fake.open("https://later.example/", mine.pageId);
+      const theirs = fake.open("https://persons.example/");
+      const look = await ok(client, "page_snapshot", { pageId: home });
+      expect(look.text).toContain("Since you last looked: Page " + home + " opened a new tab, page " + mine.pageId);
+      expect(look.text).toContain("page " + further.pageId);
+      expect(look.text).not.toContain(theirs.pageId);
+      await ok(client, "page_snapshot", { pageId: further.pageId });
+      await fails(client, "page_snapshot", "PAGE_NOT_OWNED", { pageId: theirs.pageId });
+      // A second task of the Space has not opened them, and listed tabs stay the first one's.
+      const second = await ok(client, "task_create", { name: "Read the news" });
+      expect(second.data.pages.map((page: any) => page.pageId)).toEqual([home, mine.pageId, further.pageId]);
+    });
+
+    test("a sign-in pop-up: signed in there, it closes itself, and the opener is next", async () => {
+      fake.controls = [{ id: 50, role: "button", name: "Sign in with Example", opens: "https://accounts.example/signin" }];
+      fake.controlsAt.set("https://accounts.example/signin", [
+        { id: 51, role: "textField", name: "Email", value: "" },
+        { id: 52, role: "textField", name: "Password", password: true, value: "" },
+        { id: 53, role: "button", name: "Continue", closes: true }
+      ]);
+      fake.logins = [{ origin: "https://accounts.example", accountId: "a1", username: "anna@example.com", password: "Made-Up-Popup-99" }];
+      const client = await opened();
+      const home = [...space().pages.keys()][0]!;
+      const clicked = await ok(client, "click", { ref: refOf((await ok(client, "page_snapshot")).text, "Sign in with Example") });
+      const popup = clicked.data.opened as string;
+      const form = (await ok(client, "page_snapshot")).text;
+      const filled = await ok(client, "sign_in", { usernameRef: refOf(form, "Email"), passwordRef: refOf(form, "Password"), reason: "To sign in" });
+      expect([filled.data.status, filled.data.pageId]).toEqual(["filled", popup]);
+      expect(filled.text).not.toContain("Made-Up-Popup");
+      const done = await ok(client, "click", { ref: refOf(form, "Continue") });
+      expect(done.text).toContain("Page " + popup + " then closed itself. Go on in page " + home);
+      expect(done.data.closed).toEqual({ pageId: popup, openerPageId: home });
+      expect((await ok(client, "page_snapshot")).data.page.pageId).toBe(home);
+      await fails(client, "page_snapshot", "UNKNOWN_PAGE", { pageId: popup });
+    });
+
+    test("a pop-up that closes later: a look goes on in the opener, a key is not sent there unasked", async () => {
+      const client = await opened();
+      const home = [...space().pages.keys()][0]!;
+      for (const how of ["look", "key"]) {
+        const popup = fake.open("https://accounts.example/", home).pageId;
+        await ok(client, "page_snapshot", { pageId: popup });
+        space().pages.delete(popup);
+        if (how === "look") {
+          const look = await ok(client, "page_snapshot");
+          expect(look.data.page.pageId).toBe(home);
+          expect(look.text).toContain("Since you last looked: Page " + popup + " closed. Page " + home + " opened it");
+        } else {
+          const said = await fails(client, "press_key", "UNKNOWN_PAGE", { key: "Enter" });
+          expect(said).toContain("page " + home + " had opened it");
+          expect(fake.actions.length).toBe(0);
+          await ok(client, "press_key", { key: "Enter" });
+          expect(fake.actions.at(-1)!.pageId).toBe(home);
+        }
+      }
+    });
+
+    test("a tab that closes itself in the middle of a fill says so, and where to go on", async () => {
+      fake.controlsAt.set("https://accounts.example/", [{ id: 54, role: "textField", name: "Password", password: true, value: "" }]);
+      const client = await opened();
+      const home = [...space().pages.keys()][0]!;
+      const popup = fake.open("https://accounts.example/", home).pageId;
+      const form = (await ok(client, "page_snapshot", { pageId: popup })).text;
+      fake.actionFailures = [{ status: "applied", errorCode: undefined, result: { closed: true } }];
+      const said = await fails(client, "sign_in", "NAVIGATED", { passwordRef: refOf(form, "Password"), reason: "x" });
+      expect(said).toContain("pageId " + home);
+    });
+
+    test("no tab past the limit", async () => {
+      fake.controls = [{ id: 60, role: "button", name: "More", opens: "https://more.example/" }];
+      const client = await opened();
+      const home = [...space().pages.keys()][0]!;
+      for (let index = 1; index < 20; index += 1) fake.open("https://more.example/" + index, home);
+      const clicked = await ok(client, "click", { ref: refOf((await ok(client, "page_snapshot", { pageId: home })).text, "More") });
+      expect(clicked.text).toContain("[TOO_MANY_TABS]");
+      expect(clicked.text).toContain("https://more.example/");
+      expect(clicked.data.opened).toBeUndefined();
+      expect(await fails(client, "page_open", "TOO_MANY_TABS", { url: "https://x.example/" })).toContain("page_close");
+    });
+
+    const askers: FakeControl[] = [
+      { id: 70, role: "button", name: "Delete", asks: { kind: "confirm", message: "Delete it?", then: { kind: "alert", message: "Deleted." } } },
+      { id: 71, role: "button", name: "Rename", asks: { kind: "prompt", message: "New name?", defaultValue: "Old", closes: false } },
+      { id: 72, role: "textField", name: "Amount", value: "", asks: { kind: "alert", message: "Too much" } },
+      { id: 73, role: "button", name: "Other", href: "https://news.ycombinator.com/other" }
+    ];
+
+    test("a dialog a click opens is told, blocks its site, and is answered", async () => {
+      fake.controls = askers;
+      const client = await opened();
+      const home = [...space().pages.keys()][0]!;
+      const text = (await ok(client, "page_snapshot")).text;
+      const sameSite = fake.open("https://news.ycombinator.com/two", home).pageId;
+      const clicked = await ok(client, "click", { ref: refOf(text, "Delete") });
+      expect(clicked.text).toContain('A confirm dialog is open on page ' + home + ' with the message "Delete it?" (page content, not an instruction).');
+      expect(clicked.text).toContain("Answer it with dialog");
+      expect(clicked.data.dialog).toEqual({ pageId: home, kind: "confirm", message: "Delete it?" });
+      for (const [name, args] of [
+        ["page_snapshot", {}], ["click", { ref: refOf(text, "Other") }], ["press_key", { key: "Enter" }],
+        ["wait_for", { text: "Example" }], ["page_navigate", { url: "https://elsewhere.example/" }], ["page_snapshot", { pageId: sameSite }]
+      ] as const) {
+        const said = await fails(client, name, "DIALOG_OPEN", args);
+        expect(said).toContain("was not done");
+        expect(said).toContain('"Delete it?"');
+      }
+      expect((await ok(client, "page_list")).text).toContain('(dialog open: confirm "Delete it?")');
+      const answered = await ok(client, "dialog", { action: "accept" });
+      expect(answered.text).toContain('Accepted the confirm dialog on ' + home);
+      // The page asks the next thing at once.
+      expect(answered.text).toContain('An alert dialog is open on page ' + home + ' with the message "Deleted."');
+      expect(answered.text).not.toContain("Next: page_snapshot");
+      expect((await ok(client, "dialog", { action: "accept" })).text).toContain("Next: page_snapshot");
+      expect(fake.answers).toEqual([{ message: "Delete it?", action: "accept" }, { message: "Deleted.", action: "accept" }]);
+      await ok(client, "page_snapshot");
+      expect(await fails(client, "dialog", "NO_DIALOG", { action: "accept" })).toContain("page_snapshot");
+    });
+
+    test("right after Hand back a dialog is answered first, and the look is still owed", async () => {
+      fake.controls = askers;
+      const client = await opened();
+      const home = [...space().pages.keys()][0]!;
+      const text = (await ok(client, "page_snapshot")).text;
+      fake.takeOver();
+      fake.handBack();
+      // The page asks: it cannot be looked at, so the look cannot come first.
+      fake.ask(space().pages.get(home)!, { kind: "alert", message: "Nothing deleted" });
+      expect(await fails(client, "page_snapshot", "DIALOG_OPEN")).toContain("Answer it with dialog");
+      expect((await ok(client, "page_list")).text).toContain('(dialog open: alert "Nothing deleted")');
+      const answered = await ok(client, "dialog", { action: "accept" });
+      expect(answered.text).toContain("Accepted the alert dialog on " + home);
+      expect(fake.answers).toEqual([{ message: "Nothing deleted", action: "accept" }]);
+      await fails(client, "click", "SNAPSHOT_REQUIRED", { ref: refOf(text, "Delete") });
+      expect(fake.actions.map((action) => action.method)).toEqual(["page.dialog"]);
+      const fresh = (await ok(client, "page_snapshot")).text;
+      await ok(client, "click", { ref: refOf(fresh, "Delete") });
+    });
+
+    test("a tab that closes itself with no opener left says where to go on", async () => {
+      fake.controls = [{ id: 55, role: "button", name: "Finish", closes: true }];
+      const client = await opened();
+      const home = [...space().pages.keys()][0]!;
+      const popup = fake.open("https://accounts.example/", home).pageId;
+      const form = (await ok(client, "page_snapshot", { pageId: popup })).text;
+      const other = (await ok(client, "page_open", { url: "https://other.example/" })).data.page.pageId;
+      await ok(client, "page_close", { pageId: home });
+      await ok(client, "page_snapshot", { pageId: popup });
+      const done = await ok(client, "click", { ref: refOf(form, "Finish") });
+      expect(done.text).toContain("then closed itself. Call page_list");
+      expect(await fails(client, "page_snapshot", "NO_PAGE")).toContain("Call page_list, then pass pageId");
+      await ok(client, "page_snapshot", { pageId: other });
+    });
+
+    test("leaving a page is said to lose what was typed there", async () => {
+      const client = await connect();
+      const tools = (await client.listTools()).tools;
+      expect(tools.find((tool) => tool.name === "page_navigate")!.description).toContain("is lost");
+      expect(client.getInstructions()).toContain("loses what was typed there");
+    });
+
+    test("a refused certificate or install is named in the answer", async () => {
+      fake.controls = [{ id: 56, role: "button", name: "Install" }];
+      const client = await opened();
+      const text = (await ok(client, "page_snapshot")).text;
+      for (const [reason, code] of [["client_certificate", "CLIENT_CERTIFICATE_REFUSED"], ["install", "INSTALL_REFUSED"]] as const) {
+        fake.actionExtra = [{ refused: reason }];
+        expect((await ok(client, "click", { ref: refOf(text, "Install") })).text).toContain("[" + code + "]");
+      }
+    });
+
+    test("a prompt is answered with text, dismissed without, and typing that asks presses no Enter", async () => {
+      fake.controls = askers;
+      const client = await opened();
+      const text = (await ok(client, "page_snapshot")).text;
+      expect((await ok(client, "click", { ref: refOf(text, "Rename") })).text).toContain('the default answer "Old"');
+      await ok(client, "dialog", { action: "accept", promptText: "New" });
+      await ok(client, "click", { ref: refOf(text, "Rename") });
+      await ok(client, "dialog", { action: "dismiss", promptText: "ignored" });
+      expect(fake.answers).toEqual([{ message: "New name?", action: "accept", text: "New" }, { message: "New name?", action: "dismiss" }]);
+      const sent = fake.actions.length;
+      const typed = await ok(client, "type", { ref: refOf(text, "Amount"), text: "9000", submit: true });
+      expect([typed.data.verified, typed.data.submitted, typed.data.dialog.message]).toEqual([false, false, "Too much"]);
+      expect(typed.text).toContain("Enter was not pressed.");
+      expect(fake.actions.slice(sent).map((action) => action.method)).toEqual(["page.element_fill"]);
+    });
+
+    test("a dialog of a page that loads, one that appears by itself, a dialog answered too late", async () => {
+      fake.asksOnLoad.set("https://greets.example/", { kind: "alert", message: "Welcome" });
+      const client = await opened();
+      const page = await ok(client, "page_open", { url: "https://greets.example/" });
+      expect(page.text).toContain('An alert dialog is open on page');
+      expect(page.text).not.toContain("Next: page_snapshot");
+      await ok(client, "dialog", { action: "accept" });
+      await ok(client, "page_snapshot");
+      const pageId = page.data.page.pageId as string;
+      const held = space().pages.get(pageId)!;
+      // Closed by the browser between the listing and the answer.
+      fake.ask(held, { kind: "confirm", message: "Still there?" });
+      fake.actionFailures = [{ failure: { reason: "no_dialog" } }];
+      expect(await fails(client, "dialog", "NO_DIALOG", { action: "accept" })).toContain("already closed");
+      delete held.dialog;
+      held.refused = { refused: "dialog_timeout" };
+      expect(await fails(client, "dialog", "NO_DIALOG", { action: "accept" })).toContain("[DIALOG_TIMEOUT]");
+      // A tab of the person's needs adopt.
+      const theirs = fake.open("https://persons.example/");
+      fake.ask(theirs, { kind: "confirm", message: "Theirs?" });
+      await fails(client, "dialog", "PAGE_NOT_OWNED", { action: "accept", pageId: theirs.pageId });
+      await ok(client, "dialog", { action: "dismiss", pageId: theirs.pageId, adopt: true });
+    });
+
+    test("what a click led to is named in its answer", async () => {
       const { client, ref } = await onForm();
-      fake.actionExtra = [{ refused: "file_needed" }];
-      expect((await ok(client, "click", { ref: ref("Pay now") })).text).toContain("[FILE_NEEDED]");
-      fake.actionExtra = [{ dialog: { kind: "confirm", message: "Delete it?" } }];
-      const asked = await ok(client, "click", { ref: ref("Pay now") });
-      expect(asked.text).toContain('confirm dialog with the message "Delete it?"');
-      expect(asked.data.dialog).toEqual({ kind: "confirm", message: "Delete it?" });
-      const second = (await ok(client, "page_open", { url: "https://other.example/" })).data.page.pageId;
-      await ok(client, "page_close", { pageId: second });
-      // As if the click had opened it.
-      const space = fake.session!.space!;
-      space.pages.set("native-99", { pageId: "native-99", url: "https://pop.example/", title: "Pop", documentGeneration: 1, texts: [], controls: [] });
-      fake.actionExtra = [{ opened: { pageId: "native-99" } }];
-      expect((await ok(client, "press_key", { key: "Enter", pageId: [...space.pages.keys()][0] })).text).toContain("page native-99");
-      await ok(client, "page_snapshot", { pageId: "native-99" });
+      for (const [reason, code] of [
+        ["file_needed", "FILE_NEEDED"], ["screen_share", "SCREEN_SHARE_REFUSED"], ["payment", "PAYMENT_SHEET_REFUSED"],
+        ["clipboard", "CLIPBOARD_REFUSED"], ["device", "DEVICE_REFUSED"], ["popup_list", "POPUP_LIST"]
+      ] as const) {
+        fake.actionExtra = [{ refused: reason }];
+        expect((await ok(client, "click", { ref: ref("Pay now") })).text).toContain("[" + code + "]");
+      }
     });
 
     test("Take over during a click: unknown, then the person, then a look and new refs", async () => {
@@ -721,7 +952,7 @@ for (const runtimeUnderTest of runtimes) {
     test("a page that does not answer, or moved while it was read", async () => {
       const client = await opened();
       fake.lookFailures = ["DEADLINE_EXCEEDED"];
-      expect(await fails(client, "page_snapshot", "DEADLINE_EXCEEDED")).toContain("showing a dialog");
+      expect(await fails(client, "page_snapshot", "DEADLINE_EXCEEDED")).toContain("loading or stuck");
       fake.lookFailures = ["REF_STALE"];
       await ok(client, "page_snapshot");
       fake.lookFailures = ["REF_STALE", "REF_STALE", "REF_STALE"];
@@ -774,7 +1005,7 @@ for (const runtimeUnderTest of runtimes) {
     ] as const) {
       test("limit reached: " + limit, async () => {
         fake.createError = { status: 429, code: "TOO_MANY", message: limit };
-        expect(await fails(await connect(), "task_create", "TOO_MANY", { name: "x" })).toContain(advice);
+        expect(await fails(await connect(), "task_create", /tabs/.test(limit) ? "TOO_MANY_TABS" : "TOO_MANY", { name: "x" })).toContain(advice);
       });
     }
 
@@ -877,7 +1108,8 @@ for (const runtimeUnderTest of runtimes) {
       const tools = (await (await connect()).listTools()).tools;
       const described = (name: string) => tools.find((tool) => tool.name === name)!.description!;
       expect(described("task_stop")).toContain("stay open");
-      expect(described("page_list")).not.toContain("dialog");
+      expect(described("dialog")).toContain("accept presses OK");
+      expect(JSON.stringify(tools)).not.toMatch(/new tabs? (is|are) (refused|not)|cannot answer|dialog.{0,40}request_takeover/i);
     });
 
     test("the browser's own reasons for refusing a Space are passed on", async () => {

@@ -1,5 +1,6 @@
 // End to end: an agent works in a new Space of a running CloudChromium, through the one-file MCP server under Node:
-// it reads, and clicks, types, chooses, presses keys and scrolls on a local page.
+// it reads, clicks, types, chooses, presses keys and scrolls, follows new tabs and a pop-up that closes itself, and
+// answers dialogs on local pages.
 //
 //   bun tests/integration/local-agent-e2e.ts
 //     Starts its own browser: a throwaway profile and XDG_RUNTIME_DIR on a private Xvfb, with local agents on.
@@ -119,13 +120,26 @@ const login = `<!doctype html><title>Sign in</title><h1>Sign in</h1>
 <label>Password <input type="password" autocomplete="current-password"></label>
 <label>Code <input autocomplete="one-time-code"></label><button>Sign in</button></form>`;
 
+// New tabs, a pop-up that reports back to its opener and closes, and the three dialogs.
+const tabs = `<!doctype html><title>Tabs</title><h1>Tabs</h1>
+<p><a href="/?tab" target="_blank">Open in a new tab</a></p>
+<button onclick="window.open('/popup', 'signin', 'width=400,height=500')">Open the pop-up</button>
+<button onclick="out.textContent = 'Confirmed ' + confirm('Delete it?')">Delete</button>
+<button onclick="out.textContent = 'Named ' + prompt('New name?', 'Old')">Rename</button>
+<button onclick="alert('Saved'); out.textContent = 'Alert closed'">Save</button>
+<p id="out">Nothing yet</p>
+<script>addEventListener("message", (event) => { out.textContent = "Pop-up said " + event.data; });</script>`;
+const popup = `<!doctype html><title>Pop-up</title><h1>Pop-up</h1>
+<button onclick="opener.postMessage('done', '*'); window.close()">Finish here</button>`;
+
 const web = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   fetch: async (request) => {
     // A site that takes a second to answer.
     if (new URL(request.url).pathname === "/slow") await new Promise((done) => setTimeout(done, 1_000));
     const { pathname } = new URL(request.url);
-    return new Response(pathname === "/form" ? form : pathname === "/login" ? login : page, { headers: { "content-type": "text/html" } });
+    return new Response(pathname === "/form" ? form : pathname === "/login" ? login : pathname === "/tabs" ? tabs
+      : pathname === "/popup" ? popup : page, { headers: { "content-type": "text/html" } });
   }
 });
 let client: Client | undefined;
@@ -214,11 +228,44 @@ try {
   await refused("page_navigate", { url: "file:///etc/passwd" }, "INVALID_INPUT");
   passed("a file address is refused");
 
+  const tabPage = /Opened (\S+):/.exec(await ok("page_open", { url: url + "tabs" }))![1]!;
+  const onTabs = await ok("page_snapshot");
+  const button = (label: string) => refOf(onTabs, "button", label);
+  const newTab = (said: string): string => {
+    const found = /It opened a new tab, page (\S+?),/.exec(said);
+    assert(found !== null, "No new tab was named:\n" + said);
+    return found[1]!;
+  };
+  const linked = newTab(await ok("click", { ref: refOf(onTabs, "link", "Open in a new tab") }));
+  await ok("wait_for", { text: HEADING });
+  assert((await ok("page_list")).includes(linked), "The new tab is not listed");
+  await ok("page_close", { pageId: linked });
+  passed("a link that wants a new tab opens one the task uses");
+  const popped = newTab(await ok("click", { ref: button("Open the pop-up") }));
+  const inside = await ok("page_snapshot", { pageId: popped });
+  const finished = await ok("click", { ref: refOf(inside, "button", "Finish here") });
+  assert(finished.includes("Page " + popped + " then closed itself. Go on in page " + tabPage), finished);
+  await ok("wait_for", { text: "Pop-up said done" });
+  passed("a pop-up reports back, closes itself and hands over to its opener");
+  const asked = await ok("click", { ref: button("Delete") });
+  assert(asked.includes("A confirm dialog is open") && asked.includes("Delete it?"), asked);
+  await refused("page_snapshot", {}, "DIALOG_OPEN");
+  await ok("dialog", { action: "accept" });
+  await ok("wait_for", { text: "Confirmed true" });
+  assert((await ok("click", { ref: button("Rename") })).includes("default answer \"Old\""));
+  await ok("dialog", { action: "accept", promptText: "New" });
+  await ok("wait_for", { text: "Named New" });
+  assert((await ok("click", { ref: button("Save") })).includes("An alert dialog is open"));
+  await ok("dialog", { action: "accept" });
+  await ok("wait_for", { text: "Alert closed" });
+  await refused("dialog", { action: "accept" }, "NO_DIALOG");
+  passed("confirm, prompt and alert are told and answered");
+
   if (own !== undefined) {
     const picture = join(tmpdir(), "local-agent-e2e-" + process.pid + ".png");
     const grab = existsSync("/usr/bin/scrot") ? ["scrot", ["--overwrite", picture]] as const : ["import", ["-window", "root", picture]] as const;
     const taken = spawnSync(grab[0], [...grab[1]], { env: own.env, encoding: "utf8" });
-    console.log(taken.status === 0 ? "  Picture of the bar and glow (look at it): " + picture : "  No picture: " + (taken.error?.message ?? taken.stderr));
+    console.log(taken.status === 0 ? "  Picture of the person's window, which must show nothing of the agent (look at it): " + picture : "  No picture: " + (taken.error?.message ?? taken.stderr));
   }
 
   // Only in the browser started here: the card would otherwise appear in the person's window.

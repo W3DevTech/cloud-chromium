@@ -187,6 +187,19 @@ struct SecretRequest {
   std::string document_token;
 };
 bool IsSecretMethod(std::string_view method);
+// The answer to a page's dialog (page.dialog).
+struct DialogAnswer {
+  DialogAnswer();
+  DialogAnswer(const DialogAnswer&);
+  ~DialogAnswer();
+
+  std::string dialog_id;
+  bool accept = false;
+  // What a prompt gets; its default when unset.
+  std::optional<std::string> text;
+};
+std::optional<DialogAnswer> ParseDialogAnswer(const Command& command);
+
 // Nullopt when the parameters are not those of the method.
 std::optional<SecretRequest> ParseSecretRequest(const Command& command);
 

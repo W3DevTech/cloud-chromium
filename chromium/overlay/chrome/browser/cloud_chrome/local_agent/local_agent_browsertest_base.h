@@ -273,6 +273,74 @@ window.frames_drawn = 0;
   } else if (request.relative_url == "/vault") {
     response->set_code(net::HTTP_FOUND);
     response->AddCustomHeader("Location", "https://passwords.google.com/");
+  } else if (request.relative_url == "/tabs") {
+    response->set_content(R"HTML(<!doctype html><meta charset=utf-8>
+<title>Tabs</title>
+<a href="/title1.html" target=_blank>New tab</a>
+<a href="/title2.html" target=_blank rel=noopener>Loose tab</a>
+<a href="https://passwords.google.com/" target=_blank>Vault tab</a>
+<button onclick="window.open('/popped', 'p', 'popup,width=300,height=200')">
+Pop up</button>
+<button onclick="window.open('/provider', 'p', 'width=400,height=500')">
+Sign in with Provider</button>
+<p id=got></p>
+<script>window.log = [];
+addEventListener('message', e => { log.push(e.data); got.textContent = e.data; });
+</script>)HTML");
+  } else if (request.relative_url == "/popped") {
+    response->set_content(
+        "<title>Popped</title><button onclick='window.close()'>Close me"
+        "</button><button onclick=\"document.title = 'pressed'\">Stay</button>");
+  } else if (request.relative_url == "/provider") {
+    response->set_content(
+        "<title>Provider</title><button onclick=\"opener.postMessage("
+        "'signed in', '*'); window.close()\">Continue as Ada</button>");
+  } else if (request.relative_url == "/dialogs") {
+    response->set_content(R"HTML(<!doctype html><meta charset=utf-8>
+<title>Dialogs</title>
+<button onclick="alert('Saved.'); log.push('alerted')">Alert</button>
+<button onclick="log.push('confirm ' + confirm('Delete it?'))">Confirm</button>
+<button onclick="log.push('prompt ' + prompt('Your name?', 'Ada'))">Prompt
+</button>
+<button onclick="alert('one'); log.push('two ' + confirm('two'))">Twice</button>
+<button onclick="setTimeout(() => { alert('late'); log.push('late done') }, 600)">
+Later</button>
+<button onclick="window.open('/popped-asks', 'p')">Open asker</button>
+<button onclick="onbeforeunload = e => { e.preventDefault(); };
+    location.href = '/title1.html'">Leave</button>
+<button onclick="log.push('pressed')">Press me</button>
+<script>window.log = [];</script>)HTML");
+  } else if (request.relative_url == "/popped-asks") {
+    response->set_content(
+        "<title>Asker</title><button onclick=\"confirm('Sure?')\">Ask</button>");
+  } else if (request.relative_url == "/asks") {
+    response->set_content(R"HTML(<!doctype html><title>Asks</title>
+<button onclick="navigator.mediaDevices.getDisplayMedia().then(
+    () => done('screen yes'), e => done('screen ' + e.name))">Share screen
+</button>
+<button onclick="new PaymentRequest(
+    [{supportedMethods: location.origin + '/pay'}],
+    {total: {label: 'Total', amount: {currency: 'EUR', value: '1'}}}).show()
+    .then(() => done('pay yes'), e => done('pay ' + e.name))">Pay</button>
+<button onclick="navigator.clipboard.writeText('from the page').then(
+    () => done('wrote'), e => done('write ' + e.name + ' ' + e.message))">Copy</button>
+<button onclick="document.oncopy = e => { e.clipboardData.setData('text/plain',
+    'from the page'); e.preventDefault(); };
+    done('copied ' + document.execCommand('copy'))">Old copy</button>
+<button onclick="navigator.clipboard.readText().then(
+    t => done('read ' + t), e => done('read ' + e.name + ' ' + e.message))">Paste</button>
+<button onclick="new EyeDropper().open().then(
+    () => done('colour yes'), e => done('colour ' + e.name))">Pick colour
+</button>
+<button onclick="navigator.usb.requestDevice({filters: []}).then(
+    () => done('usb yes'), e => done('usb ' + e.name))">Device</button>
+<button onclick="documentPictureInPicture.requestWindow().then(
+    () => done('pip yes'), e => done('pip ' + e.name))">Small window
+</button>
+<button onclick="navigator.install().then(
+    () => done('install yes'), e => done('install ' + e.name))">Install
+</button>
+<script>window.log = []; const done = what => log.push(what);</script>)HTML");
   } else if (request.relative_url == "/frame") {
     response->set_content(
         "<button onclick=\"parent.log.push('frame click')\">In frame</button>"

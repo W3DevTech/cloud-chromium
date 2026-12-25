@@ -1,6 +1,6 @@
 # Agents that click, type and sign in on their own
 
-Status: design, 2026-12-25. Steps 0, 1a, 1b and 1c are built, covered by automatic tests and tried in the real browser on Wayland with local https test sites (section 12 and [README](README.md)); steps 2 and later are not built. It replaces the first design in this file, which asked a question for each site and each serious step; the owner chose full autonomy. Builds on `../../2026-12-24/03-agent-space-notices/DESIGN.md` (commit a3f6bd4), called "03" below. What is not mentioned here stays as it is there.
+Status: design, 2026-12-25. Steps 0 to 3 are built, covered by automatic tests and tried in the real browser on Wayland, with local https test sites and eight public ones (section 12 and [README](README.md)). Steps 4 and later are not built. It replaces the first design in this file, which asked a question for each site and each serious step; the owner chose full autonomy. Builds on `../../2026-12-24/03-agent-space-notices/DESIGN.md` (commit a3f6bd4), called "03" below. What is not mentioned here stays as it is there.
 
 ## For you to read and decide
 
@@ -96,7 +96,7 @@ Not defended: what a misled agent does on a site it can use; another program of 
 | Without focus emulation, lists that open on focus and checks on blur fail | Hold focus emulation on **every** local root, not only the main one |
 | Take over alone did not stop typing; with `Cancel` it stopped at once | Send `Cancel`; type in steps. Take over, Stop and the switch also stop a page that is loading. An agent that finishes by itself does not: a form sent just before must still arrive |
 | Clicking a `<select>` opened a real window on the person's screen (X11) | Never click it: set its value. Also refuse popup widgets for held, unseen tabs in the browser. **VERIFY** date pickers and `showPicker()` |
-| `requestAnimationFrame` ran about once a second. Waking the compositor helps never-shown windows only | Wake it during actions, and fix the shown-then-hidden case, below |
+| `requestAnimationFrame` ran about once a second. Waking the compositor helps never-shown windows only | Wake it during actions, fix the shown-then-hidden case, below, and switch off the slowing of undrawn frames for held tabs (section 12, "Final check") |
 
 **Windows that were shown and hidden again (Wayland).** The cause is known (03 `DESIGN.md:327`): patch 0870 answered held frames only when `!was_ever_configured()`, so a window shown before kept upstream's handling and its `requestAnimationFrame` pages paused. Every look at the Space, Take over and `request_takeover` leads there. Built in step 1a: the same answer for **agent-held** windows after they were hidden; all others stay as they are, because of the upstream test for crbug.com/582622866. The route: the Space switcher tells `BrowserView`, which sets `PlatformWindow::SetAnswersFramesWhileHidden`. Without the fix the test of a shown-then-hidden window fails. The thumbnail refresh also parks the compositor of such a window (`cc/spaces/space_window_switcher.cc`), and a parked window stalls `requestAnimationFrame` between two actions, not only during one: a window the agent holds is not parked, and a hidden one is woken. When the session ends or the task is finished it is parked again after 5 seconds, so that a form sent last can still arrive.
 
@@ -288,7 +288,7 @@ Passwords the person types are taken from the fields during Take over, when a fo
 | Socket, MCP server, receipts | The value never crosses the socket. `ReceiptCache` keeps request bodies (`cc/local_agent/local_agent_service.cc:1992`), which hold only the reference. For `type`, keep a digest instead of the text |
 | Logs, usage statistics, crash keys, traces | No value, no length, no site |
 | Memory | `PasswordString`, whose secure read clears its copy (`PM/password_string.h:26`). Its encryption in memory is behind a feature that is off (`PM/features/password_features.cc:247`). Plain copies still exist briefly in the text field, in Mojo messages and in the page |
-| Crash files | May contain pieces of memory. **VERIFY** what is sent. If page or browser memory is included, do not upload crashes while a secret is held |
+| Crash files | Never uploaded in this build. They stay on disk. Once the browser process keeps a secret, its dumps leave out the memory the stacks point at. What was measured: section 12 |
 | Form history | Codes and text the agent types could land in the person's autofill data: section 7 |
 | History, and history sync | A form sent with GET puts the password into the address. For tabs of an agent's Space, an address or title that contains a listed value is not added (`HistoryTabHelper::DidFinishNavigation` and `TitleWasSet`, `chrome/browser/history/history_tab_helper.cc:519`, `:654`) |
 | Our cloud tab sync | An agent's Space is published once the person has visited it and the agent is gone (`IsAgentOnly`, `local_agent_service.cc:705-715`), with title and address, less only the fragment (`cc/sync/cloud_tab_sync_service.cc:358-393`, `cloud_tab_sync_model.cc:104`). The same check runs before: on a hit that tab is not published |
@@ -321,17 +321,19 @@ Passwords the person types are taken from the fields during Take over, when a fo
 | Downloads | Refused (`chrome_download_manager_delegate.cc:2568`) | First release: refused and reported. Later: into a folder for the task, with the usual checks, shown in the list |
 | Permission questions, other programs | Refused (`chrome_permissions_client.cc:1171`, `chrome_content_browser_client.cc:7798`) | None. Sites go on without |
 | Payment sheet, full screen, printing, clipboard reading, picture in picture | Not all known | Refuse for held tabs. **VERIFY** each with a test page |
+| A site that asks for a TLS client certificate; a page that offers to install itself (`beforeinstallprompt`, `navigator.install`) | Both open a box in the tab's window | Refuse for held tabs (`client_certificate`, `install`) |
+| A link into an installed web app that opens its own links | The app's window opens or comes up on the person's screen (`NavigationCapturingProcess`) | No capturing when the source is an agent's page: a tab of the Space, redirects too |
 
 Every refusal is named in the answer of the action that caused it, so the agent does not have to guess.
 
-After the agent leaves, its page goes on running. Keep these refusals until the person has control and uses that page, not only while the session lives.
+After the agent leaves, its page goes on running. Keep these refusals until the person has control and uses that page, not only while the session lives. Seeing the agent's Space is not using a page: a tab of an agent's Space keeps them until the person clicks or types in it, also after they visited the Space and the agent is gone (`IsLeftInAgentSpace`). While such a Space is on screen the person's own loads and address bar work as usual.
 
 ## 8. Quiet protection
 
 - **Stop and Take over.** `TakeOver` (`cc/local_agent/local_agent_service.cc:1867`) and `End` (`:991`) already drop the command and change the epoch. New: send `Cancel` to every local root; stop **every** load in the Space's tabs, not only the agent's own as `StopAgentLoads` does (`:2439`); close the card; answer an open dialog with cancel. If `Act` or `FillSecret` was sent without an answer, the receipt is `unknown` and is never repeated by itself. What the page already sent cannot be recalled; the bar says "The page may still finish what was started".
 - **Out of reach** for opening, clicking and filling, checked for every navigation of a held tab, redirects and new tabs included. Agents may open only http and https already (`cc/local_agent/local_agent_url_policy.cc`). Added: the Chrome Web Store, our own account site, and `passwords.google.com`, which would list the person's passwords. Answer: `NOT_FOR_AGENTS`. Web vaults of other password managers cannot all be known.
 - **Limits:** one action at a time, 20 s each, 20 tabs, 8 sessions. No limit on speed that fails an action. The tries of section 5 protect the account.
-- **The list**, "What agents did", in Settings > Labs > Local agents: time, task, profile, site, and "pressed Send", "filled in Email", "signed in as anna (saved for www.trains.example)", "looked for saved logins", "opened". No typed text, no full address, no secret. In memory until the browser closes; a delete button. Agents have no route to it.
+- **The list**, "What agents did", in Settings > Labs > Local agents: time, task, profile, site, and `pressed "Send"`, `filled in "Email"`, `filled in the password for "anna" (saved for www.trains.example)`, "asked you for a password", "looked for saved logins", "opened a page", "closed a tab". A name a page gave stands in quotation marks that it cannot close. What was stopped, or whose outcome is not known, reads `tried to press "Send"`. No typed text, no full address, no secret. The last 500 lines, in memory until the browser closes; a delete button. Agents have no route to it.
 - **The bar** in the Space says "Agent is in control · Work", and after a sign-in "signed in to trains.example as anna".
 - No notice for clicks or for a saved login being used.
 
@@ -419,7 +421,30 @@ New errors: `SITE_CHANGED`, `WRONG_FIELD`, `SHOWN_AS_TEXT`, `NOT_SECURE`, `SECRE
 - The browser checks `value` of fill (at most 50000 bytes of UTF-8, so that it fits the 64 KiB body of a request) and `value`, `label` of select (at most 1024). A request outside these forms is `INVALID_ARGUMENT` without `failure`.
 - A refusal of the browser is `status: "failed"`, `errorCode: "INVALID_ARGUMENT"` and `failure: {reason}`: the reasons of `element.ts`, and the new errors in lower case (`not_for_agents`, `file_needed`, `secret_in_form`, `http_sign_in`, `wrong_field`), also for `pages.create` and `page.goto`. `disabled` for an option also has `option`. A look of a site whose hide list is full is `too_many_passwords`. A failure after input was sent has `inputSent: true`, and `typed` and `of` when a text stopped part way. The new names are never an `errorCode`: the SDK rejects a receipt with a code it does not know.
 - Input sent without an answer is `status: "unknown"`, `errorCode: "OUTCOME_UNKNOWN"`. The tool treats `DEADLINE_EXCEEDED` of an action the same way and never repeats one.
-- `page.dialog` and a local `dialog` tool come with step 2.
+- `page.dialog` and a local `dialog` tool come with step 2, below.
+
+**On the wire, step 2** (this is the contract; protocol stays 3, nothing of it was released):
+
+*New tabs*
+
+- A link or `window.open` of a page the agent holds opens a tab in the same Space, never a window. The requested size is ignored. `window.opener` is kept where the web keeps it.
+- The result of `page.element_click`, `_fill`, `_select`, `_press`, `page.dialog`, `login.fill` and `secret.fill` may carry `opened: {pageId}`: the first tab the page opened while the command ran. It is the agent's, like one it opened itself.
+- A `pages.list` entry of a tab that a page opened carries `openerPageId`. A tab that opened later, without a command, is found there: its `openerPageId` is one of the task's pages, so it is the task's too.
+- A result may carry `closed: true`: the command's own page closed itself (a sign-in pop-up, for example). Go on in the opener. When the last tab closes itself the browser leaves an empty one, so the Space stays.
+- At most 20 tabs. Past that nothing opens: `refused: "too_many_tabs"` with `refusedUrl`. `refused: "new_tab"` is kept for a tab the browser would not open at all (no user gesture, for example), and for a document picture-in-picture window.
+
+*Dialogs*
+
+- `dialog` object: `{dialogId, pageId, kind: "alert"|"confirm"|"prompt", message, defaultValue?}`. `message` and `defaultValue` are page content, at most 2000 characters, with secrets as `[hidden]`. `defaultValue` only for `prompt`.
+- A command whose input or wait ran into a dialog ends at once: `applied` with `dialog` in the result (actions; such a result has nothing else of its usual answer, so no `verified`, `found` or `scrolled`), and for `login.fill`, `secret.fill`, `page.snapshot` and `page.wait_for` a failed receipt as below, with `inputSent: true` when something reached the page. `page.goto` and `pages.create` answer as usual.
+- While it is open, the `pages.list` entry of its page carries `dialog`. A command on that page, or on another tab the dialog blocks (same site), fails: `errorCode: "INVALID_ARGUMENT"`, `failure: {reason: "dialog_open", dialog}`. Nothing was done. `pages.list`, `page.dialog` and `page.close` work. `page.dialog` also works right after Hand back, before a new look, because a page with a dialog cannot be looked at.
+- `page.dialog`: a command envelope like the actions, `pageId` the dialog's page, `params: {dialogId, action: "accept"|"dismiss", text?}`; `text` (at most 50000 bytes) answers a `prompt`, without it the default is sent. `expectedDocumentGeneration` must be there and is not checked. Result `{}`, plus `dialog` (the page asked the next thing), `opened`, `closed`, `navigating`, `refused`. A dialog that is gone: `failure.reason: "no_dialog"`.
+- Unanswered for 60 s, or at Take over, Stop or the end of the task, it is dismissed (`confirm` answers no). After the time limit the next answer about the page says `refused: "dialog_timeout"` once.
+- "Leave this page?" is never asked in a held tab: the page is left.
+
+*Refusals new in step 2*, in `refused`: `screen_share` (the "Choose what to share" box), `payment` (the payment sheet), `clipboard` (reading or writing the person's clipboard), `device` (a USB, serial, HID or Bluetooth chooser), `client_certificate` (the box that chooses a TLS client certificate), `install` (the dialog that installs a web app), and `popup_list` also for the colour eye dropper.
+
+*What agents did* and the limit on tries have nothing on the wire. `TOO_MANY_TRIES` counts only fills after which no sign-in was seen to work: a fill stops counting once a click or key press followed it and then a `page.snapshot` or `page.wait_for` of that tab shows no password field, or the tab closed itself.
 
 The method list in `Run()` stays closed by default (`local_agent_service.cc:2189-2213`); all new methods pass one `CheckAct()`. `secret.get` must not wait in the page queue, so it is answered like a held control view. No tool call stays open while the person thinks. There is no parameter for a secret's text.
 
@@ -500,10 +525,36 @@ Text for every session: act without asking the user about single steps when the 
 - Not covered by a test: the two tab-sync checks (they use the same test of address and title that is tested), the "Use the password saved for other" button itself (what it does is tested with a made-up grouped login; no affiliation data exists in tests), right-to-left text, 200% text, a screen reader (only the announced words are tested), and the card on Wayland beyond typing one password.
 - Tried in the real browser on the final build (private Sway, real MCP file, local https sites, 2026-12-25): every sign-in case of section 5 that needs no popup, with the agent's Space never shown; saved login, card and reference again after a visit. The list is in the [README](README.md). It found the F6 mistake above, which the test had allowed.
 - **A login saved for another host of the same site is copied.** When the agent signs in on login.hotel.example with the login saved for www.hotel.example, Chromium itself adds a second entry for login.hotel.example, as it does when the person signs in that way. No password that was not saved before gets saved.
-- Successful fills count towards the five in 10 minutes too (section 5). An agent that signs in to one site often, or several agents on the same account, can be told `TOO_MANY_TRIES` although nothing was wrong. To decide in step 3.
+- Successful fills counted towards the five in 10 minutes too (section 5). Changed in step 3, see below.
 - The password of a GET form is written to the browser log when the browser runs with `--v=1`, as it is for the person. Not in a normal log.
 
-Steps 1a to 2 are internal builds only. macOS has not been built for this feature line. Nothing here is claimed for it.
+**Steps 2 and 3, browser side, as built: where they differ or stop short**
+
+- New tabs open with no window action at all: the tab goes into the Space and comes to the front of it, and the window is neither shown nor raised. A tab is marked in the hide list when it is inserted in the Space. That is not always before its first load: a tab the browser opens for a page (`OpenURLFromTab`, as for a ctrl or middle click) starts loading first. So a refusal decided before the tab is known is kept on the tab and told once it is. A page's try to open an address closed to agents gives an empty tab, whose listing says `not_for_agents`. Nothing is done to the opener while a sign-in pop-up is open.
+- Refused and reported in a held tab: the screen picker, the payment sheet, the device chooser, the colour eye dropper, document picture-in-picture, and the person's clipboard, writing as well as reading, so a page's own "Copy" button does not reach it. A page asking to handle a protocol is ignored without a report.
+- **Client certificates.** The request is cancelled, not continued without one: Chromium remembers "no certificate" for the host, and the person would not be asked when they come themselves. A site that only wishes for a certificate therefore does not load for an agent on a computer that has one. With no certificate to choose from nothing changes.
+- **Installed apps.** A link, `window.open` or redirect of an agent's page stays a tab of the Space, also where an installed app opens its own links.
+- **Sites of pages without an address.** Hiding takes the site from the document's origin (an `about:blank` or `blob:` page is the site that made it), and for a dialog also from the frame that asked.
+- Dialogs: one waits for each tab. An agent's dialog never shows in any window. A page that waits for an answer is listed even where its address is not one the agent reads (a `blob:` pop-up), as `about:blank` with no title: the pages of its origin are held up with it, and the tool could not answer a dialog of a page it is not told of. A dialog the person was shown in the agent's Space and left open at Hand back is closed with "no", as at Take over: the agent could neither look at its page nor answer it.
+- **Tries.** The browser cannot know that a sign-in worked. Closing the tab counts neither way: only a page's own `window.close()` does, as a sign-in pop-up's. A page without a password field after a click or key press counts as worked, so an error page without the field, or a page still drawing itself, can forget a failed try. An agent that signs in and never looks again keeps its tries counted.
+- **The list in Settings** (Labs > Local agents): the last 500 lines, kept in memory until the browser closes, with a button that empties it and a sentence while it is empty. A line has the time (with the date for an earlier day), the task, the profile, the site (no path) and what was done, with secrets as `[hidden]`; the same thing again in a row is one line with a count. A command that reached the page is listed however it ended: also cut short by Take over, Stop, a dialog or the time limit, then as "tried to". Closing a tab is listed. Also listed: a question put to the person ("asked you for a password", "a code", "asked for your help") and a look for saved logins. Scrolling is not. An answer to a dialog is listed without the dialog's words, which may repeat typed text. A guest window is shown no lines. Where section 8 first said "signed in as", it says "filled in the password for X": a fill does not show that the sign-in worked.
+- **Limits**, all in the browser: one action at a time and 8 waiting, 20 s for an action, 20 tabs, 8 sessions, 12 Spaces, 6 open questions, 500 lines in the list.
+- **Crash files.** This build is not Google Chrome, so nothing uploads them: no upload address (`components/crash/core/app/crash_reporter_client.cc`), uploads off (`GetCollectStatsConsent`), and the running handler had both. They stay on this computer, on Linux in `~/.config/chromium/Crash Reports`, whatever the profile folder. Core dumps are off by the usual limit.
+  Measured on the release build with a made-up password typed on the card and filled by an agent, and the browser, renderer and network processes then crashed with a signal: in no dump after typing, after the fill or after sending was the password or any 8 characters of it found, as UTF-8, UTF-16 or reversed, with 23 and with 12 characters. With the page's `input` handler never returning, so that the renderer crashed inside the fill, one dump of that renderer held 8 characters of the 23, in a saved CPU register. So a crash while a secret is being handled can leave pieces or more; an idle one did not.
+  Reduced cheaply in the browser process, which keeps secrets until it closes: from the first one it keeps, its dumps hold stacks and registers only, without the 16 KiB of memory they point at (`KeepHeapOutOfCrashDumps`, `cc/local_agent/agent_secrets.cc`; seen in the dump sizes). This makes a later crash of the browser a little harder to debug. Renderers are unchanged: a page holds its password as any page does. The usage events hold error codes only.
+- The browser crashed when it was closed while starting without a display (`LocalAgentService::Shutdown`); fixed.
+- Not covered by a test: a Bluetooth, serial or HID chooser (the test uses USB; they share the box that is refused), the protocol handler; `content_unittests` and `components_unittests` were not built or run.
+- The end-to-end script (`tests/integration/local-agent-e2e.ts`, one-file MCP server) passed on the release build on X11 and, in a private Sway, on Wayland, where the person's window stayed the only one and kept the focus; the pop-up page has to call `window.close()`, because `close()` in an `onclick` attribute is `document.close()`.
+- With the release, still to do: the sentence on the home page (step 3 above).
+
+**Final check on real sites (2026-12-26): what it changed**
+
+- **Pages nobody sees ran at one frame a second on Wayland.** The cause is in Chromium's display part: it slows a page whose frames are never drawn. An animation of 0.5 s took 26 s, so pages that wait for an animation seemed dead. A held tab now says that it must not be slowed (`WebViewImpl::SetAgentFocusEmulation`, for every local root), and gives this up when it is released. The same animation now takes 0.5 s. Cost: a page that never stops moving adds about 10% of one core with software drawing.
+- **A page may replace the field while the agent types.** Wikipedia does so after the first letter, and two of three searches failed with `VALUE_NOT_APPLIED`. Typing now goes on in the new field when the old one is gone and the new one has the same type, name and text so far. Never for password or secret fields.
+- **A new reason, `obscured_by_frame`.** A click covered by another site's frame, such as a cookie notice, said only that something was in the way. The agent is now told that it can neither read nor click it, and to open the page by address or ask for help. An MCP file older than the browser shows this reason as `INVALID_ARGUMENT`; use both from one build.
+- **Longer texts in the outline.** Every paragraph was cut at 160 characters. Text now has up to 2,000, the whole outline up to 80,000, and names of links and buttons still 160. Icon shapes without a name are left out.
+
+Steps 1a to 3 are internal builds only until the release. macOS has not been built for this feature line. Nothing here is claimed for it.
 
 ## 13. Open risks
 
@@ -513,10 +564,10 @@ Steps 1a to 2 are internal builds only. macOS has not been built for this featur
 4. **Same-site filling** trusts every host of a registered domain. If a company lets strangers publish on one of its own subdomains, and it is not on the public suffix list, a misled agent can fill the password there.
 5. **A password can still leak** through a changed echo, after the browser was restarted, or by guessing whole weak ones.
 6. **The secure card can be copied** by a page picture for somebody who does not look at the toolbar edge, and more easily in full screen.
-7. **Passwords stay in memory** until the browser closes, so that they can be hidden. Crash files may contain them until checked.
-8. **Filling secrets in a hidden window** works (step 0). **New tabs without showing the Space** are unsolved: see step 0 results.
+7. **Passwords stay in memory** until the browser closes, so that they can be hidden. A crash file stays on this computer and, after a crash while a password was being handled, may hold it or pieces of it (section 12).
+8. **Filling secrets in a hidden window** works (step 0). **New tabs without showing the Space**, unsolved in step 0, work since step 2 and are tested on X11 and Wayland.
 9. **The Wayland fix** changes frame handling near an upstream regression, and needs a flag for held windows.
 10. **`IsActorTaskActive()` for our tabs** changes upstream behaviour in several places and must be checked at each update, as must `TrustedUserActivationTriggers`.
 11. **The save tick guesses** whether a sign-in worked, and can store a wrong password.
-12. **Sites may block** agents, or lock an account after failed tries.
+12. **Sites may block** agents, or lock an account after failed tries. Of the public sites tried, IKEA refused the browser, and The Guardian's notice in another site's frame cannot be answered before step 4.
 13. **Devices on the home network** and local servers can be reached, also from an empty profile.

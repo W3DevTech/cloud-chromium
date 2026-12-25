@@ -31,6 +31,7 @@ class Encryptor;
 }  // namespace os_crypt_async
 
 namespace content {
+class JavaScriptDialogManager;
 class WebContents;
 }
 
@@ -125,6 +126,10 @@ class SpaceBrowserService {
   using AgentOnlyCallback =
       base::RepeatingCallback<bool(BrowserWindowInterface*)>;
   void SetAgentOnlyCallback(AgentOnlyCallback callback);
+  // Whether the window is an agent's Space, also after the person had it on
+  // screen and the agent left: a page no one has used since the agent is still
+  // the agent's (IsLeftInAgentSpace()).
+  void SetAgentSpaceCallback(AgentOnlyCallback callback);
 
   // Something a page of an agent tried that the browser refused, by the reason
   // the running action is told. Does nothing for other tabs.
@@ -137,6 +142,35 @@ class SpaceBrowserService {
                                  std::string_view reason,
                                  bool main_navigation = false,
                                  const GURL& address = GURL());
+
+  // Whether `contents` is a page of an agent for what it may put in front of
+  // the person: held by one (IsAgentHeldContents()), in an agent's window that
+  // is not on screen, or left by an agent and not used since
+  // (IsLeftInAgentSpace()). Such a page opens tabs, never windows, raises
+  // nothing and shows no chooser or sheet.
+  static bool IsAgentsPage(content::WebContents* contents);
+  // The most tabs a Space of an agent has.
+  static constexpr int kMaxAgentTabs = 20;
+  // Whether such a page may open a new tab. Says why not to the agent:
+  // without a user gesture, or with kMaxAgentTabs there already.
+  static bool MayAgentPageOpenTab(content::WebContents* contents,
+                                  bool user_gesture,
+                                  const GURL& address);
+  // The `alert`, `confirm` and `prompt` of a page an agent works on are kept
+  // for the agent. Null for every other tab.
+  using AgentDialogsCallback =
+      base::RepeatingCallback<content::JavaScriptDialogManager*(
+          content::WebContents*)>;
+  void SetAgentDialogsCallback(AgentDialogsCallback callback);
+  static content::JavaScriptDialogManager* AgentDialogManager(
+      content::WebContents* contents);
+  // A tab of an agent's window is about to close itself, by script.
+  using AgentTabClosingCallback =
+      base::RepeatingCallback<void(content::WebContents*, bool by_script)>;
+  void SetAgentTabClosingCallback(AgentTabClosingCallback callback);
+  static void ReportAgentTabClosing(content::WebContents* contents,
+                                    bool by_script);
+
   bool IsAgentOnly(BrowserWindowInterface* window) const;
   // Whether `contents` is a local agent's: in a Space whose lease an agent
   // holds, or in an agent's window the person has never had on screen
@@ -149,9 +183,12 @@ class SpaceBrowserService {
   // sent from such a tab is neither offered for saving nor kept as form data.
   // The page may answer after the agent has finished.
   static bool IsAgentsSubmission(content::WebContents* contents);
-  // Whether the tab is in an agent's window (IsAgentOnly()) that is not on
-  // screen.
+  // Whether the tab is in an agent's window (IsAgentOnly(), or one the tab was
+  // left in) that is not on screen.
   static bool IsInUnseenAgentWindow(content::WebContents* contents);
+  // Whether the tab is in an agent's Space and the person has not used the page
+  // since the agent. A visit to the Space alone does not make its pages theirs.
+  static bool IsLeftInAgentSpace(content::WebContents* contents);
   // SpaceWindowSwitcher::WasOpenedHidden(), likewise.
   static bool WasOpenedHiddenWindow(BrowserWindowInterface* window);
 
@@ -231,7 +268,10 @@ class SpaceBrowserService {
   std::vector<std::pair<std::string, std::string>> local_spaces_;
   std::map<std::string, NativeSpaceBinding, std::less<>> native_bindings_;
   AgentOnlyCallback agent_only_;
+  AgentOnlyCallback agent_space_;
   AgentRefusedCallback agent_refused_;
+  AgentDialogsCallback agent_dialogs_;
+  AgentTabClosingCallback agent_tab_closing_;
   // Channel tokens are stored OSCrypt-encrypted in Local State. Entries read
   // before OSCrypt was ready wait here.
   scoped_refptr<os_crypt_async::Encryptor> encryptor_;

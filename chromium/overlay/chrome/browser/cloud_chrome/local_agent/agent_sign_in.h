@@ -198,6 +198,10 @@ class AgentSignIn {
 
   void OnTakeOver(const std::string& session_id);
   // `stopped`: the person pressed Stop, which drops the program's references.
+  // The tab closed itself, as a sign-in pop-up does when it is done.
+  void OnClosedItself(content::WebContents* contents);
+  // The agent sent the tab elsewhere: what was filled there shows nothing now.
+  void OnLeftByAgent(content::WebContents* contents);
   void OnSessionEnded(const std::string& session_id,
                       const std::string& program,
                       const base::FilePath& shared_profile,
@@ -257,6 +261,24 @@ class AgentSignIn {
   struct Login;
   // Program, profile, and the site of an origin.
   using SiteKey = std::tuple<std::string, base::FilePath, std::string>;
+
+  // A password put into a page, until it is seen to have signed in. Only one
+  // that was not counts against the limit on tries.
+  struct Attempt {
+    Attempt();
+    Attempt(Attempt&&);
+    Attempt& operator=(Attempt&&);
+    ~Attempt();
+
+    SiteKey key;
+    url::Origin origin;
+    password_manager::PasswordString value;
+    base::WeakPtr<content::WebContents> contents;
+    bool sent = false;
+  };
+  static constexpr size_t kMaxAttempts = 32;
+  // The tab's sent passwords signed in.
+  void SignedIn(content::WebContents* contents);
 
   struct SaveWish {
     url::Origin origin;
@@ -356,6 +378,7 @@ class AgentSignIn {
   std::deque<base::Time> refusals_;
   base::Time quiet_until_;
   std::map<SiteKey, SaveWish> wishes_;
+  std::vector<Attempt> attempts_;
   std::string brought_up_;
   uint64_t next_order_ = 0;
   AuthenticatorFactory authenticator_factory_;

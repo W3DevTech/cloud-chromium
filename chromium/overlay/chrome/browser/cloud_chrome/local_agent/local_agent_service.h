@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_CLOUD_CHROME_LOCAL_AGENT_LOCAL_AGENT_SERVICE_H_
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -13,9 +14,7 @@
 #include <string_view>
 #include <vector>
 
-#include "chrome/common/cloud_chrome/agent_actions.mojom-forward.h"
 #include "base/callback_list.h"
-#include "chrome/browser/cloud_chrome/local_agent/agent_sign_in.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
@@ -27,12 +26,14 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/cloud_chrome/automation/native_page_runtime.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_sign_in.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_protocol.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_server.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_attributes_storage_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/common/cloud_chrome/agent_actions.mojom-forward.h"
 #include "components/prefs/pref_change_registrar.h"
 
 class BrowserWindowInterface;
@@ -41,6 +42,7 @@ class PrefRegistrySimple;
 class Profile;
 
 namespace content {
+class JavaScriptDialogManager;
 class WebContents;
 }
 
@@ -51,6 +53,7 @@ class TabInterface;
 namespace cloud_chrome::local_agent {
 
 struct ActionRequest;
+struct DialogAnswer;
 
 // Why an agent needs the person, while it does.
 enum class NeedsPerson {
@@ -85,6 +88,24 @@ struct AgentSpaceState {
   std::u16string reason;
 };
 
+// One line of the list of what agents did, shown in Settings. In memory only,
+// with nothing typed, no full address and no secret.
+struct AgentActivity {
+  AgentActivity();
+  AgentActivity(const AgentActivity&);
+  AgentActivity& operator=(const AgentActivity&);
+  ~AgentActivity();
+
+  base::Time time;
+  std::u16string task;
+  std::u16string profile;
+  // The site's address up to its host; empty when there is none.
+  std::u16string site;
+  std::u16string what;
+  // The same thing again, one after the other, is one line.
+  int count = 1;
+};
+
 // The connection that lets programs of this user drive agent Spaces in the
 // running browser. Off by default. It owns the sessions (one per named task of
 // a connected program), the Spaces and who is in control of them. UI thread.
@@ -107,6 +128,8 @@ class LocalAgentService final : public BrowserCollectionObserver,
   static constexpr size_t kMaxSessions = 8;
   // Agent-made Spaces open at once.
   static constexpr size_t kMaxAgentSpaces = 12;
+  // Lines of "what agents did" kept; the oldest goes first.
+  static constexpr size_t kMaxActivity = 500;
 
   LocalAgentService();
   LocalAgentService(const LocalAgentService&) = delete;
@@ -143,6 +166,21 @@ class LocalAgentService final : public BrowserCollectionObserver,
   // Signing in: the references to what the person typed, and what the secure
   // card asks and answers.
   AgentSignIn& sign_in() { return sign_in_; }
+
+  // A tab an agent holds asks with `alert`, `confirm` or `prompt`, and the
+  // time for an answer ran out.
+  void OnDialogOpened(content::WebContents* contents);
+  void OnDialogTimedOut(content::WebContents* contents);
+
+  // What agents did since the browser started, the oldest first.
+  const std::deque<AgentActivity>& activity() const { return activity_; }
+  void ClearActivity();
+  void AddActivityForTesting(AgentActivity line) {
+    AddActivity(std::move(line));
+  }
+  // Runs when that list changes.
+  [[nodiscard]] base::CallbackListSubscription RegisterOnActivity(
+      base::RepeatingClosure callback);
 
   // Page commands waiting behind a running one, over all sessions.
   size_t queued_commands_for_testing() const;
@@ -190,6 +228,8 @@ class LocalAgentService final : public BrowserCollectionObserver,
   void OnSpacesChanged();
   // See SpaceBrowserService::IsAgentOnly().
   bool IsAgentOnly(BrowserWindowInterface* window) const;
+  // Whether it is the window of an agent's Space, held or not.
+  bool IsAgentSpaceWindow(BrowserWindowInterface* window) const;
   bool MayRevealSpace(BrowserWindowInterface* window) const;
   // The profile of a task that names none; unset: a new empty one.
   std::optional<base::FilePath> DefaultProfile() const;
@@ -272,7 +312,9 @@ class LocalAgentService final : public BrowserCollectionObserver,
   // The tab is the agent's to see from now on, and so are those it opens.
   void Know(Session& session, content::WebContents* contents);
   void OnPageOpened(const std::string& session_id,
-                    content::WebContents* contents);
+                    base::WeakPtr<content::WebContents> opener,
+                    content::WebContents* contents,
+                    const GURL& url);
   bool HasReadablePage(const Session& session) const;
   std::u16string ProfileName(const base::FilePath& shared_profile) const;
 
@@ -299,6 +341,37 @@ class LocalAgentService final : public BrowserCollectionObserver,
                     mojom::AgentActionResultPtr result);
   // login.fill, secret.ask and secret.fill.
   void RunSecret(Session& session, SecretRequest request);
+  // page.dialog.
+  void RunDialogAnswer(Session& session, const DialogAnswer& answer);
+  // Ends the running command before its page answers: a dialog holds the page
+  // up, or the page closed itself.
+  void FinishInterrupted(const std::string& session_id, uint64_t serial);
+  // What an action's answer says of what it set off.
+  void AddSetOff(Session& session, base::DictValue& value);
+  // The browser's dialog handling for a tab an agent holds, or null.
+  content::JavaScriptDialogManager* DialogManagerFor(
+      content::WebContents* contents);
+  // A tab of an agent's Space is closing by way of the page: `by_script` when
+  // its own window.close() asked, not the agent, the browser or the person.
+  void OnTabClosing(content::WebContents* contents, bool by_script);
+  // The session whose Space the tab is in.
+  Session* FindSessionOfTab(content::WebContents* contents);
+  // The tab whose dialog holds up `contents`: itself, or another one in the
+  // same process.
+  content::WebContents* FindBlockingDialog(
+      const Session& session,
+      content::WebContents* contents) const;
+  // The `dialog` object for the tab's pending dialog.
+  base::DictValue DialogValue(const Session& session,
+                              content::WebContents* contents) const;
+  // Adds a line to what agents did.
+  void Record(const Session& session, const GURL& url, std::u16string what);
+  void AddActivity(AgentActivity line);
+  // Lists a command that reached the page, however it ended.
+  // `completed`: the page answered that it was done.
+  void RecordIfSent(const Session& session,
+                    const RunningCommand& running,
+                    bool completed);
   bool IsStillRunning(const std::string& session_id, uint64_t serial) const;
   void WillSendSecret(const std::string& session_id, uint64_t serial);
   void OnSecretDone(const std::string& session_id,
@@ -364,6 +437,8 @@ class LocalAgentService final : public BrowserCollectionObserver,
   base::WeakPtr<LocalAgentService> GetWeakPtr();
 
   PrefChangeRegistrar prefs_;
+  std::deque<AgentActivity> activity_;
+  base::RepeatingClosureList activity_callbacks_;
   AgentSignIn sign_in_;
   base::CallbackListSubscription asks_subscription_;
   std::unique_ptr<base::Thread> thread_;

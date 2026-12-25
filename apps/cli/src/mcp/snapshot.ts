@@ -9,8 +9,8 @@ const REF_ROLES = new Set([
 /** Roles that only repeat what their parent already says or add nothing for an agent. */
 const SKIPPED_ROLES = new Set(["inlinetextbox", "labeltext", "none", "presentation", "linebreak", "listmarker"]);
 
-/** Roles that only wrap other nodes when they have no name. Left out of a local outline. */
-const WRAPPER_ROLES = new Set(["genericcontainer", "row", "cell", "layouttable", "layouttablerow", "layouttablecell"]);
+/** Roles that say nothing when they have no name: wrappers, and the shapes of an icon. Left out of a local outline. */
+const WRAPPER_ROLES = new Set(["genericcontainer", "row", "cell", "layouttable", "layouttablerow", "layouttablecell", "graphicsobject"]);
 
 export interface SnapshotElement extends EnumeratedElement {
   ref: string;
@@ -60,7 +60,13 @@ export function assignReferences(
   return { refs, withoutRef };
 }
 
-function quote(value: string, max = 160): string {
+/** The longest name a line shows, and the longest text of a local outline: a paragraph is there to be read. */
+const NAME_LIMIT = 160;
+const LOCAL_TEXT_LIMIT = 2000;
+/** A local outline ends here even when it has few lines, so that an answer stays one an agent can take in. */
+const LOCAL_SIZE_LIMIT = 80_000;
+
+function quote(value: string, max = NAME_LIMIT): string {
   const text = value.length > max ? value.slice(0, max) + "..." : value;
   return JSON.stringify(text);
 }
@@ -167,6 +173,8 @@ export function formatSnapshot(
   const maxLines = options.maxLines ?? 400;
   const nameOfRef = (index: number) => (refs.has(index) ? nodes[index]!.name ?? "" : undefined);
   let previousRefName: string | undefined;
+  let size = 0;
+  const full = () => lines.length >= maxLines || (local && size >= LOCAL_SIZE_LIMIT);
   for (let index = 0; index < nodes.length; index += 1) {
     const node = nodes[index]!;
     const role = node.role;
@@ -183,7 +191,8 @@ export function formatSnapshot(
         if (!SKIPPED_ROLES.has(nodes[ahead]!.role.toLowerCase()) && nodes[ahead]!.role.toLowerCase() !== "statictext") { next = ahead; break; }
       }
       const nextName = next === undefined ? undefined : nameOfRef(next);
-      if (name.length === 0 || (parent !== undefined && parent.name.length > 0 && parent.name.includes(name)) ||
+      if (name.length === 0 || (parent !== undefined && parent.name.length > 0 &&
+        (local ? parent.name.slice(0, NAME_LIMIT) : parent.name).includes(name)) ||
         nextName === name || previousRefName === name) print = false;
     }
     if (print && (lower === "generic" || lower === "group") && name.length === 0 && !refs.has(index)) print = false;
@@ -192,17 +201,22 @@ export function formatSnapshot(
     if (print) {
       const indent = "  ".repeat(Math.min(stack.filter((entry) => entry.printed).length, 8));
       const label = lower === "statictext" ? "text" : lower === "rootwebarea" ? "page" : role;
-      let line = indent + "- " + label + (name.length > 0 ? " " + quote(name) : "");
+      let line = indent + "- " + label + (name.length > 0 ? " " + quote(name, local && lower === "statictext" ? LOCAL_TEXT_LIMIT : NAME_LIMIT) : "");
       if (element !== undefined) line += " [ref=" + element.id + "]" + attributes(element);
       // Only what is shown can be named. In a local outline the refs of lines past the cut are not kept.
-      if (element !== undefined && (!local || lines.length < maxLines)) used.push({ ...element, ref: element.id });
-      if (lines.length < maxLines) lines.push(line);
+      if (element !== undefined && (!local || !full())) used.push({ ...element, ref: element.id });
+      if (!full()) {
+        lines.push(line);
+        size += line.length;
+      }
     }
     if (lower !== "statictext") previousRefName = element === undefined ? undefined : name;
     stack.push({ depth, name, printed: print });
   }
   const notes: string[] = [];
-  if (lines.length >= maxLines) {
+  if (lines.length < maxLines && full()) {
+    notes.push("Outline cut at " + LOCAL_SIZE_LIMIT + " characters: this page has very long texts, and the rest is not shown.");
+  } else if (lines.length >= maxLines) {
     notes.push("Outline cut at " + maxLines + " lines." + (local && maxLines < 1000
       ? " Call page_snapshot with a larger maxLines (up to 1000) for the rest." : ""));
   }

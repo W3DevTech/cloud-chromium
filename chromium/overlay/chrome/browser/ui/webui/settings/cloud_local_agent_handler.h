@@ -16,11 +16,11 @@
 
 namespace settings {
 
-// Backs "Local agents" on the Labs page: the connection's status and which
-// profiles agents can use. The on/off switch is an ordinary pref
-// (cloud_chrome.local_agent_enabled). A profile's switch is written only here,
-// after the page's confirmation: it is not a pref, so no settings API reaches
-// it. Linux and macOS.
+// Backs "Local agents" on the Labs page: the connection's status, which
+// profiles agents can use and what agents did. The on/off switch is an ordinary
+// pref (cloud_chrome.local_agent_enabled). A profile's switch is written only
+// here, after the page's confirmation: it is not a pref, so no settings API
+// reaches it. Linux and macOS.
 class CloudLocalAgentHandler : public SettingsPageUIHandler,
                                public ProfileAttributesStorageObserver {
  public:
@@ -37,6 +37,8 @@ class CloudLocalAgentHandler : public SettingsPageUIHandler,
  private:
   void HandleGetState(const base::ListValue& args);
   void HandleSetProfileAllowed(const base::ListValue& args);
+  // The list of what agents did, the newest first.
+  void HandleClearActivity(const base::ListValue& args);
   void FireState();
   base::DictValue BuildState();
 
@@ -53,6 +55,7 @@ class CloudLocalAgentHandler : public SettingsPageUIHandler,
       const base::FilePath& profile_path) override;
 
   base::CallbackListSubscription subscription_;
+  base::CallbackListSubscription activity_subscription_;
   base::ScopedObservation<ProfileAttributesStorage,
                           ProfileAttributesStorageObserver>
       profiles_observation_{this};

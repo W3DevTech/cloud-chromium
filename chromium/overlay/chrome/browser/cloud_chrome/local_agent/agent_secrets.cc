@@ -12,11 +12,17 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "build/build_config.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
+
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+#include "third_party/crashpad/crashpad/client/crashpad_info.h"  // nogncheck
+#endif
 
 namespace cloud_chrome::local_agent {
 
@@ -133,6 +139,15 @@ std::string AfterHost(const GURL& url) {
 SecretHideList::SecretHideList() = default;
 SecretHideList::~SecretHideList() = default;
 
+void KeepHeapOutOfCrashDumps() {
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+  // Crashpad's handler reads this from the process when it writes the dump.
+  crashpad::CrashpadInfo::GetCrashpadInfo()
+      ->set_gather_indirectly_referenced_memory(crashpad::TriState::kDisabled,
+                                                0);
+#endif
+}
+
 // static
 SecretHideList& SecretHideList::Get() {
   static base::NoDestructor<SecretHideList> list;
@@ -147,12 +162,23 @@ std::string SecretHideList::SiteOf(const GURL& url) {
   return domain.empty() ? std::string(url.host()) : domain;
 }
 
+// static
+std::string SecretHideList::SiteOf(const url::Origin& origin) {
+  return SiteOf(origin.GetTupleOrPrecursorTupleIfOpaque().GetURL());
+}
+
+// static
+std::string SecretHideList::SiteOfPage(content::WebContents* contents) {
+  return SiteOf(contents->GetPrimaryMainFrame()->GetLastCommittedOrigin());
+}
+
 void SecretHideList::Add(const std::string& profile,
                          const std::string& site,
                          const std::string& value) {
   if (value.empty()) {
     return;
   }
+  KeepHeapOutOfCrashDumps();
   List& list = lists_[{profile, site}];
   if (list.values.contains(value)) {
     return;
@@ -305,9 +331,9 @@ void SecretHideList::HideIn(const std::string& profile,
       // Ids, roles and the like are ours, not the page's.
       if (key == "title" || key == "url" || key == "name" || key == "value" ||
           key == "actual" || key == "message" || key == "href" ||
-          key == "refusedUrl") {
+          key == "refusedUrl" || key == "defaultValue") {
         Hide(profile, site, value.GetString(),
-             key == "value" || key == "actual");
+             key == "value" || key == "actual" || key == "defaultValue");
       }
     } else {
       HideIn(profile, site, value);

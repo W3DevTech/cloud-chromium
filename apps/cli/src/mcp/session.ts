@@ -23,7 +23,8 @@ import {
 import { extractBridge } from "./bridge";
 import { ControlPlane, type AuthorizedFetch, type SpaceInfo } from "./control-plane";
 import {
-  focusElsewhere, localError, localRefused, LOCAL_STUCK_PAGE, McpToolError, normalizeError, receiptError, refusalError, refusedError, refusedNote, unknownOutcome
+  dialogText, focusElsewhere, localDialog, localError, localRefused, LOCAL_STUCK_PAGE, McpToolError, normalizeError, receiptError,
+  refusalError, refusedError, refusedNote, unknownOutcome, type LocalDialog
 } from "./errors";
 import type {
   AvailableProfile, LocalConnection, LocalProfile, ProfileChoice, SpaceProfile
@@ -139,6 +140,15 @@ interface PageState {
   refIds?: { generation: number; nonce: string | undefined; ids: Map<string, string> };
 }
 
+/** A tab as the local browser lists it. */
+export type LocalPageSummary = PageSummary & {
+  loading?: boolean;
+  /** For a tab a page opened. */
+  openerPageId?: string;
+  /** The dialog the page holds open. */
+  dialog?: unknown;
+};
+
 /** What a tool call names: an element by ref or selector, resolved to the page that owns it. */
 interface Located {
   page: PageState;
@@ -183,6 +193,11 @@ interface TaskState {
   /** The pages this task may act on: opened by it, or adopted with `adopt`. */
   pages: Map<string, PageState>;
   lastPageId?: string;
+  /** Local connection: every tab that was this task's, also closed ones; and which page opened each. */
+  had: Set<string>;
+  openers: Map<string, string>;
+  /** Local connection: what happened to tabs while no answer said it, for the next look. */
+  news: string[];
   /** Dialogs the browser reported open and not yet closed, from the Space's browser events. */
   dialogs: Map<string, DialogInfo>;
   /** What the local browser said it refused a page, until an answer about the page passes it on. */
@@ -220,7 +235,7 @@ const LOCAL_KEYS = new Set([
 const LOCAL_MAX_FILL_BYTES = 50_000;
 
 /** The tools that send input to a page: what one of them left unanswered may still have happened. */
-const ACTION_TOOLS = new Set(["click", "type", "select_option", "press_key", "scroll", "sign_in", "fill_secret"]);
+const ACTION_TOOLS = new Set(["click", "type", "select_option", "press_key", "scroll", "sign_in", "fill_secret", "dialog"]);
 
 const AFTER_UNANSWERED_ACTION = "It may have happened: do not repeat it before page_snapshot has shown what did. ";
 
@@ -231,8 +246,10 @@ export type AskPurpose = "sign_in" | "password" | "login" | "code";
 export interface Consequences {
   /** A new tab of the task. */
   opened?: string;
-  /** A JavaScript dialog the page opened. */
-  dialog?: { kind: string; message: string };
+  /** The tab that was acted on closed itself, as a sign-in pop-up does. */
+  closed?: { pageId: string; openerPageId?: string };
+  /** A JavaScript dialog that is open now and waits for an answer. */
+  dialog?: Omit<LocalDialog, "dialogId">;
   /** Something it led to that the browser refused, by the browser's reason. */
   refused?: string;
   /** The tab was on its way to another page when the answer was given. */
@@ -241,15 +258,14 @@ export interface Consequences {
 
 /** What the local connection cannot do. These are refused before anything is sent to the browser. */
 function localRefusal(tool: string, input: Record<string, unknown>): McpToolError | undefined {
-  let what: string | undefined = ["screenshot", "page_errors", "dialog"].includes(tool) ? tool : undefined;
+  let what: string | undefined = ["screenshot", "page_errors"].includes(tool) ? tool : undefined;
   if (tool === "wait_for") {
     const other = input.textGone !== undefined ? "textGone" : input.selector !== undefined ? "selector"
       : input.networkIdle === true ? "networkIdle" : undefined;
     if (other !== undefined) what = "wait_for with " + other;
   }
   return what === undefined ? undefined : new McpToolError("UNSUPPORTED_ENDPOINT",
-    what + " is not available on the local connection yet. " +
-    (tool === "dialog" ? "Call request_takeover if a dialog needs an answer." : "Use page_snapshot to read the page."));
+    what + " is not available on the local connection yet. Use page_snapshot to read the page.");
 }
 
 /** How a task that the browser shows in the agent's control came back to it. */
@@ -528,7 +544,7 @@ export class McpSession {
         id: created.id, ns: randomToken(), scope, space, handle: space.task(created.id), control: "agent", serverPaused: false,
         observedHuman: false, snapshotRequired: false,
         ...(typeof created.name === "string" ? { name: created.name } : {}),
-        pages: new Map(), dialogs: new Map(), events: { cursor: 0, retryAtMs: 0 },
+        pages: new Map(), had: new Set(), openers: new Map(), news: [], dialogs: new Map(), events: { cursor: 0, retryAtMs: 0 },
         refCounter: 0, typed: [], running: 0, mutex: new Mutex()
       };
       this.tasks.set(created.id, state);
@@ -592,7 +608,7 @@ export class McpSession {
           snapshotRequired: !person && (now?.phase === "handed_back" || now?.snapshotRequired === true),
           ...(person ? { humanSince: Date.now(), controlNote: "A person has control of the Space." } : {}),
           connection: number, name: answer.name,
-          pages: new Map(), dialogs: new Map(), events: { cursor: 0, retryAtMs: 0 },
+          pages: new Map(), had: new Set(), openers: new Map(), news: [], dialogs: new Map(), events: { cursor: 0, retryAtMs: 0 },
           refCounter: 0, typed: [], running: 0, mutex: new Mutex()
         };
         createdState = state;
@@ -603,7 +619,7 @@ export class McpSession {
         if (continued && !person) {
           // In a Space this server holds, only what it opened or adopted before: the rest may be the person's.
           const ours = new Set([...this.tasks.values()].filter((task) => task.connection === number)
-            .flatMap((task) => [...task.pages.keys()]));
+            .flatMap((task) => [...task.had]));
           // A person who takes over just now, or a listing that does not come, leaves the task without the list,
           // not without itself. The listing has a limit of its own, well inside the one for the whole call.
           const listing = AbortSignal.any([signal, AbortSignal.timeout(Math.round(this.quickMs / 2))]);
@@ -613,8 +629,9 @@ export class McpSession {
           });
           if (summaries === undefined && !reused) state.unlisted = true;
           if (summaries !== undefined) {
-            const listed = summaries.filter((page) => page.lifecycleState === "open" && (!reused || ours.has(page.pageId)));
-            for (const page of listed) state.pages.set(page.pageId, { pageId: page.pageId });
+            const listed = summaries.filter((page) => page.lifecycleState === "open" &&
+              (!reused || ours.has(page.pageId) || ours.has((page as LocalPageSummary).openerPageId ?? "")));
+            for (const page of listed) this.own(state, page.pageId, (page as LocalPageSummary).openerPageId);
             const last = listed.find((page) => page.active) ?? listed.at(-1);
             if (last !== undefined) state.lastPageId = last.pageId;
             pages = listed.map(({ pageId, title, url }) => ({ pageId, title, url }));
@@ -1120,7 +1137,7 @@ export class McpSession {
     const task = this.requireTask(taskId);
     // A person the control plane told us about still has to be asked: only the person's Hand back ends it.
     if (task.control === "human" && !task.observedHuman) throw this.takeoverError(task);
-    // After a hand back nothing but a snapshot is accepted (`remedy` marks the tool that is the way out).
+    // After a hand back nothing but a snapshot is accepted (`remedy` marks the tools that are let through).
     if (task.snapshotRequired && options.remedy !== true && task.control === "agent") throw this.snapshotGate(task, tool);
     // The local connection reports no dialogs.
     const guard = options.dialogs !== "ignore" && !this.local;
@@ -1336,7 +1353,51 @@ export class McpSession {
     if (receipt.status !== "applied") throw receiptError(receipt, "Listing pages");
     const pages = (receipt.result as { pages?: PageSummary[] } | undefined)?.pages ?? [];
     for (const page of pages) this.noteRefused(task, page);
+    this.noteTabs(task, pages);
     return pages;
+  }
+
+  /** Makes a tab the task's. */
+  private own(task: TaskState, pageId: string, openerPageId?: string): void {
+    if (!task.pages.has(pageId)) task.pages.set(pageId, { pageId });
+    task.had.add(pageId);
+    if (openerPageId !== undefined && openerPageId !== pageId) task.openers.set(pageId, openerPageId);
+  }
+
+  /** A tab of the task is gone: what was done there goes on in the page that opened it. */
+  private gone(task: TaskState, pageId: string): string | undefined {
+    const opener = task.openers.get(pageId);
+    task.pages.delete(pageId);
+    const back = opener !== undefined && task.pages.has(opener) ? opener : undefined;
+    if (task.lastPageId === pageId) {
+      if (back === undefined) delete task.lastPageId;
+      else task.lastPageId = back;
+    }
+    return back;
+  }
+
+  /**
+   * The local browser says which page opened a tab. A tab that a page of the task opened is the task's, also one
+   * that opened after a command was answered; and one of those that is gone has closed.
+   */
+  private noteTabs(task: TaskState, pages: PageSummary[]): void {
+    if (!this.local) return;
+    const open = (pages as LocalPageSummary[]).filter((page) => page.lifecycleState === "open");
+    // One new tab may have opened another.
+    for (let found = true; found;) {
+      found = false;
+      for (const { pageId, openerPageId } of open) {
+        if (openerPageId === undefined || task.had.has(pageId) || !task.had.has(openerPageId)) continue;
+        this.own(task, pageId, openerPageId);
+        task.news.push("Page " + openerPageId + " opened a new tab, page " + pageId + ", which is this task's.");
+        found = true;
+      }
+    }
+    for (const pageId of [...task.pages.keys()]) {
+      if (!task.openers.has(pageId) || open.some((page) => page.pageId === pageId)) continue;
+      const back = this.gone(task, pageId);
+      task.news.push("Page " + pageId + " closed." + (back === undefined ? "" : " Page " + back + " opened it: go on there."));
+    }
   }
 
   /** The browser says once what it refused a page: kept until it can be passed on. */
@@ -1352,10 +1413,18 @@ export class McpSession {
    * adopts it. Unless `allowDialog`, a page with an open dialog is refused with DIALOG_OPEN.
    */
   private async freshPage(
-    task: TaskState, pageId: string | undefined, signal: AbortSignal, adopt = false, allowDialog = false
+    task: TaskState, pageId: string | undefined, signal: AbortSignal, adopt = false, allowDialog = false,
+    /** A call that only looks goes on in the opener when the page used last has closed itself. */
+    look = false
   ): Promise<{ state: PageState; summary: PageSummary }> {
-    const id = pageId ?? task.lastPageId;
+    let id = pageId ?? task.lastPageId;
     if (id === undefined) {
+      // The page used last closed with no opener to go back to.
+      if (this.local && task.pages.size > 0) {
+        throw new McpToolError("NO_PAGE",
+          "The page used last has closed, and the task has other tabs open. Call page_list, then pass pageId.",
+          "Call page_list, then page_snapshot with pageId.");
+      }
       throw new McpToolError("NO_PAGE", "This task has no open page.", "Call page_open with a URL first.");
     }
     // Listing pages is itself blocked by an open dialog, so the dialog is checked before asking the browser.
@@ -1363,19 +1432,21 @@ export class McpSession {
       const open = this.openDialogs(task, id)[0] ?? this.openDialogs(task)[0];
       if (open !== undefined) throw this.dialogError(task, open, "It was already open before this call.");
     }
-    const summary = (await this.listPageSummaries(task, signal)).find((page) => page.pageId === id);
+    const summaries = await this.listPageSummaries(task, signal);
+    if (look && pageId === undefined) id = task.lastPageId ?? id;
+    const summary = summaries.find((page) => page.pageId === id);
     if (summary === undefined || summary.lifecycleState !== "open") {
-      task.pages.delete(id);
-      if (task.lastPageId === id) delete task.lastPageId;
-      throw new McpToolError("UNKNOWN_PAGE", "Page " + id + " is not open in this Space.",
-        "Call page_list to see the open pages, or page_open to open one.");
+      const back = this.gone(task, id);
+      throw new McpToolError("UNKNOWN_PAGE", "Page " + id + " is not open in this Space." +
+        (back === undefined ? "" : " It closed; page " + back + " had opened it."),
+        back === undefined ? "Call page_list to see the open pages, or page_open to open one."
+          : "Call page_snapshot with pageId " + back + " and go on there.");
     }
-    let state = task.pages.get(id);
-    if (state === undefined) {
+    if (!task.pages.has(id)) {
       if (!adopt) throw this.notOwned(id);
-      state = { pageId: id };
-      task.pages.set(id, state);
+      this.own(task, id);
     }
+    const state = task.pages.get(id)!;
     task.lastPageId = id;
     return { state, summary };
   }
@@ -1469,25 +1540,34 @@ export class McpSession {
     return this.local ? Math.round(this.quickMs * 0.9) : undefined;
   }
 
-  /** What an applied local action led to. A tab it opened is the task's. */
-  private consequences(task: TaskState, receipt: Receipt): Consequences {
+  /**
+   * What an applied local action on `acted` led to. A tab it opened is the task's and the one its page tools use
+   * next; a tab that closed itself hands over to the page that opened it.
+   */
+  private consequences(task: TaskState, receipt: Receipt, acted: string): Consequences {
     if (!this.local) return {};
     const result = (receipt.result ?? {}) as {
-      opened?: unknown; dialog?: unknown; refused?: unknown; refusedUrl?: unknown; navigating?: unknown;
+      opened?: unknown; closed?: unknown; dialog?: unknown; refused?: unknown; refusedUrl?: unknown; navigating?: unknown;
     };
-    const field = (value: unknown, name: string): string | undefined => {
-      const found = value !== null && typeof value === "object" ? (value as Record<string, unknown>)[name] : undefined;
-      return typeof found === "string" ? found : undefined;
-    };
-    const opened = field(result.opened, "pageId");
-    if (opened !== undefined && !task.pages.has(opened)) task.pages.set(opened, { pageId: opened });
-    const kind = field(result.dialog, "kind");
-    const refused = typeof result.refused === "string" ? result.refused : field(result.refused, "reason");
+    let closed: Consequences["closed"];
+    if (result.closed === true) {
+      const back = this.gone(task, acted);
+      closed = { pageId: acted, ...(back === undefined ? {} : { openerPageId: back }) };
+    }
+    const found = (result.opened as { pageId?: unknown } | null | undefined)?.pageId;
+    const opened = typeof found === "string" ? found : undefined;
+    if (opened !== undefined) {
+      this.own(task, opened, acted);
+      task.lastPageId = opened;
+    }
+    const dialog = localDialog(result.dialog);
+    const shown = dialog === undefined ? undefined : (({ dialogId: _, ...rest }) => rest)(dialog);
     return {
       ...(opened === undefined ? {} : { opened }),
-      ...(kind === undefined ? {} : { dialog: { kind, message: clipText(field(result.dialog, "message") ?? "") } }),
-      ...(refused === undefined ? {} : {
-        refused: refusedNote(refused, typeof result.refusedUrl === "string" ? result.refusedUrl : undefined)
+      ...(closed === undefined ? {} : { closed }),
+      ...(shown === undefined ? {} : { dialog: shown }),
+      ...(typeof result.refused !== "string" ? {} : {
+        refused: refusedNote(result.refused, typeof result.refusedUrl === "string" ? result.refusedUrl : undefined)
       }),
       ...(result.navigating === true ? { navigating: true } : {})
     };
@@ -1593,6 +1673,9 @@ export class McpSession {
       case "obscured":
         return new McpToolError("TARGET_OBSCURED", who + " is covered by another element" + (failure.by === undefined ? "" : " (" + String(failure.by) + ")") + ".",
           "Close the dialog or banner that covers it, then retry.");
+      case "obscured_by_frame":
+        return new McpToolError("TARGET_OBSCURED", who + " is covered by a frame of another site, such as a cookie notice, which you can neither read nor click.",
+          "Reading the page still works. If you must act on it, open the page you need by its address with page_open, or call request_takeover and ask the user to answer the notice.");
       case "focus_moved":
         return new McpToolError("VALUE_NOT_APPLIED", what + " failed: the page moved focus to another element, so nothing was typed.",
           "Call page_snapshot to see which field the page wants to be used.");
@@ -1710,7 +1793,7 @@ export class McpSession {
       const receipt = await this.ok(await task.handle.createPage(input.url, this.opts(signal)), "Opening " + input.url);
       const created = (receipt.result as { page?: PageSummary } | undefined)?.page;
       if (created === undefined) throw new McpToolError("INTERNAL", "The browser opened a page but did not name it.");
-      task.pages.set(created.pageId, { pageId: created.pageId });
+      this.own(task, created.pageId);
       task.lastPageId = created.pageId;
       // pages.create returns before the document has loaded; give it a moment to commit.
       const summary = this.local
@@ -1807,7 +1890,8 @@ export class McpSession {
         summaries = (receipt.result as { pages?: PageSummary[] } | undefined)?.pages ?? [];
       }
       return summaries.map((summary) => ({ ...summary, ownedByTask: task.pages.has(summary.pageId) }));
-    }, { dialogs: "ignore" });
+      // The browser on this computer lists tabs right after a Hand back too; a look is still owed.
+    }, { dialogs: "ignore", remedy: this.local });
   }
 
   async closePage(input: { taskId?: string; pageId: string; adopt?: boolean }): Promise<{ closedPageId: string }> {
@@ -1816,8 +1900,9 @@ export class McpSession {
         await this.freshPage(task, input.pageId, signal, input.adopt === true, true);
       }
       await this.ok(await task.space.closePage(input.pageId, { signal }), "Closing " + input.pageId);
-      task.pages.delete(input.pageId);
-      if (task.lastPageId === input.pageId) delete task.lastPageId;
+      this.gone(task, input.pageId);
+      // Closed here, not by itself: nothing to tell later.
+      task.openers.delete(input.pageId);
       return { closedPageId: input.pageId };
     }, { dialogs: "ignore" });
   }
@@ -1866,12 +1951,12 @@ export class McpSession {
       if (task.snapshotRequired) {
         const looked = await this.lookToClearTask(task, input.pageId, signal);
         if (task.unlisted === true && input.pageId === undefined && task.lastPageId === undefined && looked !== undefined) {
-          task.pages.set(looked, { pageId: looked });
+          this.own(task, looked);
           task.lastPageId = looked;
         }
         delete task.unlisted;
       }
-      const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true);
+      const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true, false, true);
       if (this.local) return this.localSnapshot(task, state, summary.documentGeneration, input.maxLines, signal);
       let read: Awaited<ReturnType<McpSession["readBridge"]>> & { payload: { elements: EnumeratedElement[]; truncated: boolean; nonce?: string } | undefined };
       try {
@@ -1965,7 +2050,7 @@ export class McpSession {
       }]))
     };
     this.noteRefused(task, result.page);
-    const before: string[] = [];
+    const before: string[] = task.news.splice(0).map((news) => "Since you last looked: " + news);
     if ((result.page as PageSummary & { loading?: boolean }).loading === true) {
       before.push("This page is still loading another one, so what you see is the page before it. Do not repeat the last action; look again.");
     }
@@ -2012,7 +2097,7 @@ export class McpSession {
         const receipt = await this.element(this.handle(task, located.page.pageId, located.generation)
           .elementClick(elementTarget(located.target), this.opts(signal, this.actionMs(), located.label)));
         if (receipt.status !== "applied") throw await this.elementError(task, located, receipt, signal, what);
-        return { target: located.display, pageId: located.page.pageId, ...this.consequences(task, receipt) };
+        return { target: located.display, pageId: located.page.pageId, ...this.consequences(task, receipt, located.page.pageId) };
       }
       const { selector } = await this.markTarget(task, located, "click", signal, what);
       await this.ok(await this.handle(task, located.page.pageId, located.generation)
@@ -2086,15 +2171,17 @@ export class McpSession {
       }
       throw receiptError(receipt, what);
     }
-    const result = receipt.result as ElementFillResult;
-    if (!result.verified) {
+    const result = receipt.result as ElementFillResult & { dialog?: unknown; closed?: unknown };
+    // A dialog or a tab that closed itself ends the command before the field could be read back.
+    const stopped = this.local && (result.dialog !== undefined || result.closed === true);
+    if (!stopped && !result.verified) {
       if (await this.navigatedSince(task, page.pageId, generation, signal)) throw this.navigatedError(what);
       throw valueNotApplied(result, input.text, what);
     }
-    const filled = this.consequences(task, receipt);
+    const filled = this.consequences(task, receipt, page.pageId);
     // Enter is a command of its own, so a takeover between typing and submitting refuses it.
     let pressed: { navigated: boolean } & Consequences = { navigated: false };
-    if (submitted) {
+    if (submitted && !stopped) {
       try {
         pressed = await this.pressKeyOn(task, page.pageId, generation, "Enter", signal);
       } catch (error) {
@@ -2105,7 +2192,10 @@ export class McpSession {
         throw after;
       }
     }
-    return { target: located.display, pageId: page.pageId, submitted, leftField: leave, verified: true, ...filled, ...pressed };
+    return {
+      target: located.display, pageId: page.pageId, submitted: submitted && !stopped, leftField: leave, verified: !stopped || result.verified === true,
+      ...filled, ...pressed
+    };
   }
 
   /** Reads the field back. Throws NAVIGATED or VALUE_NOT_APPLIED when the typed text is not in it. */
@@ -2146,7 +2236,7 @@ export class McpSession {
             ...(input.index === undefined ? {} : { index: input.index })
           }, this.opts(signal, this.actionMs(), located.label)));
         if (receipt.status !== "applied") throw await this.elementError(task, located, receipt, signal, what);
-        return { target: located.display, pageId: located.page.pageId, ...this.consequences(task, receipt) };
+        return { target: located.display, pageId: located.page.pageId, ...this.consequences(task, receipt, located.page.pageId) };
       }
       const receipt = await this.agent(task, this.handle(task, located.page.pageId, located.generation), {
         op: "select", mark: "m" + randomToken(), target: located.target,
@@ -2171,8 +2261,8 @@ export class McpSession {
       const local = this.localActionError(receipt, what);
       if (local !== undefined) throw local;
       await this.ok(receipt, what);
-      const led = this.consequences(task, receipt);
-      return { navigated: await this.navigatedSince(task, pageId, generation, signal), ...led };
+      const led = this.consequences(task, receipt, pageId);
+      return { navigated: led.closed === undefined && await this.navigatedSince(task, pageId, generation, signal), ...led };
     }
     const sent = key === "Shift+Tab" ? "Tab" : key === "Space" ? " " : key;
     await this.ok(await this.agent(task, handle, { op: "keyArm", key: sent }, signal), "Pressing " + key);
@@ -2231,7 +2321,7 @@ export class McpSession {
       const scrolled = (receipt.result as { scrolled?: unknown } | undefined)?.scrolled;
       return {
         pageId, direction: input.direction, ...(located === undefined ? {} : { target: located.display }),
-        ...(typeof scrolled === "boolean" ? { scrolled } : {}), ...this.consequences(task, receipt)
+        ...(typeof scrolled === "boolean" ? { scrolled } : {}), ...this.consequences(task, receipt, pageId)
       };
     });
   }
@@ -2269,11 +2359,18 @@ export class McpSession {
     }), { signal });
     if (receipt.status !== "applied") {
       const error = await this.elementError(task, located, receipt, signal, what);
-      if ((receipt.failure as { inputSent?: unknown } | undefined)?.inputSent !== true) throw error;
+      // A dialog's own message says it already.
+      if ((receipt.failure as { inputSent?: unknown } | undefined)?.inputSent !== true || error.code === "DIALOG_OPEN") throw error;
       throw new McpToolError(error.code, error.message + " Something had reached the page before it stopped.",
         "Look with page_snapshot before you do anything else. " + (error.recovery ?? ""));
     }
     const answer = read(receipt.result);
+    if (answer === undefined && (receipt.result as { closed?: unknown } | undefined)?.closed === true) {
+      const back = this.gone(task, located.page.pageId);
+      throw new McpToolError("NAVIGATED", what + " stopped: the tab closed itself after something had reached it.",
+        back === undefined ? "Call page_list, then page_snapshot, to see what happened."
+          : "Call page_snapshot with pageId " + back + ", which had opened it, to see what happened.");
+    }
     if (answer === undefined) {
       throw new McpToolError("ENDPOINT_REJECTED", what + " failed: the browser answered with an unexpected shape.",
         "Look with page_snapshot before you do anything else.");
@@ -2313,7 +2410,7 @@ export class McpSession {
         reason: input.reason
       }, located, signInAnswer, "Signing in with " + located.display, signal);
       if (answer.status === "waiting") this.asked(task, answer.askId, "sign_in");
-      return { ...answer, pageId: located.page.pageId, target: located.display, ...this.consequences(task, receipt) };
+      return { ...answer, pageId: located.page.pageId, target: located.display, ...this.consequences(task, receipt, located.page.pageId) };
     });
   }
 
@@ -2414,7 +2511,7 @@ export class McpSession {
       const { receipt } = await this.secretCommand(task, "secret.fill", { secretRef: input.secretRef, fields }, located,
         (result) => (result as { status?: unknown } | undefined)?.status === "filled" ? true : undefined,
         "Filling a secret into " + located.display, signal);
-      return { pageId: located.page.pageId, target: located.display, ...this.consequences(task, receipt) };
+      return { pageId: located.page.pageId, target: located.display, ...this.consequences(task, receipt, located.page.pageId) };
     });
   }
 
@@ -2431,7 +2528,7 @@ export class McpSession {
     }
     const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 10_000, 100), MAX_WAIT_MS);
     return this.act("wait_for", input.taskId, timeoutMs + Math.round(this.quickMs * 0.4), async (task, signal) => {
-      const fresh = await this.freshPage(task, input.pageId, signal, input.adopt === true);
+      const fresh = await this.freshPage(task, input.pageId, signal, input.adopt === true, false, true);
       const state = fresh.state;
       let generation = fresh.summary.documentGeneration;
       const label = "Waiting for " + waits.join(" and ");
@@ -2455,7 +2552,7 @@ export class McpSession {
             throw timedOut("Check the page with page_snapshot. Text split by a link or other element is not found: wait for a shorter part of it. " +
               LOCAL_STUCK_PAGE);
           }
-          throw receiptError(receipt, label);
+          throw localRefused(receipt, label) ?? receiptError(receipt, label);
         }
       }
       if (input.selector !== undefined) {
@@ -2529,8 +2626,9 @@ export class McpSession {
   /** Answer the JavaScript dialog (alert, confirm, prompt, beforeunload) that blocks a page of the task. */
   async dialog(input: { taskId?: string; pageId?: string; action: "accept" | "dismiss"; promptText?: string; adopt?: boolean }): Promise<{
     pageId: string; kind: string; message: string; action: "accept" | "dismiss"; promptText?: string;
-  }> {
+  } & Omit<Consequences, "dialog"> & { dialog?: Consequences["dialog"] }> {
     return this.act("dialog", input.taskId, this.quickMs, async (task, signal) => {
+      if (this.local) return this.localDialogAnswer(task, input, signal);
       if (input.pageId !== undefined && !task.pages.has(input.pageId)) {
         // A page the task does not own: a dialog already reported on it is enough to adopt it (listing pages would block).
         if (![...task.dialogs.values()].some((dialog) => dialog.pageId === input.pageId)) {
@@ -2575,7 +2673,57 @@ export class McpSession {
         pageId: dialog.pageId, kind: dialog.kind, message: clipText(dialog.message), action: input.action,
         ...(promptText === undefined ? {} : { promptText })
       };
-    }, { dialogs: "ignore" });
+      // The browser on this computer takes an answer right after a Hand back too: a page that waits cannot be
+      // looked at, so the look could never come first. It is still owed afterwards.
+    }, { dialogs: "ignore", remedy: this.local });
+  }
+
+  /** The local browser lists each dialog with its page, so nothing about it is remembered here. */
+  private async localDialogAnswer(
+    task: TaskState, input: { pageId?: string; action: "accept" | "dismiss"; promptText?: string; adopt?: boolean }, signal: AbortSignal
+  ) {
+    const summaries = await this.listPageSummaries(task, signal) as LocalPageSummary[];
+    if (input.pageId !== undefined && !task.pages.has(input.pageId)) {
+      await this.freshPage(task, input.pageId, signal, input.adopt === true);
+    }
+    const all = summaries.flatMap((page) => localDialog(page.dialog) ?? []);
+    const open = all.filter((dialog) => input.pageId === undefined ? task.pages.has(dialog.pageId) : dialog.pageId === input.pageId);
+    if (open.length === 0) {
+      const asked = input.pageId ?? task.lastPageId;
+      const refused = asked === undefined ? undefined : task.refused?.get(asked);
+      const late = refused?.reason === "dialog_timeout" ? " " + refusedNote(refused.reason) : "";
+      if (late !== "") task.refused!.delete(asked!);
+      const elsewhere = all.filter((dialog) => task.pages.has(dialog.pageId));
+      throw new McpToolError("NO_DIALOG", "No dialog is open on " +
+        (input.pageId === undefined ? "this task's pages" : "page " + input.pageId) + "." + late +
+        (elsewhere.length === 0 ? "" : " " + elsewhere.map((dialog) => dialogText(dialog).open).join(" ")),
+      "Call page_snapshot to see the page now.");
+    }
+    if (open.length > 1) {
+      throw new McpToolError("INVALID_INPUT", "Dialogs are open on several pages (" + open.map((dialog) => dialog.pageId).join(", ") + ").",
+        "Pass pageId to say which one to answer.");
+    }
+    const dialog = open[0]!;
+    const summary = summaries.find((page) => page.pageId === dialog.pageId)!;
+    const promptText = dialog.kind === "prompt" && input.action === "accept" ? input.promptText : undefined;
+    const what = "Answering the dialog";
+    const receipt = await this.client.dispatch(this.command(task, "page.dialog", {
+      dialogId: dialog.dialogId, action: input.action, ...(promptText === undefined ? {} : { text: promptText })
+    }, { pageId: dialog.pageId, generation: summary.documentGeneration,
+      ...(this.actionMs() === undefined ? {} : { timeoutMs: this.actionMs()! }) }), { signal });
+    if (receipt.status !== "applied") {
+      if ((receipt.failure?.reason as string | undefined) === "no_dialog") {
+        throw new McpToolError("NO_DIALOG", "The dialog on page " + dialog.pageId + " was already closed.",
+          "Call page_snapshot to see the page now.");
+      }
+      throw this.localActionError(receipt, what) ?? receiptError(receipt, what);
+    }
+    task.lastPageId = dialog.pageId;
+    // `dialog` among what it led to is the next thing the page asks.
+    return {
+      pageId: dialog.pageId, kind: dialog.kind, message: dialog.message, action: input.action,
+      ...(promptText === undefined ? {} : { promptText }), ...this.consequences(task, receipt, dialog.pageId)
+    };
   }
 
   /** The Tasks this session has started, for shutdown. */

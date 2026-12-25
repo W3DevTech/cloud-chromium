@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "base/base64url.h"
+#include "base/containers/fixed_flat_map.h"
 #include "base/functional/bind.h"
 #include "base/i18n/case_conversion.h"
 #include "base/json/json_reader.h"
@@ -24,13 +25,15 @@
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/third_party/icu/icu_utf.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_service.h"
-#include "chrome/browser/cloud_chrome/agent_control/agent_notices.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_session.h"
+#include "chrome/browser/cloud_chrome/agent_control/agent_notices.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_dialogs.h"
 #include "chrome/browser/cloud_chrome/local_agent/agent_page.h"
 #include "chrome/browser/cloud_chrome/local_agent/agent_secrets.h"
 #include "chrome/browser/cloud_chrome/local_agent/agent_space_watcher.h"
@@ -54,14 +57,16 @@
 #include "chrome/browser/ui/views/cloud_chrome/onboarding_window.h"  // nogncheck
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/pref_names.h"
-#include "components/url_formatter/elide_url.h"
+#include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
+#include "components/url_formatter/elide_url.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "crypto/random.h"
@@ -82,7 +87,14 @@ constexpr base::TimeDelta kActionSettle = base::Milliseconds(100);
 // started.
 constexpr base::TimeDelta kPageRunsOn = base::Seconds(5);
 constexpr size_t kMaxQueuedCommands = 8;
-constexpr size_t kMaxTabs = 20;
+constexpr size_t kMaxTabs = spaces::SpaceBrowserService::kMaxAgentTabs;
+// The longest one action on a page may take.
+constexpr base::TimeDelta kMaxActionDuration = base::Seconds(20);
+// How long a tab that closed itself waits for the frame's own answer.
+constexpr base::TimeDelta kClosedSettle = base::Milliseconds(300);
+// Of a dialog's text: what is looked through for secrets, and what is sent.
+constexpr size_t kDialogTextRead = 10000;
+constexpr size_t kDialogTextSent = 2000;
 constexpr size_t kMaxActiveTasks = 8;
 constexpr size_t kMaxHeldViews = 2;
 constexpr int kMaxViewWaitMs = 25000;
@@ -105,8 +117,26 @@ std::string Principal(const std::string& session_id) {
   return "local-agent:" + session_id;
 }
 
+// Null while the browser is being torn down, as when it could not start.
 spaces::SpaceBrowserService* Spaces() {
-  return g_browser_process->GetFeatures()->space_browser_service();
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  return features ? features->space_browser_service() : nullptr;
+}
+
+std::u16string CutDialogText(const std::u16string& text, size_t length) {
+  if (text.size() <= length) {
+    return text;
+  }
+  // Not between the two halves of one character.
+  return text.substr(0, CBU16_IS_LEAD(text[length - 1]) ? length - 1 : length);
+}
+
+int ProcessOf(content::WebContents* contents) {
+  return contents->GetPrimaryMainFrame()
+      ->GetProcess()
+      ->GetID()
+      .GetUnsafeValue();
 }
 
 TabListInterface* TabsOf(BrowserWindowInterface* window) {
@@ -175,7 +205,10 @@ class AgentLoad final : public content::WebContentsObserver {
 // too.
 class PageOpenWatcher final : public content::WebContentsObserver {
  public:
-  using Opened = base::RepeatingCallback<void(content::WebContents*)>;
+  using Opened =
+      base::RepeatingCallback<void(base::WeakPtr<content::WebContents> opener,
+                                   content::WebContents*,
+                                   const GURL&)>;
 
   PageOpenWatcher(content::WebContents* contents, Opened opened)
       : content::WebContentsObserver(contents), opened_(std::move(opened)) {}
@@ -190,13 +223,38 @@ class PageOpenWatcher final : public content::WebContentsObserver {
                            bool started_from_context_menu,
                            bool renderer_initiated) override {
     if (new_contents && new_contents != web_contents()) {
-      opened_.Run(new_contents);
+      opened_.Run(web_contents()->GetWeakPtr(), new_contents, url);
     }
   }
 
  private:
   const Opened opened_;
 };
+
+// Something a new tab was refused before it was known to be the agent's: the
+// first load can be decided before the tab is in its window. Kept on the tab
+// until it is (Know()).
+class EarlyRefusal final : public content::WebContentsUserData<EarlyRefusal> {
+ public:
+  std::string reason;
+  std::string url;
+
+ private:
+  friend class content::WebContentsUserData<EarlyRefusal>;
+  explicit EarlyRefusal(content::WebContents* contents)
+      : content::WebContentsUserData<EarlyRefusal>(*contents) {}
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(EarlyRefusal);
+
+// A name a page gave, inside the browser's own words in the list: in
+// quotation marks that it cannot close, and in its own direction.
+std::u16string QuotedForActivity(std::u16string name) {
+  base::ReplaceChars(name, u"\"\u201c\u201d", u"'", &name);
+  return base::StrCat({u"\"\u2068", name, u"\u2069\""});
+}
 
 std::string ProfileNotAvailable(const std::u16string& label) {
   return base::StrCat({"No profile called \"", base::UTF16ToUTF8(label),
@@ -259,6 +317,21 @@ const char* PhaseName(Phase phase) {
     case Phase::kClickInFlight:
       return "none";
   }
+}
+
+// A key of `page.element_press`, as the list of what agents did says it.
+std::u16string KeyInWords(const std::string& key) {
+  static constexpr auto kWords =
+      base::MakeFixedFlatMap<std::string_view, std::u16string_view>(
+          {{"ArrowDown", u"Down arrow"},
+           {"ArrowLeft", u"Left arrow"},
+           {"ArrowRight", u"Right arrow"},
+           {"ArrowUp", u"Up arrow"},
+           {"PageDown", u"Page Down"},
+           {"PageUp", u"Page Up"}});
+  const auto found = kWords.find(key);
+  return found == kWords.end() ? base::UTF8ToUTF16(key)
+                               : std::u16string(found->second);
 }
 
 }  // namespace
@@ -333,6 +406,20 @@ struct LocalAgentService::RunningCommand {
   bool input_sent = false;
   std::string refused;
   std::string refused_url;
+  // What it set off: the tab whose dialog came up, the first tab the page
+  // opened, and whether its own tab closed itself.
+  base::WeakPtr<content::WebContents> dialog_on;
+  std::string opened;
+  bool closed = false;
+  // For the list of what agents did: where the input went, and what it was.
+  // `tried` says it of a command that was stopped, or whose outcome is not
+  // known: the list never says done of what may not have been.
+  GURL url;
+  // Of that page, as the hide list names it (also where `url` has no host).
+  std::string site;
+  std::u16string did;
+  std::u16string tried;
+  bool cut_short = false;
 };
 
 struct LocalAgentService::AgentSpace {
@@ -345,6 +432,7 @@ struct LocalAgentService::AgentSpace {
   // What the last session left: the tabs it could see, and where its lease and
   // view counters stood.
   std::set<std::string> known_pages;
+  std::map<std::string, std::string> openers;
   std::string first_page;
   uint64_t epoch = 0;
   uint64_t sequence = 0;
@@ -422,6 +510,8 @@ struct LocalAgentService::Session {
   // The tabs of the Space that the agent may see: those it opened, those they
   // opened, and all that were there when the person pressed Hand back.
   std::set<std::string> known_pages;
+  // Of the tabs a page opened: the page id of that page.
+  std::map<std::string, std::string> openers;
   std::map<std::string, std::unique_ptr<PageOpenWatcher>> open_watchers;
   NeedsPerson needs = NeedsPerson::kNone;
   std::u16string reason;
@@ -492,6 +582,11 @@ struct LocalAgentService::Session {
   }
 };
 
+AgentActivity::AgentActivity() = default;
+AgentActivity::AgentActivity(const AgentActivity&) = default;
+AgentActivity& AgentActivity::operator=(const AgentActivity&) = default;
+AgentActivity::~AgentActivity() = default;
+
 AgentSpaceState::AgentSpaceState() = default;
 AgentSpaceState::AgentSpaceState(const AgentSpaceState&) = default;
 AgentSpaceState& AgentSpaceState::operator=(const AgentSpaceState&) = default;
@@ -537,8 +632,14 @@ void LocalAgentService::Start() {
   if (Spaces()) {
     Spaces()->SetAgentOnlyCallback(base::BindRepeating(
         &LocalAgentService::IsAgentOnly, base::Unretained(this)));
+    Spaces()->SetAgentSpaceCallback(base::BindRepeating(
+        &LocalAgentService::IsAgentSpaceWindow, base::Unretained(this)));
     Spaces()->SetAgentRefusedCallback(base::BindRepeating(
         &LocalAgentService::OnAgentRefused, base::Unretained(this)));
+    Spaces()->SetAgentDialogsCallback(base::BindRepeating(
+        &LocalAgentService::DialogManagerFor, base::Unretained(this)));
+    Spaces()->SetAgentTabClosingCallback(base::BindRepeating(
+        &LocalAgentService::OnTabClosing, base::Unretained(this)));
   }
   prefs_.Init(local_state);
   prefs_.Add(prefs::kCloudChromeLocalAgentEnabled,
@@ -573,7 +674,10 @@ void LocalAgentService::Shutdown() {
   profile_policies_.clear();
   if (Spaces()) {
     Spaces()->SetAgentOnlyCallback(base::NullCallback());
+    Spaces()->SetAgentSpaceCallback(base::NullCallback());
     Spaces()->SetAgentRefusedCallback(base::NullCallback());
+    Spaces()->SetAgentDialogsCallback(base::NullCallback());
+    Spaces()->SetAgentTabClosingCallback(base::NullCallback());
     if (spaces_subscription_) {
       Spaces()->window_switcher()->SetAutoRevealCallback(base::NullCallback());
     }
@@ -671,9 +775,11 @@ void LocalAgentService::Forget(const std::string& space_id,
       NativePageRuntime::PageIdFor(space_id, contents);
   if (AgentSpace* record = FindAgentSpace(space_id)) {
     record->known_pages.erase(page_id);
+    record->openers.erase(page_id);
   }
   if (Session* session = FindHolder(space_id)) {
     session->known_pages.erase(page_id);
+    session->openers.erase(page_id);
     session->open_watchers.erase(page_id);
     session->loads.erase(page_id);
   }
@@ -758,6 +864,14 @@ bool LocalAgentService::IsAgentOnly(BrowserWindowInterface* window) const {
   }
   const Session* holder = FindHolder(record->space_id);
   return (holder && holder->AgentControlled()) || !record->visited;
+}
+
+bool LocalAgentService::IsAgentSpaceWindow(
+    BrowserWindowInterface* window) const {
+  const std::optional<std::string> space_id =
+      Spaces()->GetSpaceForWindow(window);
+  const AgentSpace* record = space_id ? FindAgentSpace(*space_id) : nullptr;
+  return record && record->window == window;
 }
 
 bool LocalAgentService::MayRevealSpace(BrowserWindowInterface* window) const {
@@ -1093,6 +1207,10 @@ void LocalAgentService::End(const std::string& session_id, EndReason reason) {
   // must still come, or the page would look as if it was never sent.
   ReleaseTabs(*session, /*stop_loads=*/reason != EndReason::kTaskFinished &&
                             reason != EndReason::kNone);
+  // The list goes with the browser.
+  if (session->running && reason != EndReason::kBrowserQuit) {
+    RecordIfSent(*session, *session->running, /*completed=*/false);
+  }
   session->running.reset();
   session->runtime.reset();
   StopAgentLoads(*session);
@@ -1104,6 +1222,7 @@ void LocalAgentService::End(const std::string& session_id, EndReason reason) {
     record->sequence = session->sequence + 1;
     record->first_page = session->first_page;
     record->known_pages = session->known_pages;
+    record->openers = session->openers;
     if (reason == EndReason::kStoppedByUser || reason == EndReason::kDisabled ||
         reason == EndReason::kSharingChanged ||
         session->phase == Phase::kPerson) {
@@ -1474,6 +1593,7 @@ bool LocalAgentService::HoldSpace(Session& session,
   if (record) {
     session.first_page = record->first_page;
     session.known_pages = record->known_pages;
+    session.openers = record->openers;
     // Higher than what the last session left, which the lease registry and the
     // bar would refuse as old.
     session.epoch = record->epoch;
@@ -1953,6 +2073,10 @@ void LocalAgentService::Know(Session& session, content::WebContents* contents) {
   session.known_pages.insert(page_id);
   AgentPage::Attach(contents,
                     session.shared_profile.BaseName().AsUTF8Unsafe());
+  if (const EarlyRefusal* early = EarlyRefusal::FromWebContents(contents)) {
+    session.refusals[page_id] = {early->reason, early->url};
+    contents->RemoveUserData(EarlyRefusal::UserDataKey());
+  }
   if (!session.open_watchers.contains(page_id)) {
     session.open_watchers[page_id] = std::make_unique<PageOpenWatcher>(
         contents, base::BindRepeating(&LocalAgentService::OnPageOpened,
@@ -1961,11 +2085,30 @@ void LocalAgentService::Know(Session& session, content::WebContents* contents) {
 }
 
 void LocalAgentService::OnPageOpened(const std::string& session_id,
-                                     content::WebContents* contents) {
+                                     base::WeakPtr<content::WebContents> opener,
+                                     content::WebContents* contents,
+                                     const GURL& url) {
   Session* session = Find(session_id);
-  if (session && !session->space_id.empty()) {
-    Know(*session, contents);
+  if (!session || session->space_id.empty()) {
+    return;
   }
+  Know(*session, contents);
+  const std::string page_id =
+      NativePageRuntime::PageIdFor(session->space_id, contents);
+  if (opener) {
+    session->openers[page_id] =
+        NativePageRuntime::PageIdFor(session->space_id, opener.get());
+  }
+  // What the person opens while in control is not the agent's doing.
+  if (!session->AgentControlled()) {
+    return;
+  }
+  RunningCommand* running = session->running.get();
+  if (running && opener && running->acted_on.get() == opener.get() &&
+      running->opened.empty()) {
+    running->opened = page_id;
+  }
+  Record(*session, url, u"opened a new tab");
 }
 
 bool LocalAgentService::HasReadablePage(const Session& session) const {
@@ -1994,6 +2137,7 @@ void LocalAgentService::TakeOver(const std::string& session_id) {
     Spaces()->window_switcher()->SetAgentDrawing(session->window, false);
     SetPhase(*session, Phase::kPerson);
     if (running) {
+      RecordIfSent(*session, *running, /*completed=*/false);
       const std::string& request_id = running->command.request_id;
       // Input that may have reached the page must not be sent again.
       Reply(*session, request_id,
@@ -2033,7 +2177,14 @@ void LocalAgentService::HandBack(const std::string& session_id) {
     }
     SetNeeds(*session, NeedsPerson::kNone, std::u16string());
     // A password typed while in control is asked for before the first look.
+    // A dialog the person left open is closed with "no", as at Take over: the
+    // agent could neither look at its page nor answer it.
     for (content::WebContents* contents : ContentsOf(session->window)) {
+      if (auto* dialogs =
+              javascript_dialogs::TabModalDialogManager::FromWebContents(
+                  contents)) {
+        dialogs->CancelDialogs(contents, /*reset_state=*/false);
+      }
       if (AgentPage* page = AgentPage::FromWebContents(contents)) {
         page->TakeTypedSecrets(base::DoNothing());
       }
@@ -2100,9 +2251,10 @@ void LocalAgentService::HandleCommand(Session& session,
   }
   const std::string request_id = command.request_id;
   // A text to type may be a password: a digest is enough to know a repeat by.
-  const std::string kept = command.method == "page.element_fill"
-                               ? crypto::SHA256HashString(body)
-                               : body;
+  const std::string kept =
+      command.method == "page.element_fill" || command.method == "page.dialog"
+          ? crypto::SHA256HashString(body)
+          : body;
   if (ReceiptCache::Entry* entry = session.receipts.Find(request_id)) {
     if (entry->body != kept) {
       Respond(connection_id, 200,
@@ -2235,6 +2387,7 @@ void LocalAgentService::RunTaskCommand(const std::string& session_id,
       fail("INVALID_ARGUMENT");
       return;
     }
+    Record(*session, GURL(), u"asked for your help");
     // Set before the takeover, so that the bar and the held views say why.
     session->needs = NeedsPerson::kAsked;
     session->reason =
@@ -2329,6 +2482,7 @@ void LocalAgentService::Run(Session& session, Command command) {
   }
   std::optional<ActionRequest> action;
   std::optional<SecretRequest> secret;
+  std::optional<DialogAnswer> answer;
   if (method == "pages.create" || method == "page.goto") {
     const std::string* url = command.params.FindString("url");
     if (url && IsOutOfReachUrl(GURL(*url))) {
@@ -2355,6 +2509,13 @@ void LocalAgentService::Run(Session& session, Command command) {
       fail("INVALID_ARGUMENT");
       return;
     }
+  } else if (method == "page.dialog") {
+    answer = ParseDialogAnswer(command);
+    if (!answer || (!session.shared_profile.empty() &&
+                    !IsAvailable(session.shared_profile))) {
+      fail("INVALID_ARGUMENT");
+      return;
+    }
   } else if (IsSecretMethod(method)) {
     secret = ParseSecretRequest(command);
     // Checked again here, next to the secret.
@@ -2376,16 +2537,28 @@ void LocalAgentService::Run(Session& session, Command command) {
       return;
     }
   }
+  if (contents && !answer) {
+    // Nothing gets through to a page that waits for an answer.
+    if (content::WebContents* asking = FindBlockingDialog(session, contents)) {
+      base::DictValue receipt = BrowserRefusalReceipt(id, "dialog_open");
+      receipt.FindDict("failure")->Set("dialog", DialogValue(session, asking));
+      Reply(session, id, std::move(receipt));
+      return;
+    }
+  }
   session.running = std::make_unique<RunningCommand>();
   session.running->command = std::move(command);
   session.running->serial = ++session.serial;
   session.running->load_deadline = base::Time::Now() + kLoadWait;
   // A renderer that shows a dialog or loops may never answer: the other
   // commands must not wait for it.
+  base::TimeDelta allowed =
+      base::Milliseconds(session.running->command.deadline_ms - now);
+  if (action) {
+    allowed = std::min(allowed, kMaxActionDuration);
+  }
   session.running->timer.Start(
-      FROM_HERE,
-      base::Milliseconds(session.running->command.deadline_ms - now) +
-          kDeadlineGrace,
+      FROM_HERE, allowed + kDeadlineGrace,
       base::BindOnce(&LocalAgentService::OnCommandTimedOut, GetWeakPtr(),
                      session.id, session.running->serial));
   if (action) {
@@ -2394,6 +2567,10 @@ void LocalAgentService::Run(Session& session, Command command) {
   }
   if (secret) {
     RunSecret(session, std::move(*secret));
+    return;
+  }
+  if (answer) {
+    RunDialogAnswer(session, *answer);
     return;
   }
   const std::string& running_method = session.running->command.method;
@@ -2446,10 +2623,11 @@ void LocalAgentService::RunInRuntime(Session& session) {
     if (!IsAllowedAgentUrl(contents->GetLastCommittedURL())) {
       // A tab the agent just opened has nothing to read yet.
       const AgentLoad* load = session.FindLoad(command.page_id);
-      FinishRunning(session,
-                    FailedReceipt(id, load && !load->committed()
-                                          ? "DEADLINE_EXCEEDED"
-                                          : "INVALID_ARGUMENT"));
+      const bool coming =
+          (load && !load->committed()) ||
+          (contents->GetLastCommittedURL().is_empty() && contents->IsLoading());
+      FinishRunning(session, FailedReceipt(id, coming ? "DEADLINE_EXCEEDED"
+                                                      : "INVALID_ARGUMENT"));
       return;
     }
   }
@@ -2465,6 +2643,9 @@ void LocalAgentService::RunInRuntime(Session& session) {
   } else if (command.method == "page.goto") {
     if (content::WebContents* contents =
             FindPageContents(session, command.page_id)) {
+      const std::string* url = command.params.FindString("url");
+      Record(session, GURL(url ? *url : std::string()), u"opened a page");
+      sign_in_.OnLeftByAgent(contents);
       session.loads[command.page_id] =
           std::make_unique<AgentLoad>(contents, base::RepeatingClosure());
     }
@@ -2500,17 +2681,19 @@ void LocalAgentService::OnRuntimeResult(const std::string& session_id,
     if (contents &&
         SecretHideList::Get().IsFull(
             session->shared_profile.BaseName().AsUTF8Unsafe(),
-            SecretHideList::SiteOf(contents->GetLastCommittedURL()))) {
+            SecretHideList::SiteOfPage(contents))) {
       FinishRunning(*session,
                     BrowserRefusalReceipt(id, "too_many_passwords"));
       return;
     }
   }
   // A redirect to a page no agent gets to, or a site that asks with the
-  // browser's own sign-in box, whatever the runtime made of it.
+  // browser's own sign-in box or for a certificate, whatever the runtime made
+  // of it.
   const std::string refused = session->running->refused;
   if (method == "page.goto" &&
-      (refused == "not_for_agents" || refused == "http_sign_in")) {
+      (refused == "not_for_agents" || refused == "http_sign_in" ||
+       refused == "client_certificate")) {
     FinishRunning(*session, BrowserRefusalReceipt(id, refused));
     return;
   }
@@ -2610,6 +2793,9 @@ void LocalAgentService::FinishRunning(Session& session,
   const std::string session_id = session.id;
   const std::unique_ptr<RunningCommand> running = std::move(session.running);
   const std::string& method = running->command.method;
+  const std::string* status = receipt.FindString("status");
+  RecordIfSent(session, *running,
+               status && *status == "applied" && !running->cut_short);
   Reply(session, running->command.request_id, std::move(receipt));
   // Looks are safe to run again, and their answers can be megabytes: they are
   // not kept.
@@ -2710,11 +2896,54 @@ void LocalAgentService::RunAction(Session& session, ActionRequest request) {
       frame = focused;
     }
   }
+  // The words for the list, from the look the ref is from. A page may put a
+  // secret into them.
+  base::DictValue words;
+  words.Set("name", page->NameOf(request.ref));
+  HideSecrets(contents, session, words);
+  const std::u16string name =
+      agent_control::SanitizeDisplayText(*words.FindString("name"), 60);
+  const std::u16string shown = QuotedForActivity(name);
+  // What it did, and what it tried to do if it does not get to its answer.
+  auto say = [&](std::u16string_view done, std::u16string_view attempt,
+                 std::u16string_view what) {
+    session.running->did = base::StrCat({done, what});
+    session.running->tried = base::StrCat({u"tried to ", attempt, what});
+  };
+  switch (request.action->kind) {
+    case mojom::AgentActionKind::kClick:
+      say(u"pressed ", u"press ",
+          name.empty() ? u"something on the page" : shown);
+      break;
+    case mojom::AgentActionKind::kFill:
+      say(u"filled in ", u"fill in ", name.empty() ? u"a field" : shown);
+      break;
+    case mojom::AgentActionKind::kSelect:
+      say(u"chose an option in ", u"choose an option in ",
+          name.empty() ? u"a list" : shown);
+      break;
+    case mojom::AgentActionKind::kPress:
+      say(u"pressed ", u"press ",
+          base::StrCat(
+              {u"the ", KeyInWords(request.action->value), u" key"}));
+      break;
+    case mojom::AgentActionKind::kScroll:
+      break;
+  }
+  session.running->url = url;
+  session.running->site = SecretHideList::SiteOfPage(contents);
   page->SetHeld(true);
   Spaces()->window_switcher()->SetAgentActing(session.window, true);
   session.running->acted_on = contents->GetWeakPtr();
-  // What was refused before this is old news.
-  session.refusals.erase(session.running->command.page_id);
+  // What was refused before this is old news, but for a dialog that nobody
+  // answered in time.
+  const auto before = session.refusals.find(session.running->command.page_id);
+  if (before != session.refusals.end()) {
+    if (before->second.first == "dialog_timeout") {
+      session.running->refused = before->second.first;
+    }
+    session.refusals.erase(before);
+  }
   // From here on the page may have had input, whatever comes of the answer.
   session.running->input_sent = true;
   page->Act(frame, std::move(request.action),
@@ -2743,8 +2972,11 @@ void LocalAgentService::FinishAction(const std::string& session_id,
   }
   const std::string id = session->running->command.request_id;
   const std::string method = session->running->command.method;
-  const std::string refused = session->running->refused;
   Spaces()->window_switcher()->SetAgentActing(session->window, false);
+  if (session->running->closed) {
+    FinishInterrupted(session_id, serial);
+    return;
+  }
   if (!result || result->cancelled) {
     FinishRunning(*session, FailedReceipt(id, "OUTCOME_UNKNOWN"));
     return;
@@ -2771,6 +3003,7 @@ void LocalAgentService::FinishAction(const std::string& session_id,
         failure->Set("of", static_cast<int>(result->total));
       }
     }
+    session->running->input_sent = result->input_sent;
     FinishRunning(*session, std::move(receipt));
     return;
   }
@@ -2785,23 +3018,338 @@ void LocalAgentService::FinishAction(const std::string& session_id,
   } else if (method == "page.scroll") {
     value.Set("scrolled", result->scrolled);
   }
-  if (!refused.empty()) {
-    value.Set("refused", refused);
-    if (!session->running->refused_url.empty()) {
-      value.Set("refusedUrl", session->running->refused_url);
-    }
-  }
   content::WebContents* contents = session->running->acted_on.get();
   if (contents && (method == "page.element_click" ||
-                   method == "page.element_press")) {
+                   method == "page.element_press" || method == "page.dialog")) {
     sign_in_.OnInput(contents);
   }
+  HideSecrets(contents, *session, value);
+  AddSetOff(*session, value);
+  FinishRunning(*session, AppliedReceipt(id, std::move(value)));
+}
+
+void LocalAgentService::AddSetOff(Session& session, base::DictValue& value) {
+  const RunningCommand& running = *session.running;
+  if (!running.refused.empty()) {
+    value.Set("refused", running.refused);
+    if (!running.refused_url.empty()) {
+      // By the site the input went to: the tab may have closed itself.
+      base::DictValue address;
+      address.Set("refusedUrl", running.refused_url);
+      SecretHideList::Get().HideIn(
+          session.shared_profile.BaseName().AsUTF8Unsafe(),
+          running.site, address);
+      value.Set("refusedUrl", std::move(*address.FindString("refusedUrl")));
+    }
+  }
+  if (!running.opened.empty() && FindPageContents(session, running.opened)) {
+    value.Set("opened", base::DictValue().Set("pageId", running.opened));
+  }
+  content::WebContents* asking = running.dialog_on.get();
+  const AgentDialogs* dialogs =
+      asking ? AgentDialogs::FromWebContents(asking) : nullptr;
+  if (dialogs && dialogs->pending()) {
+    value.Set("dialog", DialogValue(session, asking));
+  }
+  content::WebContents* contents = running.acted_on.get();
   AgentPage* page = contents ? AgentPage::FromWebContents(contents) : nullptr;
   if (page && page->navigating()) {
     value.Set("navigating", true);
   }
-  HideSecrets(contents, *session, value);
-  FinishRunning(*session, AppliedReceipt(id, std::move(value)));
+}
+
+void LocalAgentService::FinishInterrupted(const std::string& session_id,
+                                          uint64_t serial) {
+  Session* session = Find(session_id);
+  if (!session || !session->running || session->running->serial != serial) {
+    return;
+  }
+  RunningCommand& running = *session->running;
+  const std::string id = running.command.request_id;
+  const std::string method = running.command.method;
+  content::WebContents* asking = running.dialog_on.get();
+  const AgentDialogs* dialogs =
+      asking ? AgentDialogs::FromWebContents(asking) : nullptr;
+  if (!running.closed && (!dialogs || !dialogs->pending())) {
+    // Answered already: the command finishes by itself.
+    return;
+  }
+  Spaces()->window_switcher()->SetAgentActing(session->window, false);
+  // A fill that was interrupted may have stopped half way.
+  running.cut_short = method == "page.element_fill";
+  if (method == "page.snapshot" || method == "page.wait_for") {
+    ResetRuntime(*session);
+  } else if (content::WebContents* contents = running.acted_on.get()) {
+    if (AgentPage* page = AgentPage::FromWebContents(contents)) {
+      page->Cancel();
+    }
+    if (method == "page.element_click" || method == "page.element_press") {
+      sign_in_.OnInput(contents);
+    }
+  }
+  // Also login.fill and secret.fill, when the tab they were in closed itself.
+  if (IsActionMethod(method) || method == "page.dialog" ||
+      (running.closed && running.input_sent)) {
+    base::DictValue value;
+    if (running.closed) {
+      value.Set("closed", true);
+    }
+    AddSetOff(*session, value);
+    FinishRunning(*session, AppliedReceipt(id, std::move(value)));
+    return;
+  }
+  if (running.closed) {
+    FinishRunning(*session, FailedReceipt(id, "REF_STALE"));
+    return;
+  }
+  base::DictValue receipt = BrowserRefusalReceipt(id, "dialog_open");
+  base::DictValue* failure = receipt.FindDict("failure");
+  failure->Set("dialog", DialogValue(*session, asking));
+  if (running.input_sent) {
+    failure->Set("inputSent", true);
+  }
+  FinishRunning(*session, std::move(receipt));
+}
+
+void LocalAgentService::RunDialogAnswer(Session& session,
+                                        const DialogAnswer& answer) {
+  const std::string session_id = session.id;
+  const std::string id = session.running->command.request_id;
+  content::WebContents* contents =
+      FindPageContents(session, session.running->command.page_id);
+  AgentDialogs* dialogs =
+      contents ? AgentDialogs::FromWebContents(contents) : nullptr;
+  if (!dialogs || !dialogs->pending() ||
+      dialogs->pending()->id != answer.dialog_id) {
+    FinishRunning(session, BrowserRefusalReceipt(id, "no_dialog"));
+    return;
+  }
+  Spaces()->window_switcher()->SetAgentActing(session.window, true);
+  session.running->acted_on = contents->GetWeakPtr();
+  session.running->input_sent = true;
+  session.running->url = contents->GetLastCommittedURL();
+  session.running->site = SecretHideList::SiteOfPage(contents);
+  // Not the page's text, which may repeat what was typed.
+  const std::string& kind = dialogs->pending()->kind;
+  session.running->did =
+      kind == "alert"     ? u"closed a message from the page"
+      : !answer.accept    ? u"answered Cancel to a question from the page"
+      : kind == "confirm" ? u"answered OK to a question from the page"
+                          : u"answered a question from the page";
+  session.refusals.erase(session.running->command.page_id);
+  const uint64_t serial = session.running->serial;
+  std::u16string text;
+  if (answer.text) {
+    text = base::UTF8ToUTF16(*answer.text);
+  }
+  dialogs->Answer(answer.accept, answer.text ? &text : nullptr);
+  // As after an action: what the page does with the answer.
+  OnActionResult(session_id, serial, mojom::AgentActionResult::New());
+}
+
+content::JavaScriptDialogManager* LocalAgentService::DialogManagerFor(
+    content::WebContents* contents) {
+  if (AgentDialogs* dialogs = AgentDialogs::FromWebContents(contents);
+      dialogs && dialogs->pending()) {
+    return dialogs;
+  }
+  const Session* session = FindSessionOfTab(contents);
+  if (!session || !session->AgentControlled()) {
+    return nullptr;
+  }
+  AgentDialogs::CreateForWebContents(contents);
+  return AgentDialogs::FromWebContents(contents);
+}
+
+LocalAgentService::Session* LocalAgentService::FindSessionOfTab(
+    content::WebContents* contents) {
+  const tabs::TabInterface* tab =
+      tabs::TabInterface::MaybeGetFromContents(contents);
+  if (!tab) {
+    return nullptr;
+  }
+  for (const auto& [id, session] : sessions_) {
+    if (tab->GetBrowserWindowInterface() == session->window) {
+      return session.get();
+    }
+  }
+  return nullptr;
+}
+
+content::WebContents* LocalAgentService::FindBlockingDialog(
+    const Session& session,
+    content::WebContents* contents) const {
+  const AgentDialogs* own = AgentDialogs::FromWebContents(contents);
+  if (own && own->pending()) {
+    return contents;
+  }
+  for (content::WebContents* other : ContentsOf(session.window)) {
+    const AgentDialogs* dialogs = AgentDialogs::FromWebContents(other);
+    if (dialogs && dialogs->pending() &&
+        dialogs->pending()->process_id == ProcessOf(contents)) {
+      return other;
+    }
+  }
+  return nullptr;
+}
+
+base::DictValue LocalAgentService::DialogValue(
+    const Session& session,
+    content::WebContents* contents) const {
+  const AgentDialogs* dialogs = AgentDialogs::FromWebContents(contents);
+  const AgentDialogs::Dialog* dialog = dialogs ? dialogs->pending() : nullptr;
+  if (!dialog) {
+    return base::DictValue();
+  }
+  // Hidden before the cut, so that no half of a secret is left at the end.
+  base::DictValue text;
+  text.Set("message",
+           base::UTF16ToUTF8(CutDialogText(dialog->message, kDialogTextRead)));
+  if (dialog->kind == "prompt") {
+    text.Set("defaultValue", base::UTF16ToUTF8(CutDialogText(
+                                 dialog->default_prompt, kDialogTextRead)));
+  }
+  HideSecrets(contents, session, text);
+  // And what is listed for the site of the frame that asked.
+  SecretHideList::Get().HideIn(
+      session.shared_profile.BaseName().AsUTF8Unsafe(), dialog->site, text);
+  base::DictValue value;
+  value.Set("dialogId", dialog->id);
+  value.Set("pageId", NativePageRuntime::PageIdFor(session.space_id, contents));
+  value.Set("kind", dialog->kind);
+  for (const auto [key, hidden] : text) {
+    value.Set(key,
+              base::UTF16ToUTF8(CutDialogText(
+                  base::UTF8ToUTF16(hidden.GetString()), kDialogTextSent)));
+  }
+  return value;
+}
+
+void LocalAgentService::OnDialogOpened(content::WebContents* contents) {
+  Session* session = FindSessionOfTab(contents);
+  if (!session || !session->running) {
+    return;
+  }
+  RunningCommand& running = *session->running;
+  running.dialog_on = contents->GetWeakPtr();
+  const std::string& method = running.command.method;
+  // secret.ask only opens the browser's own card; a load answers as usual.
+  if (!IsActionMethod(method) && method != "login.fill" &&
+      method != "secret.fill" && method != "page.snapshot" &&
+      method != "page.wait_for") {
+    return;
+  }
+  content::WebContents* page =
+      FindPageContents(*session, running.command.page_id);
+  if (!page || FindBlockingDialog(*session, page) != contents) {
+    return;
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(&LocalAgentService::FinishInterrupted, GetWeakPtr(),
+                     session->id, running.serial),
+      kActionSettle);
+}
+
+void LocalAgentService::OnDialogTimedOut(content::WebContents* contents) {
+  if (Session* session = FindSessionOfTab(contents)) {
+    session->refusals[NativePageRuntime::PageIdFor(
+        session->space_id, contents)] = {"dialog_timeout", std::string()};
+  }
+}
+
+void LocalAgentService::OnTabClosing(content::WebContents* contents,
+                                     bool by_script) {
+  Session* session = FindSessionOfTab(contents);
+  if (!session || !session->AgentControlled()) {
+    return;
+  }
+  RunningCommand* running = session->running.get();
+  if (running && running->acted_on.get() == contents) {
+    running->closed = true;
+    const std::string& method = running->command.method;
+    if (method == "page.element_click" || method == "page.element_press") {
+      sign_in_.OnInput(contents);
+    }
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(&LocalAgentService::FinishInterrupted, GetWeakPtr(),
+                       session->id, running->serial),
+        kClosedSettle);
+  }
+  // A sign-in pop-up closes itself when it is done. A tab the agent, the
+  // browser or the person closes says nothing about the password sent in it,
+  // and the count of tries stays.
+  if (by_script) {
+    sign_in_.OnClosedItself(contents);
+  } else {
+    sign_in_.OnLeftByAgent(contents);
+  }
+  TabListInterface* tabs = TabsOf(session->window);
+  if (tabs && tabs->GetTabCount() == 1) {
+    // Closing the only tab would close the Space. Leave an untouched one.
+    tabs::TabInterface* blank = tabs->OpenTab(
+        GURL("about:blank"), tab_list::kNoTabIndex, /*foreground=*/true);
+    if (blank && blank->GetContents()) {
+      Know(*session, blank->GetContents());
+      session->first_page =
+          NativePageRuntime::PageIdFor(session->space_id, blank->GetContents());
+    }
+  }
+}
+
+void LocalAgentService::Record(const Session& session,
+                               const GURL& url,
+                               std::u16string what) {
+  if (what.empty()) {
+    return;
+  }
+  AgentActivity line;
+  line.time = base::Time::Now();
+  line.task = session.name;
+  line.profile = ProfileName(session.shared_profile);
+  if (url.SchemeIsHTTPOrHTTPS()) {
+    line.site = url_formatter::FormatOriginForSecurityDisplay(
+        url::Origin::Create(url),
+        url_formatter::SchemeDisplay::OMIT_CRYPTOGRAPHIC);
+  }
+  line.what = std::move(what);
+  AddActivity(std::move(line));
+}
+
+void LocalAgentService::AddActivity(AgentActivity line) {
+  if (!activity_.empty() && activity_.back().task == line.task &&
+      activity_.back().profile == line.profile &&
+      activity_.back().site == line.site &&
+      activity_.back().what == line.what) {
+    activity_.back().time = line.time;
+    ++activity_.back().count;
+  } else {
+    activity_.push_back(std::move(line));
+    if (activity_.size() > kMaxActivity) {
+      activity_.pop_front();
+    }
+  }
+  activity_callbacks_.Notify();
+}
+
+void LocalAgentService::RecordIfSent(const Session& session,
+                                     const RunningCommand& running,
+                                     bool completed) {
+  if (running.input_sent) {
+    Record(session, running.url,
+           completed || running.tried.empty() ? running.did : running.tried);
+  }
+}
+
+void LocalAgentService::ClearActivity() {
+  activity_.clear();
+  activity_callbacks_.Notify();
+}
+
+base::CallbackListSubscription LocalAgentService::RegisterOnActivity(
+    base::RepeatingClosure callback) {
+  return activity_callbacks_.Add(std::move(callback));
 }
 
 void LocalAgentService::RunSecret(Session& session, SecretRequest request) {
@@ -2840,6 +3388,8 @@ void LocalAgentService::RunSecret(Session& session, SecretRequest request) {
   page->SetHeld(true);
   Spaces()->window_switcher()->SetAgentActing(session.window, true);
   session.running->acted_on = contents->GetWeakPtr();
+  session.running->url = url;
+  session.running->site = SecretHideList::SiteOfPage(contents);
   session.refusals.erase(session.running->command.page_id);
   const uint64_t serial = session.running->serial;
 
@@ -2864,6 +3414,20 @@ void LocalAgentService::RunSecret(Session& session, SecretRequest request) {
   auto done = base::BindOnce(&LocalAgentService::OnSecretDone, GetWeakPtr(),
                              session_id, serial);
   const std::string method = session.running->command.method;
+  if (method != "secret.ask") {
+    // What the list says if the command does not get to its answer.
+    const bool password =
+        std::ranges::any_of(request.fields, [](const SecretField& field) {
+          return field.kind == mojom::AgentSecretKind::kPassword;
+        });
+    const bool code =
+        std::ranges::any_of(request.fields, [](const SecretField& field) {
+          return field.kind == mojom::AgentSecretKind::kCode;
+        });
+    session.running->did = password ? u"tried to fill in a password"
+                           : code   ? u"tried to fill in a code"
+                                    : u"tried to fill in a user name";
+  }
   // The site refused it: the bar no longer says anything about it.
   if (method == "secret.ask" && request.refused &&
       !session.account_note.empty()) {
@@ -2921,6 +3485,11 @@ void LocalAgentService::FinishSecret(const std::string& session_id,
   const std::string id = session->running->command.request_id;
   content::WebContents* contents = session->running->acted_on.get();
   Spaces()->window_switcher()->SetAgentActing(session->window, false);
+  if (session->running->closed) {
+    FinishInterrupted(session_id, serial);
+    return;
+  }
+  const std::string method = session->running->command.method;
   // After a sign-in the bar says as whom, where.
   if (const base::ListValue* filled = outcome.result.FindList("fields");
       filled && contents && std::ranges::contains(*filled, base::Value("password"))) {
@@ -2949,9 +3518,52 @@ void LocalAgentService::FinishSecret(const std::string& session_id,
     FinishRunning(*session, std::move(receipt));
     return;
   }
-  AgentPage* page = contents ? AgentPage::FromWebContents(contents) : nullptr;
-  if (page && outcome.input_sent && page->navigating()) {
-    outcome.result.Set("navigating", true);
+  const base::ListValue* filled = outcome.result.FindList("fields");
+  const std::string* status = outcome.result.FindString("status");
+  const bool password =
+      filled && std::ranges::contains(*filled, base::Value("password"));
+  const bool code =
+      filled && std::ranges::contains(*filled, base::Value("code"));
+  std::u16string did;
+  if (status && *status == "waiting") {
+    const std::string* kind =
+        session->running->command.params.FindString("kind");
+    did = kind && *kind == "code" ? u"asked you for a code"
+                                  : u"asked you for a password";
+  } else if (method == "login.fill" && password) {
+    const std::string* username = outcome.result.FindString("username");
+    const std::string* saved_for = outcome.result.FindString("savedFor");
+    // Filled, as the bar says: a fill does not show that it signed in.
+    did = u"filled in the password";
+    if (username) {
+      base::StrAppend(&did,
+                      {u" for ", QuotedForActivity(
+                                     agent_control::SanitizeDisplayText(
+                                         *username, 80))});
+    }
+    if (saved_for) {
+      base::StrAppend(&did,
+                      {u" (saved for ", base::UTF8ToUTF16(*saved_for), u")"});
+    }
+  } else if (status &&
+             (*status == "choose_account" || *status == "no_saved_login")) {
+    // Told of the accounts, or that there is none.
+    did = u"looked for saved logins";
+  } else if (password) {
+    did = u"filled in a password";
+  } else if (code) {
+    did = u"filled in a code";
+  } else if (filled) {
+    did = u"filled in a user name";
+  }
+  if (outcome.input_sent) {
+    session->running->did = std::move(did);
+  } else {
+    // Nothing reached the page, but the person should know of it.
+    Record(*session, session->running->url, std::move(did));
+  }
+  if (outcome.input_sent) {
+    AddSetOff(*session, outcome.result);
   }
   FinishRunning(*session, AppliedReceipt(id, std::move(outcome.result)));
 }
@@ -3049,6 +3661,8 @@ void LocalAgentService::OnAgentRefused(content::WebContents* contents,
       IsAllowedAgentUrl(address) && address.SchemeIsHTTPOrHTTPS()
           ? address.spec()
           : std::string();
+  // A tab not yet in its window: the first load of a new one.
+  bool early = !tab;
   for (const auto& [id, session] : sessions_) {
     if (!tab || tab->GetBrowserWindowInterface() != session->window) {
       continue;
@@ -3063,11 +3677,18 @@ void LocalAgentService::OnAgentRefused(content::WebContents* contents,
     } else if (running && running->command.method == "page.goto" &&
                running->command.page_id == page_id && main_navigation) {
       running->refused = reason;
-    } else if (session->known_pages.contains(page_id) &&
-               (main_navigation || reason != "http_sign_in")) {
+    } else if (!session->known_pages.contains(page_id)) {
+      early = true;
+    } else if (main_navigation || reason != "http_sign_in") {
       // A page's own subresource asking for a password is not worth saying.
       session->refusals[page_id] = {std::string(reason), url};
     }
+  }
+  if (early && (main_navigation || reason != "http_sign_in")) {
+    EarlyRefusal::CreateForWebContents(contents);
+    EarlyRefusal* refusal = EarlyRefusal::FromWebContents(contents);
+    refusal->reason = reason;
+    refusal->url = url;
   }
 }
 
@@ -3079,6 +3700,14 @@ void LocalAgentService::DescribePage(Session& session,
   // What is shown is the page before the one on its way.
   if (session.LoadPending(page_id) || (agent && agent->navigating())) {
     page.Set("loading", true);
+  }
+  if (const auto opener = session.openers.find(page_id);
+      opener != session.openers.end()) {
+    page.Set("openerPageId", opener->second);
+  }
+  const AgentDialogs* dialogs = AgentDialogs::FromWebContents(contents);
+  if (dialogs && dialogs->pending()) {
+    page.Set("dialog", DialogValue(session, contents));
   }
   const auto it = session.refusals.find(page_id);
   if (it == session.refusals.end()) {
@@ -3100,6 +3729,11 @@ void LocalAgentService::ReleaseTabs(Session& session, bool stop_loads) {
     if (!page) {
       continue;
     }
+    // A page that waits for an answer goes on with "no".
+    if (AgentDialogs* dialogs = AgentDialogs::FromWebContents(contents)) {
+      page->Cancel();
+      dialogs->Cancel();
+    }
     if (page->held()) {
       page->Cancel();
       page->SetHeld(false);
@@ -3119,8 +3753,8 @@ void LocalAgentService::HideSecrets(const content::WebContents* contents,
   if (contents) {
     SecretHideList::Get().HideIn(
         session.shared_profile.BaseName().AsUTF8Unsafe(),
-        SecretHideList::SiteOf(const_cast<content::WebContents*>(contents)
-                                   ->GetLastCommittedURL()),
+        SecretHideList::SiteOfPage(
+            const_cast<content::WebContents*>(contents)),
         value);
   }
 }
@@ -3179,6 +3813,12 @@ bool LocalAgentService::IsListed(const Session& session,
   if (!session.known_pages.contains(page_id)) {
     return false;
   }
+  // A page that waits for an answer has to be listed to get one, also where
+  // nothing of it is read, such as a blob: pop-up.
+  if (const AgentDialogs* dialogs = AgentDialogs::FromWebContents(contents);
+      dialogs && dialogs->pending()) {
+    return true;
+  }
   const GURL url = contents->GetLastCommittedURL();
   if (page_id == session.first_page &&
       (!IsAllowedAgentUrl(url) || url.spec() == "about:blank")) {
@@ -3187,7 +3827,9 @@ bool LocalAgentService::IsListed(const Session& session,
   // A tab the agent opened is its page from the start, whatever the tab still
   // shows from before.
   const AgentLoad* load = session.FindLoad(page_id);
-  return IsAllowedAgentUrl(url) || (load && !load->committed());
+  // So is one a page opened, before anything has arrived there.
+  return IsAllowedAgentUrl(url) || (load && !load->committed()) ||
+         (url.is_empty() && session.openers.contains(page_id));
 }
 
 base::ListValue LocalAgentService::FilterPages(Session& session,
@@ -3259,6 +3901,7 @@ void LocalAgentService::CreatePage(Session& session, const Command& command) {
                                          std::string())) {
     loading->Fail();
   }
+  Record(session, url, u"opened a page");
   base::DictValue page;
   page.Set("pageId", page_id);
   page.Set("spaceId", session.space_id);
@@ -3297,6 +3940,13 @@ void LocalAgentService::ClosePage(Session& session, const Command& command) {
     }
   }
   session.loads.erase(command.page_id);
+  // Closing the tab is not the page saying that a sign-in worked.
+  sign_in_.OnLeftByAgent(contents);
+  Record(session, contents->GetLastCommittedURL(), u"closed a tab");
+  // Closing asks the page first, which one that waits cannot answer.
+  if (AgentDialogs* dialogs = AgentDialogs::FromWebContents(contents)) {
+    dialogs->Cancel();
+  }
   Reply(session, id, AppliedReceipt(id, base::DictValue()));
   tabs->CloseTab(handle);
 }

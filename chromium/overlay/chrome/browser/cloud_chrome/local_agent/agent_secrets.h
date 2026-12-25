@@ -14,12 +14,18 @@
 
 #include "base/values.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace content {
 class WebContents;
 }
 
 namespace cloud_chrome::local_agent {
+
+// The browser is about to keep a secret. A crash dump made from now on holds
+// the stacks and registers only, not the memory they point at, where the
+// secrets are. Dumps are never uploaded in this build, but they stay on disk.
+void KeepHeapOutOfCrashDumps();
 
 // What must not leave for an agent: for each profile and registered site, the
 // passwords the person typed. It stays in memory until the browser closes or
@@ -43,6 +49,11 @@ class SecretHideList {
 
   // The registered domain of `url`, or its host where it has none.
   static std::string SiteOf(const GURL& url);
+  // The same of a document, by its origin and not its address: an about:blank
+  // or blob: page is the site that made it, and reads and writes its fields.
+  static std::string SiteOf(const url::Origin& origin);
+  // The site of the page a tab shows, under which its passwords are listed.
+  static std::string SiteOfPage(content::WebContents* contents);
 
   // `profile` is empty for the empty profiles, which share one list.
   void Add(const std::string& profile,

@@ -136,3 +136,27 @@ test("transport and network failures are named, never raised as crashes", () => 
   expect(normalizeError(new Error("strange"), "Opening")).toBeInstanceOf(McpToolError);
   expect(normalizeError(new Error("strange"), "Opening").code).toBe("INTERNAL");
 });
+
+test("an outline of the local browser shows whole paragraphs", () => {
+  const paragraph = "The engine weaves patterns. ".repeat(40).trim();
+  const nodes = [
+    { role: "rootWebArea", name: "Article", depth: 0 },
+    { role: "paragraph", name: "", depth: 1 },
+    { role: "staticText", name: paragraph, depth: 2 },
+    { role: "cell", name: paragraph, depth: 1 },
+    { role: "staticText", name: paragraph, depth: 2 },
+    { role: "staticText", name: "y".repeat(5000), depth: 1 }
+  ];
+  const outline = (many: typeof nodes) => formatSnapshot(many, [], { truncated: false, local: new Map() }).text;
+  const text = outline(nodes);
+  // The cell's name is cut, so its text is not left out as a repetition.
+  expect(text.split('text "' + paragraph + '"').length).toBe(3);
+  expect(text).toContain('cell "' + paragraph.slice(0, 160) + '..."');
+  expect(text).toContain('"' + "y".repeat(2000) + '..."');
+  // The icon can be the only thing to click; its shapes say nothing.
+  expect(outline([{ role: "image", name: "", depth: 0 }, { role: "graphicsObject", name: "", depth: 1 },
+    { role: "graphicsObject", name: "Star", depth: 1 }])).toBe('- image\n  - graphicsObject "Star"');
+  const long = outline(Array.from({ length: 300 }, () => nodes[5]!));
+  expect(long.length).toBeLessThan(83_000);
+  expect(long).toContain("Notes: Outline cut at 80000 characters");
+});

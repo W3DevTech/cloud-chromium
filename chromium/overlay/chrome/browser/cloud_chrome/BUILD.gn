@@ -552,6 +552,9 @@ source_set("agent_secret_list") {
     "//content/public/browser",
     "//net",
   ]
+  if (is_linux || is_mac) {
+    deps += [ "//third_party/crashpad/crashpad/client" ]
+  }
 }
 
 # The local agent connection: programs of the same user drive an agent Space of
@@ -577,6 +580,7 @@ source_set("local_agent") {
     "//chrome/browser/ssl",
     "//components/device_reauth",
     "//components/history/core/browser",
+    "//components/javascript_dialogs",
     "//components/password_manager/core/browser",
     "//components/password_manager/core/browser/password_store:password_store_impl",
     "//components/password_manager/core/browser/password_store:password_store_interface",
@@ -607,6 +611,8 @@ source_set("local_agent") {
   ]
   if (is_linux || is_mac) {
     sources += [
+      "local_agent/agent_dialogs.cc",
+      "local_agent/agent_dialogs.h",
       "local_agent/agent_page.cc",
       "local_agent/agent_page.h",
       "local_agent/agent_logins.cc",
@@ -1059,6 +1065,7 @@ if (!is_android) {
       "//chrome/browser/sync:sync",
       "//chrome/browser/ui:browser_live_tab_context",
       "//chrome/browser/ui:accelerator_utils_headers",
+      "//components/javascript_dialogs",
       "//components/safe_browsing/core/browser/sync:sync",
       "//chrome/test/base:profile_lifecycle_test_utils",
       ":account",
@@ -1096,6 +1103,12 @@ if (!is_android) {
       "//chrome/browser/ui/views/tabs:base",
       "//chrome/browser/ui/views/tabs/dragging:dragging",
       "//chrome/test:test_support",
+      "//chrome/browser/apps/app_service",
+      "//chrome/browser/apps/app_service:app_registry_cache_waiter",
+      "//chrome/browser/apps/link_capturing:test_support",
+      "//chrome/browser/net",
+      "//chrome/browser/web_applications",
+      "//chrome/browser/web_applications:web_applications_test_support",
       "//components/device_reauth",
       "//components/device_reauth:test_support",
       "//components/history/core/browser",

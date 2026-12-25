@@ -20,11 +20,13 @@
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/platform/web_input_event_result.h"
+#include "third_party/blink/public/platform/web_security_origin.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_element_collection.h"
 #include "third_party/blink/public/web/web_form_control_element.h"
 #include "third_party/blink/public/web/web_form_element.h"
+#include "third_party/blink/public/web/web_frame.h"
 #include "third_party/blink/public/web/web_frame_widget.h"
 #include "third_party/blink/public/web/web_hit_test_result.h"
 #include "third_party/blink/public/web/web_input_element.h"
@@ -55,6 +57,9 @@ using blink::mojom::FormControlType;
 constexpr size_t kMaxKeyedCharacters = 200;
 constexpr base::TimeDelta kPressDelay = base::Milliseconds(5);
 constexpr base::TimeDelta kKeyDelay = base::Milliseconds(1);
+// For the field that replaces the one named to get the focus.
+constexpr base::TimeDelta kReplacementDelay = base::Milliseconds(25);
+constexpr int kMaxReplacementWaits = 20;
 // What one frame keeps of typed passwords. A page can fill its own password
 // fields, so this is also how often it can make the frame report one.
 constexpr size_t kMaxTypedSecrets = 100;
@@ -665,6 +670,7 @@ void AgentActions::Act(mojom::AgentActionPtr action, ActCallback callback) {
   done_ = std::move(callback);
   target_ = WebElement();
   typed_ = 0;
+  waits_for_field_ = 0;
   if (action_->node_id) {
     target_ = Target();
     if (target_.IsNull()) {
@@ -778,6 +784,22 @@ bool AgentActions::IsHit(const gfx::PointF& point) const {
   return false;
 }
 
+bool AgentActions::IsUnderAnotherSitesFrame(const gfx::PointF& point) const {
+  blink::WebFrameWidget* widget = Widget();
+  const blink::WebNode hit =
+      widget ? widget->HitTestResultAt(point).GetNode() : blink::WebNode();
+  if (hit.IsNull()) {
+    return false;
+  }
+  if (!target_.GetDocument().GetSecurityOrigin().CanAccess(
+          hit.GetDocument().GetSecurityOrigin())) {
+    return true;
+  }
+  // One in another process is only known by its element.
+  const blink::WebFrame* frame = blink::WebFrame::FromFrameOwnerElement(hit);
+  return frame && frame->IsWebRemoteFrame();
+}
+
 void AgentActions::Click(base::OnceClosure done) {
   if (IsDisabled(target_)) {
     Fail("disabled");
@@ -825,7 +847,9 @@ void AgentActions::Press(base::OnceClosure done) {
     // Hovering may have moved it.
     std::optional<gfx::PointF> point = ClickPoint(&failure);
     if (!point || !IsHit(*point)) {
-      Fail(point ? "obscured" : failure);
+      Fail(!point ? failure
+           : IsUnderAnotherSitesFrame(*point) ? "obscured_by_frame"
+                                              : "obscured");
       return;
     }
     point_ = *point;
@@ -981,9 +1005,54 @@ bool AgentActions::TargetHasFocus() const {
   return host.IsContentEditable() && focused == host;
 }
 
+bool AgentActions::FollowReplacedField() {
+  if (target_.IsConnected() || !IsControl(target_) ||
+      IsPasswordField(target_) ||
+      secret_nodes_.contains(target_.GetDomNodeId())) {
+    return false;
+  }
+  WebElement field =
+      render_frame()->GetWebFrame()->GetDocument().FocusedElement();
+  // The same field to the page: of the same type and name, and with the text
+  // that was typed so far.
+  if (field.IsNull() || !IsControl(field) ||
+      ControlType(field) != ControlType(target_) || IsPasswordField(field) ||
+      HoldsSecret(field) || IsDisabled(field) ||
+      field.To<blink::WebFormControlElement>().IsReadOnly() ||
+      field.GetAttribute("name") != target_.GetAttribute("name") ||
+      (typed_ > 0 && FieldText(field) != text_.substr(0, typed_))) {
+    return false;
+  }
+  target_ = field;
+  if (typed_ > 0) {
+    // A text the page copied over leaves the caret before it.
+    target_.To<blink::WebFormControlElement>().SetSelectionRange(typed_,
+                                                                 typed_);
+  }
+  return true;
+}
+
+bool AgentActions::ReadyForKeys(void (AgentActions::*step)(), bool* waits) {
+  *waits = false;
+  if (TargetHasFocus() || FollowReplacedField()) {
+    return true;
+  }
+  if (!target_.IsConnected() && IsControl(target_) &&
+      waits_for_field_ < kMaxReplacementWaits) {
+    ++waits_for_field_;
+    *waits = true;
+    Later(kReplacementDelay,
+          base::BindOnce(step, action_factory_.GetWeakPtr()));
+  }
+  return false;
+}
+
 void AgentActions::TypeFocused() {
-  if (!TargetHasFocus()) {
-    Fail("focus_moved");
+  bool waits = false;
+  if (!ReadyForKeys(&AgentActions::TypeFocused, &waits)) {
+    if (!waits) {
+      Fail("focus_moved");
+    }
     return;
   }
   blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
@@ -1033,10 +1102,13 @@ void AgentActions::TypeNext() {
     FinishFill();
     return;
   }
-  if (!TargetHasFocus()) {
-    result_->typed = typed_;
-    result_->total = text_.size();
-    Fail("focus_moved");
+  bool waits = false;
+  if (!ReadyForKeys(&AgentActions::TypeNext, &waits)) {
+    if (!waits) {
+      result_->typed = typed_;
+      result_->total = text_.size();
+      Fail("focus_moved");
+    }
     return;
   }
   base::i18n::UTF16CharIterator iterator(
@@ -1067,6 +1139,12 @@ void AgentActions::TypeNext() {
 }
 
 void AgentActions::FinishFill() {
+  // Replaced by its last key.
+  bool waits = false;
+  if (!target_.IsConnected() &&
+      !ReadyForKeys(&AgentActions::FinishFill, &waits) && waits) {
+    return;
+  }
   const std::u16string value = FieldText(target_);
   const bool password = IsPasswordField(target_);
   agent_values_[target_.GetDomNodeId()] = value;

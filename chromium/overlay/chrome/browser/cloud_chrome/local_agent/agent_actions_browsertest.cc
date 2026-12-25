@@ -17,19 +17,33 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
-#include "chrome/browser/chrome_content_browser_client.h"
+#include "chrome/browser/apps/app_service/app_registry_cache_waiter.h"
+#include "chrome/browser/apps/link_capturing/link_capturing_feature_test_support.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_dialogs.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_page.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_secrets.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_browsertest_base.h"
+#include "chrome/browser/net/profile_network_context_service.h"
+#include "chrome/browser/net/profile_network_context_service_factory.h"
+#include "chrome/browser/ssl/ssl_client_certificate_selector.h"
+#include "chrome/browser/web_applications/test/os_integration_test_override_impl.h"
+#include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
 #include "chrome/common/cloud_chrome/agent_actions.mojom.h"
-#include "components/javascript_dialogs/app_modal_dialog_manager.h"
-#include "content/public/browser/javascript_dialog_manager.h"
+#include "components/content_settings/core/common/content_settings_types.h"
+#include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/web_contents_delegate.h"
-#include "content/public/common/content_client.h"
+#include "content/public/browser/client_certificate_delegate.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "net/ssl/client_cert_identity_test_util.h"
+#include "net/ssl/client_cert_store.h"
+#include "net/ssl/ssl_server_config.h"
+#include "net/test/test_data_directory.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
+#include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/compositor/compositor.h"
 #include "ui/events/event.h"
@@ -41,6 +55,24 @@
 
 namespace cloud_chrome::local_agent {
 namespace {
+
+// A profile with one certificate to choose from.
+class OneCertificateStore : public net::ClientCertStore {
+ public:
+  void GetClientCerts(
+      scoped_refptr<const net::SSLCertRequestInfo> cert_request_info,
+      ClientCertListCallback callback) override {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    net::ClientCertIdentityList identities;
+    identities.push_back(net::FakeClientCertIdentity::CreateFromCertAndKeyFiles(
+        net::GetTestCertsDirectory(), "client_1.pem", "client_1.pk8"));
+    std::move(callback).Run(std::move(identities));
+  }
+};
+
+std::unique_ptr<net::ClientCertStore> OneCertificate() {
+  return std::make_unique<OneCertificateStore>();
+}
 
 class AgentActionsTest : public LocalAgentBrowserTest {
  protected:
@@ -292,20 +324,9 @@ IN_PROC_BROWSER_TEST_F(AgentActionsTest, SaysWhatItDidNotDo) {
                               "document.getElementById('fruit').showPicker(); "
                               "0"));
 
-  base::DictValue opened = Click("New tab");
-  EXPECT_EQ("new_tab", Field(opened, "result.refused")) << Text(opened);
-  EXPECT_EQ(Url("/title1.html"), Field(opened, "result.refusedUrl"));
-  EXPECT_EQ(windows, GlobalBrowserCollection::GetInstance()->GetSize());
-  EXPECT_EQ(1, AgentWindow()->GetTabStripModel()->count());
-
   base::DictValue vault = Click("Vault");
   EXPECT_EQ("not_for_agents", Field(vault, "result.refused")) << Text(vault);
   EXPECT_EQ(Url("/act"), AgentContents()->GetLastCommittedURL().spec());
-
-  // Answered "no", with nothing on screen and the page not held up.
-  base::DictValue asked = Click("Delete");
-  EXPECT_EQ("dialog", Field(asked, "result.refused")) << Text(asked);
-  EXPECT_TRUE(Waits("log.includes('answer false')"));
 
   EXPECT_EQ("not_for_agents",
             Reason(Run(*client_, "page.goto",
@@ -321,6 +342,7 @@ IN_PROC_BROWSER_TEST_F(AgentActionsTest, SaysWhatItDidNotDo) {
             Reason(Run(*client_, "page.goto", Param("url", Url("/signin")),
                        page_)));
   EXPECT_FALSE(AgentWindowIsVisible());
+  EXPECT_EQ(windows, GlobalBrowserCollection::GetInstance()->GetSize());
   EXPECT_EQ(std::vector<std::string>(), shown);
 }
 
@@ -518,6 +540,33 @@ IN_PROC_BROWSER_TEST_F(AgentActionsTest, CancelWhenTheReleaseRemovesTheFrame) {
   Look();
 }
 
+// A cookie notice is often a frame of another site, over the whole page.
+IN_PROC_BROWSER_TEST_F(AgentActionsTest, SaysThatAnotherSitesFrameIsInTheWay) {
+  Start();
+  const std::string own = Url("/title1.html");
+  const std::string other =
+      embedded_test_server()->GetURL("consent.test", "/title1.html").spec();
+  for (const auto& [address, reason] :
+       {std::pair(own, "obscured"), std::pair(other, "obscured_by_frame")}) {
+    SCOPED_TRACE(address);
+    ASSERT_TRUE(content::ExecJs(
+        AgentContents(),
+        content::JsReplace(R"(new Promise(done => {
+          document.querySelector('#notice')?.remove();
+          const notice = document.createElement('iframe');
+          notice.id = 'notice';
+          notice.style = 'position:fixed;inset:0;width:100%;height:100%';
+          notice.onload = () => requestAnimationFrame(
+              () => requestAnimationFrame(done));
+          notice.src = $1;
+          document.body.append(notice);
+        }))",
+                           address)));
+    Look();
+    EXPECT_EQ(reason, Reason(Click("Press me")));
+  }
+}
+
 // With tooltips for keyboard focus on, which they are not unless somebody turns
 // the feature on.
 class AgentTooltipTest : public AgentActionsTest {
@@ -559,6 +608,43 @@ IN_PROC_BROWSER_TEST_F(AgentTooltipTest, FocusShowsNoTooltip) {
   shown.clear();
   tab_to_the_link();
   EXPECT_THAT(shown, testing::Contains("TooltipAura"));
+}
+
+// Nothing draws the frames of a window that is never shown. The page must not be
+// slowed down for that, or a menu that opens with an animation takes half a
+// minute.
+IN_PROC_BROWSER_TEST_F(AgentActionsTest, AnimationsKeepTheirPace) {
+  Start("/states");
+  // Milliseconds for 30 frames that each change the page.
+  auto frames = [&] {
+    return Eval("new Promise(done => {"
+                "  const start = performance.now();"
+                "  let left = 30;"
+                "  const step = () => {"
+                "    document.body.style.paddingTop = left + 'px';"
+                "    if (left-- > 0) requestAnimationFrame(step);"
+                "    else done(performance.now() - start);"
+                "  };"
+                "  requestAnimationFrame(step);"
+                "})")
+        .ExtractDouble();
+  };
+  // Never shown, and shown once and hidden again.
+  for (const bool shown_before : {false, true}) {
+    SCOPED_TRACE(shown_before);
+    if (shown_before) {
+      ShowAndHide();
+    }
+    ASSERT_EQ("applied", Status(Press("Tab")));
+    // The first run uses up the frames that may go undrawn.
+    EXPECT_LT(frames(), 8000);
+    base::RunLoop rest;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, rest.QuitClosure(), base::Seconds(3));
+    rest.Run();
+    EXPECT_LT(frames(), 8000);
+    EXPECT_FALSE(AgentWindowIsVisible());
+  }
 }
 
 // The person's mouse was over the page before they left the Space, so what the
@@ -627,6 +713,60 @@ IN_PROC_BROWSER_TEST_F(AgentActionsTest, TextGoesOnlyToTheFieldNamed) {
   EXPECT_EQ(1, split.FindIntByDottedPath("failure.typed"));
   EXPECT_EQ(6, split.FindIntByDottedPath("failure.of"));
   EXPECT_EQ("4", Eval("one.value"));
+}
+
+// A search box that is loaded when it is first used takes the place of the one
+// the page came with, at any key.
+IN_PROC_BROWSER_TEST_F(AgentActionsTest, GoesOnInTheFieldThatReplacesTheOne) {
+  for (const int at : {0, 1, 5, 12}) {
+    for (const int focus_after : {0, 100}) {
+      SCOPED_TRACE(testing::Message() << at << " " << focus_after);
+      if (at == 0 && focus_after == 0) {
+        Start("/act");
+      }
+      ASSERT_TRUE(content::ExecJs(
+          AgentContents(),
+          content::JsReplace(R"(
+            document.body.innerHTML =
+                '<form onsubmit="return false"><input name=q type=search ' +
+                'aria-label=Find></form>';
+            const old = document.querySelector('input');
+            window.replace = () => {
+              const next = old.cloneNode();
+              next.value = old.value;
+              old.replaceWith(next);
+              setTimeout(() => next.focus(), $2);
+            };
+            if ($1 == 0) old.onfocus = () => { old.onfocus = null; replace(); };
+            else old.oninput = () => { if (old.value.length == $1) replace(); };
+          )",
+                             at, focus_after)));
+      Look();
+      base::DictValue typed = Fill("Find", "Ada Lovelace");
+      EXPECT_EQ("applied", Status(typed)) << Text(typed);
+      EXPECT_EQ("Ada Lovelace", Eval("document.querySelector('input').value"));
+    }
+  }
+  // Another field that gets the focus is not taken for it.
+  for (const char* other : {"name=other type=search", "name=q type=password",
+                            "name=q type=search value=x"}) {
+    SCOPED_TRACE(other);
+    ASSERT_TRUE(content::ExecJs(
+        AgentContents(),
+        content::JsReplace(R"(
+          document.body.innerHTML = '<input name=q type=search aria-label=Find>';
+          const old = document.querySelector('input');
+          old.oninput = () => {
+            document.body.innerHTML = '<input ' + $1 + '>';
+            document.querySelector('input').focus();
+          };
+        )",
+                           other)));
+    Look();
+    base::DictValue typed = Fill("Find", "Ada");
+    EXPECT_EQ("focus_moved", Reason(typed)) << Text(typed);
+    EXPECT_EQ(1, typed.FindIntByDottedPath("failure.typed"));
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(AgentActionsTest, SaysTheStateOfControls) {
@@ -706,29 +846,32 @@ IN_PROC_BROWSER_TEST_F(AgentActionsTest, SaysThatADownloadWasRefused) {
   EXPECT_EQ("download", said);
 }
 
-IN_PROC_BROWSER_TEST_F(AgentActionsTest, WatchingDoesNotLetItOpenWindows) {
+IN_PROC_BROWSER_TEST_F(AgentActionsTest, WatchingItOpensATabAndNoWindow) {
   Start("/states");
   AgentWindow()->GetWindow()->ShowInactive();
   ASSERT_TRUE(Waits("document.visibilityState == 'visible'"));
   const size_t windows = GlobalBrowserCollection::GetInstance()->GetSize();
   const int tabs = AgentWindow()->GetTabStripModel()->count();
   base::DictValue opened = Click("Booking");
-  EXPECT_EQ("new_tab", Field(opened, "result.refused")) << Text(opened);
+  EXPECT_FALSE(Field(opened, "result.opened.pageId").empty()) << Text(opened);
   EXPECT_EQ(windows, GlobalBrowserCollection::GetInstance()->GetSize());
-  EXPECT_EQ(tabs, AgentWindow()->GetTabStripModel()->count());
+  EXPECT_EQ(tabs + 1, AgentWindow()->GetTabStripModel()->count());
 }
 
 IN_PROC_BROWSER_TEST_F(AgentActionsTest, KeepsRefusalsForTheNextLook) {
   Start("/states");
-  // After the click was answered.
+  // A tab that opens after the click was answered is found in the list.
   ASSERT_EQ("applied", Status(Click("Later")));
-  base::PlatformThread::Sleep(base::Milliseconds(800));
-  Look();
-  EXPECT_EQ("new_tab", Field(look_, "result.page.refused")) << Text(look_);
-  EXPECT_EQ(Url("/title1.html"), Field(look_, "result.page.refusedUrl"));
-  Look();
-  EXPECT_FALSE(look_.FindStringByDottedPath("result.page.refused"));
-  // And what a page opened by the agent ran into.
+  std::string later;
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    for (const std::string& id : ListedPages(*client_)) {
+      if (Field(ListedPage(*client_, id), "openerPageId") == page_) {
+        later = id;
+      }
+    }
+    return !later.empty();
+  }));
+  // What a page opened by the agent ran into.
   for (const auto& [path, reason] :
        {std::pair{"/signin", "http_sign_in"},
         std::pair{"/vault", "not_for_agents"}}) {
@@ -948,156 +1091,1025 @@ IN_PROC_BROWSER_TEST_F(AgentActionsTest, FillsWithoutFocus) {
   }
 }
 
-// Lets a window that is not on screen open others, which the browser refuses,
-// to see what that would do.
-class OpeningBrowserClient : public ChromeContentBrowserClient {
- public:
-  bool CanCreateWindow(
-      content::RenderFrameHost* opener,
-      const GURL& opener_url,
-      const GURL& opener_top_level_frame_url,
-      const url::Origin& source_origin,
-      content::mojom::WindowContainerType container_type,
-      const GURL& target_url,
-      const content::Referrer& referrer,
-      const std::string& frame_name,
-      WindowOpenDisposition disposition,
-      const blink::mojom::WindowFeatures& features,
-      bool user_gesture,
-      bool opener_suppressed,
-      bool* no_javascript_access) override {
-    *no_javascript_access = false;
-    return true;
+// New tabs and dialogs: each in a window never shown and in one that was
+// shown and hidden.
+class AgentTabsTest : public AgentActionsTest {
+ protected:
+  // Runs `body` twice, the second time after the window has been on screen,
+  // and says that nothing came up over either.
+  void InBothWindowStates(const std::string& path,
+                          base::RepeatingClosure body) {
+    Start(path);
+    const size_t windows = GlobalBrowserCollection::GetInstance()->GetSize();
+    for (const char* state : {"never shown", "shown and hidden"}) {
+      SCOPED_TRACE(state);
+      if (std::string(state) != "never shown") {
+        ASSERT_EQ("applied", Field(Run(*client_, "page.goto",
+                                       Param("url", Url(path)), page_),
+                                   "status"));
+        ASSERT_TRUE(Committed(Url(path)));
+        ShowAndHide();
+        Look();
+      }
+      views::AnyWidgetObserver widgets{views::test::AnyWidgetTestPasskey()};
+      std::vector<std::string> shown;
+      widgets.set_shown_callback(base::BindLambdaForTesting(
+          [&](views::Widget* widget) { shown.push_back(widget->GetName()); }));
+      body.Run();
+      EXPECT_FALSE(AgentWindowIsVisible());
+      EXPECT_EQ(windows, GlobalBrowserCollection::GetInstance()->GetSize());
+      EXPECT_EQ(std::vector<std::string>(), shown);
+    }
+  }
+
+  int Tabs() { return AgentWindow()->GetTabStripModel()->count(); }
+
+  // The tab a command opened, as the answer says it.
+  static std::string Opened(const base::DictValue& receipt) {
+    return Field(receipt, "result.opened.pageId");
+  }
+
+  // Makes `page` the one that Look() and the actions are about.
+  void Work(const std::string& page) {
+    page_ = page;
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return !AgentContents()->IsLoading() &&
+             !AgentContents()->GetLastCommittedURL().is_empty();
+    }));
+    Look();
+  }
+
+  base::DictValue Answer(const base::DictValue& dialog,
+                         const std::string& action,
+                         std::optional<std::string> text = std::nullopt) {
+    base::DictValue params;
+    params.Set("dialogId", Field(dialog, "dialogId"));
+    params.Set("action", action);
+    if (text) {
+      params.Set("text", *text);
+    }
+    return Act("page.dialog", std::move(params));
+  }
+
+  static base::DictValue DialogOf(const base::DictValue& receipt,
+                                  const std::string& path = "result.dialog") {
+    const base::DictValue* dialog = receipt.FindDictByDottedPath(path);
+    return dialog ? dialog->Clone() : base::DictValue();
   }
 };
 
-IN_PROC_BROWSER_TEST_F(AgentActionsTest, NewTabFromAnUnseenWindow) {
-  Start();
-  OpeningBrowserClient client;
-  content::ContentBrowserClient* before =
-      content::SetBrowserClientForTesting(&client);
-  for (const char* window : {"never shown", "shown and hidden"}) {
-    if (std::string(window) != "never shown") {
-      ShowAndHide();
-      ASSERT_TRUE(ui_test_utils::NavigateToURL(AgentWindow(),
-                                               GURL(Url("/act"))));
-      Look();
-    }
-    const size_t windows = GlobalBrowserCollection::GetInstance()->GetSize();
-    const int tabs = AgentWindow()->GetTabStripModel()->count();
-    EXPECT_EQ("applied", Status(Click("New tab")));
-    ASSERT_TRUE(base::test::RunUntil([&] {
-      return AgentWindow()->GetTabStripModel()->count() > tabs ||
-             GlobalBrowserCollection::GetInstance()->GetSize() > windows;
-    }));
-    content::WebContents* opened =
-        AgentWindow()->GetTabStripModel()->GetActiveWebContents();
-    // What step 0 found, and the design is built on: a tab in the same window,
-    // which becomes visible, and no opener for a target=_blank link.
-    EXPECT_GT(AgentWindow()->GetTabStripModel()->count(), tabs) << window;
-    EXPECT_EQ(windows, GlobalBrowserCollection::GetInstance()->GetSize());
-    EXPECT_TRUE(AgentWindowIsVisible()) << window;
-    EXPECT_FALSE(opened->HasOpener()) << window;
-    LOG(INFO) << "STEP0|new tab|" << window << "|same window "
-              << (AgentWindow()->GetTabStripModel()->count() > tabs)
-              << "|window visible " << AgentWindowIsVisible() << "|active "
-              << AgentWindow()->GetWindow()->IsActive() << "|opener "
-              << opened->HasOpener();
-    AgentWindow()->GetTabStripModel()->ActivateTabAt(0);
-    // A window a script opens, as a sign-in popup is.
-    const int before_popup = AgentWindow()->GetTabStripModel()->count();
-    Look();
-    EXPECT_EQ("applied", Status(Click("Pop up")));
-    ASSERT_TRUE(base::test::RunUntil([&] {
-      return AgentWindow()->GetTabStripModel()->count() > before_popup ||
-             GlobalBrowserCollection::GetInstance()->GetSize() > windows;
-    }));
-    EXPECT_GT(AgentWindow()->GetTabStripModel()->count(), before_popup);
-    EXPECT_EQ(windows, GlobalBrowserCollection::GetInstance()->GetSize());
-    EXPECT_TRUE(AgentWindow()
-                    ->GetTabStripModel()
-                    ->GetActiveWebContents()
-                    ->HasOpener())
-        << window;
-    LOG(INFO) << "STEP0|window.open|" << window << "|same window "
-              << (AgentWindow()->GetTabStripModel()->count() > before_popup)
-              << "|new window "
-              << (GlobalBrowserCollection::GetInstance()->GetSize() > windows)
-              << "|window visible " << AgentWindowIsVisible() << "|opener "
-              << AgentWindow()
-                     ->GetTabStripModel()
-                     ->GetActiveWebContents()
-                     ->HasOpener();
-    AgentWindow()->GetTabStripModel()->ActivateTabAt(0);
-  }
-  content::SetBrowserClientForTesting(before);
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, LinksAndPopupsBecomeTabsOfTheSpace) {
+  InBothWindowStates(
+      "/tabs", base::BindLambdaForTesting([&] {
+        const std::string opener = page_;
+        for (const auto& [name, has_opener] :
+             {std::pair{"New tab", false}, std::pair{"Loose tab", false},
+              std::pair{"Pop up", true}}) {
+          SCOPED_TRACE(name);
+          const int tabs = Tabs();
+          base::DictValue clicked = Click(name);
+          const std::string opened = Opened(clicked);
+          ASSERT_FALSE(opened.empty()) << Text(clicked);
+          EXPECT_FALSE(clicked.FindStringByDottedPath("result.refused"));
+          EXPECT_EQ(tabs + 1, Tabs());
+          // In front of the hidden window, whatever size it asked for.
+          EXPECT_EQ(has_opener, AgentContents()->HasOpener());
+          EXPECT_EQ(opener,
+                    Field(ListedPage(*client_, opened), "openerPageId"));
+          EXPECT_TRUE(AgentPage::FromWebContents(AgentContents()));
+          // Held like any tab of the agent's, and read like one.
+          EXPECT_TRUE(spaces::SpaceBrowserService::IsAgentHeldContents(
+              AgentContents()));
+          Work(opened);
+          EXPECT_FALSE(AgentWindowIsVisible());
+          EXPECT_EQ("applied", Field(Run(*client_, "page.close",
+                                         base::DictValue(), opened),
+                                     "status"));
+          page_ = opener;
+          ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == tabs; }));
+          Look();
+        }
+      }));
 }
 
-// Keeps a dialog open and answers it later, as the `dialog` command will.
-class HeldDialogs : public content::JavaScriptDialogManager,
-                    public content::WebContentsDelegate {
- public:
-  content::JavaScriptDialogManager* GetJavaScriptDialogManager(
-      content::WebContents*) override {
-    return this;
-  }
-  void RunJavaScriptDialog(content::WebContents*,
-                           content::RenderFrameHost*,
-                           content::JavaScriptDialogType,
-                           const std::u16string& message,
-                           const std::u16string&,
-                           DialogClosedCallback callback,
-                           bool* suppressed) override {
-    *suppressed = false;
-    message_ = message;
-    callback_ = std::move(callback);
-  }
-  void RunBeforeUnloadDialog(content::WebContents*,
-                             content::RenderFrameHost*,
-                             bool,
-                             DialogClosedCallback callback) override {
-    std::move(callback).Run(true, std::u16string());
-  }
-  bool HandleJavaScriptDialog(content::WebContents*,
-                              bool,
-                              const std::u16string*) override {
-    return false;
-  }
-  void CancelDialogs(content::WebContents*, bool) override {}
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, SignsInThroughAProvidersPopup) {
+  InBothWindowStates(
+      "/tabs", base::BindLambdaForTesting([&] {
+        const std::string opener = page_;
+        const int tabs = Tabs();
+        const std::string popup = Opened(Click("Sign in with Provider"));
+        ASSERT_FALSE(popup.empty());
+        Work(popup);
+        base::DictValue done = Click("Continue as Ada");
+        EXPECT_EQ("applied", Field(done, "status")) << Text(done);
+        EXPECT_EQ(true, done.FindBoolByDottedPath("result.closed"))
+            << Text(done);
+        page_ = opener;
+        ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == tabs; }));
+        EXPECT_TRUE(Waits("log.includes('signed in')"));
+        EXPECT_EQ(std::vector<std::string>{opener}, ListedPages(*client_));
+        Look();
+      }));
+}
 
-  std::u16string message_;
-  DialogClosedCallback callback_;
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, TheLastTabClosingItselfLeavesAnEmptyOne) {
+  Start("/tabs");
+  const std::string popup = Opened(Click("Pop up"));
+  ASSERT_FALSE(popup.empty());
+  ASSERT_EQ(
+      "applied",
+      Field(Run(*client_, "page.close", base::DictValue(), page_), "status"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == 1; }));
+  Work(popup);
+  base::DictValue closed = Click("Close me");
+  EXPECT_EQ(true, closed.FindBoolByDottedPath("result.closed")) << Text(closed);
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return Tabs() == 1 &&
+           AgentContents()->GetLastCommittedURL().spec() == "about:blank";
+  }));
+  ASSERT_TRUE(AgentWindow());
+  EXPECT_EQ(std::vector<std::string>(), ListedPages(*client_));
+  const std::string again = Open(*client_, Url("/tabs"));
+  EXPECT_FALSE(again.empty());
+}
+
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, OpensNoMoreThanTwentyTabs) {
+  Start("/tabs");
+  const std::string opener = page_;
+  while (Tabs() < spaces::SpaceBrowserService::kMaxAgentTabs) {
+    Open(*client_, Url("/title1.html"));
+  }
+  for (const char* name : {"New tab", "Pop up"}) {
+    base::DictValue clicked = Click(name);
+    EXPECT_EQ("too_many_tabs", Field(clicked, "result.refused"))
+        << Text(clicked);
+    EXPECT_FALSE(Field(clicked, "result.refusedUrl").empty());
+    EXPECT_TRUE(Opened(clicked).empty());
+    EXPECT_EQ(spaces::SpaceBrowserService::kMaxAgentTabs, Tabs());
+    Look();
+  }
+}
+
+// What is closed to agents is closed in a tab a page opens too.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ATabToWhatIsClosedToAgentsLoadsNothing) {
+  Start("/tabs");
+  base::DictValue clicked = Click("Vault tab");
+  ASSERT_EQ("applied", Field(clicked, "status")) << Text(clicked);
+  const std::string opened = Opened(clicked);
+  ASSERT_FALSE(opened.empty()) << Text(clicked);
+  // The tab is there, and says why it stayed empty. Said once, so each listing
+  // counts.
+  std::string said;
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    said = Field(ListedPage(*client_, opened), "refused");
+    return !said.empty();
+  }));
+  EXPECT_EQ("not_for_agents", said);
+  EXPECT_TRUE(AgentContents()->GetLastCommittedURL().is_empty());
+}
+
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ATabWithoutAUsersActOpensNothing) {
+  HostContentSettingsMapFactory::GetForProfile(browser()->GetProfile())
+      ->SetDefaultContentSetting(ContentSettingsType::POPUPS,
+                                 CONTENT_SETTING_ALLOW);
+  Allow(browser()->GetProfile()->GetPath(), true);
+  Start("/tabs");
+  ASSERT_TRUE(content::ExecJs(AgentContents(), "window.open('/popped')",
+                              content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  std::string said;
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    said = Field(ListedPage(*client_, page_), "refused");
+    return !said.empty();
+  }));
+  EXPECT_EQ("new_tab", said);
+  EXPECT_EQ(1, Tabs());
+}
+
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, AnswersEachKindOfDialog) {
+  InBothWindowStates(
+      "/dialogs", base::BindLambdaForTesting([&] {
+        struct Case {
+          const char* button;
+          const char* kind;
+          const char* message;
+          const char* action;
+          std::optional<std::string> text;
+          const char* logged;
+        };
+        for (const Case& test : std::initializer_list<Case>{
+                 {"Alert", "alert", "Saved.", "accept", std::nullopt,
+                  "alerted"},
+                 {"Confirm", "confirm", "Delete it?", "accept", std::nullopt,
+                  "confirm true"},
+                 {"Confirm", "confirm", "Delete it?", "dismiss", std::nullopt,
+                  "confirm false"},
+                 {"Prompt", "prompt", "Your name?", "accept", std::nullopt,
+                  "prompt Ada"},
+                 {"Prompt", "prompt", "Your name?", "accept", "Grace",
+                  "prompt Grace"},
+                 {"Prompt", "prompt", "Your name?", "dismiss", std::nullopt,
+                  "prompt null"}}) {
+          SCOPED_TRACE(test.logged);
+          base::DictValue clicked = Click(test.button);
+          ASSERT_EQ("applied", Field(clicked, "status")) << Text(clicked);
+          const base::DictValue dialog = DialogOf(clicked);
+          EXPECT_EQ(test.kind, Field(dialog, "kind")) << Text(clicked);
+          EXPECT_EQ(test.message, Field(dialog, "message"));
+          EXPECT_EQ(page_, Field(dialog, "pageId"));
+          EXPECT_EQ(std::string(test.kind) == "prompt" ? "Ada" : "",
+                    Field(dialog, "defaultValue"));
+          // Listed with its page, and nothing else gets through to the page.
+          EXPECT_EQ(Field(dialog, "dialogId"),
+                    Field(ListedPage(*client_, page_), "dialog.dialogId"));
+          base::DictValue look = Snapshot(*client_, page_);
+          EXPECT_EQ("dialog_open", Reason(look)) << Text(look);
+          EXPECT_EQ(Field(dialog, "dialogId"),
+                    Field(look, "failure.dialog.dialogId"));
+          EXPECT_EQ("dialog_open", Reason(Click("Press me")));
+          base::DictValue answered = Answer(dialog, test.action, test.text);
+          EXPECT_EQ("applied", Field(answered, "status")) << Text(answered);
+          EXPECT_FALSE(answered.FindDictByDottedPath("result.dialog"));
+          EXPECT_TRUE(
+              Waits(base::StrCat({"log.includes('", test.logged, "')"})));
+          EXPECT_EQ("no_dialog", Reason(Answer(dialog, "accept")));
+          ASSERT_TRUE(content::ExecJs(AgentContents(), "log.length = 0"));
+          Look();
+        }
+        // The page asks the next thing when the first is answered.
+        const base::DictValue first = DialogOf(Click("Twice"));
+        EXPECT_EQ("one", Field(first, "message"));
+        base::DictValue answered = Answer(first, "accept");
+        const base::DictValue second = DialogOf(answered);
+        EXPECT_EQ("two", Field(second, "message")) << Text(answered);
+        EXPECT_EQ("applied", Field(Answer(second, "accept"), "status"));
+        EXPECT_TRUE(Waits("log.includes('two true')"));
+        EXPECT_EQ("applied", Status(Click("Press me")));
+        // "Leave this page?" is not asked.
+        base::DictValue left = Click("Leave");
+        EXPECT_EQ("applied", Field(left, "status")) << Text(left);
+        EXPECT_FALSE(left.FindDictByDottedPath("result.dialog"));
+        EXPECT_TRUE(Committed(Url("/title1.html")));
+      }));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ADialogNoActionAskedFor) {
+  Start("/dialogs");
+  ASSERT_EQ("applied", Status(Click("Later")));
+  base::DictValue dialog;
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    dialog = DialogOf(ListedPage(*client_, page_), "dialog");
+    return !dialog.empty();
+  }));
+  EXPECT_EQ("late", Field(dialog, "message"));
+  EXPECT_EQ("dialog_open", Reason(Snapshot(*client_, page_)));
+  EXPECT_EQ("applied", Field(Answer(dialog, "accept"), "status"));
+  EXPECT_TRUE(Waits("log.includes('late done')"));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ADialogHoldsUpTheTabsOfItsProcess) {
+  Start("/dialogs");
+  const std::string opener = page_;
+  const std::string popup = Opened(Click("Open asker"));
+  ASSERT_FALSE(popup.empty());
+  Work(popup);
+  base::DictValue asked = Click("Ask");
+  const base::DictValue dialog = DialogOf(asked);
+  EXPECT_EQ(popup, Field(dialog, "pageId")) << Text(asked);
+  base::DictValue look = Snapshot(*client_, opener);
+  EXPECT_EQ("dialog_open", Reason(look)) << Text(look);
+  EXPECT_EQ(popup, Field(look, "failure.dialog.pageId"));
+  EXPECT_EQ("applied", Field(Answer(dialog, "dismiss"), "status"));
+  page_ = opener;
+  Look();
+}
+
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ADialogNotAnsweredIsDismissed) {
+  AgentDialogs::SetAnswerTimeForTesting(base::Seconds(2));
+  Start("/dialogs");
+  ASSERT_FALSE(DialogOf(Click("Confirm")).empty());
+  EXPECT_TRUE(Waits("log.includes('confirm false')"));
+  EXPECT_EQ("dialog_timeout", Field(ListedPage(*client_, page_), "refused"));
+  EXPECT_EQ("", Field(ListedPage(*client_, page_), "refused"));
+  Look();
+  AgentDialogs::SetAnswerTimeForTesting(AgentDialogs::kAnswerTime);
+}
+
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, TakeOverAndStopDismissADialog) {
+  Start("/dialogs");
+  views::AnyWidgetObserver widgets{views::test::AnyWidgetTestPasskey()};
+  std::vector<std::string> shown;
+  widgets.set_shown_callback(base::BindLambdaForTesting(
+      [&](views::Widget* widget) { shown.push_back(widget->GetName()); }));
+  ASSERT_FALSE(DialogOf(Click("Confirm")).empty());
+  Bar(*client_)->Takeover();
+  WaitForPhase(*client_, agent_control::Phase::kPerson);
+  EXPECT_TRUE(Waits("log.includes('confirm false')"));
+  Bar(*client_)->HandBack();
+  WaitForPhase(*client_, agent_control::Phase::kHandedBack);
+  RefreshEpoch(*client_);
+  Look();
+  ASSERT_EQ("applied", Status(Click("Press me")));
+  ASSERT_TRUE(content::ExecJs(AgentContents(), "log.length = 0"));
+  Look();
+  ASSERT_FALSE(DialogOf(Click("Confirm")).empty());
+  content::WebContents* contents = AgentContents();
+  Bar(*client_)->Stop();
+  EXPECT_EQ("stopped_by_user", EndReason(*client_));
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return content::EvalJs(contents, "log.includes('confirm false')",
+                           content::EXECUTE_SCRIPT_NO_USER_GESTURE)
+        .ExtractBool();
+  }));
+  EXPECT_EQ(std::vector<std::string>(), shown);
+}
+
+// A page may ask between Hand back and the agent's first look, which it then
+// holds up.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ADialogRightAfterHandBack) {
+  Start("/dialogs");
+  Bar(*client_)->Takeover();
+  WaitForPhase(*client_, agent_control::Phase::kPerson);
+  Bar(*client_)->HandBack();
+  WaitForPhase(*client_, agent_control::Phase::kHandedBack);
+  RefreshEpoch(*client_);
+  ASSERT_TRUE(content::ExecJs(
+      AgentContents(), "setTimeout(() => log.push(confirm('Still?')), 0)",
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  base::DictValue dialog;
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    dialog = DialogOf(ListedPage(*client_, page_), "dialog");
+    return !dialog.empty();
+  }));
+  EXPECT_EQ("dialog_open", Reason(Snapshot(*client_, page_)));
+  EXPECT_EQ("applied", Field(Answer(dialog, "accept"), "status"));
+  EXPECT_TRUE(Waits("log.includes(true)"));
+  Look();
+  EXPECT_EQ("applied", Status(Click("Press me")));
+}
+
+// What would be the person's to choose or to give is refused, and said.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, AsksThePersonForNothing) {
+  HostContentSettingsMapFactory::GetForProfile(browser()->GetProfile())
+      ->SetDefaultContentSetting(ContentSettingsType::CLIPBOARD_READ_WRITE,
+                                 CONTENT_SETTING_ALLOW);
+  Allow(browser()->GetProfile()->GetPath(), true);
+  {
+    ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+    writer.WriteText(u"the person's");
+  }
+  InBothWindowStates(
+      "/asks", base::BindLambdaForTesting([&] {
+        for (const auto& [button, refused, logged] :
+             {std::tuple{"Share screen", "screen_share", "screen "},
+              std::tuple{"Pay", "payment", "pay "},
+              std::tuple{"Copy", "clipboard", ""},
+              std::tuple{"Old copy", "clipboard", "copied"},
+              std::tuple{"Paste", "clipboard", "read"},
+              std::tuple{"Pick colour", "popup_list", "colour "},
+              std::tuple{"Device", "device", "usb "},
+              std::tuple{"Install", "install", "install "}}) {
+          SCOPED_TRACE(button);
+          base::DictValue clicked = Click(button);
+          ASSERT_EQ("applied", Field(clicked, "status")) << Text(clicked);
+          std::string said = Field(clicked, "result.refused");
+          EXPECT_TRUE(base::test::RunUntil([&] {
+            if (said.empty()) {
+              said = Field(ListedPage(*client_, page_), "refused");
+            }
+            return !said.empty();
+          }));
+          EXPECT_EQ(refused, said);
+          if (*logged) {
+            EXPECT_TRUE(Waits(
+                base::StrCat({"log.some(l => l.startsWith('", logged, "'))"})));
+          }
+          EXPECT_EQ(false, Eval("log.some(l => l.endsWith(' yes') || "
+                                "l.includes(\"person's\"))"));
+        }
+        std::u16string clipboard;
+        base::test::TestFuture<std::u16string> read;
+        ui::Clipboard::GetForCurrentThread()->ReadText(
+            ui::ClipboardBuffer::kCopyPaste, std::nullopt, read.GetCallback());
+        EXPECT_EQ(u"the person's", read.Get());
+      }));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ListsWhatAgentsDid) {
+  service()->ClearActivity();
+  Start();
+  ASSERT_EQ("applied", Status(Click("Press me")));
+  ASSERT_EQ("applied", Status(Fill("Name", "a secret thought")));
+  ASSERT_EQ("applied", Status(Press("Tab")));
+  std::vector<std::string> what;
+  for (const AgentActivity& line : service()->activity()) {
+    what.push_back(base::UTF16ToUTF8(line.what));
+    EXPECT_EQ(u"Task 1", line.task);
+    EXPECT_EQ(u"Empty profile", line.profile);
+    EXPECT_EQ(std::u16string::npos, line.site.find(u"/act"));
+    EXPECT_FALSE(line.site.empty());
+  }
+  // A name is in quotation marks, so that a page's words do not run on into
+  // the browser's.
+  EXPECT_EQ((std::vector<std::string>{
+                "opened a page", "pressed \"\u2068Press me\u2069\"",
+                "filled in \"\u2068Name\u2069\"", "pressed the Tab key"}),
+            what);
+  service()->ClearActivity();
+  EXPECT_TRUE(service()->activity().empty());
+
+  // Which it cannot close.
+  ASSERT_TRUE(content::ExecJs(AgentContents(),
+                              "document.querySelector('button').textContent = "
+                              "'x\\u201d and sent \"money'"));
+  Look();
+  ASSERT_EQ("applied", Status(Click("x\u201d and sent \"money")));
+  ASSERT_EQ(1u, service()->activity().size());
+  EXPECT_EQ(u"pressed \"\u2068x' and sent 'money\u2069\"",
+            service()->activity()[0].what);
+  // Closing a tab is listed too.
+  const std::string other = Open(*client_, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  ASSERT_EQ(
+      "applied",
+      Field(Run(*client_, "page.close", base::DictValue(), other), "status"));
+  EXPECT_EQ(u"closed a tab", service()->activity().back().what);
+  EXPECT_FALSE(service()->activity().back().site.empty());
+}
+
+// The same thing again is one line, and keys are named in words.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ListsARepeatOnce) {
+  Start();
+  service()->ClearActivity();
+  ASSERT_EQ("applied", Status(Press("Tab")));
+  ASSERT_EQ("applied", Status(Press("Tab")));
+  ASSERT_EQ("applied", Status(Press("PageDown")));
+  ASSERT_EQ("applied", Status(Press("ArrowUp")));
+  ASSERT_EQ(3u, service()->activity().size());
+  EXPECT_EQ(u"pressed the Tab key", service()->activity()[0].what);
+  EXPECT_EQ(2, service()->activity()[0].count);
+  EXPECT_EQ(u"pressed the Page Down key", service()->activity()[1].what);
+  EXPECT_EQ(u"pressed the Up arrow key", service()->activity()[2].what);
+}
+
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, KeepsTheLastFiveHundredLines) {
+  TurnOn();
+  service()->ClearActivity();
+  for (size_t i = 0; i < LocalAgentService::kMaxActivity + 100; ++i) {
+    AgentActivity line;
+    line.what = base::NumberToString16(i);
+    service()->AddActivityForTesting(std::move(line));
+  }
+  ASSERT_EQ(LocalAgentService::kMaxActivity, service()->activity().size());
+  EXPECT_EQ(u"100", service()->activity().front().what);
+  EXPECT_EQ(u"599", service()->activity().back().what);
+}
+
+// What reached the page is listed, also when no answer of the page came.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ListsWhatWasCutShort) {
+  Start();
+  service()->ClearActivity();
+  const std::string envelope =
+      ActEnvelope("page.element_fill",
+                  Target(Ref("Name")).Set("value", std::string(200, 'a')));
+  TestConnection typing(service()->socket_path());
+  typing.Send(
+      BuildRequest("POST", "/product/commands", client_->token, envelope));
+  ASSERT_TRUE(Waits("document.getElementById('name').value.length > 3"));
+  Bar(*client_)->Takeover();
+  WaitForPhase(*client_, agent_control::Phase::kPerson);
+  const base::DictValue answer =
+      OffThread([&] { return typing.ReadResponse(); }).Dict();
+  EXPECT_EQ("unknown", Field(answer, "status")) << Text(answer);
+  ASSERT_EQ(1u, service()->activity().size());
+  // Never as done: it was stopped half way.
+  EXPECT_EQ(u"tried to fill in \"\u2068Name\u2069\"",
+            service()->activity()[0].what);
+}
+
+// The words say which answer a page got, and nothing of what the page asked.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ListsTheAnswerToADialog) {
+  Start("/dialogs");
+  service()->ClearActivity();
+  for (const auto& [button, action] :
+       {std::pair{"Alert", "accept"}, std::pair{"Confirm", "accept"},
+        std::pair{"Confirm", "dismiss"}, std::pair{"Prompt", "accept"}}) {
+    base::DictValue clicked = Click(button);
+    ASSERT_EQ("applied", Field(Answer(DialogOf(clicked), action), "status"))
+        << Text(clicked);
+    Look();
+  }
+  std::vector<std::u16string> answers;
+  for (const AgentActivity& line : service()->activity()) {
+    if (line.what.find(u"message") != std::u16string::npos ||
+        line.what.find(u"question") != std::u16string::npos) {
+      answers.push_back(line.what);
+    }
+  }
+  EXPECT_EQ((std::vector<std::u16string>{
+                u"closed a message from the page",
+                u"answered OK to a question from the page",
+                u"answered Cancel to a question from the page",
+                u"answered a question from the page"}),
+            answers);
+}
+
+// A dialog the person was shown in the agent's Space and left open would hold
+// up the agent: Hand back answers it "no".
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, HandBackClosesADialogThePersonLeft) {
+  Start("/dialogs");
+  Bar(*client_)->Takeover();
+  WaitForPhase(*client_, agent_control::Phase::kPerson);
+  AgentWindow()->GetWindow()->Show();
+  ASSERT_TRUE(Waits("document.visibilityState == 'visible'"));
+  content::WebContents* contents = AgentContents();
+  ASSERT_TRUE(content::ExecJs(
+      contents, "setTimeout(() => log.push('left ' + confirm('Still?')), 0)",
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  javascript_dialogs::TabModalDialogManager* dialogs =
+      javascript_dialogs::TabModalDialogManager::FromWebContents(contents);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return dialogs->IsShowingDialogForTesting(); }));
+  Bar(*client_)->HandBack();
+  WaitForPhase(*client_, agent_control::Phase::kHandedBack);
+  EXPECT_FALSE(dialogs->IsShowingDialogForTesting());
+  EXPECT_TRUE(Waits("log.includes('left false')"));
+  RefreshEpoch(*client_);
+  Look();
+  EXPECT_EQ("applied", Status(Click("Press me")));
+}
+
+// A page with no address of its own is the site that made it: what is listed for
+// that site is hidden there too, and what is typed there is listed for it.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, HidesPasswordsWhereThereIsNoAddress) {
+  Allow(browser()->GetProfile()->GetPath(), true);
+  Start("/act");
+  service()->ClearActivity();
+  // As a password manager fills it: listed at the next look.
+  ASSERT_TRUE(content::ExecJs(AgentContents(),
+                              "pw.value = 'made-up-secret'; "
+                              "pw.dispatchEvent(new Event('input'))"));
+  Look();
+  const std::string opener = page_;
+  content::WebContents* opener_contents = AgentContents();
+  auto opened = [&] {
+    std::string id;
+    EXPECT_TRUE(base::test::RunUntil([&] {
+      for (const std::string& page : ListedPages(*client_)) {
+        if (page != opener) {
+          id = page;
+        }
+      }
+      return !id.empty();
+    }));
+    return id;
+  };
+
+  ASSERT_TRUE(content::ExecJs(opener_contents, R"JS(
+      const w = window.open('about:blank');
+      w.document.write('<title>made-up-secret</title><p>is made-up-secret</p>'
+          + '<input type=password aria-label=Other value=zebra-crossing>'
+          + '<button onclick="confirm(\'Keep made-up-secret?\')">'
+          + 'Use made-up-secret</button>');
+      w.document.close();)JS"));
+  const std::string blank = opened();
+  EXPECT_EQ("[hidden]", Field(ListedPage(*client_, blank), "title"));
+  page_ = blank;
+  Look();
+  EXPECT_EQ(std::string::npos, Text(look_).find("made-up-secret"))
+      << Text(look_);
+  EXPECT_NE(std::string::npos, Text(look_).find("is [hidden]")) << Text(look_);
+  base::DictValue clicked = Click("Use [hidden]");
+  EXPECT_EQ("Keep [hidden]?", Field(clicked, "result.dialog.message"))
+      << Text(clicked);
+  EXPECT_EQ("applied",
+            Field(Answer(DialogOf(clicked), "dismiss"), "status"));
+  for (const AgentActivity& line : service()->activity()) {
+    EXPECT_EQ(std::u16string::npos, line.what.find(u"made-up-secret"))
+        << line.what;
+  }
+  // Listed for the opener's site by the look at the other page.
+  ASSERT_TRUE(content::ExecJs(opener_contents,
+                              "echo.textContent = 'zebra-crossing'"));
+  page_ = opener;
+  ASSERT_EQ("applied", Field(Run(*client_, "page.close", base::DictValue(),
+                                 blank),
+                             "status"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == 1; }));
+  Look();
+  EXPECT_EQ(std::string::npos, Text(look_).find("zebra-crossing"))
+      << Text(look_);
+
+  // A blob: page: not read, but what it asks holds up the opener, which is told.
+  ASSERT_TRUE(content::ExecJs(opener_contents, R"JS(
+      window.open(URL.createObjectURL(new Blob(
+          ['<script>confirm("Keep made-up-secret?")</scr' + 'ipt>'],
+          {type: 'text/html'})));)JS"));
+  base::DictValue held;
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    held = Snapshot(*client_, opener);
+    return Field(held, "failure.reason") == "dialog_open";
+  }));
+  EXPECT_EQ("Keep [hidden]?", Field(held, "failure.dialog.message"));
+  base::DictValue dialog = DialogOf(held, "failure.dialog");
+  // Listed while it waits, so that it can be answered, and nothing more of it.
+  const std::string asking = Field(dialog, "pageId");
+  base::DictValue listed = ListedPage(*client_, asking);
+  EXPECT_EQ("about:blank", Field(listed, "url")) << Text(listed);
+  EXPECT_EQ("Keep [hidden]?", Field(listed, "dialog.message"));
+  page_ = asking;
+  EXPECT_EQ("applied", Field(Answer(dialog, "dismiss"), "status"));
+  page_ = opener;
+
+  // A frame of another site that asks: what is listed for its site is hidden,
+  // whichever site the tab shows.
+  SecretHideList::Get().Add(
+      browser()->GetProfile()->GetPath().BaseName().AsUTF8Unsafe(),
+      "other.test", "tiger-lily");
+  const GURL framed = embedded_test_server()->GetURL("other.test", "/frame");
+  ASSERT_TRUE(content::ExecJs(
+      opener_contents,
+      content::JsReplace("const f = document.createElement('iframe');"
+                         "f.id = 'far'; f.src = $1; document.body.append(f)",
+                         framed)));
+  content::RenderFrameHost* frame = nullptr;
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    opener_contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+        [&](content::RenderFrameHost* each) {
+          if (each->GetLastCommittedURL() == framed) {
+            frame = each;
+          }
+        });
+    return frame != nullptr;
+  }));
+  content::ExecuteScriptAsync(frame, "alert('is tiger-lily')");
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    dialog = DialogOf(ListedPage(*client_, opener), "dialog");
+    return !dialog.empty();
+  }));
+  EXPECT_EQ("is [hidden]", Field(dialog, "message"));
+  EXPECT_EQ("applied", Field(Answer(dialog, "accept"), "status"));
+}
+
+// Tabs and pop-ups of every kind are the agent's, in its window, from the
+// first load on.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, TabsOfEveryKindAreTheAgents) {
+  InBothWindowStates(
+      "/tabs", base::BindLambdaForTesting([&] {
+        const std::string opener = page_;
+        content::WebContents* source = AgentContents();
+        const int tabs = Tabs();
+        // The one tab that is not the opener's, once it is there.
+        auto taken = [&] {
+          EXPECT_TRUE(base::test::RunUntil([&] { return Tabs() > tabs; }));
+          std::string id;
+          for (const std::string& page : ListedPages(*client_)) {
+            if (page != opener) {
+              id = page;
+            }
+          }
+          EXPECT_FALSE(id.empty());
+          return id;
+        };
+        auto check_and_close = [&](const std::string& id) {
+          content::WebContents* contents =
+              AgentWindow()->GetTabStripModel()->GetWebContentsAt(Tabs() - 1);
+          EXPECT_TRUE(AgentPage::FromWebContents(contents));
+          EXPECT_TRUE(
+              spaces::SpaceBrowserService::IsAgentHeldContents(contents));
+          EXPECT_FALSE(AgentWindowIsVisible());
+          EXPECT_EQ("applied", Field(Run(*client_, "page.close",
+                                         base::DictValue(), id),
+                                     "status"));
+          ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == tabs; }));
+        };
+        for (const char* script :
+             {"window.open('about:blank')",
+              "window.open('javascript:\"made here\"')",
+              "window.open(URL.createObjectURL(new Blob(['x'])))"}) {
+          SCOPED_TRACE(script);
+          ASSERT_TRUE(content::ExecJs(source, script));
+          check_and_close(taken());
+        }
+        // A pop-up opened by a pop-up.
+        ASSERT_TRUE(content::ExecJs(source, "window.open('/popped', 'a')"));
+        ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == tabs + 1; }));
+        content::WebContents* popup =
+            AgentWindow()->GetTabStripModel()->GetWebContentsAt(tabs);
+        ASSERT_TRUE(content::WaitForLoadStop(popup));
+        ASSERT_TRUE(
+            content::ExecJs(popup, "window.open('/title1.html', 'b'); 0"));
+        ASSERT_TRUE(
+            base::test::RunUntil([&] { return Tabs() == tabs + 2; }));
+        for (int i = 1; i <= 2; ++i) {
+          content::WebContents* contents =
+              AgentWindow()->GetTabStripModel()->GetWebContentsAt(tabs - 1 + i);
+          EXPECT_TRUE(AgentPage::FromWebContents(contents));
+          EXPECT_TRUE(
+              spaces::SpaceBrowserService::IsAgentHeldContents(contents));
+        }
+        for (const std::string& page : ListedPages(*client_)) {
+          if (page != opener) {
+            EXPECT_EQ("applied", Field(Run(*client_, "page.close",
+                                           base::DictValue(), page),
+                                       "status"));
+          }
+        }
+        ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == tabs; }));
+
+        // What a ctrl or middle click asks of the browser, to a page no agent
+        // gets to: the tab says why it stayed empty.
+        content::RenderFrameHost* main = source->GetPrimaryMainFrame();
+        for (const auto disposition :
+             {ui::mojom::WindowOpenDisposition::kNewBackgroundTab,
+              ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+              ui::mojom::WindowOpenDisposition::kCurrentTab}) {
+          SCOPED_TRACE(static_cast<int>(disposition));
+          const bool same = disposition == ui::mojom::WindowOpenDisposition::kCurrentTab;
+          content::OpenURLParams params(
+              GURL(same ? Url("/tabs") : "https://passwords.google.com/"),
+              content::Referrer(), disposition, ui::PAGE_TRANSITION_LINK,
+              /*is_renderer_initiated=*/true);
+          params.user_gesture = true;
+          params.initiator_origin = main->GetLastCommittedOrigin();
+          params.initiator_frame_token = main->GetFrameToken();
+          params.initiator_process_id =
+              main->GetProcess()->GetID().GetUnsafeValue();
+          params.source_site_instance = main->GetSiteInstance();
+          params.source_render_process_id =
+              main->GetProcess()->GetID().GetUnsafeValue();
+          params.source_render_frame_id = main->GetRoutingID();
+          source->OpenURL(params, /*navigation_handle_callback=*/{});
+          // Nothing is shown for a load in the same tab either.
+          EXPECT_FALSE(AgentWindowIsVisible());
+          if (same) {
+            ASSERT_TRUE(content::WaitForLoadStop(source));
+            continue;
+          }
+          ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() > tabs; }));
+          // Said once, by the first listing that has the tab.
+          std::string opened;
+          std::string said;
+          EXPECT_TRUE(base::test::RunUntil([&] {
+            const base::DictValue receipt = Run(*client_, "pages.list");
+            const base::ListValue* pages =
+                receipt.FindListByDottedPath("result.pages");
+            for (const base::Value& page : *pages) {
+              if (Field(page.GetDict(), "pageId") != opener) {
+                opened = Field(page.GetDict(), "pageId");
+                said = Field(page.GetDict(), "refused");
+              }
+            }
+            return !said.empty();
+          }));
+          EXPECT_EQ("not_for_agents", said);
+          content::WebContents* contents =
+              AgentWindow()->GetTabStripModel()->GetWebContentsAt(Tabs() - 1);
+          EXPECT_TRUE(contents->GetLastCommittedURL().is_empty() ||
+                      contents->GetLastCommittedURL().IsAboutBlank())
+              << contents->GetLastCommittedURL();
+          EXPECT_EQ("applied", Field(Run(*client_, "page.close",
+                                         base::DictValue(), opened),
+                                     "status"));
+          ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == tabs; }));
+        }
+
+        // A new tab that is sent on to such a page.
+        Look();
+        ASSERT_TRUE(content::ExecJs(
+            source, "document.querySelector('a').href = '/vault'"));
+        const std::string redirected = Opened(Click("New tab"));
+        ASSERT_FALSE(redirected.empty());
+        std::string said;
+        EXPECT_TRUE(base::test::RunUntil([&] {
+          said = Field(ListedPage(*client_, redirected), "refused");
+          return !said.empty();
+        }));
+        EXPECT_EQ("not_for_agents", said);
+        EXPECT_EQ("applied", Field(Run(*client_, "page.close",
+                                       base::DictValue(), redirected),
+                                   "status"));
+        ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == tabs; }));
+      }));
+}
+
+// A visit of the person to the agent's Space does not make its pages theirs:
+// until they use a page, it raises and opens nothing on screen.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, APageTheAgentLeftStaysTheAgents) {
+  Start("/tabs");
+  BrowserWindowInterface* agent = AgentWindow();
+  content::WebContents* contents = AgentContents();
+  switcher()->SwitchTo(agent);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return switcher()->visible_space() == agent; }));
+  switcher()->SwitchTo(browser());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !agent->GetWindow()->IsVisible(); }));
+  client_->stream.reset();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !spaces::SpaceBrowserService::IsAgentOnlyWindow(agent);
+  }));
+  EXPECT_TRUE(spaces::SpaceBrowserService::IsAgentHeldContents(contents));
+  EXPECT_TRUE(spaces::SpaceBrowserService::IsAgentsPage(contents));
+
+  const size_t windows = GlobalBrowserCollection::GetInstance()->GetSize();
+  views::AnyWidgetObserver widgets{views::test::AnyWidgetTestPasskey()};
+  std::vector<std::string> shown;
+  widgets.set_shown_callback(base::BindLambdaForTesting(
+      [&](views::Widget* widget) { shown.push_back(widget->GetName()); }));
+  ASSERT_TRUE(content::ExecJs(contents, R"JS(
+      setTimeout(() => {
+        window.open('/popped', 'p', 'popup,width=300,height=200');
+        window.focus();
+        log.push('answered ' + confirm('Still?'));
+      }, 100))JS"));
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return content::EvalJs(contents, "log.includes('answered false')",
+                           content::EXECUTE_SCRIPT_NO_USER_GESTURE)
+        .ExtractBool();
+  }));
+  EXPECT_EQ(windows, GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_FALSE(agent->GetWindow()->IsVisible());
+  EXPECT_EQ(browser(), switcher()->visible_space());
+  EXPECT_EQ(std::vector<std::string>(), shown);
+
+  // Once the person uses it, it is theirs.
+  switcher()->SwitchTo(agent);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return switcher()->visible_space() == agent; }));
+  agent->GetTabStripModel()->ActivateTabAt(
+      agent->GetTabStripModel()->GetIndexOfWebContents(contents));
+  content::WaitForCopyableViewInWebContents(contents);
+  content::SimulateMouseClick(contents, /*modifiers=*/0,
+                              blink::WebMouseEvent::Button::kLeft);
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return !spaces::SpaceBrowserService::IsAgentsPage(contents);
+  }));
+  switcher()->SwitchTo(browser());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !agent->GetWindow()->IsVisible(); }));
+  EXPECT_FALSE(spaces::SpaceBrowserService::IsAgentHeldContents(contents));
+}
+
+// An agent chooses no certificate, and none is sent or refused for the person:
+// they are asked when they come themselves.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, ChoosesNoClientCertificate) {
+  ProfileNetworkContextServiceFactory::GetForContext(browser()->GetProfile())
+      ->set_client_cert_store_factory_for_testing(
+          base::BindRepeating(&OneCertificate));
+  int asked = 0;
+  SetShowSSLClientCertificateSelectorHookForTest(base::BindLambdaForTesting(
+      [&](content::WebContents*, net::SSLCertRequestInfo*,
+          net::ClientCertIdentityList,
+          std::unique_ptr<content::ClientCertificateDelegate>) {
+        ++asked;
+        return base::OnceClosure();
+      }));
+  net::EmbeddedTestServer https(net::EmbeddedTestServer::TYPE_HTTPS);
+  net::SSLServerConfig config;
+  config.client_cert_type =
+      net::SSLServerConfig::ClientCertType::OPTIONAL_CLIENT_CERT;
+  https.SetSSLConfig(net::EmbeddedTestServer::CERT_OK, config);
+  https.RegisterRequestHandler(base::BindRepeating(&ServePages));
+  ASSERT_TRUE(https.Start());
+
+  Allow(browser()->GetProfile()->GetPath(), true);
+  Start("/tabs");
+  const base::DictValue gone =
+      Run(*client_, "page.goto",
+          Param("url", https.GetURL("/title1.html").spec()), page_);
+  EXPECT_EQ("client_certificate", Reason(gone)) << Text(gone);
+  // A new tab says it in its listing.
+  const std::string tab =
+      Open(*client_, https.GetURL("/title2.html").spec());
+  std::string said;
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    said = Field(ListedPage(*client_, tab), "refused");
+    return !said.empty();
+  }));
+  EXPECT_EQ("client_certificate", said);
+  EXPECT_EQ(0, asked);
+  // The person is still asked, in their own tab.
+  ui_test_utils::NavigateToURLWithDisposition(
+      browser(), https.GetURL("/title2.html"),
+      ui::mojom::WindowOpenDisposition::kCurrentTab, ui_test_utils::BROWSER_TEST_NO_WAIT);
+  EXPECT_TRUE(base::test::RunUntil([&] { return asked == 1; }));
+  SetShowSSLClientCertificateSelectorHookForTest({});
+}
+
+// The page's own offer to install it shows no dialog.
+IN_PROC_BROWSER_TEST_F(AgentTabsTest, InstallsNothingThePageOffers) {
+  net::EmbeddedTestServer site;
+  site.ServeFilesFromSourceDirectory("chrome/test/data");
+  ASSERT_TRUE(site.Start());
+  Start("/tabs");
+  ASSERT_EQ("applied",
+            Field(Run(*client_, "page.goto",
+                      Param("url", site.GetURL("/banners/manifest_test_page.html"
+                                               "?action=stash_event")
+                                       .spec()),
+                      page_),
+                  "status"));
+  ASSERT_TRUE(Waits("typeof stashedEvent !== 'undefined' && !!stashedEvent"));
+  views::AnyWidgetObserver widgets{views::test::AnyWidgetTestPasskey()};
+  std::vector<std::string> shown;
+  widgets.set_shown_callback(base::BindLambdaForTesting(
+      [&](views::Widget* widget) { shown.push_back(widget->GetName()); }));
+  // Not waited for: the promise is answered by a dialog that never comes.
+  ASSERT_TRUE(content::ExecJs(AgentContents(), "void stashedEvent.prompt()"));
+  std::string said;
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    said = Field(ListedPage(*client_, page_), "refused");
+    return !said.empty();
+  }));
+  EXPECT_EQ("install", said);
+  EXPECT_EQ(std::vector<std::string>(), shown);
+  EXPECT_FALSE(AgentWindowIsVisible());
+}
+
+// An installed app that opens its own links takes none from an agent's page:
+// its window would open on the person's screen.
+class AgentCaptureTest : public AgentTabsTest {
+ public:
+  // An app is only captured into once it is installed with the system, which
+  // this stands in for.
+  void SetUpOnMainThread() override {
+    AgentTabsTest::SetUpOnMainThread();
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    os_integration_.emplace();
+  }
+  void TearDownOnMainThread() override {
+    {
+      base::ScopedAllowBlockingForTesting allow_blocking;
+      os_integration_.reset();
+    }
+    AgentTabsTest::TearDownOnMainThread();
+  }
+
+  AgentCaptureTest() {
+    features_.InitWithFeaturesAndParameters(
+        apps::test::GetFeaturesToEnableLinkCapturingUX(
+            apps::test::LinkCapturingFeatureVersion::kV2DefaultOn),
+        {});
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+  std::optional<web_app::OsIntegrationTestOverrideBlockingRegistration>
+      os_integration_;
 };
 
-IN_PROC_BROWSER_TEST_F(AgentActionsTest, ConfirmCanBeAnsweredLater) {
-  Start();
-  const std::string confirm = Ref("Delete");
-  for (const char* window : {"never shown", "shown and hidden"}) {
-    if (std::string(window) != "never shown") {
-      ShowAndHide();
-    }
-    HeldDialogs dialogs;
-    content::WebContents* contents = AgentContents();
-    content::WebContentsDelegate* before = contents->GetDelegate();
-    contents->SetDelegate(&dialogs);
-    const std::string envelope =
-        ActEnvelope("page.element_click", Target(confirm));
-    TestConnection click(service()->socket_path());
-    click.Send(BuildRequest("POST", "/product/commands", client_->token,
-                            envelope));
-    ASSERT_TRUE(base::test::RunUntil([&] { return !!dialogs.callback_; }));
-    EXPECT_EQ(u"Delete?", dialogs.message_);
-    // The page waits, and so does the answer to the click.
-    base::PlatformThread::Sleep(base::Milliseconds(500));
-    std::move(dialogs.callback_).Run(true, std::u16string());
-    const base::DictValue answer =
-        OffThread([&] { return click.ReadResponse(); }).Dict();
-    EXPECT_EQ("applied", Field(answer, "status")) << Text(answer);
-    EXPECT_TRUE(Waits("log.includes('answer true')"));
-    ASSERT_TRUE(content::ExecJs(contents, "log.length = 0"));
-    contents->SetDelegate(before);
-    LOG(INFO) << "STEP0|confirm|" << window << "|answered later";
+IN_PROC_BROWSER_TEST_F(AgentCaptureTest, AnInstalledAppTakesNoLinkOfTheAgents) {
+  Profile* profile = browser()->GetProfile();
+  const GURL app = embedded_test_server()->GetURL("app.test", "/title1.html");
+  const webapps::AppId app_id =
+      web_app::test::InstallDummyWebApp(profile, "Booker", app);
+  ASSERT_TRUE(apps::test::EnableLinkCapturingByUser(profile, app_id)
+                  .has_value());
+  apps::AppReadinessWaiter(profile, app_id).Await();
+  auto windows = [] {
+    return GlobalBrowserCollection::GetInstance()->GetSize();
+  };
+  const std::string open =
+      content::JsReplace("window.open($1, '_blank', 'noopener')", app);
+
+  // The person's own link does open the app, so the setup can.
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), GURL(Url("/title2.html"))));
+  const size_t before = windows();
+  ASSERT_TRUE(content::ExecJs(
+      browser()->GetTabStripModel()->GetActiveWebContents(), open));
+  ASSERT_TRUE(base::test::RunUntil([&] { return windows() == before + 1; }));
+
+  Allow(profile->GetPath(), true);
+  Start("/tabs");
+  const GURL sent_on = embedded_test_server()->GetURL(
+      "/server-redirect?" + app.spec());
+  content::WebContents* source = AgentContents();
+  const size_t with_agent = windows();
+  views::AnyWidgetObserver widgets{views::test::AnyWidgetTestPasskey()};
+  std::vector<std::string> shown;
+  widgets.set_shown_callback(base::BindLambdaForTesting(
+      [&](views::Widget* widget) { shown.push_back(widget->GetName()); }));
+  int tabs = 1;
+  for (const std::string& script :
+       {open,
+        content::JsReplace("window.open($1)", app),
+        content::JsReplace("const a = document.querySelector('a[rel=noopener]');"
+                           "a.href = $1; a.click()",
+                           app),
+        content::JsReplace("window.open($1, '_blank', 'noopener')", sent_on)}) {
+    SCOPED_TRACE(script);
+    ASSERT_TRUE(content::ExecJs(source, script));
+    ++tabs;
+    ASSERT_TRUE(base::test::RunUntil([&] { return Tabs() == tabs; }));
+    content::WebContents* opened =
+        AgentWindow()->GetTabStripModel()->GetWebContentsAt(tabs - 1);
+    EXPECT_TRUE(content::WaitForLoadStop(opened));
+    EXPECT_EQ(app, opened->GetLastCommittedURL());
+    EXPECT_EQ(with_agent, windows());
+    EXPECT_FALSE(AgentWindowIsVisible());
   }
+  EXPECT_EQ(std::vector<std::string>(), shown);
 }
 
 }  // namespace

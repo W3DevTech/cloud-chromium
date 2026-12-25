@@ -8,6 +8,9 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/i18n/number_formatting.h"
+#include "base/i18n/time_formatting.h"
+#include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
@@ -81,11 +84,17 @@ void CloudLocalAgentHandler::RegisterMessages() {
       "cloudLocalAgentSetProfileAllowed",
       base::BindRepeating(&CloudLocalAgentHandler::HandleSetProfileAllowed,
                           base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
+      "cloudLocalAgentClearActivity",
+      base::BindRepeating(&CloudLocalAgentHandler::HandleClearActivity,
+                          base::Unretained(this)));
 }
 
 void CloudLocalAgentHandler::OnJavascriptAllowed() {
   if (LocalAgentService* service = LocalAgentService::Get()) {
     subscription_ = service->RegisterOnChanged(base::BindRepeating(
+        &CloudLocalAgentHandler::FireState, base::Unretained(this)));
+    activity_subscription_ = service->RegisterOnActivity(base::BindRepeating(
         &CloudLocalAgentHandler::FireState, base::Unretained(this)));
   }
   if (ProfileManager* manager = g_browser_process->profile_manager()) {
@@ -95,6 +104,7 @@ void CloudLocalAgentHandler::OnJavascriptAllowed() {
 
 void CloudLocalAgentHandler::OnJavascriptDisallowed() {
   subscription_ = {};
+  activity_subscription_ = {};
   profiles_observation_.Reset();
 }
 
@@ -130,6 +140,18 @@ void CloudLocalAgentHandler::HandleSetProfileAllowed(
                 .GetProfileAttributesWithPath(profile.path)) {
       entry->SetLocalAgentsAllowed(allowed);
     }
+  }
+  FireState();
+}
+
+void CloudLocalAgentHandler::HandleClearActivity(const base::ListValue&) {
+  AllowJavascript();
+  if (cloud_chrome::spaces::SpaceBrowserService::IsAgentHeldContents(
+          web_ui()->GetWebContents())) {
+    return;
+  }
+  if (LocalAgentService* service = LocalAgentService::Get()) {
+    service->ClearActivity();
   }
   FireState();
 }
@@ -221,6 +243,35 @@ base::DictValue CloudLocalAgentHandler::BuildState() {
     }
   }
   state.Set("status", status);
+  base::ListValue activity;
+  // Not for a guest, who may see nothing of the owner's profiles.
+  if (service && !Profile::FromWebUI(web_ui())->IsGuestSession()) {
+    const base::Time today = base::Time::Now().LocalMidnight();
+    for (auto it = service->activity().rbegin();
+         it != service->activity().rend(); ++it) {
+      // Each part isolated: a right-to-left name must not reorder the others.
+      std::u16string where;
+      for (const std::u16string* part : {&it->task, &it->profile, &it->site}) {
+        if (!part->empty()) {
+          base::StrAppend(&where, {where.empty() ? u"" : u" \u00b7 ", u"\u2068",
+                                   *part, u"\u2069"});
+        }
+      }
+      std::u16string what = it->what;
+      if (it->count > 1) {
+        base::StrAppend(&what,
+                        {u" (", base::FormatNumber(it->count), u" times)"});
+      }
+      activity.Append(
+          base::DictValue()
+              .Set("time", it->time.LocalMidnight() == today
+                               ? base::TimeFormatTimeOfDay(it->time)
+                               : base::TimeFormatShortDateAndTime(it->time))
+              .Set("what", what)
+              .Set("where", where));
+    }
+  }
+  state.Set("activity", std::move(activity));
   return state;
 }
 

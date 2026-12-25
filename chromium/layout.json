@@ -244,7 +244,7 @@
     },
     {
       "name": "0880-agent-actions.patch",
-      "description": "What an agent clicking and typing needs: the renderer class and its interface to the browser, focus emulation from the renderer, and no popup, dialog, chooser, suggestion list, print preview, tooltip or full screen on the person's screen from a page an agent holds. Their other changes share files with patches 0400, 0500, 0850 and 0860 and stay there. Signing in: what holds a typed or saved password in its address or title stays out of history, synced tabs and saved sessions, and nothing from an agent's tab is offered for saving.",
+      "description": "What an agent clicking and typing needs: the renderer class and its interface to the browser, focus emulation from the renderer, a full frame rate for a held page although nothing draws it, and no popup, dialog, chooser, suggestion list, print preview, tooltip or full screen on the person's screen from a page an agent holds. Their other changes share files with patches 0400, 0500, 0850 and 0860 and stay there. Signing in: what holds a typed or saved password in its address or title stays out of history, synced tabs and saved sessions, and nothing from an agent's tab is offered for saving. A page of an agent's tab opens tabs in the same window without showing it; its dialogs wait for the agent; its payment sheet, screen picker, device chooser, clipboard, eyedropper and picture-in-picture are refused. Nor does such a page reach the person through an installed web app: its links are not captured, and it cannot install one.",
       "paths": [
         "chrome/common/BUILD.gn",
         "chrome/renderer/BUILD.gn",
@@ -275,7 +275,26 @@
         "chrome/browser/ui/exclusive_access/fullscreen_controller.cc",
         "chrome/browser/ui/javascript_dialogs/javascript_tab_modal_dialog_manager_delegate_desktop.cc",
         "ui/views/corewm/tooltip_controller.cc",
-        "ui/views/corewm/tooltip_controller_unittest.cc"
+        "ui/views/corewm/tooltip_controller_unittest.cc",
+        "chrome/browser/media/webrtc/BUILD.gn",
+        "chrome/browser/media/webrtc/display_media_access_handler.cc",
+        "chrome/browser/payments/BUILD.gn",
+        "chrome/browser/payments/chrome_payment_request_delegate.cc",
+        "chrome/browser/permissions/chrome_permissions_client.h",
+        "chrome/browser/ui/browser_web_contents_delegate/BUILD.gn",
+        "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc",
+        "chrome/browser/ui/views/permissions/BUILD.gn",
+        "chrome/browser/ui/views/permissions/chooser_bubble_ui.cc",
+        "components/permissions/permission_context_base.cc",
+        "components/permissions/permissions_client.cc",
+        "components/permissions/permissions_client.h",
+        "content/browser/renderer_host/clipboard_host_impl.cc",
+        "chrome/browser/ui/web_applications/BUILD.gn",
+        "chrome/browser/ui/web_applications/navigation_capturing_process.cc",
+        "chrome/browser/banners/BUILD.gn",
+        "chrome/browser/banners/app_banner_manager_desktop.cc",
+        "chrome/browser/web_applications/BUILD.gn",
+        "chrome/browser/web_applications/web_install_service_impl.cc"
       ]
     }
   ]

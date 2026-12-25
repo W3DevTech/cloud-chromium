@@ -1,6 +1,38 @@
-# Agents that click, type and sign in (steps 1a, 1b, 1c)
+# Agents that work in your browser
 
-Status 2026-12-25: works on Linux. Step 1a is committed (92766f9), signing in (1b and 1c) is not. Nothing is released. The design is in [DESIGN.md](DESIGN.md), what differs from it in its section 12, tool details in `apps/cli/docs/mcp.md`. New tabs, pop-up sign-in, answering dialogs and the activity list are later steps.
+Status 2026-12-26: works on Linux, tried on local test sites and eight public ones. Steps 0 to 1c are committed (92766f9, 2b67d72); steps 2, 3 and the final fixes are not. Nothing is released. The design is in [DESIGN.md](DESIGN.md), what differs from it in its section 12, and every tool in `apps/cli/docs/mcp.md`.
+
+An agent program on your computer, such as Claude Code, gets a Space of its own in your running browser and does a whole job there: open pages, click, type, sign in, send. You keep working in your own window.
+
+## Set it up
+
+1. Restart the browser on the new build.
+2. Build the agent tool: `bun run build:mcp` writes `dist/cloudchromium-mcp.mjs`. Always use the tool and the browser from the same build.
+3. In `chrome://settings/labs`, turn on "Let agents on this computer use the browser". Then turn on the profile agents may use, and confirm. With no profile on, an agent gets an empty one without your sign-ins.
+4. Add the tool to your agent program, as the same user the browser runs as:
+
+   ```sh
+   claude mcp add cloudchromium -- node /data/code/cloud-chromium/dist/cloudchromium-mcp.mjs mcp --local
+   ```
+
+   With more than one CloudChromium running, add `--browser <id>` at the end; without it the tool lists the ids. Codex and other programs are in `apps/cli/docs/mcp.md`.
+   An agent program that runs as another user, such as root on the build machine, has to start the tool as the browser's user (1003 is the number of `desktop`):
+
+   ```sh
+   claude mcp add cloudchromium -- runuser -u desktop -- env HOME=/home/desktop XDG_RUNTIME_DIR=/run/user/1003 /usr/bin/node /data/code/cloud-chromium/dist/cloudchromium-mcp.mjs mcp --local
+   ```
+5. Restart the agent program and ask, for example: "Look up Ada Lovelace on Wikipedia in my browser and tell me when she was born."
+
+What the calls look like. Refs such as `e12` come from `page_snapshot`.
+
+| To see | Calls |
+|---|---|
+| A search | `task_create {"name":"Look up"}`, `page_open {"url":"https://en.wikipedia.org/"}`, `page_snapshot {}`, `type {"ref":"e12","text":"Tim Berners-Lee","submit":true}` |
+| Your sign-ins | `task_create {"name":"Mail","profile":"Work"}`, then as above on a site where Work is signed in |
+| Sign in with a saved login | `page_open` a sign-in page, `page_snapshot`, `sign_in {"usernameRef":"e5","passwordRef":"e7","reason":"To see the order"}`, then `click` the sign-in button |
+| The card | The same on a site with nothing saved. Fill in the card, then `secret_status {"waitSeconds":60}`, `page_snapshot`, `sign_in` again |
+| A code | `ask_secret {"codeRefs":["e9"],"reason":"The site sent a code"}`, `secret_status`, `fill_secret` with the reference |
+| Take over | Open the agent's Space from the Spaces button while it types, press Take over, then Hand back |
 
 ## What works now
 
@@ -15,23 +47,63 @@ Status 2026-12-25: works on Linux. Step 1a is committed (92766f9), signing in (1
 - **Codes** are asked for the same way and work once. Old and new password are two questions.
 - **Don't sign in** ends the matter for that task. **x** puts the card away and leaves a dot on the Spaces button; **Type it** in the Spaces overview brings it back.
 - **Closed to agents:** browser settings, password pages, the web store, the CloudChromium account page, files on disk, and links or redirects to them.
-- **Told, not shown:** new tabs, pop-ups, pickers, downloads, files, `mailto:` links, sign-in boxes. An alert is closed, and a confirm gets "no". The agent is told of each.
+- **New tabs and pop-ups** open as tabs in the agent's Space, at most 20, also a pop-up that signs in with another provider.
+- **Alert, confirm and prompt** wait for the agent's answer, for 60 seconds.
+- **Told, not shown:** pickers, screen sharing, payment sheets, your clipboard, device choosers, downloads, files, `mailto:` links, sign-in boxes. Also client certificates and installing web apps, and an installed app does not take a link of an agent's page. They are refused and the agent is told of each.
+- **What agents did** is listed in Settings > Labs > Local agents: the last 500 lines, until the browser closes, with a button to delete it. Reading, scrolling and the text agents type are not listed. What was stopped half way reads "tried to". Pictures: `shots/activity-*.png`.
+- **A visit to an agent's Space** does not make its pages yours: until you click or type in one, it opens, raises and asks nothing on your screen.
+- **Pages keep their pace** in a Space nobody sees: an animation takes as long as in your own window, drawn with fewer pictures (about 15 a second).
 - An old agent tool with a new browser, or the other way round, stops with a message about versions.
 
-## Try it
+## Public sites, tried 2026-12-26
 
-1. Restart the browser on the new build, run `bun run build:mcp`, and restart the agent program.
-2. In `chrome://settings/labs`, turn on "Let agents on this computer use the browser", then a profile, and confirm.
-3. Ask in words, or use these calls. Refs such as `e12` come from `page_snapshot`.
+The final build ran as `desktop` in a private Sway with a throwaway profile. A script called the real MCP file. No account, nothing sent, nothing put in a basket. The Space was not shown while the agent worked. Pictures 36 to 43 in [e2e-real-sites/](e2e-real-sites/).
 
-| To see | Calls |
+| Site | Job | Result |
+|---|---|---|
+| Wikipedia | Search four people, read a birth date, open an article and the menu | Works. At first two of three searches failed, because the page replaces its search box while you type; fixed, then four of four. The end of a very long article cannot be read |
+| Hacker News | Open and read a discussion, search | Works. Paragraphs were cut at 160 characters; they are whole now |
+| MDN | Search `requestAnimationFrame` and read the page | Works |
+| GitHub | Look through the issues of a public project, search, read one | Works |
+| Euronews | "Continue without agreeing" in the cookie notice, open and read an article | Works |
+| Thomann (shop) | Reject cookies, search, sort by price, open a product, look at the empty basket | Works. The long result list needs `maxLines` 1000 |
+| The Guardian | Read the front page and an article | Reading by address works, clicking does not: its "accept or pay" notice is a frame of another site, which agents can neither read nor click. The agent is told so |
+| IKEA | Open the home page | Refused by the site's robot protection. Not worked around |
+
+## Your window stays yours, checked on local https sites
+
+The Space was never shown, then shown once by a visit; you typed in your own window all the time.
+
+| Check | Result | Pictures |
+|---|---|---|
+| Link in a new tab, `window.open`, alert, confirm (no and yes), prompt, leaving a page, pop-up sign-in with another provider and a saved login | All done, the first page is signed in. 399 of 399 characters you typed arrived | 09, 10, 44, 45 |
+| The same after a visit | 397 of 397 | 14 to 16, 47 to 49 |
+| Pop-up sign-in with nothing saved | The card appears, you keep typing (248 of 248); F6, type, Enter signs in | 11, 11b, 11c, 26, 46 |
+| A page that opens 40 windows and many dialogs | One tab opened, dialogs answered one after another, 148 of 148 characters | 12, 18, 50 |
+| 21st tab | Refused with `TOO_MANY_TABS` | 27 |
+| Take over while it types, with several tabs | Typing stops, other tabs are refused too, Hand back works | 19 to 21 |
+| Take over with a confirm open | Answered "Cancel" | 22, 23 |
+| Stop with 13 and 20 tabs, and with two dialogs open | Everything ends, dialogs answered "Cancel", the agent is told | 24, 27 to 29, 31, 32 |
+| The list in Settings | 156 lines agree with what happened, with "tried to" for what was cut short. No password, no typed text. "Delete list" empties it | 34, 35, 51 |
+| Both made-up passwords | In no answer to the agent and not in the browser log | |
+| Start without a display | Ends in 0.2 s with exit code 1 and a message, no crash file; the same profile starts normally afterwards | |
+
+**Found and fixed in this check:** pages nobody sees ran at one frame a second on Wayland, so a half-second animation took 26 seconds; the replaced search box; paragraphs cut short; the unclear message for a click covered by another site's frame. Details in DESIGN section 12.
+
+## Automatic tests on the final source
+
+| Suite | Result |
 |---|---|
-| A search | `task_create {"name":"Look up"}`, `page_open {"url":"https://en.wikipedia.org/"}`, `page_snapshot {}`, `type {"ref":"e12","text":"Tim Berners-Lee","submit":true}` |
-| Your sign-ins | `task_create {"name":"Mail","profile":"Work"}`, then as above on a site where Work is signed in |
-| Sign in with a saved login | `page_open` a sign-in page, `page_snapshot`, `sign_in {"usernameRef":"e5","passwordRef":"e7","reason":"To see the order"}`, then `click` the sign-in button |
-| The card | The same on a site with nothing saved. Fill in the card, then `secret_status {"waitSeconds":60}`, `page_snapshot`, `sign_in` again |
-| A code | `ask_secret {"codeRefs":["e9"],"reason":"The site sent a code"}`, `secret_status`, `fill_secret` with the reference |
-| Take over | Open the agent's Space from the Spaces button while it types, press Take over, then Hand back |
+| Agent browser tests | 174 passed |
+| Spaces, cloud, automation | 282 passed, 3 skipped |
+| Unit tests | 487 passed |
+| Link capturing | 153 passed, 4 skipped |
+| Web app install, app banners, client certificates | 277 passed, 1 skipped |
+| Dialogs and settings | 171 passed, 9 failed, all known: 8 `AccountSettingsPagePixelBrowserTest` wait for a page this fork replaces, and `ShowEditProfileBrowserTest.OpensDialogOrSettingsPage/SettingsPage`, which this work does not touch (not run on a build without it) |
+| `bun test ./services ./packages ./apps/cli ./tests/integration` | 958 passed, 257 skipped, 1 failed: the site build, because a font package is not installed here |
+| `tests/integration/local-agent-e2e.ts` on X11; `bun run typecheck` | Passed; clean |
+
+The `CloudAccount*` tests can fail when another program holds port 49152, which the sign-in of the browser itself also needs. 16 did in one round and passed in the next.
 
 ## Signing in, checked in the real browser
 
@@ -84,9 +156,6 @@ The final Linux build ran as `desktop` in a private Sway with a throwaway folder
 | Stop at character 75 of 200 | Last page event 0.35 s after the press | 23, 24 |
 | Switch off at character 76 of 200 | Last page event 0.36 s after the press; profile gone for the agent | 25 to 28 |
 
-**Automatic tests of 1b and 1c on the final build** (2026-12-25): agent browser tests 163, Spaces, cloud, command bar, find bar and full screen 313, keyboard and focus order 51, all passing; password manager, history, restore and autofill 742 of 748 (6 failures known from before: two `AppSessionRestoreTest`, four `HistorySyncOptinNotShownWhenSyncManaged`); unit tests 296 and 487. TypeScript: 931 passed, 257 skipped, 1 failed (the site build, as below); type check clean.
-
-**Automatic tests of 1a.** Browser tests: agents 121, Spaces and cloud 199, dialogs, files, full screen, sign-in box, downloads, pickers and restore 683, with one failure that was there before (`DownloadTest.DownloadErrorReadonlyFolder`). The agent action tests also passed on Wayland (32). Unit tests: 479, and 73 for tooltips. TypeScript: 895 passed, 257 skipped, 1 failed: the site build does not find `@fontsource-variable/red-hat-display`, which is in `apps/site/package.json` but not installed here (`bun install`).
 
 **Found and fixed in this check**
 
@@ -94,17 +163,31 @@ The final Linux build ran as `desktop` in a private Sway with a throwaway folder
 - A `mailto:` link replaced the agent's page with an error. Folder pickers and small video windows opened on your screen.
 - A form sent just before the agent finished was cancelled.
 
-## Not tested, or not good yet
+## Not tested
 
-- **Signing in on real sites:** none tried. Not tried in the real browser either: asking who is there before a saved password is used, "Use the password saved for other", the 8 hours, a certificate error, two profiles switched on, right-to-left and large text, a screen reader. There are no automatic tests either for right-to-left, large text, the screen reader and the button "Use the password saved for other".
-- **Five fills of one password in 10 minutes** are the limit for all agents together, also when each one worked. Then the agent is told `TOO_MANY_TRIES`.
-- **Sites:** no real site with an account. The signed-in site, shop and booking were local pages. Pages with embedded frames from other sites (payment, sign-in) are out of reach.
-- **Systems:** only Linux, in Sway. No macOS build, no GNOME or KDE. X11 only in automatic tests.
-- **Old browser with the new tool:** tried against a stand-in, because no old build exists.
-- **Screen sharing:** a page that asks for it opens the "Choose what to share" box inside the agent's Space. You see it only on a visit, and the page waits.
-- **Hiding has limits:** a password shown changed, split or in a picture is not found, and nothing is remembered after the browser closes. The favicon store, top sites, address bar shortcuts and the HTTP cache are not cleaned.
-- Without a display the browser crashes on start instead of ending with its message (`LocalAgentService::Shutdown`). It was so before this work.
-- The picture of an agent's Space in the overview can be one page behind.
+- **Real sites with an account.** None: no sign-in, order or message on a real site.
+- **Systems.** Only Linux in Sway by hand. X11 only by automatic tests. No macOS build, no GNOME or KDE.
+- **Sign-in extras in the real browser:** asking who is there before a saved password is used, "Use the password saved for other", the 8 hours, a certificate error, two profiles switched on, right-to-left and large text, a screen reader. The last three and that button have no automatic test either.
+- **An old browser with the new tool:** tried against a stand-in only.
+
+## Known gaps
+
+- **Frames of other sites** cannot be read or clicked: some cookie notices, payment and sign-in frames. The agent can open a page by address or ask you to take over.
+- **Very long pages** are read only up to 2,048 elements.
+- **Robot protection** refuses the browser on some sites. Agents do not get around it.
+- **Finished agent Spaces stay open** until you close them, and there can be 12 Spaces in all.
+- **"5 agents are connected" in Settings counts tasks.** One program with two open tasks counts as two.
+- **When you visit a Space**, you see the tab opened last, not always the one the agent works in, and a dialog that waits for the agent is not shown to you. The picture in the overview can be one page behind.
+- **Five fills of one password in 10 minutes** without a sign-in seen to work end with `TOO_MANY_TRIES`, so that the account is not locked.
+- **Hiding passwords has limits:** one shown changed, split or in a picture is not found, and nothing is remembered after the browser closes. Favicon store, top sites, address bar shortcuts and the HTTP cache are not cleaned.
+- **Work in the background costs power:** eight agent Spaces used about a quarter of one core without a graphics card, and a page that never stops moving adds about a tenth.
+
+## What comes later
+
+1. With the release: change the sentence on the home page that says agents cannot click or type (`apps/site/src/components/home/AgentDemo.astro`).
+2. Step 4: payment, sign-in and cookie frames of other sites, then card numbers.
+3. Step 5: uploading files, then downloads.
+4. Each its own decision: screenshots, new passwords made by the browser, saved cards and addresses, a list kept on disk.
 
 ## For the next parts
 
@@ -113,8 +196,8 @@ The final Linux build ran as `desktop` in a private Sway with a throwaway folder
 - **Hide list:** it belongs to the profile and outlives the session. When it is full, a look is refused (`too_many_passwords`); do not drop old values.
 - **The switch key** is `cloud_chrome_local_agents_can_act`.
 - **Ending:** `ReleaseTabs(session, stop_loads)`: only an agent that finishes by itself keeps its loads. Stop and the switch also drop secrets.
-- **New tabs and pop-up sign-in:** a tab that opens must become a held tab (`IsAgentHeldContents`) before its first load, or it gets save bubbles, filling on load, and its address in history and session files. References and hiding go by profile and site, so they work there without more. A question belongs to page, frame and document: closing or reloading that page withdraws it, so do not reload the opener while the pop-up is open.
+- **New tabs and pop-up sign-in** (built): a tab that opens must become a held tab (`IsAgentHeldContents`) before its first load, or it gets save bubbles, filling on load, and its address in history and session files. References and hiding go by profile and site, so they work there without more. A question belongs to page, frame and document: closing or reloading that page withdraws it, so do not reload the opener while the pop-up is open.
 - **Dialogs:** text of `alert`, `confirm` and `prompt` can repeat a password; pass it through the hide list, as snapshots and answers do.
-- **Activity list:** `AgentSignIn` is the one place that fills, asks and is refused. Record site, account and time there, never the value or the reference.
+- **Activity list:** `LocalAgentService::Record` is the one way in; a command that reached the page is listed by `FinishRunning`. A new command sets `RunningCommand::did` before it sends anything, never with a value, a reference or a page's message.
 - **Another card or notice** that asks for a key needs its place in the F6 order (`BrowserView::RotatePaneFocusFromView`), with a test that counts the presses.
 - **Test it in the real browser on Wayland, after a visit to the Space.** That state found every serious bug of this step.

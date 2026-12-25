@@ -135,6 +135,9 @@ class AgentPage final : public content::WebContentsObserver,
   content::RenderFrameHost* FrameOfDocument(const std::string& token) const;
 
   void Look(size_t max_nodes, automation::SnapshotBuilder::Callback callback);
+  // What the last look called `ref`, with secrets already hidden. Empty when it
+  // did not have it.
+  std::string NameOf(const std::string& ref) const;
   // `callback` gets null when the frame went away without an answer.
   void Act(content::RenderFrameHost* frame,
            mojom::AgentActionPtr action,
@@ -164,6 +167,8 @@ class AgentPage final : public content::WebContentsObserver,
   base::ScopedClosureRunner capture_;
   std::set<uint64_t> generations_;
   uint64_t next_look_ = 1;
+  // By ref, of the last look.
+  std::map<std::string, std::string> names_;
   base::WeakPtrFactory<AgentPage> weak_factory_{this};
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();

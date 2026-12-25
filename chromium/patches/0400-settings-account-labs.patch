@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index c8b580b62400227c47a3f36b1383708f6da183f5..87a1b1bb0f88bac48a54bcb4c94c0d99c838a9b0 100644
+index c8b580b62400227c47a3f36b1383708f6da183f5..234740fc1a8705fbef8c579b0b6f937e2261dcfe 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -211,6 +211,12 @@
@@ -21,7 +21,7 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..87a1b1bb0f88bac48a54bcb4c94c0d99
      <message name="IDS_SETTINGS_CTRL_TAB_MRU" desc="Label for the checkbox which enables or disables switching between the two most recently used tabs with Ctrl+Tab.">
        Switch between two most recently used tabs with Ctrl+Tab
      </message>
-@@ -952,6 +958,222 @@
+@@ -952,6 +958,234 @@
        Please enter a shorter URL
      </message>
  
@@ -102,6 +102,18 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..87a1b1bb0f88bac48a54bcb4c94c0d99
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_CONFIRM" desc="Cloud Chromium: Button of that confirmation.">
 +      Let agents use it
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_ACTIVITY_TITLE" desc="Cloud Chromium: Title of the list of what agents did.">
++      What agents did
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_ACTIVITY_NOTE" desc="Cloud Chromium: Note under that title.">
++      The last 500 steps, until the browser closes. Reading, scrolling, passwords, codes and the text agents type are not listed.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_ACTIVITY_EMPTY" desc="Cloud Chromium: Shown in place of that list while it is empty.">
++      Nothing yet. What agents open, press and fill in appears here.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_ACTIVITY_CLEAR" desc="Cloud Chromium: Button that empties that list.">
++      Delete list
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_NONE" desc="Cloud Chromium: Status of the connection.">
 +      On. No agent is connected.
@@ -470,7 +482,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..34732757d773e34afea7d99ee77e578b
      sources += [
        "mac_system_settings_handler.cc",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..030217f1b295ad722116a55741dffe2a9f6c69db 100644
+index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..d26cd328ac6908fcf99bb1cdfbf0b369401abbd3 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -23,6 +23,7 @@
@@ -529,7 +541,7 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..030217f1b295ad722116a55741dffe2a
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1386,6 +1421,67 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1386,6 +1421,71 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
        {"performanceGeneralPageTitle",
         IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
@@ -594,10 +606,14 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..030217f1b295ad722116a55741dffe2a
 +      {"localAgentsConfirmBodyMore",
 +       IDS_SETTINGS_LOCAL_AGENTS_CONFIRM_BODY_MORE},
 +      {"localAgentsConfirm", IDS_SETTINGS_LOCAL_AGENTS_CONFIRM},
++      {"localAgentsActivityTitle", IDS_SETTINGS_LOCAL_AGENTS_ACTIVITY_TITLE},
++      {"localAgentsActivityNote", IDS_SETTINGS_LOCAL_AGENTS_ACTIVITY_NOTE},
++      {"localAgentsActivityClear", IDS_SETTINGS_LOCAL_AGENTS_ACTIVITY_CLEAR},
++      {"localAgentsActivityEmpty", IDS_SETTINGS_LOCAL_AGENTS_ACTIVITY_EMPTY},
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
        {"memorySaverModeLabel",
-@@ -1462,6 +1558,24 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1462,6 +1562,24 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"cpuPerformanceTierUltra", IDS_SETTINGS_CPU_PERFORMANCE_TIER_ULTRA},
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);

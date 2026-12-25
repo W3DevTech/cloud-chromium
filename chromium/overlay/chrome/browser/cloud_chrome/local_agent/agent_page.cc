@@ -100,7 +100,7 @@ class SecretHost : public mojom::AgentSecretHost,
 
   std::string Site() {
     return SecretHideList::SiteOf(
-        receivers_.CurrentTargetFrame().GetLastCommittedURL());
+        receivers_.CurrentTargetFrame().GetLastCommittedOrigin());
   }
 
   content::RenderFrameHostReceiverSet<mojom::AgentSecretHost> receivers_;
@@ -133,6 +133,7 @@ class AgentNavigationThrottle : public content::NavigationThrottle {
         web_contents, "not_for_agents", /*main_navigation=*/true);
     return CANCEL_AND_IGNORE;
   }
+
 };
 
 }  // namespace
@@ -561,8 +562,7 @@ void AgentPage::ClearFilledSecrets() {
 
 void AgentPage::AddSecrets(const std::vector<std::string>& values,
                            bool overflow) {
-  const std::string site =
-      SecretHideList::SiteOf(web_contents()->GetLastCommittedURL());
+  const std::string site = SecretHideList::SiteOfPage(web_contents());
   if (overflow) {
     SecretHideList::Get().MarkFull(profile_, site);
   }
@@ -679,8 +679,7 @@ void AgentPage::OnLook(size_t max_nodes,
   }
   StitchedLook look = StitchLooks(std::move(frames));
   // Before anything is cut or compared, so that neither answers a guess.
-  const std::string site =
-      SecretHideList::SiteOf(web_contents()->GetLastCommittedURL());
+  const std::string site = SecretHideList::SiteOfPage(web_contents());
   for (ui::AXNodeData& node : look.tree.nodes) {
     if (look.agent_text.contains(node.id)) {
       continue;
@@ -706,6 +705,7 @@ void AgentPage::OnLook(size_t max_nodes,
           automation::SnapshotBuilder::CrossFramePolicy::
               kSameOriginDirectDescendants,
           automation::SnapshotBuilder::Overflow::kTruncate);
+  names_.clear();
   if (result.has_value()) {
     for (automation::SnapshotBuilder::Node& node : result->nodes) {
       if (const auto it = look.refs.find(node.ref.node_id);
@@ -715,9 +715,17 @@ void AgentPage::OnLook(size_t max_nodes,
       if (look.filled.contains(node.ref.node_id)) {
         node.value = SecretHideList::kHidden;
       }
+      if (!node.agent_ref.empty() && !node.name.empty()) {
+        names_[node.agent_ref] = node.name;
+      }
     }
   }
   std::move(callback).Run(std::move(result));
+}
+
+std::string AgentPage::NameOf(const std::string& ref) const {
+  const auto it = names_.find(ref);
+  return it == names_.end() ? std::string() : it->second;
 }
 
 void AgentPage::Act(
