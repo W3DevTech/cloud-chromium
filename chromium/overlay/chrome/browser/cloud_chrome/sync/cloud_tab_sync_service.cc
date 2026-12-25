@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/cloud_chrome/local_agent/agent_secrets.h"
 #include "chrome/browser/cloud_chrome/sync/cloud_tab_sync_service.h"
 
 #include <algorithm>
@@ -384,7 +385,10 @@ std::vector<LocalSpace> CloudTabSyncService::CollectLocalSpaces(
         content::WebContents* contents = tab->GetContents();
         if (!contents ||
             Profile::FromBrowserContext(contents->GetBrowserContext()) !=
-                profile) {
+                profile ||
+            // An address or title of an agent's tab with a password in it.
+            local_agent::SecretHideList::Get().KeptOutOfRecords(
+                contents, tab->GetURL(), tab->GetTitle())) {
           continue;
         }
         space.tabs.push_back(LocalTab{.title = base::UTF16ToUTF8(tab->GetTitle()),

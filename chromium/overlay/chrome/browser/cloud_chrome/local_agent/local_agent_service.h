@@ -15,6 +15,7 @@
 
 #include "chrome/common/cloud_chrome/agent_actions.mojom-forward.h"
 #include "base/callback_list.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_sign_in.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
@@ -138,6 +139,10 @@ class LocalAgentService final : public BrowserCollectionObserver,
       const std::string& space_id) const;
   // Connected agents that have a Space in the person's profile `path`.
   size_t AgentsInProfile(const base::FilePath& path) const;
+
+  // Signing in: the references to what the person typed, and what the secure
+  // card asks and answers.
+  AgentSignIn& sign_in() { return sign_in_; }
 
   // Page commands waiting behind a running one, over all sessions.
   size_t queued_commands_for_testing() const;
@@ -292,6 +297,24 @@ class LocalAgentService final : public BrowserCollectionObserver,
   void FinishAction(const std::string& session_id,
                     uint64_t serial,
                     mojom::AgentActionResultPtr result);
+  // login.fill, secret.ask and secret.fill.
+  void RunSecret(Session& session, SecretRequest request);
+  bool IsStillRunning(const std::string& session_id, uint64_t serial) const;
+  void WillSendSecret(const std::string& session_id, uint64_t serial);
+  void OnSecretDone(const std::string& session_id,
+                    uint64_t serial,
+                    AgentSignIn::Outcome outcome);
+  void FinishSecret(const std::string& session_id,
+                    uint64_t serial,
+                    AgentSignIn::Outcome outcome);
+  // secret.get, which waits for the person without holding up the page.
+  void HandleSecretStatus(Session& session,
+                          int connection_id,
+                          const Command& command);
+  // Answers the waiting secret.get of `connection_id`, or all of them that
+  // have something to say.
+  void AnswerHeldAsk(const std::string& session_id, int connection_id);
+  void OnAsksChanged();
   // Something a tab of an agent's Space tried that the browser refused.
   // `main_navigation`: it was where the tab itself was going. `address`: what
   // it wanted to open, when that is a page an agent may open.
@@ -341,6 +364,8 @@ class LocalAgentService final : public BrowserCollectionObserver,
   base::WeakPtr<LocalAgentService> GetWeakPtr();
 
   PrefChangeRegistrar prefs_;
+  AgentSignIn sign_in_;
+  base::CallbackListSubscription asks_subscription_;
   std::unique_ptr<base::Thread> thread_;
   base::SequenceBound<LocalAgentServer> server_;
   // Tells answers of a closed server apart from those of the current one.

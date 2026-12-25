@@ -113,12 +113,19 @@ const form = `<!doctype html><title>Form</title><h1>Train form</h1>
 <label>Class <select id="cls"><option>Second</option><option>First</option></select></label><button>Send</button></form>
 <p id="out">Nothing sent</p><p><a href="/">Leave the form</a></p><div style="height: 3000px"></div>`;
 
+// Signing in: the fields only. Nothing is ever typed into them here.
+const login = `<!doctype html><title>Sign in</title><h1>Sign in</h1>
+<form onsubmit="event.preventDefault()"><label>Email <input type="email" autocomplete="username"></label>
+<label>Password <input type="password" autocomplete="current-password"></label>
+<label>Code <input autocomplete="one-time-code"></label><button>Sign in</button></form>`;
+
 const web = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   fetch: async (request) => {
     // A site that takes a second to answer.
     if (new URL(request.url).pathname === "/slow") await new Promise((done) => setTimeout(done, 1_000));
-    return new Response(new URL(request.url).pathname === "/form" ? form : page, { headers: { "content-type": "text/html" } });
+    const { pathname } = new URL(request.url);
+    return new Response(pathname === "/form" ? form : pathname === "/login" ? login : page, { headers: { "content-type": "text/html" } });
   }
 });
 let client: Client | undefined;
@@ -212,6 +219,24 @@ try {
     const grab = existsSync("/usr/bin/scrot") ? ["scrot", ["--overwrite", picture]] as const : ["import", ["-window", "root", picture]] as const;
     const taken = spawnSync(grab[0], [...grab[1]], { env: own.env, encoding: "utf8" });
     console.log(taken.status === 0 ? "  Picture of the bar and glow (look at it): " + picture : "  No picture: " + (taken.error?.message ?? taken.stderr));
+  }
+
+  // Only in the browser started here: the card would otherwise appear in the person's window.
+  if (own !== undefined) {
+    await ok("page_open", { url: url + "login" });
+    const signIn = await ok("page_snapshot");
+    const email = refOf(signIn, "\\w*field\\w*", "Email");
+    const password = refOf(signIn, "\\w*field\\w*", "Password");
+    const asked = await ok("sign_in", { usernameRef: email, passwordRef: password, reason: "End to end check" });
+    assert(asked.includes("secure card"), asked);
+    assert((await ok("secret_status", { waitSeconds: 1 })).includes("has not answered"));
+    assert((await ok("secret_status", { withdraw: true })).includes("withdrawn"));
+    passed("sign_in with nothing saved asks on the card; the question waits and is withdrawn");
+    const coded = await ok("ask_secret", { codeRefs: [refOf(signIn, "\\w*field\\w*", "Code")], reason: "End to end check" });
+    assert(coded.includes("secure card"), coded);
+    assert((await ok("secret_status", { withdraw: true })).includes("withdrawn"));
+    await refused("fill_secret", { secretRef: "secret-" + "0".repeat(32), passwordRefs: [password] }, "SECRET_GONE");
+    passed("ask_secret asks for a code; an unknown reference fills nothing");
   }
 
   await ok("task_stop");

@@ -884,5 +884,360 @@ for (const runtimeUnderTest of runtimes) {
       fake.createError = { status: 409, code: "SPACES_OFF", message: "Spaces are turned off." };
       expect(await fails(await connect(), "task_create", "SPACES_OFF", { name: "x" })).toContain("Spaces are turned off.");
     });
+
+    // ----- signing in and secrets -----
+
+    const signInControls: FakeControl[] = [
+      { id: 20, role: "textField", name: "Email", value: "" },
+      { id: 21, role: "textField", name: "Password", password: true, value: "" },
+      { id: 22, role: "textField", name: "New password", password: true, value: "" },
+      { id: 23, role: "textField", name: "Repeat password", password: true, value: "" },
+      { id: 24, role: "textField", name: "Code", value: "" },
+      { id: 25, role: "textField", name: "Display name", value: "" },
+      { id: 26, role: "button", name: "Sign in" }
+    ];
+    /** Made up, and searched for in everything that left the MCP server. */
+    const SAVED = "Saved-Made-Up-7391";
+    const TYPED = "Typed-Made-Up-4826";
+    const CODE = "493817";
+
+    interface SignInPage { client: Client; said: () => string; pageId: string; ref: (name: string) => string; text: string }
+
+    /** Records every answer and the server's diagnostics of the clients it watches. */
+    function recorder() {
+      let all = "";
+      return {
+        said: () => all,
+        watch(client: Client) {
+          const called = client.callTool.bind(client);
+          client.callTool = (async (...args: Parameters<Client["callTool"]>) => {
+            const result = await called(...args);
+            all += JSON.stringify(result);
+            return result;
+          }) as Client["callTool"];
+          (client.transport as StdioClientTransport).stderr?.on("data", (chunk) => { all += chunk; });
+          return client;
+        }
+      };
+    }
+
+    async function signInPage(name = "Book the 9am train", url = "https://trains.example/login", record = recorder(), client?: Client): Promise<SignInPage> {
+      fake.controls = signInControls;
+      const used = client ?? record.watch(await connect());
+      await ok(used, "task_create", { name });
+      const pageId = (await ok(used, "page_open", { url })).data.page.pageId;
+      const snapshot = await ok(used, "page_snapshot", { pageId });
+      return { client: used, said: record.said, pageId, ref: (label) => refOf(snapshot.text, label), text: snapshot.text };
+    }
+
+    const form20 = (page: SignInPage) => ({ usernameRef: page.ref("Email"), passwordRef: page.ref("Password"), reason: "Needed to see your bookings" });
+
+    function noValues(text: string): void {
+      for (const value of [SAVED, TYPED, CODE, ...fake.programs]) expect(text).not.toContain(value);
+    }
+
+    test("the sign-in tools are offered, with the order to use them in", async () => {
+      const client = await connect();
+      const tools = (await client.listTools()).tools;
+      for (const name of ["sign_in", "ask_secret", "secret_status", "fill_secret"]) {
+        const tool = tools.find((candidate) => candidate.name === name)!;
+        // No parameter takes the text of a secret.
+        expect(Object.keys((tool.inputSchema as any).properties).join()).not.toMatch(/password(?!Refs?)|code(?!Refs)|text|value/i);
+      }
+      const instructions = client.getInstructions()!;
+      expect(instructions).toContain("always call sign_in first");
+      expect(instructions).toContain("Call request_takeover last");
+      expect(tools.find((tool) => tool.name === "request_takeover")!.description).toContain("call sign_in first");
+      expect(tools.find((tool) => tool.name === "type")!.description).toContain("call sign_in");
+    });
+
+    test("sign_in with a saved password fills it and tells only the account", async () => {
+      fake.logins = [{ origin: "https://trains.example", accountId: "a1", username: "anna@example.com", password: SAVED }];
+      const page = await signInPage();
+      const done = await ok(page.client, "sign_in", form20(page));
+      expect(done.data).toEqual({
+        status: "filled", fields: ["username", "password"], username: "anna@example.com", savedFor: "trains.example",
+        pageId: page.pageId, target: expect.stringContaining('textField "Password"')
+      });
+      expect(done.text).toContain('for the account "anna@example.com"');
+      expect(done.text).toContain("click the sign-in button yourself");
+      expect(fake.actions.at(-1)).toMatchObject({
+        method: "login.fill", pageId: page.pageId, document: 1,
+        params: { reason: "Needed to see your bookings", usernameRef: fakeRef({ pageId: page.pageId, documentGeneration: 1 }, 20),
+          passwordRef: fakeRef({ pageId: page.pageId, documentGeneration: 1 }, 21) }
+      });
+      await ok(page.client, "page_snapshot");
+      expect(fake.asks).toEqual([]);
+      noValues(page.said());
+    });
+
+    test("several accounts: the list, the one used last, then the one named", async () => {
+      fake.logins = [
+        { origin: "https://trains.example", accountId: "a1", username: "anna@example.com", password: SAVED, lastUsed: 2_000 },
+        { origin: "https://trains.example", accountId: "a2", username: "work@example.com", password: TYPED, lastUsed: 1_000 }
+      ];
+      const page = await signInPage();
+      const asked = await ok(page.client, "sign_in", form20(page));
+      expect(asked.text).toContain('"anna@example.com" accountId a1, saved for "trains.example" (used last)');
+      expect(asked.text).toContain('"work@example.com" accountId a2');
+      expect(asked.text).toContain("Do not ask the user which");
+      expect(asked.data.accounts.map((account: any) => account.usedLast)).toEqual([true, false]);
+      const done = await ok(page.client, "sign_in", { ...form20(page), accountId: "a2" });
+      expect(done.data.username).toBe("work@example.com");
+      expect(fake.actions.at(-1)!.params.accountId).toBe("a2");
+      noValues(page.said());
+    });
+
+    test("no saved password: the card, waiting, the answer, and the reference again in later tasks of this program only", async () => {
+      const record = recorder();
+      const page = await signInPage("Book the 9am train", "https://trains.example/login", record);
+      const asked = await ok(page.client, "sign_in", form20(page));
+      expect(asked.data).toMatchObject({ status: "waiting", askId: "ask-1" });
+      expect(asked.text).toContain("secret_status");
+      expect(fake.asks[0]).toMatchObject({ kind: "login", reason: "Needed to see your bookings" });
+
+      expect((await ok(page.client, "secret_status", { waitSeconds: 0 })).data).toEqual({ status: "waiting", askId: "ask-1", purpose: "sign_in" });
+      // The wait holds no turn of the task: other work goes on meanwhile.
+      const waiting = call(page.client, "secret_status");
+      await until(() => fake.actions.filter((action) => action.method === "secret.get").length === 2);
+      await ok(page.client, "page_snapshot");
+      fake.answer({ username: "anna@example.com", password: TYPED });
+      const given = await waiting;
+      expect(given.data).toMatchObject({ status: "given", username: "anna@example.com" });
+      expect(given.text).toContain("sign_in again");
+      const secretRef = given.data.secretRef as string;
+      expect(given.text).toContain(secretRef);
+      expect((await ok(page.client, "sign_in", form20(page))).data.status).toBe("filled");
+
+      // The next task of this program: no new question, by sign_in or by the reference.
+      await ok(page.client, "task_stop");
+      const next = await signInPage("Download the invoice", "https://trains.example/account", record, page.client);
+      expect((await ok(next.client, "sign_in", form20(next))).data.status).toBe("filled");
+      await ok(next.client, "fill_secret", { secretRef, passwordRefs: [next.ref("New password"), next.ref("Repeat password")] });
+      expect(fake.actions.at(-1)).toMatchObject({ method: "secret.fill", params: { secretRef, fields: [{ kind: "password" }, { kind: "password" }] } });
+      expect(fake.asks.length).toBe(1);
+
+      // Another agent program has another id, and the reference is nothing to it.
+      const other = await signInPage("Another agent", "https://trains.example/login", record);
+      expect(await fails(other.client, "fill_secret", "SECRET_GONE", { secretRef, passwordRefs: [other.ref("Password")] })).toContain("sign_in again");
+      expect((await ok(other.client, "sign_in", form20(other))).data.status).toBe("waiting");
+      expect(fake.programs.length).toBe(3);
+      expect(fake.programs[0]).toBe(fake.programs[1]!);
+      expect(fake.programs[2]).not.toBe(fake.programs[0]!);
+      noValues(record.said());
+    });
+
+    test("the user says no", async () => {
+      const page = await signInPage();
+      await ok(page.client, "sign_in", form20(page));
+      fake.answer("decline");
+      const said = await ok(page.client, "secret_status");
+      expect(said.data.status).toBe("declined");
+      expect(said.text).toContain("Do not ask again, here or in the chat");
+      const again = await ok(page.client, "sign_in", form20(page));
+      expect(again.data.status).toBe("declined");
+      expect(again.text).toContain("Do not ask again");
+      expect((await ok(page.client, "ask_secret", { passwordRefs: [page.ref("Password")], reason: "x" })).data.status).toBe("declined");
+      expect(fake.asks.length).toBe(1);
+    });
+
+    test("changing a password: the saved one for the current field, the card for the new one, which signing in never uses", async () => {
+      fake.logins = [{ origin: "https://trains.example", accountId: "a1", username: "anna@example.com", password: SAVED }];
+      const page = await signInPage();
+      for (const control of fake.sessionOf("Book the 9am train")!.space!.pages.get(page.pageId)!.controls) {
+        if (control.name === "Password") control.autocomplete = "current-password";
+        if (control.name === "New password" || control.name === "Repeat password") control.autocomplete = "new-password";
+      }
+      const fresh = [page.ref("New password"), page.ref("Repeat password")];
+      expect(await fails(page.client, "sign_in", "WRONG_FIELD", { passwordRef: fresh[0], reason: "x" }))
+        .toContain("two questions");
+      expect(await fails(page.client, "ask_secret", "WRONG_FIELD", { passwordRefs: [page.ref("Password"), ...fresh], reason: "x" }))
+        .toContain("two questions");
+      const asked = await ok(page.client, "ask_secret", { passwordRefs: fresh, reason: "Choose a new one" });
+      expect(asked.data.status).toBe("waiting");
+      fake.answer({ password: TYPED });
+      const given = await ok(page.client, "secret_status");
+      expect(given.text).toContain("fill_secret with this secretRef");
+      const done = await ok(page.client, "sign_in", { passwordRef: page.ref("Password"), reason: "x" });
+      expect(done.data.status).toBe("filled");
+      expect(fake.sessionOf("Book the 9am train")!.space!.pages.get(page.pageId)!.controls
+        .find((control) => control.name === "Password")!.value).toBe(SAVED);
+      await ok(page.client, "fill_secret", { secretRef: given.data.secretRef, passwordRefs: fresh });
+      noValues(page.said());
+    });
+
+    test("a named account, an unknown accountId, and a saved login after Don't sign in", async () => {
+      fake.logins = [{ origin: "https://trains.example", accountId: "a1", username: "anna@example.com", password: SAVED }];
+      const page = await signInPage();
+      const asked = await ok(page.client, "sign_in", { ...form20(page), username: "bob@example.com" });
+      expect(asked.data.status).toBe("waiting");
+      expect(fake.actions.at(-1)!.params.username).toBe("bob@example.com");
+      fake.answer("decline");
+      expect((await ok(page.client, "sign_in", { ...form20(page), username: "bob@example.com" })).data.status).toBe("declined");
+      expect((await ok(page.client, "sign_in", { ...form20(page), accountId: "nope" })).data.status).toBe("choose_account");
+      expect((await ok(page.client, "sign_in", form20(page))).data.username).toBe("anna@example.com");
+      // Only the password: the answer says that the other field is still empty.
+      const half = await ok(page.client, "sign_in", { passwordRef: page.ref("Password"), reason: "x" });
+      expect(half.text).not.toContain("username field was not filled");
+      noValues(page.said());
+    });
+
+    test("a refused password is not filled again, and the account is remembered", async () => {
+      fake.logins = [
+        { origin: "https://trains.example", accountId: "a1", username: "anna@example.com", password: SAVED },
+        { origin: "https://trains.example", accountId: "a2", username: "work@example.com", password: "made-up-work-1" }
+      ];
+      const page = await signInPage();
+      await ok(page.client, "sign_in", { ...form20(page), accountId: "a1" });
+      expect((await ok(page.client, "sign_in", form20(page))).data.username).toBe("anna@example.com");
+      await ok(page.client, "ask_secret", { passwordRefs: [page.ref("Password")], problem: "refused", reason: "x" });
+      expect((await ok(page.client, "sign_in", form20(page))).data.status).toBe("waiting");
+      fake.answer("decline");
+      expect((await ok(page.client, "sign_in", form20(page))).data.status).toBe("declined");
+      noValues(page.said());
+    });
+
+    test("a code: asked for fields, filled once, and only into them", async () => {
+      const page = await signInPage();
+      const asked = await ok(page.client, "ask_secret", { codeRefs: [page.ref("Code")], reason: "The site sent a code" });
+      expect(asked.data).toMatchObject({ status: "waiting", kind: "code" });
+      expect(fake.actions.at(-1)!.params).toEqual({ kind: "code", reason: "The site sent a code",
+        fields: [{ ref: fakeRef({ pageId: page.pageId, documentGeneration: 1 }, 24), kind: "code" }] });
+      fake.answer({ code: CODE });
+      const given = await ok(page.client, "secret_status", { askId: asked.data.askId });
+      expect(given.text).toContain("fill_secret with it and the code fields");
+      const secretRef = given.data.secretRef;
+      await fails(page.client, "fill_secret", "WRONG_FIELD", { secretRef, codeRefs: [page.ref("Display name")] });
+      await ok(page.client, "fill_secret", { secretRef, codeRefs: [page.ref("Code")] });
+      expect((await ok(page.client, "page_snapshot")).text).toContain('value="[hidden]"');
+      await fails(page.client, "fill_secret", "SECRET_GONE", { secretRef, codeRefs: [page.ref("Code")] });
+      noValues(page.said());
+    });
+
+    test("another password is asked for only when the site refused the last one", async () => {
+      fake.logins = [{ origin: "https://trains.example", accountId: "a1", username: "anna@example.com", password: SAVED }];
+      const page = await signInPage();
+      await ok(page.client, "sign_in", form20(page));
+      const fields = { usernameRef: page.ref("Email"), passwordRefs: [page.ref("Password")], reason: "Sign in" };
+      const said = await ok(page.client, "ask_secret", fields);
+      expect(said.data.status).toBe("use_sign_in");
+      expect(said.text).toContain("Call sign_in");
+      expect(fake.asks).toEqual([]);
+      const old = "secret-" + "0".repeat(32);
+      expect((await ok(page.client, "ask_secret", { ...fields, problem: "refused", replaces: old })).data).toMatchObject({ status: "waiting", kind: "login" });
+      expect(fake.asks[0]).toMatchObject({ kind: "login", problem: "refused", replaces: old });
+      noValues(page.said());
+    });
+
+    test("a question is withdrawn, or ends with Take over, and the answer is read while the person has control", async () => {
+      const page = await signInPage();
+      await ok(page.client, "sign_in", form20(page));
+      const gone = await ok(page.client, "secret_status", { withdraw: true });
+      expect(gone.data.status).toBe("withdrawn");
+      expect(fake.actions.at(-1)!.params).toMatchObject({ withdraw: true, waitMs: 0 });
+      await ok(page.client, "sign_in", form20(page));
+      fake.takeOver();
+      const taken = await ok(page.client, "secret_status");
+      expect(taken.data.status).toBe("cancelled");
+      expect(taken.text).toContain("took over");
+      await fails(page.client, "sign_in", "PERSON_IN_CONTROL", form20(page));
+      fake.handBack();
+      // Reading an answer needs no look; filling does.
+      await ok(page.client, "secret_status", { waitSeconds: 0 });
+      await fails(page.client, "sign_in", "SNAPSHOT_REQUIRED", form20(page));
+    });
+
+    test("Stop while waiting for the answer says the user stopped the agent", async () => {
+      const page = await signInPage();
+      await ok(page.client, "sign_in", form20(page));
+      const waiting = call(page.client, "secret_status");
+      await until(() => fake.actions.some((action) => action.method === "secret.get"));
+      fake.end("stopped_by_user");
+      expect((await waiting).text).toContain("The user stopped the agent.");
+    });
+
+    test("the page leaves the site while the card is open", async () => {
+      const page = await signInPage();
+      await ok(page.client, "sign_in", form20(page));
+      await ok(page.client, "page_navigate", { url: "https://other.example/" });
+      await fails(page.client, "secret_status", "SITE_CHANGED");
+      await fails(page.client, "secret_status", "NO_QUESTION", { askId: "ask-99" });
+    });
+
+    test("every refusal of a sign-in or a fill is named, with what to do", async () => {
+      const page = await signInPage();
+      const secretRef = "secret-" + "1".repeat(32);
+      for (const [reason, code, next] of [
+        ["site_changed", "SITE_CHANGED", "page_snapshot"],
+        ["wrong_field", "WRONG_FIELD", "page_snapshot"],
+        ["shown_as_text", "SHOWN_AS_TEXT", "hide password"],
+        ["not_secure", "NOT_SECURE", "Do not sign in here"],
+        ["secret_gone", "SECRET_GONE", "ask_secret"],
+        ["too_many_tries", "TOO_MANY_TRIES", "Do not go on trying"],
+        ["secret_in_form", "SECRET_IN_FORM", "request_takeover"],
+        ["not_for_agents", "NOT_FOR_AGENTS", "request_takeover"],
+        ["gone", "REF_NOT_FOUND", "page_snapshot"],
+        ["not_visible", "TARGET_NOT_VISIBLE", "Scroll"],
+        ["disabled", "TARGET_DISABLED", "required"]
+      ] as const) {
+        for (const [tool, args] of [["sign_in", form20(page)], ["fill_secret", { secretRef, passwordRefs: [page.ref("Password")] }]] as const) {
+          fake.actionFailures = [{ failure: { reason } }];
+          expect(await fails(page.client, tool, code, args)).toContain(next);
+        }
+      }
+      fake.actionFailures = [{ failure: { reason: "site_changed", inputSent: true } }];
+      expect(await fails(page.client, "sign_in", "SITE_CHANGED", form20(page))).toContain("had reached the page");
+      fake.actionFailures = [{ errorCode: "REF_STALE" }];
+      await fails(page.client, "sign_in", "REF_STALE", form20(page));
+      expect((await ok(page.client, "sign_in", { ...form20(page), reason: "x" })).data.status).toBe("waiting");
+    }, 30_000);
+
+    test("a browser that can show no card sends the agent to the person", async () => {
+      const page = await signInPage();
+      fake.actionExtra = [{ status: "no_saved_login" }];
+      expect((await ok(page.client, "sign_in", form20(page))).text).toContain("Call request_takeover");
+      fake.actionExtra = [{ status: "no_card" }];
+      expect((await ok(page.client, "ask_secret", { codeRefs: [page.ref("Code")], reason: "x" })).text).toContain("Call request_takeover");
+      fake.actionExtra = [{ status: "something new" }];
+      await fails(page.client, "sign_in", "ENDPOINT_REJECTED", form20(page));
+    });
+
+    test("a plain http page gets no card", async () => {
+      const page = await signInPage("Plain", "http://router.example/");
+      await fails(page.client, "sign_in", "NOT_SECURE", form20(page));
+      expect(fake.asks).toEqual([]);
+    });
+
+    test("a fill the browser does not confirm is not repeated", async () => {
+      fake.logins = [{ origin: "https://trains.example", accountId: "a1", username: "anna@example.com", password: SAVED }];
+      const page = await signInPage();
+      for (const [tool, args] of [["sign_in", form20(page)],
+        ["fill_secret", { secretRef: "secret-" + "1".repeat(32), passwordRefs: [page.ref("Password")] }]] as const) {
+        const before = fake.actions.length;
+        fake.beforeAction = () => { delete fake.beforeAction; return true; };
+        expect(await fails(page.client, tool, "OUTCOME_UNKNOWN", args)).toContain("Do not repeat it yet");
+        expect(fake.actions.length).toBe(before + 1);
+      }
+      noValues(page.said());
+    });
+
+    test("what is named wrongly sends nothing", async () => {
+      const page = await signInPage();
+      const sent = fake.requests.length;
+      await fails(page.client, "sign_in", "INVALID_INPUT", { reason: "x" });
+      await fails(page.client, "ask_secret", "INVALID_INPUT", { reason: "x" });
+      await fails(page.client, "ask_secret", "INVALID_INPUT", { reason: "x", codeRefs: [page.ref("Code")], passwordRefs: [page.ref("Password")] });
+      await fails(page.client, "secret_status", "NO_QUESTION");
+      await fails(page.client, "ask_secret", "INVALID_INPUT",
+        { reason: "x", usernameRef: page.ref("Email"), passwordRefs: [page.ref("New password"), page.ref("Repeat password")] });
+      // A password or code in the place of a reference is turned away before anything is sent.
+      expect((await call(page.client, "fill_secret", { secretRef: "hunter2 hunter2", passwordRefs: [page.ref("Password")] })).error).toBe(true);
+      expect(fake.requests.length).toBe(sent);
+      await fails(page.client, "sign_in", "REF_UNKNOWN", { usernameRef: page.ref("Email"), passwordRef: "e999", reason: "x" });
+      const second = (await ok(page.client, "page_open", { url: "https://trains.example/two" })).data.page.pageId;
+      const elsewhere = refOf((await ok(page.client, "page_snapshot", { pageId: second })).text, "Password");
+      await fails(page.client, "sign_in", "REF_UNKNOWN", { usernameRef: page.ref("Email"), passwordRef: elsewhere, reason: "x" });
+      expect(fake.actions).toEqual([]);
+    });
   });
 }

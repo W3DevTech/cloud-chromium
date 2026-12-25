@@ -119,6 +119,11 @@ Presentation Present(const ControlView& view,
           u"The agent has control again and will look at the page first";
       break;
   }
+  if (view.phase != Phase::kPerson && !view.account_note.empty()) {
+    result.detail = result.detail.empty()
+                        ? view.account_note
+                        : result.detail + u" \u00b7 " + view.account_note;
+  }
   // Why the person has the Space, when the local agent connection says.
   if (view.phase == Phase::kPerson && !view.person_note.empty()) {
     result.detail = view.person_note;

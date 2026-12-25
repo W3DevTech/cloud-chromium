@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_CLOUD_CHROME_LOCAL_AGENT_AGENT_SECRETS_H_
 #define CHROME_BROWSER_CLOUD_CHROME_LOCAL_AGENT_AGENT_SECRETS_H_
 
+#include <deque>
 #include <map>
 #include <set>
 #include <string>
@@ -13,6 +14,10 @@
 
 #include "base/values.h"
 #include "url/gurl.h"
+
+namespace content {
+class WebContents;
+}
 
 namespace cloud_chrome::local_agent {
 
@@ -49,6 +54,25 @@ class SecretHideList {
   bool IsFull(const std::string& profile, const std::string& site) const;
   void Erase(const std::string& profile);
 
+  // Says that an agent acts on the tab, of its Space in `profile`: what the
+  // browser records about it is looked through, see KeptOutOfRecords(). Only
+  // such tabs are; the person's other tabs are never touched.
+  static void MarkTab(content::WebContents* contents,
+                      const std::string& profile);
+  // Whether the last thing done to the page was an agent's: nothing it left
+  // there is offered for saving until the person uses the page themselves.
+  static bool IsLeftByAgent(content::WebContents* contents);
+  // Whether the address (from its path on) or the title of a marked tab holds
+  // a listed value of any site of its profile. Such a page goes into no
+  // history, synced tab or saved session: a form sent with GET puts the
+  // password into the address.
+  bool KeptOutOfRecords(content::WebContents* contents,
+                        const GURL& url,
+                        const std::u16string& title) const;
+  // For saved sessions and recently closed tabs, which know no tab: whether
+  // this very address was one of a marked tab that KeptOutOfRecords() refused.
+  bool IsKeptOutAddress(const GURL& url) const;
+
   // Replaces what is listed for the site in `text`, as it stands there or
   // percent-encoded in any way, as in an address. A value of eight or more
   // is replaced anywhere, one of four to seven where it stands as a word of its
@@ -72,7 +96,14 @@ class SecretHideList {
     size_t bytes = 0;
     bool full = false;
   };
+  // Whether `text` holds a value listed for some site of `profile`. A full
+  // list counts only for `site`.
+  bool Holds(const std::string& profile,
+             const std::string& site,
+             const std::string& text) const;
   std::map<std::pair<std::string, std::string>, List> lists_;
+  // Profile and address, the oldest first. Bounded: a page can make them up.
+  mutable std::deque<std::pair<std::string, std::string>> kept_out_;
 };
 
 }  // namespace cloud_chrome::local_agent

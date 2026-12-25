@@ -9,6 +9,7 @@
 
 #include "base/base64.h"
 #include "chrome/browser/cloud_chrome/analytics/analytics_recorder.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_secrets.h"
 #include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -823,6 +824,12 @@ bool SpaceBrowserService::IsAgentHeldContents(content::WebContents* contents) {
   SpaceBrowserService* service =
       features ? features->space_browser_service() : nullptr;
   return service && service->IsHeldByLocalAgent(contents);
+}
+
+// static
+bool SpaceBrowserService::IsAgentsSubmission(content::WebContents* contents) {
+  return IsAgentHeldContents(contents) ||
+         local_agent::SecretHideList::IsLeftByAgent(contents);
 }
 
 // static

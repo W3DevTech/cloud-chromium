@@ -36,6 +36,7 @@ class SimpleMenuModel;
 namespace views {
 class Label;
 class LabelButton;
+class MdTextButton;
 class MenuRunner;
 class Textfield;
 class Widget;
@@ -44,6 +45,10 @@ class Widget;
 namespace cloud_chrome::agent_control {
 class AgentNotices;
 }
+
+namespace cloud_chrome::local_agent {
+struct SecretAsk;
+}  // namespace cloud_chrome::local_agent
 
 namespace cloud_chrome::spaces {
 class SpaceWindowSwitcher;
@@ -136,6 +141,9 @@ class SpaceOverviewView : public ::views::View {
   }
   BrowserWindowInterface* tile_window_for_testing(size_t index) const;
   ::views::View* tile_view_for_testing(size_t index) const;
+  // A tile's password question and its button, when it has one.
+  ::views::MdTextButton* tile_type_it_for_testing(size_t index) const;
+  std::u16string tile_question_for_testing(size_t index) const;
   ::views::Textfield* tile_name_field_for_testing(size_t index) const;
   bool edit_mode_for_testing() const { return edit_mode_; }
   ::views::View* add_tile_for_testing() const;
@@ -158,6 +166,10 @@ class SpaceOverviewView : public ::views::View {
   agent_control::AgentNotices* Notices() const;
   // Whether an agent in `window`'s Space needs the person.
   bool NeedsPerson(BrowserWindowInterface* window) const;
+  // The sign-in question of the agent whose Space `window` is, or null.
+  const local_agent::SecretAsk* AskFor(BrowserWindowInterface* window) const;
+  // "Type it": leaves the overview with the card up.
+  void TypeIt(const std::string& ask_id);
   void Rebuild();
   void UpdateHeader();
   void UpdateHighlight();
@@ -221,6 +233,7 @@ class SpaceOverviewView : public ::views::View {
   bool committing_name_ = false;
   base::CallbackListSubscription switcher_subscription_;
   base::CallbackListSubscription notices_subscription_;
+  base::CallbackListSubscription asks_subscription_;
   base::WeakPtrFactory<SpaceOverviewView> weak_ptr_factory_{this};
 };
 

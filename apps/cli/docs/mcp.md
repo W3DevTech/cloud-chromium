@@ -16,7 +16,7 @@ stderr.
 The server can drive the CloudChromium you are already running, with no control
 plane and no sign-in. An agent works in a Space of its own that opens in the
 background: it opens pages there, reads them, clicks, types, chooses, presses
-keys and scrolls, without asking you before any of it. The browser does not
+keys, scrolls and signs in, without asking you before any of it. The browser does not
 switch to it; you do, when you want to look, and Take over or Stop work at once.
 The browser and the MCP file speak protocol version 3 and ship together; a
 mismatch is refused with `BROWSER_VERSION`, which says which of the two to
@@ -88,6 +88,7 @@ combined with `CLOUD_CHROME_COMMAND_URL`, `--space`, `--epoch` or
 | `type` | By `ref`. Replaces the content; line breaks never press Enter. A date or time field takes its HTML value. `submit: true` presses Enter as a second command. |
 | `press_key` | `Enter`, `Tab`, `Shift+Tab`, `Space`, `Escape`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown`. Letters go through `type`. |
 | `scroll` | Only on this connection. `direction` (`up`, `down`, `left`, `right`) and optionally a `ref`, to scroll the box that holds it. |
+| `sign_in`, `ask_secret`, `secret_status`, `fill_secret` | Only on this connection: see Signing in. |
 | `request_takeover` | `reason` (at most 200 characters) is shown to you in a small notice. It returns at once. |
 | `control_status` | With `waitSeconds` (0 to 25) it waits while you have control and answers when you hand back. |
 | `wait_for` | `text` only. The text must be within one element: text split by a link is not found. |
@@ -104,9 +105,15 @@ The browser on this computer also refuses with:
 | --- | --- |
 | `NOT_FOR_AGENTS` | An address or page closed to agents. |
 | `FILE_NEEDED` | The page asks for a file. Agents cannot choose files yet. |
-| `SECRET_IN_FORM` | The form holds a password you typed, so no agent text goes beside it. |
-| `WRONG_FIELD` | The field did not take the whole value and was emptied. |
+| `SECRET_IN_FORM` | A form never holds both a kept secret (filled, or typed by you) and agent text in password fields. |
+| `WRONG_FIELD` | The field did not take the whole value and was emptied, or a secret or code was aimed at a field not meant for it. |
 | `HTTP_SIGN_IN` | The browser's own sign-in box. The agent asks you to sign in. |
+| `SITE_CHANGED` | The page is not on the site the secret or the question belongs to. |
+| `SHOWN_AS_TEXT` | The password field was switched to show its text, so nothing is filled. |
+| `NOT_SECURE` | Plain http (except this computer), a certificate error or a warned-about page: no fill and no card. |
+| `SECRET_GONE` | The `secretRef` no longer works: a used code, Stop, a switch off, 8 hours unused or a restart. |
+| `TOO_MANY_TRIES` | The same password was filled 5 times in 10 minutes. |
+| `NO_QUESTION` | `secret_status` for a question the browser does not have. |
 | `NEW_TAB` | The page wanted to open a new tab, which a click cannot do yet. The address is given, for `page_open`. |
 | `POPUP_LIST` | The page wanted a list or picker of the browser's own. |
 | `PAGE_DIALOG` | An `alert` that was closed, or a `confirm` or `prompt` that was answered "no". |
@@ -115,9 +122,9 @@ The browser on this computer also refuses with:
 | `TOO_MANY_PASSWORDS` | The site had more passwords typed into it than the browser can keep out of what the agent reads, so it is not read until a restart. |
 | `FOCUS_ELSEWHERE` | A key or scroll without `ref`, while the focus is in a frame of another site. |
 
-A sign-in the agent has no password for, a one-time code, a passkey, a picture
-puzzle and a file are still yours: it calls `request_takeover`. It cannot answer
-a JavaScript `confirm` dialog yet.
+A passkey, a picture puzzle, a security question and a file are still yours: the
+agent calls `request_takeover`. It cannot answer a JavaScript `confirm` dialog
+yet.
 
 A snapshot says which boxes are checked, what is selected, disabled, expanded,
 required or invalid, and where each link leads. When a page is still loading
@@ -133,6 +140,42 @@ or the address gives no page (a download, an empty answer), it says so instead
 of reporting success. A page that shows a JavaScript dialog or never stops
 running a script cannot be read: the call fails with `DEADLINE_EXCEEDED`, other
 pages still work, and you can press Take over to close the dialog.
+
+### Signing in
+
+The order is: a password the browser has, then a secure card for you, then you
+in the agent's Space (`request_takeover`). The agent never gets the text of a
+password or code, and none of these tools has a parameter for one.
+
+| Tool | Input | Answer (`status`) |
+| --- | --- | --- |
+| `sign_in` | `usernameRef`, `passwordRef` or both; `reason` (at most 200 characters, shown to you); `accountId`; `username` (the account you named, saved or not) | `filled` (with `fields`, the `username`, and `savedFor`, the host a saved login is for), `choose_account` (`accounts` with `accountId`, `username`, `savedFor`, `usedLast`), `waiting` (`askId`), `declined`, `no_saved_login` |
+| `ask_secret` | `codeRefs`, or `passwordRefs` with an optional `usernameRef`; `reason`; `problem: "refused"`; `replaces` (a `secretRef`) | `waiting` (`askId`), `use_sign_in` (there is a password already), `declined`, `no_card` |
+| `secret_status` | `askId` (default: the task's last), `waitSeconds` (0 to 25, default 25), `withdraw` | `waiting`, `given` (`secretRef`, `username`), `declined`, `cancelled` (you took over), `withdrawn` |
+| `fill_secret` | `secretRef`; `codeRefs`, or `passwordRefs` and/or `usernameRef` | `filled` |
+
+`sign_in` and `fill_secret` only fill: the agent presses the button. A login
+saved for the site is used without asking you; with several, the agent takes the
+one that fits your request, otherwise the one used last, and names it. With none,
+a card appears in the window you are using, and the agent waits with
+`secret_status` without holding up its other work. With `username`, only that
+account is filled: if it is not saved, the card asks for its password.
+
+A password the agent says the site refused is never filled by `sign_in` again.
+A saved password does not go into a field for a new password; use `ask_secret`
+for it. Changing a password is two steps: `sign_in` for the current field, then
+`ask_secret` for the new one and its repeat, and `fill_secret` with the answer.
+`sign_in` uses a new password only after a later page showed no password field.
+There is one open question for each site: another one replaces it, and a code
+question ends when its page is reloaded (`withdrawn`).
+
+A `secretRef` stands for what you typed. The browser fills it only on that site
+and only into a field of its kind, in any task of the same agent program (one
+`mcp --local` process, which sends the browser a random id of its own) in the
+same profile. It ends when that process ends, at Stop, when the switch goes off,
+after 8 hours unused and when the browser closes. A code works once. A program
+that serves several chats from one MCP process shares its references between
+them.
 
 ### Sessions
 
@@ -159,7 +202,7 @@ the profile's switch off or quit the browser, when its last task finishes, or
 when the agent program exits. Page tools then fail with `SESSION_ENDED` and the
 reason. Other names go on.
 
-When the agent needs you it calls `request_takeover` with a reason; the browser
+When the agent needs you in the page it calls `request_takeover` with a reason; the browser
 shows a notice and does not switch. Open the Space, do the step and press **Hand
 back**. The agent waits with `control_status` and `waitSeconds`, or ends its
 turn. If you press Take over yourself, page tools fail with `PERSON_IN_CONTROL`

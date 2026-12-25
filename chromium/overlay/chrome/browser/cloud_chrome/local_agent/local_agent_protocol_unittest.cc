@@ -190,5 +190,101 @@ TEST(LocalAgentUrlPolicyTest, OnlyWebAddressesAndTheBlankPage) {
   }
 }
 
+TEST(LocalAgentProtocolTest, SecretParameters) {
+  auto parse = [](const std::string& method, const std::string& params) {
+    auto command = ParseCommand(base::StrCat(
+        {R"({"protocolVersion":"v1","requestId":"r1","spaceId":"s",)",
+         R"("method":")", method,
+         R"(","expectedEpoch":1,"expectedRuntimeGeneration":1,)",
+         R"("expectedDocumentGeneration":2,"deadlineMs":1,"pageId":"p",)",
+         R"("params":)", params, "}"}));
+    EXPECT_TRUE(command.has_value()) << params;
+    return ParseSecretRequest(*command);
+  };
+  for (const char* method : {"login.fill", "secret.ask", "secret.fill"}) {
+    EXPECT_TRUE(IsSecretMethod(method)) << method;
+  }
+
+  auto login = parse("login.fill",
+                     R"({"usernameRef":"d-1","passwordRef":"d-2",)"
+                     R"("accountId":"a-1","reason":"why"})");
+  ASSERT_TRUE(login);
+  ASSERT_EQ(2u, login->fields.size());
+  EXPECT_EQ(mojom::AgentSecretKind::kUsername, login->fields[0].kind);
+  EXPECT_EQ("d-2", login->fields[1].ref);
+  EXPECT_EQ("a-1", login->account_id);
+  EXPECT_EQ("why", login->reason);
+  EXPECT_EQ(2u, login->document_generation);
+  EXPECT_FALSE(parse("login.fill", "{}"));
+  EXPECT_FALSE(parse("login.fill", R"({"usernameRef":1})"));
+  auto named = parse("login.fill",
+                     R"({"passwordRef":"d-2","username":"bob@work.test"})");
+  ASSERT_TRUE(named);
+  EXPECT_EQ("bob@work.test", named->username);
+  EXPECT_FALSE(parse("login.fill", R"({"passwordRef":"d-2","username":7})"));
+
+  auto ask = parse(
+      "secret.ask",
+      R"({"kind":"password","fields":[{"ref":"d-1","kind":"password"},)"
+      R"({"ref":"d-2","kind":"password"}],"problem":"refused",)"
+      R"("replaces":"secret-1"})");
+  ASSERT_TRUE(ask);
+  EXPECT_EQ(SecretRequest::Ask::kPassword, ask->ask);
+  EXPECT_TRUE(ask->refused);
+  EXPECT_EQ("secret-1", ask->replaces);
+  for (const char* bad :
+       {R"({"fields":[{"ref":"d-1","kind":"password"}]})",
+        R"({"kind":"password","fields":[]})",
+        R"({"kind":"password","fields":[{"ref":"d-1","kind":"username"}]})",
+        R"({"kind":"code","fields":[{"ref":"d-1","kind":"password"}]})",
+        R"({"kind":"card","fields":[{"ref":"d-1","kind":"password"}]})",
+        R"({"kind":"password","fields":[{"ref":"d-1","kind":"password"}],)"
+        R"("problem":"other"})"}) {
+    EXPECT_FALSE(parse("secret.ask", bad)) << bad;
+  }
+  EXPECT_TRUE(parse("secret.fill",
+                    R"({"secretRef":"secret-1",)"
+                    R"("fields":[{"ref":"d-1","kind":"code"}]})"));
+  EXPECT_FALSE(parse("secret.fill",
+                     R"({"fields":[{"ref":"d-1","kind":"code"}]})"));
+}
+
+TEST(LocalAgentProtocolTest, SecretStatusAndProgramId) {
+  auto parse = [](const std::string& params) {
+    auto command = ParseCommand(base::StrCat(
+        {R"({"protocolVersion":"v1","requestId":"r1","spaceId":"s",)",
+         R"("method":"secret.get","expectedEpoch":1,)",
+         R"("expectedRuntimeGeneration":1,"deadlineMs":1,"params":)", params,
+         "}"}));
+    EXPECT_TRUE(command.has_value()) << params;
+    return ParseSecretStatus(*command);
+  };
+  auto status = parse(R"({"askId":"ask-1","waitMs":25000,"withdraw":true})");
+  ASSERT_TRUE(status);
+  EXPECT_EQ("ask-1", status->ask_id);
+  EXPECT_EQ(kMaxSecretWait, status->wait);
+  EXPECT_TRUE(status->withdraw);
+  EXPECT_FALSE(parse("{}"));
+  EXPECT_FALSE(parse(R"({"askId":"ask-1","waitMs":25001})"));
+  EXPECT_FALSE(parse(R"({"askId":"ask-1","waitMs":-1})"));
+
+  const std::string id(32, 'a');
+  auto session = ParseSessionRequest(base::StrCat(
+      {R"({"protocolVersion":3,"clientName":"a","clientPid":1,"programId":")",
+       id, R"("})"}));
+  ASSERT_TRUE(session.has_value());
+  EXPECT_EQ(id, session->program_id);
+  for (const std::string& bad :
+       {std::string("short"), std::string(32, 'A'), std::string(33, 'a')}) {
+    EXPECT_FALSE(
+        ParseSessionRequest(base::StrCat(
+                                {R"({"protocolVersion":3,"clientName":"a",)",
+                                 R"("clientPid":1,"programId":")", bad,
+                                 R"("})"}))
+            .has_value())
+        << bad;
+  }
+}
+
 }  // namespace
 }  // namespace cloud_chrome::local_agent

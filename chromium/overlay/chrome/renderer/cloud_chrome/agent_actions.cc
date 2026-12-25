@@ -8,6 +8,8 @@
 
 #include "base/functional/bind.h"
 #include "base/i18n/char_iterator.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
@@ -38,6 +40,8 @@
 #include "ui/events/keycodes/dom/keycode_converter.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/latency/latency_info.h"
+#include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace cloud_chrome {
 
@@ -160,6 +164,66 @@ std::u16string FieldText(const WebElement& element) {
   return element.TextContent().Utf16();
 }
 
+// Every <input> of the document, those in shadow trees among them.
+std::vector<WebElement> Inputs(const blink::WebDocument& document) {
+  std::vector<WebElement> inputs;
+  // Not by recursion: a page can nest without end.
+  std::vector<blink::WebNode> left = {document};
+  while (!left.empty()) {
+    const blink::WebNode node = left.back();
+    left.pop_back();
+    WebElement element = node.DynamicTo<WebElement>();
+    if (!element.IsNull()) {
+      if (element.HasHTMLTagName("input")) {
+        inputs.push_back(element);
+        continue;
+      }
+      const blink::WebNode shadow = element.OpenOrClosedShadowRoot();
+      if (!shadow.IsNull()) {
+        left.push_back(shadow);
+      }
+    }
+    for (blink::WebNode child = node.FirstChild(); !child.IsNull();
+         child = child.NextSibling()) {
+      left.push_back(child);
+    }
+  }
+  return inputs;
+}
+
+int MaxLength(const WebElement& element) {
+  int length = 0;
+  return base::StringToInt(element.GetAttribute("maxlength").Utf8(), &length) &&
+                 length >= 0
+             ? length
+             : -1;
+}
+
+bool HasAutocomplete(const WebElement& element, std::string_view token) {
+  const std::string value =
+      base::ToLowerASCII(element.GetAttribute("autocomplete").Utf8());
+  return std::ranges::contains(
+      base::SplitStringPiece(value, base::kWhitespaceASCII,
+                             base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY),
+      token);
+}
+
+// Where the form around the field sends, or nothing without a form.
+GURL FormAction(const WebElement& element) {
+  if (!IsControl(element)) {
+    return GURL();
+  }
+  blink::WebFormElement form =
+      element.To<blink::WebFormControlElement>().GetOwningFormForAutofill();
+  if (form.IsNull()) {
+    return GURL();
+  }
+  const blink::WebDocument document = element.GetDocument();
+  const blink::WebString action = form.Action();
+  return action.IsEmpty() ? GURL(document.Url())
+                          : GURL(document.CompleteURL(action));
+}
+
 }  // namespace
 
 // static
@@ -236,6 +300,12 @@ void AgentActions::Snapshot(uint32_t max_nodes,
         password_nodes_.insert(node.id);
         NoteSecret(element, /*tell_browser=*/false);
         protect = true;
+        snapshot->has_password_field = true;
+      }
+      if (!element.IsNull() && secret_nodes_.contains(node.id)) {
+        protect = true;
+      }
+      if (protect && !element.IsNull()) {
         filled = !FieldText(element).empty();
       }
       // A field that holds just what the agent typed, and the text in it.
@@ -313,6 +383,11 @@ void AgentActions::FocusedElementChanged(const WebElement& element) {
 }
 
 void AgentActions::WillSubmitForm(const blink::WebFormElement& form) {
+  // What is on its way is not emptied when the agent leaves.
+  for (const blink::WebFormControlElement& control :
+       form.GetFormControlElements()) {
+    sent_nodes_.insert(control.GetDomNodeId());
+  }
   if (!collect_secrets_) {
     return;
   }
@@ -324,10 +399,7 @@ void AgentActions::WillSubmitForm(const blink::WebFormElement& form) {
 
 void AgentActions::TakeTypedSecrets(TakeTypedSecretsCallback callback) {
   blink::WebDocument document = render_frame()->GetWebFrame()->GetDocument();
-  blink::WebElementCollection inputs =
-      document.GetElementsByHTMLTagName("input");
-  for (WebElement element = inputs.FirstItem(); !element.IsNull();
-       element = inputs.NextItem()) {
+  for (const WebElement& element : Inputs(document)) {
     NoteSecret(element, /*tell_browser=*/false);
   }
   std::move(callback).Run(std::vector<std::string>(typed_secrets_.begin(),
@@ -350,20 +422,238 @@ void AgentActions::SetFocusEmulation(bool enabled) {
   }
 }
 
-void AgentActions::FillSecret(int32_t node_id,
-                              const std::string& value,
-                              FillSecretCallback callback) {
+WebElement AgentActions::Element(int32_t node_id) const {
   blink::WebNode node = blink::WebNode::FromDomNodeId(node_id);
-  blink::WebFormControlElement field =
-      node.DynamicTo<blink::WebFormControlElement>();
-  if (field.IsNull() || !field.IsConnected() || !field.IsEnabled() ||
-      field.IsReadOnly() || !IsTextField(field)) {
-    std::move(callback).Run(false);
+  if (node.IsNull() || !node.IsConnected()) {
+    return WebElement();
+  }
+  WebElement element = node.DynamicTo<WebElement>();
+  if (element.IsNull() ||
+      element.GetDocument() !=
+          render_frame()->GetWebFrame()->GetDocument()) {
+    return WebElement();
+  }
+  return element;
+}
+
+std::string AgentActions::Refuse(const WebElement& field,
+                                 const mojom::AgentSecretField& wanted) const {
+  if (field.IsNull()) {
+    return "gone";
+  }
+  if (!IsControl(field) || !field.HasHTMLTagName("input")) {
+    return "wrong_field";
+  }
+  if (IsDisabled(field)) {
+    return "disabled";
+  }
+  if (field.To<blink::WebFormControlElement>().IsReadOnly()) {
+    return "wrong_field";
+  }
+  const FormControlType type = ControlType(field);
+  const bool plain = type == FormControlType::kInputText ||
+                     type == FormControlType::kInputEmail ||
+                     type == FormControlType::kInputTelephone;
+  const bool was_password =
+      password_nodes_.contains(field.GetDomNodeId()) || IsPasswordField(field);
+  switch (wanted.kind) {
+    case mojom::AgentSecretKind::kPassword:
+      // The type it has now: one shown as text is not filled.
+      if (type != FormControlType::kInputPassword) {
+        return was_password ? "shown_as_text" : "wrong_field";
+      }
+      if (wanted.saved && HasAutocomplete(field, "new-password")) {
+        return "wrong_field";
+      }
+      break;
+    case mojom::AgentSecretKind::kUsername:
+      // A customer number field is one too, as the check before the card says.
+      if ((!plain && type != FormControlType::kInputNumber) || was_password) {
+        return "wrong_field";
+      }
+      break;
+    case mojom::AgentSecretKind::kCode:
+      if (!plain && type != FormControlType::kInputNumber &&
+          type != FormControlType::kInputPassword) {
+        return "wrong_field";
+      }
+      break;
+  }
+  const int max_length = MaxLength(field);
+  if (max_length >= 0 &&
+      base::UTF8ToUTF16(wanted.value).size() >
+          static_cast<size_t>(max_length)) {
+    return "wrong_field";
+  }
+  if (GURL(field.GetDocument().Url()).SchemeIs(url::kHttpsScheme) &&
+      FormAction(field).SchemeIs(url::kHttpScheme)) {
+    return "not_secure";
+  }
+  return std::string();
+}
+
+void AgentActions::FillSecrets(const std::string& document_token,
+                               std::vector<mojom::AgentSecretFieldPtr> wanted,
+                               FillSecretsCallback callback) {
+  // The frame may have gone on to another document since the browser looked.
+  if (render_frame()->GetWebFrame()->GetDocument().Token().ToString() !=
+      document_token) {
+    std::move(callback).Run("gone", false);
     return;
   }
-  const blink::WebString text = blink::WebString::FromUtf8(value);
-  field.SetAutofillValue(text);
-  std::move(callback).Run(field.Value() == text);
+  std::vector<WebElement> fields;
+  std::set<int32_t> targets;
+  for (const mojom::AgentSecretFieldPtr& each : wanted) {
+    WebElement field = Element(each->node_id);
+    if (!field.IsNull()) {
+      field.ScrollIntoViewIfNeeded();
+    }
+    std::string failure = Refuse(field, *each);
+    if (failure.empty() && field.VisibleBoundsInWidget().IsEmpty()) {
+      failure = "not_visible";
+    }
+    if (failure.empty() && !targets.insert(each->node_id).second) {
+      failure = "wrong_field";
+    }
+    if (!failure.empty()) {
+      std::move(callback).Run(failure, false);
+      return;
+    }
+    fields.push_back(field);
+  }
+  // Agent text beside a secret, in a field that is or was a password field,
+  // could be compared with it one letter at a time.
+  for (const auto& [id, text] : agent_values_) {
+    const WebElement other = Element(id);
+    if (!targets.contains(id) && password_nodes_.contains(id) &&
+        !other.IsNull() && !text.empty() && FieldText(other) == text) {
+      std::move(callback).Run("secret_in_form", false);
+      return;
+    }
+  }
+  base::WeakPtr<AgentActions> alive = weak_factory_.GetWeakPtr();
+  for (size_t i = 0; i < wanted.size(); ++i) {
+    const mojom::AgentSecretField& each = *wanted[i];
+    const std::u16string text = base::UTF8ToUTF16(each.value);
+    // An earlier field's handler may have changed this one.
+    std::string failure = Refuse(fields[i], each);
+    if (failure.empty()) {
+      // Before the value is there: its own handlers must not run first.
+      if (each.kind != mojom::AgentSecretKind::kUsername) {
+        secret_nodes_.insert(each.node_id);
+        filled_values_[each.node_id] = text;
+        agent_values_.erase(each.node_id);
+        sent_nodes_.erase(each.node_id);
+      }
+      if (each.kind == mojom::AgentSecretKind::kPassword) {
+        password_nodes_.insert(each.node_id);
+      }
+      auto control = fields[i].To<blink::WebFormControlElement>();
+      control.SetAutofillValue(blink::WebString::FromUtf16(text));
+      if (!alive) {
+        return;
+      }
+      if (control.Value().Utf16() != text) {
+        failure = "wrong_field";
+      }
+    }
+    if (!failure.empty()) {
+      for (size_t done = 0; done <= i; ++done) {
+        if (!fields[done].IsConnected()) {
+          continue;
+        }
+        fields[done].To<blink::WebFormControlElement>().SetValue(
+            blink::WebString(), /*send_events=*/true);
+        if (!alive) {
+          return;
+        }
+        filled_values_.erase(wanted[done]->node_id);
+      }
+      std::move(callback).Run(failure, true);
+      return;
+    }
+  }
+  std::move(callback).Run(std::string(), true);
+}
+
+void AgentActions::InspectFields(const std::vector<int32_t>& node_ids,
+                                 InspectFieldsCallback callback) {
+  std::vector<mojom::AgentFieldFactsPtr> all;
+  for (int32_t id : node_ids) {
+    auto facts = mojom::AgentFieldFacts::New();
+    facts->max_length = -1;
+    WebElement field = Element(id);
+    if (!field.IsNull() && IsControl(field) && field.HasHTMLTagName("input")) {
+      field.ScrollIntoViewIfNeeded();
+      const FormControlType type = ControlType(field);
+      facts->found = true;
+      facts->password = type == FormControlType::kInputPassword;
+      facts->was_password =
+          password_nodes_.contains(id) || IsPasswordField(field);
+      facts->text = type == FormControlType::kInputText ||
+                    type == FormControlType::kInputEmail ||
+                    type == FormControlType::kInputTelephone ||
+                    type == FormControlType::kInputNumber;
+      facts->visible = !field.VisibleBoundsInWidget().IsEmpty();
+      facts->editable =
+          !IsDisabled(field) &&
+          !field.To<blink::WebFormControlElement>().IsReadOnly();
+      facts->new_password = HasAutocomplete(field, "new-password");
+      if (HasAutocomplete(field, "current-password")) {
+        blink::WebFormElement form =
+            field.To<blink::WebFormControlElement>().GetOwningFormForAutofill();
+        facts->old_beside_new =
+            !form.IsNull() &&
+            std::ranges::any_of(
+                form.GetFormControlElements(),
+                [](const blink::WebFormControlElement& other) {
+                  return HasAutocomplete(other, "new-password");
+                });
+      }
+      facts->one_time_code = HasAutocomplete(field, "one-time-code");
+      facts->max_length = MaxLength(field);
+      const GURL action = FormAction(field);
+      facts->form_action = action.is_valid() ? action.spec() : std::string();
+    }
+    all.push_back(std::move(facts));
+  }
+  std::move(callback).Run(std::move(all));
+}
+
+void AgentActions::ClearFilledSecrets() {
+  const std::map<int32_t, std::u16string> filled = std::move(filled_values_);
+  filled_values_.clear();
+  base::WeakPtr<AgentActions> alive = weak_factory_.GetWeakPtr();
+  for (const auto& [id, value] : filled) {
+    WebElement field = Element(id);
+    if (!field.IsNull() && !sent_nodes_.contains(id) && IsControl(field) &&
+        FieldText(field) == value) {
+      field.To<blink::WebFormControlElement>().SetValue(blink::WebString(),
+                                                        /*send_events=*/true);
+      if (!alive) {
+        return;
+      }
+    }
+  }
+}
+
+bool AgentActions::HoldsSecret(const WebElement& field) const {
+  if (field.IsNull() || !IsControl(field)) {
+    return false;
+  }
+  const std::u16string value = FieldText(field);
+  if (value.empty()) {
+    return false;
+  }
+  const int32_t id = field.GetDomNodeId();
+  if (filled_values_.contains(id)) {
+    return true;
+  }
+  if (!IsPasswordField(field) && !password_nodes_.contains(id)) {
+    return false;
+  }
+  const auto own = agent_values_.find(id);
+  return own == agent_values_.end() || own->second != value;
 }
 
 void AgentActions::Act(mojom::AgentActionPtr action, ActCallback callback) {
@@ -613,20 +903,10 @@ void AgentActions::Fill() {
     Fail("not_editable");
     return;
   }
-  // Text beside a password the person typed could be compared with it, one
-  // letter at a time.
+  // Text beside a secret could be compared with it, one letter at a time.
   if (IsPasswordField(target_)) {
-    blink::WebElementCollection inputs =
-        target_.GetDocument().GetElementsByHTMLTagName("input");
-    for (WebElement other = inputs.FirstItem(); !other.IsNull();
-         other = inputs.NextItem()) {
-      if (other == target_ || !IsPasswordField(other)) {
-        continue;
-      }
-      const std::u16string value = FieldText(other);
-      auto own = agent_values_.find(other.GetDomNodeId());
-      if (!value.empty() &&
-          (own == agent_values_.end() || own->second != value)) {
+    for (const WebElement& other : Inputs(target_.GetDocument())) {
+      if (other != target_ && HoldsSecret(other)) {
         Fail("secret_in_form");
         return;
       }
@@ -710,7 +990,8 @@ void AgentActions::TypeFocused() {
   // What was there is replaced. A password field is emptied first whatever it
   // held, so that nothing can be appended to it.
   base::WeakPtr<AgentActions> alive = action_factory_.GetWeakPtr();
-  if (IsPasswordField(target_)) {
+  if (IsPasswordField(target_) || HoldsSecret(target_)) {
+    filled_values_.erase(target_.GetDomNodeId());
     agent_values_[target_.GetDomNodeId()] = text_;
     result_->input_sent = true;
     target_.To<blink::WebFormControlElement>().SetValue(blink::WebString(),
@@ -918,13 +1199,11 @@ void AgentActions::PressKey() {
       render_frame()->GetWebFrame()->GetDocument().FocusedElement();
   // Anything that would change a password the person typed empties it first.
   const std::string& name = action_->value;
-  if (!focused.IsNull() && IsPasswordField(focused) && name != "Tab" &&
-      name != "Shift+Tab" && name != "Enter" && name != "Escape") {
+  if (name != "Tab" && name != "Shift+Tab" && name != "Enter" &&
+      name != "Escape" && !focused.IsNull()) {
     NoteSecret(focused, /*tell_browser=*/false);
-    const std::u16string value = FieldText(focused);
-    auto own = agent_values_.find(focused.GetDomNodeId());
-    if (!value.empty() &&
-        (own == agent_values_.end() || own->second != value)) {
+    if (HoldsSecret(focused)) {
+      filled_values_.erase(focused.GetDomNodeId());
       result_->input_sent = true;
       base::WeakPtr<AgentActions> alive = action_factory_.GetWeakPtr();
       focused.To<blink::WebFormControlElement>().SetValue(

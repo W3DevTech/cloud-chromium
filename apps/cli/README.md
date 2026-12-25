@@ -184,6 +184,6 @@ browser" and run `mcp --local`. Without Bun, build one Node file with
 `bun run build:mcp` and register `node dist/cloudchromium-mcp.mjs mcp --local`.
 Each named task gets a Space that opens in the background; the same name goes on
 in it. The Space starts signed out unless you switched a profile on under
-"Profiles agents can use". The agent opens, reads, clicks and types there
-without asking you first. Checked on Linux only. See
+"Profiles agents can use". The agent opens, reads, clicks, types and signs in
+there without asking you first. Checked on Linux only. See
 [docs/mcp.md](docs/mcp.md#the-browser-on-this-computer-mcp---local).

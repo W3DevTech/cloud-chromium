@@ -46,9 +46,12 @@ class AgentActions final : public content::RenderFrameObserver,
                 const ui::AXMode& mode,
                 SnapshotCallback callback) override;
   void Act(mojom::AgentActionPtr action, ActCallback callback) override;
-  void FillSecret(int32_t node_id,
-                  const std::string& value,
-                  FillSecretCallback callback) override;
+  void FillSecrets(const std::string& document_token,
+                   std::vector<mojom::AgentSecretFieldPtr> fields,
+                   FillSecretsCallback callback) override;
+  void InspectFields(const std::vector<int32_t>& node_ids,
+                     InspectFieldsCallback callback) override;
+  void ClearFilledSecrets() override;
   void Cancel() override;
   void SetFocusEmulation(bool enabled) override;
   void SetCollectSecrets(bool enabled) override;
@@ -75,6 +78,15 @@ class AgentActions final : public content::RenderFrameObserver,
   void Press(base::OnceClosure done);
   void ReleaseThen(base::OnceClosure done);
   void Release();
+
+  // The element with that node id, when it is one of this document.
+  blink::WebElement Element(int32_t node_id) const;
+  // Why `field` must not get `wanted`; empty when it may.
+  std::string Refuse(const blink::WebElement& field,
+                     const mojom::AgentSecretField& wanted) const;
+  // Whether the field holds what must not be edited: a filled secret, or a
+  // password the agent did not type.
+  bool HoldsSecret(const blink::WebElement& field) const;
 
   void Fill();
   // Whether keys sent now would reach the target.
@@ -115,6 +127,13 @@ class AgentActions final : public content::RenderFrameObserver,
   std::set<int32_t> password_nodes_;
   // What the agent itself put into one, which is no secret to it.
   std::map<int32_t, std::u16string> agent_values_;
+  // Every field the browser filled a password or a code into, codes in plain
+  // text fields among them. A node never leaves the set.
+  std::set<int32_t> secret_nodes_;
+  // What was filled into it, to know whether it is still there.
+  std::map<int32_t, std::u16string> filled_values_;
+  // Fields of a form that was sent: they are not emptied any more.
+  std::set<int32_t> sent_nodes_;
   std::set<std::string> typed_secrets_;
   bool collect_secrets_ = false;
   bool secrets_overflow_ = false;

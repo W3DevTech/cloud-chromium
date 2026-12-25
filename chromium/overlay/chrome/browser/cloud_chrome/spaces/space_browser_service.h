@@ -145,6 +145,10 @@ class SpaceBrowserService {
   // The same two, for code outside Cloud Chromium. False without the service.
   static bool IsAgentOnlyWindow(BrowserWindowInterface* window);
   static bool IsAgentHeldContents(content::WebContents* contents);
+  // Held now, or left by an agent and not used by the person since: what is
+  // sent from such a tab is neither offered for saving nor kept as form data.
+  // The page may answer after the agent has finished.
+  static bool IsAgentsSubmission(content::WebContents* contents);
   // Whether the tab is in an agent's window (IsAgentOnly()) that is not on
   // screen.
   static bool IsInUnseenAgentWindow(content::WebContents* contents);

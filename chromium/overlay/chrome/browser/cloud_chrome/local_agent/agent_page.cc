@@ -366,6 +366,7 @@ AgentPage* AgentPage::Attach(content::WebContents* web_contents,
   AgentPage* page = FromWebContents(web_contents);
   page->profile_ = profile;
   page->SetCollecting(true);
+  SecretHideList::MarkTab(web_contents, profile);
   return page;
 }
 
@@ -525,6 +526,39 @@ void AgentPage::Cancel() {
       });
 }
 
+void AgentPage::FillSecrets(
+    content::RenderFrameHost* frame,
+    const std::string& document_token,
+    std::vector<mojom::AgentSecretFieldPtr> fields,
+    base::OnceCallback<void(const std::string& failure, bool input_sent)>
+        callback) {
+  AgentDocument::Actions(frame)->FillSecrets(
+      document_token, std::move(fields),
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindPostTaskToCurrentDefault(std::move(callback)),
+          std::string("gone"), true));
+}
+
+void AgentPage::InspectFields(
+    content::RenderFrameHost* frame,
+    const std::vector<int32_t>& nodes,
+    base::OnceCallback<void(std::vector<mojom::AgentFieldFactsPtr>)>
+        callback) {
+  AgentDocument::Actions(frame)->InspectFields(
+      nodes, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                 base::BindPostTaskToCurrentDefault(std::move(callback)),
+                 std::vector<mojom::AgentFieldFactsPtr>()));
+}
+
+void AgentPage::ClearFilledSecrets() {
+  web_contents()->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+      [](content::RenderFrameHost* frame) {
+        if (frame->IsRenderFrameLive()) {
+          AgentDocument::Actions(frame)->ClearFilledSecrets();
+        }
+      });
+}
+
 void AgentPage::AddSecrets(const std::vector<std::string>& values,
                            bool overflow) {
   const std::string site =
@@ -635,8 +669,10 @@ void AgentPage::Look(size_t max_nodes,
 void AgentPage::OnLook(size_t max_nodes,
                        std::vector<FrameLook> frames,
                        automation::SnapshotBuilder::Callback callback) {
+  password_field_ = false;
   for (const FrameLook& frame : frames) {
     if (frame.snapshot) {
+      password_field_ |= frame.snapshot->has_password_field;
       AddSecrets(frame.snapshot->typed_secrets,
                  frame.snapshot->secrets_overflow);
     }

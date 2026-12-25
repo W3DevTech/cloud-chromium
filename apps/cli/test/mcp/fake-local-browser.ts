@@ -2,6 +2,7 @@
 // .agents/tasks/2026-12-24/02-local-agent-space/DESIGN.md with the changes of section 1 of
 // .agents/tasks/2026-12-24/03-agent-space-notices/DESIGN.md and protocol version 3 from section 10 of
 // .agents/tasks/2026-12-25/01-agent-actions/DESIGN.md. It keeps several sessions, and a record per named Space.
+// Saved logins and what the person types into the card are made-up values held here, never put into an answer.
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
@@ -28,6 +29,10 @@ export interface FakeControl {
   name: string;
   value?: string;
   password?: boolean;
+  /** Marked new-password or current-password, as a change-password form is. */
+  autocomplete?: "new-password" | "current-password";
+  /** Holds a secret the browser filled: a snapshot says [hidden]. */
+  secret?: boolean;
   options?: string[];
   /** A click on it loads this address. */
   href?: string;
@@ -53,6 +58,34 @@ export const fakeRef = (page: { pageId: string; documentGeneration: number }, id
   page.pageId + "." + page.documentGeneration + ":" + id;
 
 export interface FakeProfile { id: string; name: string; isDefault: boolean }
+
+/** A login the fake profile has saved, for one origin. */
+export interface FakeLogin { origin: string; accountId: string; username: string; password: string; lastUsed?: number }
+
+interface Field { ref: string; kind: "username" | "password" | "code" }
+
+/** A question on the fake secure card. */
+export interface FakeAsk {
+  askId: string;
+  session: FakeSession;
+  origin: string;
+  pageId: string;
+  kind: "login" | "password" | "code";
+  fields: Field[];
+  state: "waiting" | "given" | "declined" | "cancelled" | "withdrawn";
+  secretRef?: string;
+  username?: string;
+  problem?: string;
+  replaces?: string;
+  reason?: string;
+  taskId?: string;
+  /** For a new-password field: what is given is not used by signing in. */
+  newPassword?: boolean;
+}
+
+/** A usable reference: whose program it is, the only site it goes to, and the value, which stays here. */
+interface FakeSecret { secretRef: string; programId: string; origin: string; kind: "password" | "code"; value: string; username?: string;
+  fields?: string[]; unproven?: boolean }
 type SpaceProfile = { kind: "empty" } | { kind: "shared"; id: string; name: string };
 
 /** An agent-made Space: it stays when its session ends, until it is closed. */
@@ -80,6 +113,7 @@ export interface FakeSession {
   asked?: boolean;
   /** Control views being held. */
   held?: number;
+  programId: string;
   tasks: Map<string, { id: string; name?: string; state: string }>;
 }
 
@@ -109,6 +143,17 @@ export class FakeLocalBrowser {
   /** How often the control view was asked to hold. */
   heldViews = 0;
   protocolVersions = [3];
+  /** The programId of each session request, in order. */
+  readonly programs: string[] = [];
+  logins: FakeLogin[] = [];
+  /** The questions on the secure card, oldest first. */
+  readonly asks: FakeAsk[] = [];
+  private secrets: FakeSecret[] = [];
+  /** The account filled last, and the password filled last, per program and origin. */
+  private readonly chosen = new Map<string, string>();
+  private readonly lastFilled = new Map<string, string>();
+  private readonly refused = new Map<string, Set<string>>();
+  private secretCount = 0;
   /** What every page offers to act on after it loads. */
   controls: FakeControl[] = [];
   /** The element commands, scrolls and keys that arrived, in order, whatever their outcome. */
@@ -197,6 +242,7 @@ export class FakeLocalBrowser {
     const at = this.live.indexOf(session);
     if (at < 0) return false;
     this.live.splice(at, 1);
+    for (const ask of this.asks) if (ask.session === session && ask.state === "waiting") ask.state = "withdrawn";
     const space = session.space;
     if (space !== undefined) {
       space.epoch = session.epoch;
@@ -214,7 +260,40 @@ export class FakeLocalBrowser {
     this.spaces.get(key(name))!.needsHandBack = true;
   }
 
-  takeOver(session = this.session!): void { this.change(session, "person"); }
+  takeOver(session = this.session!): void {
+    this.change(session, "person");
+    for (const ask of this.asks) if (ask.session === session && ask.state === "waiting") ask.state = "cancelled";
+  }
+
+  /** The person answers the newest open card. */
+  answer(typed: { password?: string; username?: string; code?: string } | "decline"): void {
+    const ask = [...this.asks].reverse().find((candidate) => candidate.state === "waiting")!;
+    if (typed === "decline") {
+      ask.state = "declined";
+      return;
+    }
+    const secret = this.keep(ask.session.programId, ask.origin, ask.kind === "code" ? "code" : "password",
+      (ask.kind === "code" ? typed.code : typed.password)!, typed.username);
+    if (ask.kind === "code") secret.fields = ask.fields.map((field) => field.ref);
+    else {
+      if (ask.replaces !== undefined) this.secrets = this.secrets.filter((other) => other.secretRef !== ask.replaces);
+      // The person has spoken: what they give now is used.
+      this.refused.delete(ask.session.programId + " " + ask.origin);
+      if (ask.newPassword === true) secret.unproven = true;
+    }
+    ask.secretRef = secret.secretRef;
+    if (typed.username !== undefined) ask.username = typed.username;
+    ask.state = "given";
+  }
+
+  private keep(programId: string, origin: string, kind: "password" | "code", value: string, username?: string): FakeSecret {
+    const secret: FakeSecret = {
+      secretRef: "secret-" + (this.secretCount += 1).toString(16).padStart(32, "0"), programId, origin, kind, value,
+      ...(username === undefined ? {} : { username })
+    };
+    this.secrets.push(secret);
+    return secret;
+  }
   handBack(session = this.session!): void {
     session.space!.needsHandBack = false;
     // With no page to look at, the browser asks for no look.
@@ -382,11 +461,15 @@ export class FakeLocalBrowser {
   private startSession(response: ServerResponse, body: Body): void {
     if (body.protocolVersion !== 3) return this.error(response, 426, "UNSUPPORTED_PROTOCOL", "This browser speaks version 3.");
     if (this.live.length >= 8) return this.error(response, 429, "TOO_MANY", "Too many agents are connected.");
+    if (typeof body.programId !== "string" || !/^[0-9a-f]{32}$/.test(body.programId)) {
+      return this.error(response, 400, "INVALID_ARGUMENT", "programId");
+    }
+    this.programs.push(body.programId);
     this.sessions += 1;
     this.clientNames.push(body.clientName);
     const session: FakeSession = {
       id: "s-" + this.sessions.toString(16).padStart(8, "0"), token: "token-" + this.sessions + "-" + "x".repeat(32), stream: response,
-      phase: "agent", epoch: 1, sequence: 1, tasks: new Map()
+      phase: "agent", epoch: 1, sequence: 1, tasks: new Map(), programId: body.programId
     };
     this.live.push(session);
     response.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
@@ -422,6 +505,8 @@ export class FakeLocalBrowser {
       }
       return false;
     };
+    // Answered whoever has control, at any epoch, and held outside the page queue.
+    if (method === "secret.get") return this.secretGet(session, response, command, applied, failed);
     if (refusal()) return;
     // task.create touches no page: any epoch is fine while the person has control and right after Hand back.
     if (command.expectedEpoch !== session.epoch && !(method === "task.create" && session.phase !== "agent")) {
@@ -537,10 +622,10 @@ export class FakeLocalBrowser {
             nodes: [{ role: "rootWebArea", name: page!.title, depth: 0, ref: fakeRef(page!, 1) },
               { role: "genericContainer", name: "", depth: 1, ref: fakeRef(page!, 2) },
               ...page!.texts.map((name, index) => ({ role: "link", name, depth: 2, ref: fakeRef(page!, 100 + index) })),
-              ...page!.controls.flatMap(({ id, role, name, value, password, checked, disabled, href, options }) => [{
+              ...page!.controls.flatMap(({ id, role, name, value, password, secret, checked, disabled, href, options }) => [{
                 role, name, depth: 2, ref: fakeRef(page!, id),
                 // The browser gives no value for a password field.
-                ...(value === undefined || password === true ? {} : { value }),
+                ...(value === undefined || password === true ? {} : { value: secret === true ? "[hidden]" : value }),
                 ...(checked === undefined ? {} : { checked }),
                 ...(disabled === true ? { disabled } : {}),
                 ...(role === "link" && href !== undefined ? { href } : {})
@@ -560,6 +645,22 @@ export class FakeLocalBrowser {
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
         return failed("DEADLINE_EXCEEDED");
+      }
+      case "login.fill":
+      case "secret.ask":
+      case "secret.fill": {
+        if (command.expectedDocumentGeneration === undefined) return failed("INVALID_ARGUMENT");
+        this.actions.push({ method, params: command.params, pageId: page!.pageId, document: command.expectedDocumentGeneration });
+        if (this.beforeAction?.(session) === true) {
+          return this.send(response, 200, { ...base, status: "unknown", errorCode: "OUTCOME_UNKNOWN" });
+        }
+        const planned = this.actionFailures.shift();
+        if (planned !== undefined) {
+          return this.send(response, 200, { ...base, status: "failed", errorCode: "INVALID_ARGUMENT", ...planned });
+        }
+        return this.secretCommand(session, page!, method, command.params, command.taskId,
+          (result) => applied({ ...result, ...this.actionExtra.shift() }),
+          (reason) => failed("INVALID_ARGUMENT", { failure: { reason } }), () => failed("INVALID_ARGUMENT"));
       }
       case "page.element_click":
       case "page.element_fill":
@@ -623,5 +724,162 @@ export class FakeLocalBrowser {
       }
       default: return failed("INVALID_ARGUMENT", method === "page.element_snapshot" ? { failure: { reason: "unsupported_runtime" } } : {});
     }
+  }
+
+  private secretCommand(
+    session: FakeSession, page: Page, method: string, params: Body, taskId: string | undefined,
+    applied: (result: Body) => void, no: (reason: string) => void,
+    invalid: () => void
+  ): void {
+    const only = (...names: string[]) => Object.keys(params).every((name) => names.includes(name));
+    const origin = new URL(page.url).origin;
+    const control = (ref: unknown) => page.controls.find((candidate) => fakeRef(page, candidate.id) === ref);
+    if (origin.startsWith("http:") && !/^http:\/\/(127\.0\.0\.1|localhost)/.test(origin)) return no("not_secure");
+    const usable = (fields: unknown): fields is Field[] => Array.isArray(fields) && fields.length >= 1 && fields.length <= 8 &&
+      fields.every((field) => Object.keys(field).sort().join() === "kind,ref" && ["username", "password", "code"].includes(field.kind));
+    // "Don't sign in" holds for the task, and only keeps another card away.
+    const declined = this.asks.some((ask) => ask.state === "declined" && ask.origin === origin && ask.session === session &&
+      ask.taskId === taskId);
+    const key = session.programId + " " + origin;
+    const refused = this.refused.get(key) ?? new Set<string>();
+    const wanted = typeof params.username === "string" ? params.username.toLowerCase() : undefined;
+    const matches = (username: string | undefined) => wanted === undefined || username?.toLowerCase() === wanted;
+    const typed = [...this.secrets].reverse().find((secret) => secret.kind === "password" && secret.origin === origin &&
+      secret.programId === session.programId && secret.unproven !== true && matches(secret.username));
+    const saved = this.logins.filter((login) => login.origin === origin);
+    const newPassword = (field: Field) => field.kind === "password" && control(field.ref)?.autocomplete === "new-password";
+    const fill = (ref: unknown, value: string, secret: boolean) => {
+      const field = control(ref)!;
+      field.value = value;
+      if (secret) {
+        field.secret = true;
+        this.lastFilled.set(key, value);
+      }
+    };
+    const ask = (kind: FakeAsk["kind"], fields: Field[], extra: Partial<FakeAsk> = {}): void => {
+      // One open question for a session and a site: the same one again stays, another one takes its place.
+      const open = this.asks.find((candidate) => candidate.state === "waiting" && candidate.session === session &&
+        candidate.origin === origin);
+      if (open !== undefined && open.kind === kind && open.problem === extra.problem && open.newPassword === extra.newPassword) {
+        open.fields = fields;
+        return applied({ status: "waiting", askId: open.askId });
+      }
+      if (open !== undefined) open.state = "withdrawn";
+      const made: FakeAsk = { askId: "ask-" + (this.asks.length + 1), session, origin, pageId: page.pageId, kind, fields,
+        state: "waiting", ...(taskId === undefined ? {} : { taskId }), ...extra };
+      this.asks.push(made);
+      applied({ status: "waiting", askId: made.askId });
+    };
+    if (method === "login.fill") {
+      if (!only("usernameRef", "passwordRef", "accountId", "username", "reason") ||
+        (params.usernameRef === undefined && params.passwordRef === undefined)) return invalid();
+      const named: Field[] = [
+        ...(params.usernameRef === undefined ? [] : [{ ref: params.usernameRef as string, kind: "username" as const }]),
+        ...(params.passwordRef === undefined ? [] : [{ ref: params.passwordRef as string, kind: "password" as const }])
+      ];
+      if (named.some((field) => control(field.ref) === undefined)) return no("gone");
+      const stale = (value: string) => params.passwordRef !== undefined && refused.has(value);
+      const useTyped = params.accountId === undefined && typed !== undefined && !stale(typed.value) ? typed : undefined;
+      const matching = params.accountId !== undefined ? saved : saved.filter((login) => matches(login.username));
+      let login: FakeLogin | undefined;
+      if (useTyped === undefined && matching.length > 0) {
+        login = params.accountId !== undefined ? matching.find((candidate) => candidate.accountId === params.accountId)
+          : matching.find((candidate) => candidate.username === this.chosen.get(key)) ??
+            (matching.length === 1 ? matching[0] : undefined);
+        if (login === undefined) {
+          return applied({ status: "choose_account", accounts: matching.map(({ accountId, username, lastUsed }) =>
+            ({ accountId, username, savedFor: new URL(origin).host, ...(lastUsed === undefined ? {} : { lastUsed }) })) });
+        }
+        if (stale(login.password)) login = undefined;
+      }
+      const value = login?.password ?? useTyped?.value;
+      if (value === undefined) {
+        if (declined) return applied({ status: "declined" });
+        return ask(params.usernameRef !== undefined ? "login" : "password", named, {
+          ...(params.reason === undefined ? {} : { reason: params.reason as string }),
+          ...(refused.size === 0 ? {} : { problem: "refused" })
+        });
+      }
+      if (login !== undefined && params.passwordRef !== undefined && control(params.passwordRef)!.autocomplete === "new-password") {
+        return no("wrong_field");
+      }
+      const username = login?.username ?? useTyped?.username;
+      if (login !== undefined) this.chosen.set(key, login.username);
+      if (params.usernameRef !== undefined && username !== undefined) fill(params.usernameRef, username, false);
+      if (params.passwordRef !== undefined) fill(params.passwordRef, value, true);
+      return applied({
+        status: "filled", fields: named.map((field) => field.kind), ...(username === undefined ? {} : { username }),
+        ...(login === undefined ? { source: "typed" } : { source: "saved", savedFor: new URL(origin).host })
+      });
+    }
+    const fields = params.fields as unknown;
+    if (!usable(fields)) return invalid();
+    if (fields.some((field) => control(field.ref) === undefined)) return no("gone");
+    if (method === "secret.ask") {
+      if (!only("kind", "fields", "reason", "problem", "replaces") ||
+        (params.problem !== undefined && params.problem !== "refused")) return invalid();
+      const kind = params.kind as FakeAsk["kind"];
+      const count = (wanted: string) => fields.filter((field) => field.kind === wanted).length;
+      const fits = kind === "code" ? count("code") === fields.length
+        : kind === "password" ? count("password") === fields.length && fields.length <= 3
+          : kind === "login" && count("username") <= 1 && count("password") <= 1 && count("code") === 0;
+      if (!fits) return invalid();
+      const forNew = fields.some(newPassword);
+      // The current and the new one are two secrets.
+      if (forNew && fields.some((field) => control(field.ref)?.autocomplete === "current-password")) return no("wrong_field");
+      const onlyNew = forNew && fields.every((field) => field.kind !== "password" || newPassword(field));
+      if (kind !== "code" && params.problem !== undefined && !forNew && this.lastFilled.has(key)) {
+        this.refused.set(key, refused.add(this.lastFilled.get(key)!));
+      }
+      if (declined) return applied({ status: "declined" });
+      if (kind !== "code" && params.problem === undefined && !onlyNew && (saved.length > 0 || typed !== undefined)) {
+        return applied({ status: "use_sign_in" });
+      }
+      return ask(kind, fields, {
+        ...(forNew ? { newPassword: true } : {}),
+        ...(params.problem === undefined ? {} : { problem: params.problem as string }),
+        ...(params.replaces === undefined ? {} : { replaces: params.replaces as string }),
+        ...(params.reason === undefined ? {} : { reason: params.reason as string })
+      });
+    }
+    if (!only("secretRef", "fields")) return invalid();
+    const secret = this.secrets.find((candidate) => candidate.secretRef === params.secretRef && candidate.programId === session.programId);
+    if (secret === undefined) return no("secret_gone");
+    if (secret.origin !== origin) return no("site_changed");
+    if (fields.some((field) => field.kind !== "username" && field.kind !== secret.kind) ||
+      (secret.fields !== undefined && fields.some((field) => !secret.fields!.includes(field.ref)))) return no("wrong_field");
+    for (const [index, field] of fields.entries()) {
+      if (field.kind === "username") fill(field.ref, secret.username ?? "", false);
+      else fill(field.ref, secret.kind === "code" && fields.length > 1 ? secret.value[index] ?? "" : secret.value, true);
+    }
+    // A code works once.
+    if (secret.kind === "code") this.secrets = this.secrets.filter((other) => other !== secret);
+    return applied({ status: "filled", fields: fields.map((field) => field.kind) });
+  }
+
+  private async secretGet(
+    session: FakeSession, response: ServerResponse, command: Body, applied: (result: Body) => void,
+    failed: (errorCode: string, extra?: Body) => void
+  ): Promise<void> {
+    const { askId, waitMs = 0, withdraw } = command.params as { askId: string; waitMs?: number; withdraw?: boolean };
+    this.actions.push({ method: "secret.get", params: command.params, pageId: command.pageId, document: command.expectedDocumentGeneration });
+    if (waitMs > 25_000 || command.deadlineMs < Date.now() + waitMs) return failed("INVALID_ARGUMENT");
+    const ask = this.asks.find((candidate) => candidate.askId === askId && candidate.session === session);
+    if (ask === undefined) return failed("INVALID_ARGUMENT", { failure: { reason: "secret_gone" } });
+    if (withdraw === true && ask.state === "waiting") ask.state = "withdrawn";
+    const gone = () => {
+      const page = session.space!.pages.get(ask.pageId);
+      return page === undefined || new URL(page.url).origin !== ask.origin;
+    };
+    const until = Date.now() + waitMs;
+    while (ask.state === "waiting" && !gone() && Date.now() < until && this.live.includes(session) && !response.destroyed) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    if (!this.live.includes(session)) return this.error(response, 401, "SESSION_ENDED", "Unknown token.");
+    if (ask.state === "waiting" && gone()) return failed("INVALID_ARGUMENT", { failure: { reason: "site_changed" } });
+    return applied({
+      status: ask.state,
+      ...(ask.state !== "given" ? {} : { secretRef: ask.secretRef, ...(ask.username === undefined ? {} : { username: ask.username }) })
+    });
   }
 }

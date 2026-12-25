@@ -921,9 +921,25 @@ IN_PROC_BROWSER_TEST_F(AgentActionsTest, FillsWithoutFocus) {
       ShowAndHide();
     }
     auto renderer = Renderer();
-    base::test::TestFuture<bool> filled;
-    renderer->FillSecret(password, window, filled.GetCallback());
-    EXPECT_TRUE(filled.Get()) << window;
+    base::test::TestFuture<const std::string&, bool> filled;
+    std::vector<mojom::AgentSecretFieldPtr> fields;
+    fields.push_back(mojom::AgentSecretField::New(
+        password, mojom::AgentSecretKind::kPassword, window,
+        /*saved=*/false));
+    // For another document than the one the frame shows, nothing is filled.
+    base::test::TestFuture<const std::string&, bool> stale;
+    std::vector<mojom::AgentSecretFieldPtr> again;
+    again.push_back(fields[0].Clone());
+    renderer->FillSecrets("0123456789ABCDEF0123456789ABCDEF",
+                          std::move(again), stale.GetCallback());
+    EXPECT_EQ("gone", stale.Get<0>()) << window;
+    EXPECT_NE(std::string(window), Eval("pw.value").ExtractString());
+    renderer->FillSecrets(AgentContents()
+                              ->GetPrimaryMainFrame()
+                              ->GetDocumentToken()
+                              .ToString(),
+                          std::move(fields), filled.GetCallback());
+    EXPECT_EQ("", filled.Get<0>()) << window;
     EXPECT_EQ(window, Eval("pw.value"));
     EXPECT_EQ("", Eval("document.activeElement.id"));
     EXPECT_EQ(true, Eval("log.includes('input pw')"));

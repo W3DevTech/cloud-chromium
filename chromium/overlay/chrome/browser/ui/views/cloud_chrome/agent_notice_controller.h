@@ -33,15 +33,22 @@ namespace cloud_chrome::spaces {
 class SpaceWindowSwitcher;
 }
 
+namespace cloud_chrome::local_agent {
+class AgentSignIn;
+}  // namespace cloud_chrome::local_agent
+
 namespace cloud_chrome::views {
 
 class AgentNoticeCardView;
+class AgentSecretCardView;
+class AgentSecretEndedView;
 class AgentStartNoticeView;
 struct AgentNoticeRow;
 
 // Owned by a BrowserView. Draws in its window what AgentNotices says for it:
-// the card and the start line under the Spaces button, and the dot on it. All
-// are child views of the window, so they take no focus and raise nothing.
+// the card and the start line under the Spaces button, and the dot on it; and
+// the secure card of AgentSignIn, joined to that button. All are child views of
+// the window, so they take no focus and raise nothing.
 class AgentNoticeController : public ::views::ViewObserver,
                               public ::views::WidgetObserver {
  public:
@@ -88,6 +95,18 @@ class AgentNoticeController : public ::views::ViewObserver,
   ::views::View* dot_for_testing() const { return dot_; }
   // The card, for F6; null while it is hidden.
   ::views::View* accessible_pane() const;
+  // The same for the secure card.
+  ::views::View* secure_pane() const;
+  // Gives the secure card the keyboard, once for each question. Afterwards F6
+  // goes through the panes as always. False when there is nothing to do.
+  bool FocusNewSecretCard();
+  // The secure card while it is shown, else null. The same for what stands in
+  // its place in full screen.
+  // As if no window had a place for the card.
+  void DetachSecretCardForTesting() { asks_subscription_ = {}; }
+  AgentSecretCardView* secret_card_for_testing() const;
+  ::views::View* secret_notice_for_testing() const;
+  AgentSecretEndedView* secret_ended_for_testing() const;
   const std::vector<std::u16string>& announcements_for_testing() const {
     return announcements_;
   }
@@ -98,6 +117,7 @@ class AgentNoticeController : public ::views::ViewObserver,
                         ::views::View* child) override;
   void OnViewAddedToWidget(::views::View* observed_view) override;
   void OnViewIsDeleting(::views::View* observed_view) override;
+  void OnViewThemeChanged(::views::View* observed_view) override;
 
   // views::WidgetObserver:
   void OnWidgetVisibilityChanged(::views::Widget* widget,
@@ -110,6 +130,17 @@ class AgentNoticeController : public ::views::ViewObserver,
   bool IsOnScreen() const;
   AgentNoticeRow RowFor(const agent_control::PersonNeed& need) const;
   void UpdateCard(bool on_screen);
+  void UpdateSecretCard(bool on_screen);
+  void CreateSecretCard(const std::string& ask_id);
+  void RemoveSecretCard();
+  void RemoveSecretNotice();
+  // See AgentSecretEndedView.
+  void ShowSecretEnded(const std::u16string& text);
+  void RemoveSecretEnded(bool focus_page);
+  void SetButtonLit(bool lit);
+  static void PaintButton(::views::View* button, bool lit);
+  // The sign-in questions, while the local agent connection runs.
+  static local_agent::AgentSignIn* SignIn();
   void UpdateStartNotice(bool on_screen);
   void UpdateDot();
   void RaiseNotices();
@@ -124,6 +155,14 @@ class AgentNoticeController : public ::views::ViewObserver,
   raw_ptr<spaces::SpaceWindowSwitcher> switcher_;
   Delegate delegate_;
   raw_ptr<AgentNoticeCardView> card_ = nullptr;
+  raw_ptr<AgentSecretCardView> secret_ = nullptr;
+  raw_ptr<::views::View> secret_notice_ = nullptr;
+  raw_ptr<AgentSecretEndedView> secret_ended_ = nullptr;
+  bool button_lit_ = false;
+  // The last question F6 went to by itself.
+  std::string focused_ask_;
+  base::ScopedObservation<::views::View, ::views::ViewObserver>
+      button_observation_{this};
   raw_ptr<AgentStartNoticeView> start_ = nullptr;
   raw_ptr<::views::View> dot_ = nullptr;
   gfx::Rect find_bar_bounds_;
@@ -134,6 +173,8 @@ class AgentNoticeController : public ::views::ViewObserver,
   base::ScopedObservation<::views::Widget, ::views::WidgetObserver>
       widget_observation_{this};
   base::CallbackListSubscription subscription_;
+  // Holding it is what makes the browser ask the person at all.
+  base::CallbackListSubscription asks_subscription_;
   base::WeakPtrFactory<AgentNoticeController> weak_factory_{this};
 };
 

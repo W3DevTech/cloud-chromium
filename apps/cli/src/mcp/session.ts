@@ -38,6 +38,10 @@ import {
   type AgentTarget,
   type EnumeratedElement
 } from "./page-agent";
+import {
+  askAnswer, secretStatusAnswer, signInAnswer,
+  type AskAnswer, type FieldKind, type SecretFields, type SecretStatusAnswer, type SignInAnswer
+} from "./secrets";
 import { formatSnapshot, isLocalControl, localReferences, type LocalSnapshotNode, type SnapshotElement } from "./snapshot";
 
 export type ControlHolder = "agent" | "human";
@@ -184,6 +188,8 @@ interface TaskState {
   /** What the local browser said it refused a page, until an answer about the page passes it on. */
   refused?: Map<string, { reason: string; url?: string }>;
   events: { cursor: number; retryAtMs: number };
+  /** The question to the user this task asked last, for secret_status without an askId. */
+  lastAskId?: string;
   /** Refs are numbered per task, so a ref never means two elements, even on different pages. */
   refCounter: number;
   /** Text this task typed (folded, see fold): kept only to keep it out of action labels, never sent anywhere. */
@@ -214,9 +220,12 @@ const LOCAL_KEYS = new Set([
 const LOCAL_MAX_FILL_BYTES = 50_000;
 
 /** The tools that send input to a page: what one of them left unanswered may still have happened. */
-const ACTION_TOOLS = new Set(["click", "type", "select_option", "press_key", "scroll"]);
+const ACTION_TOOLS = new Set(["click", "type", "select_option", "press_key", "scroll", "sign_in", "fill_secret"]);
 
 const AFTER_UNANSWERED_ACTION = "It may have happened: do not repeat it before page_snapshot has shown what did. ";
+
+/** What a question to the user was for, which says what to do with the answer. */
+export type AskPurpose = "sign_in" | "password" | "login" | "code";
 
 /** What a click or key led to, as the local browser reports it. */
 export interface Consequences {
@@ -363,6 +372,8 @@ export class McpSession {
   private readonly navigateMs: number;
   /** One task_create at a time for each name on the local connection. A slow one holds up no other name. */
   private readonly creating = new Map<string, Mutex>();
+  /** The questions to the user this session asked, by askId. */
+  private readonly asks = new Map<string, { taskId: string; purpose: AskPurpose }>();
 
   get local(): boolean {
     return this.options.controlPlane.local;
@@ -2222,6 +2233,188 @@ export class McpSession {
         pageId, direction: input.direction, ...(located === undefined ? {} : { target: located.display }),
         ...(typeof scrolled === "boolean" ? { scrolled } : {}), ...this.consequences(task, receipt)
       };
+    });
+  }
+
+  // ----- signing in and secrets (local connection) -----
+
+  /**
+   * The fields a sign-in or a secret goes into: elements of one page, in the document their snapshot read.
+   */
+  private async locateFields(
+    task: TaskState, named: Array<{ ref: string; kind: FieldKind }>, pageId: string | undefined, signal: AbortSignal
+  ): Promise<{ located: Located; fields: Array<{ ref: string; kind: FieldKind }> }> {
+    const first = await this.locate(task, { ref: named[0]!.ref, ...(pageId === undefined ? {} : { pageId }) }, signal);
+    const shown: string[] = [];
+    const fields = named.map(({ ref, kind }) => {
+      const entry = first.page.snapshot?.refs.get(ref);
+      if (entry === undefined) {
+        throw new McpToolError("REF_UNKNOWN", "Ref " + ref + " is not from the current snapshot of page " + first.page.pageId + ".",
+          "Call page_snapshot and use refs of one page from it.");
+      }
+      shown.push(describeTarget({ ref }, { role: entry.role, name: this.safeLabel(task, entry) }));
+      return { ref: entry.inPageId, kind };
+    });
+    return { located: { ...first, display: shown.join(" and ") }, fields };
+  }
+
+  /** Sends a sign-in or secret command for the page of `located` and reads its answer. */
+  private async secretCommand<T>(
+    task: TaskState, method: "login.fill" | "secret.ask" | "secret.fill", params: unknown, located: Located,
+    read: (result: unknown) => T | undefined, what: string, signal: AbortSignal
+  ): Promise<{ answer: T; receipt: Receipt }> {
+    const receipt = await this.client.dispatch(this.command(task, method, params, {
+      pageId: located.page.pageId, generation: located.generation,
+      ...(this.actionMs() === undefined ? {} : { timeoutMs: this.actionMs()! })
+    }), { signal });
+    if (receipt.status !== "applied") {
+      const error = await this.elementError(task, located, receipt, signal, what);
+      if ((receipt.failure as { inputSent?: unknown } | undefined)?.inputSent !== true) throw error;
+      throw new McpToolError(error.code, error.message + " Something had reached the page before it stopped.",
+        "Look with page_snapshot before you do anything else. " + (error.recovery ?? ""));
+    }
+    const answer = read(receipt.result);
+    if (answer === undefined) {
+      throw new McpToolError("ENDPOINT_REJECTED", what + " failed: the browser answered with an unexpected shape.",
+        "Look with page_snapshot before you do anything else.");
+    }
+    return { answer, receipt };
+  }
+
+  private asked(task: TaskState, askId: string, purpose: AskPurpose): void {
+    task.lastAskId = askId;
+    this.asks.set(askId, { taskId: task.id, purpose });
+  }
+
+  /** The browser fills a password it has into the named fields, or asks the user for one. */
+  async signIn(input: {
+    taskId?: string; pageId?: string; usernameRef?: string; passwordRef?: string; accountId?: string; username?: string;
+    reason: string;
+  }): Promise<SignInAnswer & { pageId: string; target: string } & Consequences> {
+    const named: Array<{ ref: string; kind: FieldKind }> = [
+      ...(input.usernameRef === undefined ? [] : [{ ref: input.usernameRef, kind: "username" as const }]),
+      ...(input.passwordRef === undefined ? [] : [{ ref: input.passwordRef, kind: "password" as const }])
+    ];
+    if (named.length === 0) {
+      throw new McpToolError("INVALID_INPUT", "sign_in needs usernameRef, passwordRef or both.",
+        "Take a page_snapshot and pass the refs of the sign-in fields.");
+    }
+    if (input.usernameRef === input.passwordRef) {
+      throw new McpToolError("INVALID_INPUT", "usernameRef and passwordRef name the same field.");
+    }
+    return this.act("sign_in", input.taskId, this.quickMs, async (task, signal) => {
+      const { located, fields } = await this.locateFields(task, named, input.pageId, signal);
+      const ref = (kind: FieldKind) => fields.find((field) => field.kind === kind)?.ref;
+      const { answer, receipt } = await this.secretCommand(task, "login.fill", {
+        ...(ref("username") === undefined ? {} : { usernameRef: ref("username") }),
+        ...(ref("password") === undefined ? {} : { passwordRef: ref("password") }),
+        ...(input.accountId === undefined ? {} : { accountId: input.accountId }),
+        ...(input.username === undefined ? {} : { username: input.username }),
+        reason: input.reason
+      }, located, signInAnswer, "Signing in with " + located.display, signal);
+      if (answer.status === "waiting") this.asked(task, answer.askId, "sign_in");
+      return { ...answer, pageId: located.page.pageId, target: located.display, ...this.consequences(task, receipt) };
+    });
+  }
+
+  /** The named fields of a code or a password, with what each takes. */
+  private secretFields(tool: string, input: SecretFields): Array<{ ref: string; kind: FieldKind }> {
+    const codes = input.codeRefs ?? [];
+    const passwords = input.passwordRefs ?? [];
+    if (codes.length > 0 && (passwords.length > 0 || input.usernameRef !== undefined)) {
+      throw new McpToolError("INVALID_INPUT", tool + " takes codeRefs alone: a code and a password are two questions.");
+    }
+    const named: Array<{ ref: string; kind: FieldKind }> = [
+      ...(input.usernameRef === undefined ? [] : [{ ref: input.usernameRef, kind: "username" as const }]),
+      ...passwords.map((ref) => ({ ref, kind: "password" as const })),
+      ...codes.map((ref) => ({ ref, kind: "code" as const }))
+    ];
+    if (named.length === 0) {
+      throw new McpToolError("INVALID_INPUT", tool + " needs the fields: codeRefs, passwordRefs or usernameRef.",
+        "Take a page_snapshot and pass the refs of the fields.");
+    }
+    if (new Set(named.map((field) => field.ref)).size !== named.length) {
+      throw new McpToolError("INVALID_INPUT", tool + " names one field twice.");
+    }
+    return named;
+  }
+
+  /** Asks the user for a code, or for another password, in the browser's secure card. Returns at once. */
+  async askSecret(input: SecretFields & {
+    taskId?: string; pageId?: string; reason: string; problem?: "refused"; replaces?: string;
+  }): Promise<AskAnswer & { kind: "login" | "password" | "code"; pageId: string }> {
+    const named = this.secretFields("ask_secret", input);
+    const kind = (input.codeRefs?.length ?? 0) > 0 ? "code" : input.usernameRef !== undefined ? "login" : "password";
+    if (kind === "login" && (input.passwordRefs?.length ?? 0) > 1) {
+      throw new McpToolError("INVALID_INPUT", "With usernameRef, ask_secret takes one password field.",
+        "Leave usernameRef out to ask for a password that goes into several fields.");
+    }
+    return this.act("ask_secret", input.taskId, this.quickMs, async (task, signal) => {
+      const { located, fields } = await this.locateFields(task, named, input.pageId, signal);
+      const { answer } = await this.secretCommand(task, "secret.ask", {
+        kind, fields, reason: input.reason,
+        ...(input.problem === undefined ? {} : { problem: input.problem }),
+        ...(input.replaces === undefined ? {} : { replaces: input.replaces })
+      }, located, askAnswer, "Asking the user for " + (kind === "code" ? "a code" : "a password"), signal);
+      if (answer.status === "waiting") this.asked(task, answer.askId, kind);
+      return { ...answer, kind, pageId: located.page.pageId };
+    });
+  }
+
+  /**
+   * What the user did with a question. It holds no turn of the task, so other work goes on meanwhile, and it
+   * does not need a look at the page first: nothing of a page is touched.
+   */
+  async secretStatus(input: { taskId?: string; askId?: string; withdraw?: boolean; waitSeconds?: number }): Promise<
+    SecretStatusAnswer & { askId: string; purpose?: AskPurpose }
+  > {
+    const known = input.askId === undefined ? undefined : this.asks.get(input.askId);
+    const task = this.requireTask(input.taskId ?? known?.taskId);
+    const askId = input.askId ?? task.lastAskId;
+    if (askId === undefined) {
+      throw new McpToolError("NO_QUESTION", "This task has not asked the user for anything.", "Call sign_in or ask_secret first.");
+    }
+    const purpose = this.asks.get(askId)?.purpose;
+    const waitMs = input.withdraw === true ? 0 : (input.waitSeconds ?? 25) * 1000;
+    try {
+      return await this.withDeadline("secret_status", this.quickMs + waitMs, async (signal) => {
+        const receipt = await this.sendTask(task, signal, "Reading the answer", () => this.client.dispatch(
+          this.command(task, "secret.get", { askId, waitMs, ...(input.withdraw === true ? { withdraw: true } : {}) },
+            { timeoutMs: waitMs + (this.actionMs() ?? this.quickMs) }), { signal }));
+        if (receipt.status !== "applied") {
+          if ((receipt.failure?.reason as string | undefined) === "secret_gone") {
+            throw new McpToolError("NO_QUESTION", "The browser no longer has the question " + askId + ".",
+              "Call sign_in, or ask_secret for a code, on the page as it is now.");
+          }
+          throw localRefused(receipt, "The question to the user") ?? receiptError(receipt, "Reading the answer");
+        }
+        const answer = secretStatusAnswer(receipt.result);
+        if (answer === undefined) {
+          throw new McpToolError("ENDPOINT_REJECTED", "Reading the answer failed: the browser answered with an unexpected shape.");
+        }
+        return { ...answer, askId, ...(purpose === undefined ? {} : { purpose }) };
+      }, "Call secret_status again.");
+    } catch (error) {
+      // A wait cut short by the end of the session: say why it ended.
+      await this.options.connection?.settle(task.connection, 200);
+      const ended = this.options.connection?.fault(task.connection);
+      if (ended !== undefined) throw ended;
+      this.observe(task, error);
+      throw error;
+    }
+  }
+
+  /** Puts a secret, by its reference, into fields of the page. */
+  async fillSecret(input: SecretFields & { taskId?: string; pageId?: string; secretRef: string }): Promise<
+    { pageId: string; target: string } & Consequences
+  > {
+    const named = this.secretFields("fill_secret", input);
+    return this.act("fill_secret", input.taskId, this.quickMs, async (task, signal) => {
+      const { located, fields } = await this.locateFields(task, named, input.pageId, signal);
+      const { receipt } = await this.secretCommand(task, "secret.fill", { secretRef: input.secretRef, fields }, located,
+        (result) => (result as { status?: unknown } | undefined)?.status === "filled" ? true : undefined,
+        "Filling a secret into " + located.display, signal);
+      return { pageId: located.page.pageId, target: located.display, ...this.consequences(task, receipt) };
     });
   }
 

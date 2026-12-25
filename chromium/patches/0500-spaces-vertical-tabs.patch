@@ -609,7 +609,7 @@ index c5d86ed07676b4a91959662c14c6c4ce0cf7cc82..4dc5126750913356ee4d607616f7e79a
      ":browser_frame_view",
      ":browser_native_widget",
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 27d263869758b35bb1b47480f81f2086bd2975b6..53f28f4ad0441ce23a5ec2ffc9274c1bf11d274a 100644
+index 27d263869758b35bb1b47480f81f2086bd2975b6..2421075df6e434d74842ed7806c77a3cf78fd9f8 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -33,6 +33,7 @@
@@ -1060,8 +1060,17 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..53f28f4ad0441ce23a5ec2ffc9274c1b
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4413,6 +4732,11 @@ void BrowserView::GetAccessiblePanes(std::vector<views::View*>* panes) {
+@@ -4411,8 +4730,20 @@ void BrowserView::GetAccessiblePanes(std::vector<views::View*>* panes) {
+         toolbar_->location_bar_view()->permission_dashboard_view());
+   }
  
++#if !BUILDFLAG(IS_ANDROID)
++  // First as well: it is announced with "Press F6 to type it", and a password
++  // must not land in the address bar instead.
++  if (agent_notice_controller_ && agent_notice_controller_->secure_pane()) {
++    panes->push_back(agent_notice_controller_->secure_pane());
++  }
++#endif
    panes->push_back(
        ToolbarButtonProvider::From(browser_)->GetAsAccessiblePaneView());
 +#if !BUILDFLAG(IS_ANDROID)
@@ -1072,7 +1081,22 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..53f28f4ad0441ce23a5ec2ffc9274c1b
    if (horizontal_tab_strip_region_view_) {
      panes->push_back(horizontal_tab_strip_region_view_);
    }
-@@ -4817,6 +5141,32 @@ void BrowserView::Layout(PassKey) {
+@@ -4497,6 +4828,14 @@ bool BrowserView::RotatePaneFocusFromView(views::View* focused_view,
+     return enable_wrapping;
+   }
+ 
++#if !BUILDFLAG(IS_ANDROID)
++  // Wherever the focus is, the first F6 for a question goes to its card.
++  if (forward && agent_notice_controller_ &&
++      agent_notice_controller_->FocusNewSecretCard()) {
++    return enable_wrapping;
++  }
++#endif
++
+   return views::WidgetDelegate::RotatePaneFocusFromView(focused_view, forward,
+                                                         enable_wrapping);
+ }
+@@ -4817,6 +5156,32 @@ void BrowserView::Layout(PassKey) {
    }
  
    LayoutSuperclass<views::View>(this);
@@ -1105,7 +1129,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..53f28f4ad0441ce23a5ec2ffc9274c1b
  
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
-@@ -5169,6 +5519,11 @@ const views::View* BrowserView::GetViewByElementId(
+@@ -5169,6 +5534,11 @@ const views::View* BrowserView::GetViewByElementId(
  // BrowserView, ui::AcceleratorTarget overrides:
  
  bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
@@ -1117,7 +1141,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..53f28f4ad0441ce23a5ec2ffc9274c1b
  #if BUILDFLAG(IS_MAC)
    // Forward accelerators to ExclusiveAccessManager to handle Esc press-and-hold
    // fullscreen exit when native UI has focus on macOS (crbug.com/460745767).
-@@ -5715,6 +6070,28 @@ void BrowserView::LoadAccelerators() {
+@@ -5715,6 +6085,28 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
  
@@ -1146,7 +1170,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..53f28f4ad0441ce23a5ec2ffc9274c1b
  #if BUILDFLAG(IS_MAC)
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
-@@ -5741,6 +6118,264 @@ void BrowserView::LoadAccelerators() {
+@@ -5741,6 +6133,264 @@ void BrowserView::LoadAccelerators() {
  #endif
  }
  

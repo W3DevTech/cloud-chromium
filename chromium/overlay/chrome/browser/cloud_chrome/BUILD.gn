@@ -171,6 +171,7 @@ source_set("tab_sync") {
   ]
   deps = [
     "//chrome/browser/profiles:profile_util",
+    ":agent_secret_list",
     ":launcher",
     ":spaces",
     "//chrome/browser:browser_process",
@@ -454,6 +455,7 @@ source_set("spaces") {
     "//components/prefs:prefs",
   ]
   deps = [
+    ":agent_secret_list",
     ":cloud_browsing",
     "//chrome/browser:browser_process",
     "//chrome/browser:global_features",
@@ -535,11 +537,31 @@ source_set("local_agent_transport") {
   }
 }
 
+# What must not leave for an agent, and what the browser records nowhere. The
+# history, saved sessions and synced tabs ask it, so it links little.
+source_set("agent_secret_list") {
+  sources = [
+    "local_agent/agent_secrets.cc",
+    "local_agent/agent_secrets.h",
+  ]
+  public_deps = [
+    "//base",
+    "//url",
+  ]
+  deps = [
+    "//content/public/browser",
+    "//net",
+  ]
+}
+
 # The local agent connection: programs of the same user drive an agent Space of
 # the running browser. Empty on Windows.
 source_set("local_agent") {
   sources = []
   public_deps = [
+    "//components/affiliations/core/browser:match_type",
+    "//components/password_manager/core/browser:password_string",
+    ":agent_secret_list",
     ":automation",
     ":local_agent_transport",
     "//chrome/common:mojo_bindings",
@@ -550,6 +572,16 @@ source_set("local_agent") {
   ]
   deps = [
     ":cloud_browsing",
+    "//chrome/browser/history",
+    "//chrome/browser/password_manager",
+    "//chrome/browser/ssl",
+    "//components/device_reauth",
+    "//components/history/core/browser",
+    "//components/password_manager/core/browser",
+    "//components/password_manager/core/browser/password_store:password_store_impl",
+    "//components/password_manager/core/browser/password_store:password_store_interface",
+    "//components/security_state/core",
+    "//components/url_formatter",
     "//chrome/browser:browser_process",
     "//chrome/browser:global_features",
     "//chrome/browser/lifetime",
@@ -577,8 +609,12 @@ source_set("local_agent") {
     sources += [
       "local_agent/agent_page.cc",
       "local_agent/agent_page.h",
-      "local_agent/agent_secrets.cc",
-      "local_agent/agent_secrets.h",
+      "local_agent/agent_logins.cc",
+      "local_agent/agent_logins.h",
+      "local_agent/agent_secret_store.cc",
+      "local_agent/agent_secret_store.h",
+      "local_agent/agent_sign_in.cc",
+      "local_agent/agent_sign_in.h",
       "local_agent/agent_space_watcher.cc",
       "local_agent/agent_space_watcher.h",
       "local_agent/local_agent_control_backend.cc",
@@ -809,6 +845,7 @@ if (!is_android) {
     if (is_linux || is_mac) {
       sources += [
         "local_agent/agent_page_unittest.cc",
+        "local_agent/agent_secret_store_unittest.cc",
         "local_agent/local_agent_protocol_unittest.cc",
         "local_agent/local_agent_server_unittest.cc",
         "local_agent/local_agent_socket_path_unittest.cc",
@@ -1001,6 +1038,7 @@ if (!is_android) {
         "local_agent/local_agent_browsertest.cc",
         "local_agent/local_agent_browsertest_base.h",
         "local_agent/agent_actions_browsertest.cc",
+        "local_agent/agent_sign_in_browsertest.cc",
         "//chrome/browser/ui/views/cloud_chrome/agent_notice_browsertest.cc",
       ]
     }
@@ -1058,6 +1096,13 @@ if (!is_android) {
       "//chrome/browser/ui/views/tabs:base",
       "//chrome/browser/ui/views/tabs/dragging:dragging",
       "//chrome/test:test_support",
+      "//components/device_reauth",
+      "//components/device_reauth:test_support",
+      "//components/history/core/browser",
+      "//components/password_manager/core/browser",
+      "//components/password_manager/core/browser:password_string",
+      "//components/password_manager/core/browser/password_store:password_store_interface",
+      "//chrome/browser/password_manager",
       "//components/javascript_dialogs",
       "//components/sync:test_support",
       "//components/sync/protocol",

@@ -19,6 +19,8 @@
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_notices.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_sign_in.h"
+#include "chrome/browser/cloud_chrome/local_agent/local_agent_service.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
@@ -63,6 +65,8 @@
 #include "ui/views/animation/animation_builder.h"
 #include "ui/views/background.h"
 #include "ui/views/controls/button/button.h"
+#include "ui/views/controls/button/md_text_button.h"
+#include "ui/views/layout/box_layout_view.h"
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/controls/button/image_button_factory.h"
 #include "ui/views/controls/button/label_button.h"
@@ -305,9 +309,38 @@ class SpaceOverviewView::TileView : public ::views::Button,
     close_->SetTooltipText(u"Close Space");
     close_->GetViewAccessibility().SetName(u"Close Space");
     close_->SetVisible(false);
+    // Over the picture, while an agent in this Space waits for a password.
+    ask_ = AddChildView(std::make_unique<::views::BoxLayoutView>());
+    ask_->SetOrientation(::views::BoxLayout::Orientation::kVertical);
+    ask_->SetCrossAxisAlignment(
+        ::views::BoxLayout::CrossAxisAlignment::kCenter);
+    ask_->SetInsideBorderInsets(gfx::Insets::VH(6, 10));
+    ask_->SetBetweenChildSpacing(4);
+    ask_->SetBackground(
+        ::views::CreateRoundedRectBackground(ui::kColorSysSurface, 8));
+    ask_->SetPaintToLayer();
+    ask_->layer()->SetFillsBoundsOpaquely(false);
+    ask_label_ = ask_->AddChildView(std::make_unique<::views::Label>());
+    ask_label_->SetMultiLine(true);
+    ask_label_->SetAllowCharacterBreak(true);
+    ask_label_->SetEnabledColor(ui::kColorSysOnSurface);
+    ask_label_->SetSubpixelRenderingEnabled(false);
+    type_it_ = ask_->AddChildView(std::make_unique<::views::MdTextButton>(
+        base::BindRepeating(&TileView::OnTypeIt, base::Unretained(this)),
+        u"Type it"));
+    type_it_->SetStyle(ui::ButtonStyle::kTonal);
+    ask_->SetVisible(false);
     Refresh();
   }
   ~TileView() override = default;
+
+  ::views::MdTextButton* type_it_for_testing() const {
+    return ask_->GetVisible() ? type_it_.get() : nullptr;
+  }
+  std::u16string ask_text_for_testing() const {
+    return ask_->GetVisible() ? std::u16string(ask_label_->GetText())
+                              : std::u16string();
+  }
 
   BrowserWindowInterface* window() const { return window_; }
   ::views::Textfield* name_field() const { return name_field_; }
@@ -317,6 +350,20 @@ class SpaceOverviewView::TileView : public ::views::Button,
     spaces::SpaceWindowSwitcher* switcher = overview_->switcher_;
     const std::u16string name = switcher->GetName(window_);
     name_->SetText(name);
+    const local_agent::SecretAsk* ask = overview_->AskFor(window_);
+    std::u16string question;
+    if (ask) {
+      question = base::StrCat(
+          {ask->kind == local_agent::SecretAsk::Kind::kCode
+               ? u"Needs a code for \u2068"
+               : u"Needs a password for \u2068",
+           ask->site, u"\u2069"});
+      ask_id_ = ask->id;
+    }
+    ask_label_->SetText(question);
+    ask_->SetVisible(!!ask && !name_field_->GetVisible());
+    type_it_->GetViewAccessibility().SetName(
+        ask ? base::StrCat({u"Type it: ", question}) : u"Type it");
     const bool needs_you = overview_->NeedsPerson(window_);
     dot_->SetVisible(needs_you && !name_field_->GetVisible());
     const std::u16string profile = ProfileDisplayName(window_->GetProfile());
@@ -324,7 +371,8 @@ class SpaceOverviewView::TileView : public ::views::Button,
     thumbnail_->SetImage(switcher->GetThumbnail(window_));
     thumbnail_->SetPlaceholderText(ActiveTabTitle(window_));
     GetViewAccessibility().SetName(name + u", " + profile +
-                                   (needs_you ? u", needs you" : u""));
+                                   (needs_you ? u", needs you" : u"") +
+                                   (question.empty() ? u"" : u", " + question));
     InvalidateLayout();
   }
 
@@ -381,6 +429,11 @@ class SpaceOverviewView::TileView : public ::views::Button,
     profile_->SetBounds(profile_x, label_y, bounds.width() - profile_x - 4,
                         kLabelHeight - 8);
     close_->SetBounds(bounds.width() - 30, 6, 24, 24);
+    const int ask_width = std::max(0, bounds.width() - 16);
+    const int ask_height =
+        std::min(ask_->GetHeightForWidth(ask_width), thumb_height);
+    ask_->SetBounds(8, std::max(0, thumb_height - ask_height - 8), ask_width,
+                    ask_height);
   }
 
   void OnMouseEntered(const ui::MouseEvent& event) override {
@@ -466,6 +519,7 @@ class SpaceOverviewView::TileView : public ::views::Button,
     overview_->Pick(window_);
   }
   void OnClosePressed() { overview_->switcher_->CloseSpace(window_); }
+  void OnTypeIt() { overview_->TypeIt(ask_id_); }
 
   void UpdateRing() {
     if (highlighted_) {
@@ -494,6 +548,10 @@ class SpaceOverviewView::TileView : public ::views::Button,
   bool hovered_ = false;
   // True while this tile is being dragged to reorder in edit mode.
   bool drag_active_ = false;
+  raw_ptr<::views::BoxLayoutView> ask_ = nullptr;
+  raw_ptr<::views::Label> ask_label_ = nullptr;
+  raw_ptr<::views::MdTextButton> type_it_ = nullptr;
+  std::string ask_id_;
 };
 
 BEGIN_METADATA(SpaceOverviewView, TileView)
@@ -766,6 +824,17 @@ SpaceOverviewView::SpaceOverviewView(BrowserWindowInterface* browser,
         }
       },
       base::Unretained(this)));
+  if (local_agent::LocalAgentService* service =
+          local_agent::LocalAgentService::Get()) {
+    asks_subscription_ =
+        service->sign_in().RegisterOnChanged(base::BindRepeating(
+            [](SpaceOverviewView* overview) {
+              for (TileView* tile : overview->tiles_) {
+                tile->Refresh();
+              }
+            },
+            base::Unretained(this)));
+  }
   if (agent_control::AgentNotices* notices = Notices()) {
     notices_subscription_ = notices->RegisterOnChanged(base::BindRepeating(
         [](SpaceOverviewView* overview) {
@@ -778,6 +847,42 @@ SpaceOverviewView::SpaceOverviewView(BrowserWindowInterface* browser,
 }
 
 SpaceOverviewView::~SpaceOverviewView() = default;
+
+const local_agent::SecretAsk* SpaceOverviewView::AskFor(
+    BrowserWindowInterface* window) const {
+  local_agent::LocalAgentService* service =
+      local_agent::LocalAgentService::Get();
+  if (!service) {
+    return nullptr;
+  }
+  for (const local_agent::SecretAsk* ask : service->sign_in().OpenAsks()) {
+    const auto space = service->GetAgentSpace(ask->space_id);
+    if (space && space->window == window) {
+      return ask;
+    }
+  }
+  return nullptr;
+}
+
+void SpaceOverviewView::TypeIt(const std::string& ask_id) {
+  if (local_agent::LocalAgentService* service =
+          local_agent::LocalAgentService::Get()) {
+    service->sign_in().BringUp(ask_id);
+  }
+  // Back to the person's own Space, where the card is.
+  Pick(browser_);
+}
+
+::views::MdTextButton* SpaceOverviewView::tile_type_it_for_testing(
+    size_t index) const {
+  return index < tiles_.size() ? tiles_[index]->type_it_for_testing() : nullptr;
+}
+
+std::u16string SpaceOverviewView::tile_question_for_testing(
+    size_t index) const {
+  return index < tiles_.size() ? tiles_[index]->ask_text_for_testing()
+                               : std::u16string();
+}
 
 agent_control::AgentNotices* SpaceOverviewView::Notices() const {
   GlobalFeatures* features = g_browser_process->GetFeatures();

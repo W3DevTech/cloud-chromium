@@ -49,6 +49,44 @@ struct AgentActionResult {
   uint32 total;
 };
 
+// What a secret is, which decides the fields it may go into.
+enum AgentSecretKind {
+  kUsername,
+  kPassword,
+  kCode,
+};
+
+struct AgentSecretField {
+  int32 node_id;
+  AgentSecretKind kind;
+  // For the field only. Never logged, never sent on.
+  string value;
+  // From a saved login, which never goes into a field marked new-password.
+  bool saved;
+};
+
+// What the browser needs to know of a field before it asks the person.
+struct AgentFieldFacts {
+  // There, and of this document.
+  bool found;
+  // An input whose type is password now, or was one before.
+  bool password;
+  bool was_password;
+  // A single line for text, an e-mail address, a phone number or a number.
+  bool text;
+  bool visible;
+  // Enabled and not read-only.
+  bool editable;
+  bool new_password;
+  // Marked current-password, in a form that also asks for a new one.
+  bool old_beside_new;
+  bool one_time_code;
+  // Negative when the field has none.
+  int32 max_length;
+  // Where the form around it sends; empty without a form.
+  string form_action;
+};
+
 struct AgentFrameSnapshot {
   ax.mojom.AXTreeUpdate tree;
   // Ids of the nodes that are elements or text of the document, which alone
@@ -63,6 +101,8 @@ struct AgentFrameSnapshot {
   array<int32> filled_ids;
   // The frame held more typed passwords than it keeps.
   bool secrets_overflow;
+  // A field that is or was a password field is shown.
+  bool has_password_field;
 };
 
 // Implemented by the renderer for every frame.
@@ -70,9 +110,17 @@ interface AgentActions {
   Snapshot(uint32 max_nodes, ax.mojom.AXMode mode)
       => (AgentFrameSnapshot snapshot);
   Act(AgentAction action) => (AgentActionResult result);
-  // Puts a value into a field the way autofill does, without moving focus, and
-  // reads it back.
-  FillSecret(int32 node_id, string value) => (bool filled);
+  // Puts secrets into fields the way autofill does, without moving focus.
+  // Every field is checked first, and all in one task: `failure` empty means
+  // that all took their value, else nothing of it is left in the page.
+  // `input_sent`: the page had events, whatever came of it.
+  // Nothing is filled unless the frame still shows the document of
+  // `document_token`, the one the browser checked: else "gone".
+  FillSecrets(string document_token, array<AgentSecretField> fields)
+      => (string failure, bool input_sent);
+  InspectFields(array<int32> node_ids) => (array<AgentFieldFacts> facts);
+  // Empties the fields that still hold a secret the browser filled in.
+  ClearFilledSecrets();
   // Stops the running action at once, releasing a held button.
   Cancel();
   // The page behaves as if its window had focus. Held for a local root for as

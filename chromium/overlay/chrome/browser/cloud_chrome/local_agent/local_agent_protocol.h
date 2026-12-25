@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/time/time.h"
 #include "base/types/expected.h"
@@ -44,6 +45,9 @@ std::string ErrorBody(const HttpError& error);
 struct SessionRequest {
   std::string client_name;
   int client_pid = 0;
+  // Names the program for as long as its process lives: what the person typed
+  // for it is its alone. Empty when the client sent none.
+  std::string program_id;
 };
 base::expected<SessionRequest, HttpError> ParseSessionRequest(
     std::string_view body);
@@ -143,6 +147,57 @@ struct ActionRequest {
 bool IsActionMethod(std::string_view method);
 // Nullopt when the parameters are not those of the method.
 std::optional<ActionRequest> ParseAction(const Command& command);
+
+// One field named by login.fill, secret.ask or secret.fill.
+struct SecretField {
+  std::string ref;
+  mojom::AgentSecretKind kind = mojom::AgentSecretKind::kPassword;
+  // The node `ref` names, once it has been resolved.
+  int32_t node = 0;
+};
+
+// What login.fill, secret.ask or secret.fill asks for. No text of a secret is
+// among it: the protocol has no parameter for one.
+struct SecretRequest {
+  enum class Ask { kLogin, kPassword, kCode };
+
+  SecretRequest();
+  SecretRequest(const SecretRequest&);
+  SecretRequest(SecretRequest&&);
+  SecretRequest& operator=(const SecretRequest&);
+  SecretRequest& operator=(SecretRequest&&);
+  ~SecretRequest();
+
+  std::vector<SecretField> fields;
+  // login.fill: the account named.
+  std::string account_id;
+  // login.fill: the user name the person asked for, saved or not.
+  std::string username;
+  // The agent's words for the person. Untrusted.
+  std::string reason;
+  // secret.ask.
+  Ask ask = Ask::kPassword;
+  // The site refused the last password.
+  bool refused = false;
+  std::string replaces;
+  // secret.fill.
+  std::string secret_ref;
+  uint64_t document_generation = 0;
+  // The document the refs name, once resolved.
+  std::string document_token;
+};
+bool IsSecretMethod(std::string_view method);
+// Nullopt when the parameters are not those of the method.
+std::optional<SecretRequest> ParseSecretRequest(const Command& command);
+
+// What secret.get asks for.
+struct SecretStatusRequest {
+  std::string ask_id;
+  base::TimeDelta wait;
+  bool withdraw = false;
+};
+inline constexpr base::TimeDelta kMaxSecretWait = base::Seconds(25);
+std::optional<SecretStatusRequest> ParseSecretStatus(const Command& command);
 
 // An action or an address the browser does not allow, by the reason the agent
 // is told.

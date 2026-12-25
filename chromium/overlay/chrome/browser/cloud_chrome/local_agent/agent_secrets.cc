@@ -9,7 +9,13 @@
 #include <vector>
 
 #include "base/no_destructor.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 
 namespace cloud_chrome::local_agent {
@@ -18,6 +24,7 @@ namespace {
 
 constexpr size_t kAnywhereLength = 8;
 constexpr size_t kWordLength = 4;
+constexpr size_t kMaxKeptOutAddresses = 1000;
 
 bool IsWordCharacter(char c) {
   // A byte of a longer character is taken as part of a word.
@@ -74,6 +81,53 @@ void Find(const Reading& reading,
   }
 }
 
+// Follows a marked tab: its addresses are looked at before anything records
+// them, and the person using the page ends what the agent left there.
+class TabMark : public content::WebContentsUserData<TabMark>,
+                public content::WebContentsObserver {
+ public:
+  ~TabMark() override = default;
+
+  std::string profile;
+  bool left_by_agent = true;
+
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    Look(navigation);
+  }
+  void DidRedirectNavigation(content::NavigationHandle* navigation) override {
+    Look(navigation);
+  }
+  void ReadyToCommitNavigation(
+      content::NavigationHandle* navigation) override {
+    Look(navigation);
+  }
+  // Only input of the person's comes this way: an agent's is made in the page.
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override {
+    left_by_agent = false;
+  }
+
+ private:
+  friend class content::WebContentsUserData<TabMark>;
+  explicit TabMark(content::WebContents* web_contents)
+      : content::WebContentsUserData<TabMark>(*web_contents),
+        content::WebContentsObserver(web_contents) {}
+
+  void Look(content::NavigationHandle* navigation) {
+    SecretHideList::Get().KeptOutOfRecords(
+        web_contents(), navigation->GetURL(), std::u16string());
+  }
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(TabMark);
+
+// What a password sent with a form can be in: not the scheme and host.
+std::string AfterHost(const GURL& url) {
+  return base::StrCat(
+      {url.password(), " ", url.path(), "?", url.query(), "#", url.ref()});
+}
+
 }  // namespace
 
 SecretHideList::SecretHideList() = default;
@@ -126,6 +180,69 @@ bool SecretHideList::IsFull(const std::string& profile,
 void SecretHideList::Erase(const std::string& profile) {
   std::erase_if(lists_, [&](const auto& entry) {
     return entry.first.first == profile;
+  });
+  std::erase_if(kept_out_,
+                [&](const auto& entry) { return entry.first == profile; });
+}
+
+// static
+void SecretHideList::MarkTab(content::WebContents* contents,
+                             const std::string& profile) {
+  TabMark::CreateForWebContents(contents);
+  TabMark* mark = TabMark::FromWebContents(contents);
+  mark->profile = profile;
+  mark->left_by_agent = true;
+}
+
+// static
+bool SecretHideList::IsLeftByAgent(content::WebContents* contents) {
+  const TabMark* mark =
+      contents ? TabMark::FromWebContents(contents) : nullptr;
+  return mark && mark->left_by_agent;
+}
+
+bool SecretHideList::Holds(const std::string& profile,
+                           const std::string& site,
+                           const std::string& text) const {
+  for (const auto& [key, list] : lists_) {
+    if (key.first != profile || (list.full && key.second != site)) {
+      continue;
+    }
+    std::string hidden = text;
+    Hide(key.first, key.second, hidden, /*is_field=*/false);
+    if (hidden != text) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool SecretHideList::KeptOutOfRecords(content::WebContents* contents,
+                                      const GURL& url,
+                                      const std::u16string& title) const {
+  const TabMark* mark =
+      contents && !lists_.empty() ? TabMark::FromWebContents(contents) : nullptr;
+  if (!mark) {
+    return false;
+  }
+  const std::string site = SiteOf(url);
+  if (url.SchemeIsHTTPOrHTTPS() &&
+      Holds(mark->profile, site, AfterHost(url))) {
+    if (!IsKeptOutAddress(url)) {
+      kept_out_.emplace_back(mark->profile, url.spec());
+      if (kept_out_.size() > kMaxKeptOutAddresses) {
+        kept_out_.pop_front();
+      }
+    }
+    return true;
+  }
+  return !title.empty() &&
+         Holds(mark->profile, site, base::UTF16ToUTF8(title));
+}
+
+bool SecretHideList::IsKeptOutAddress(const GURL& url) const {
+  return std::ranges::any_of(kept_out_, [&](const auto& entry) {
+    return entry.second == url.spec();
   });
 }
 

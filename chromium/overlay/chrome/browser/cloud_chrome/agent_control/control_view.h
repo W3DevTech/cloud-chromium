@@ -90,6 +90,8 @@ struct ControlView {
   // bar says while the person is in control, and the profile the Space is in.
   std::u16string person_note;
   std::u16string profile;
+  // What the agent signed in to last, after the task's name.
+  std::u16string account_note;
 };
 
 // True while the agent holds, or is about to give up, control: the glow and the

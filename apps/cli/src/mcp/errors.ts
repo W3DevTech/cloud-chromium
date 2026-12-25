@@ -44,6 +44,12 @@ export type McpErrorCode =
   | "SECRET_IN_FORM"
   | "WRONG_FIELD"
   | "HTTP_SIGN_IN"
+  | "SITE_CHANGED"
+  | "SHOWN_AS_TEXT"
+  | "NOT_SECURE"
+  | "SECRET_GONE"
+  | "TOO_MANY_TRIES"
+  | "NO_QUESTION"
   | "NEW_TAB"
   | "POPUP_LIST"
   | "PAGE_DIALOG"
@@ -280,13 +286,46 @@ const LOCAL_REFUSALS: Record<string, { code: McpErrorCode; message: string; reco
   },
   secret_in_form: {
     code: "SECRET_IN_FORM",
-    message: "The form holds a password the user typed, so the browser does not put your text beside it. Nothing was typed.",
-    recovery: "Call request_takeover and ask the user to finish this form."
+    message: "A form never holds both a secret the browser keeps from you (a password it filled or the user typed) and your own " +
+      "text in password fields. Nothing was entered.",
+    recovery: "Fill every password field of this form with sign_in or fill_secret, or load the page again with page_navigate to " +
+      "start the form over. If neither works, call request_takeover and ask the user to finish it."
   },
   wrong_field: {
     code: "WRONG_FIELD",
-    message: "That element cannot take this: a select list is not clicked, and a field that did not take the whole value is emptied.",
-    recovery: "Use select_option for a select list. Otherwise call page_snapshot to see which field the page wants."
+    message: "That element cannot take this: a select list is not clicked, a field that did not take the whole value is emptied, " +
+      "and a secret goes only into a field of its own kind (a code only into the fields it was asked for). A saved password is " +
+      "not put into a field for a new password.",
+    recovery: "Use select_option for a select list. Otherwise call page_snapshot to see which field the page wants; after a code, " +
+      "call ask_secret again with the new fields. For a field for a new password use ask_secret. The current and the new " +
+      "password are two questions: sign_in for the current field, ask_secret for the new one and its repeat."
+  },
+  site_changed: {
+    code: "SITE_CHANGED",
+    message: "The page is not on the site the secret or the question to the user belongs to. Nothing was filled there.",
+    recovery: "Call page_snapshot and check the address. A secret works only on its own site; if this other site is where the user " +
+      "wants you to sign in, call sign_in there."
+  },
+  shown_as_text: {
+    code: "SHOWN_AS_TEXT",
+    message: "The password field now shows its text, so the browser does not fill it.",
+    recovery: "Switch the field back with the page's hide password button, take a new page_snapshot and try again."
+  },
+  not_secure: {
+    code: "NOT_SECURE",
+    message: "The browser does not fill a password or ask for one on this page: it is not a secure one (plain http, a " +
+      "certificate error, unsafe content or a warning about the site).",
+    recovery: "Do not sign in here and do not type a password yourself. Use the site's https address, or tell the user."
+  },
+  secret_gone: {
+    code: "SECRET_GONE",
+    message: "That secretRef works no longer (a code that was used, a stop, a setting turned off, a long time unused or a restart).",
+    recovery: "For a password call sign_in again, which finds or asks for one; for a code call ask_secret."
+  },
+  too_many_tries: {
+    code: "TOO_MANY_TRIES",
+    message: "The same password was filled too often in a short time, so the browser holds back to keep the account from being locked.",
+    recovery: "Do not go on trying. Look at what the site says; wait about 10 minutes, call request_takeover or tell the user."
   },
   http_sign_in: {
     code: "HTTP_SIGN_IN",

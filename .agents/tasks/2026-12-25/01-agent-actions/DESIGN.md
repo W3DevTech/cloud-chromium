@@ -1,6 +1,6 @@
 # Agents that click, type and sign in on their own
 
-Status: design, 2026-12-25. Step 0 and the browser side of step 1a are built (section 12); the rest is not. It replaces the first design in this file, which asked a question for each site and each serious step; the owner chose full autonomy. Builds on `../../2026-12-24/03-agent-space-notices/DESIGN.md` (commit a3f6bd4), called "03" below. What is not mentioned here stays as it is there.
+Status: design, 2026-12-25. Steps 0, 1a, 1b and 1c are built, covered by automatic tests and tried in the real browser on Wayland with local https test sites (section 12 and [README](README.md)); steps 2 and later are not built. It replaces the first design in this file, which asked a question for each site and each serious step; the owner chose full autonomy. Builds on `../../2026-12-24/03-agent-space-notices/DESIGN.md` (commit a3f6bd4), called "03" below. What is not mentioned here stays as it is there.
 
 ## For you to read and decide
 
@@ -347,16 +347,17 @@ Tool texts for agents ask them to stay within the user's request and to treat pa
 
 **Texts.** Fixed words first. Site: `FormatOriginForSecurityDisplay`, always complete, wrapped and never cut; an unusual port shown; look-alike names in their safe form. The agent's reason is cleaned with `SanitizeDisplayText`, cut at 200 characters, in quotes, after "The agent says". Labels are ours for each kind; the agent cannot name a field. Task name and profile are cleaned as in 03 section 5.3.
 
-**Typing.** In the window the person is using. It is a `views::Textfield` of type password, so no page is involved. It takes focus only by click or F6; nothing typed elsewhere can land in it. Enter in the last field presses **Fill in**; Escape puts the card away. Buttons ignore presses for 500 ms after appearing or moving (`views::InputEventActivationProtector`). The fields are emptied before the card closes. If the person switches Space, half-typed text is dropped and the card appears empty in the other window. While the Spaces overview is open it is hidden and keeps its text. Unlike other notices, it is also shown in the agent's **own** Space, which `NeedsFor` leaves out today (`cc/agent_control/agent_notices.cc:134`).
+**Typing.** In the window the person is using. It is a `views::Textfield` of type password, so no page is involved. It takes focus only by click or F6; nothing typed elsewhere can land in it. **The first F6 after a question appears goes to the card**, to its first empty field, before the address bar and the other parts of the window; after that F6 has its usual order. (The usual order reached the address bar first, so a password typed after "Press F6 to type it" landed there.) Enter in the last field presses **Fill in**; Escape puts the card away. Buttons ignore presses for 500 ms after appearing or moving (`views::InputEventActivationProtector`). The fields are emptied before the card closes. If the person switches Space, half-typed text is dropped and the card appears empty in the other window. While the Spaces overview is open it is hidden and keeps its text. Unlike other notices, it is also shown in the agent's **own** Space, which `NeedsFor` leaves out today (`cc/agent_control/agent_notices.cc:134`).
 
 | What happens | Result for the agent | Afterwards |
 | --- | --- | --- |
-| Fill in | `given` with the reference | Card gone, no other notice |
+| Fill in | `given` with the reference | Card gone, no other notice. A sign-in card offers it only once a username is there |
 | Don't sign in | `declined`; no new card for this site in this task | Other tasks may still ask for this site. For 30 minutes such a request, from any profile, only lights the dot |
 | x or Escape (tooltip "Later") | Still `waiting` | Dot on the Spaces button; the overview shows "Needs a password for trains.example" with **Type it**. The next card in the queue gets the place |
 | Take over in that Space | `cancelled` | The person signs in there |
 | The page leaves the site | `SITE_CHANGED` | Card gone |
 | Agent withdraws, or its session ends | `withdrawn` | Card gone. It does not expire before |
+| The card goes while the person is in it, not by their own answer | as above | The fields are cleared. A short notice takes its place and keeps the keys, so what is still being typed does not land in the page: "The agent no longer needs this." Esc or a click goes on. In full screen or another window the keys go nowhere |
 
 One secure card at a time for all agents, oldest first. "1 more waiting" is a button that shows the next one, so no program can hold the place. After two refusals in 10 minutes, whatever the site, new requests only light the dot for 10 minutes: a new task name gives a new empty profile, so counting by profile would not stop a program that keeps asking. An answer resets the 10-minute rule (`agent_notices.cc:82`), so the code card shows right after the password card.
 
@@ -377,10 +378,33 @@ One secure card at a time for all agents, oldest first. "1 more waiting" is a bu
 | `page.snapshot` | as today | each node also has `ref` |
 | `page.element_click`, `_fill`, `_select`, `_press` | names from `packages/contracts/src/element.ts:9-12`; refs only | `applied`, plus `opened`, `dialog` or `refused` when a click caused one |
 | `page.scroll`, `page.dialog` | ref and direction; accept or dismiss, text | `applied` |
-| `login.fill` | `usernameRef?`, `passwordRef?`, `accountId?`, `reason` | `filled` with fields, username and the host it was saved for; `choose_account`; `waiting` with `askId` (card, or unlock); `declined` |
-| `secret.ask` | `kind` (`login`, `password`, `code`), refs, `reason`, `problem?`, `replaces?` | `askId` at once, or `use_sign_in` |
-| `secret.get` | `askId`, `waitMs` up to 25 s, `withdraw?` | `waiting`, `given` with `secretRef` and username, `declined`, `cancelled`, `withdrawn` |
-| `secret.fill` | `secretRef`, refs with kinds | `filled` |
+| `login.fill` | `usernameRef?`, `passwordRef?`, `accountId?`, `reason?` | `filled`, `choose_account`, `waiting` (card, or unlock), `declined`, `no_saved_login` |
+| `secret.ask` | `kind` (`login`, `password`, `code`), `fields`, `reason?`, `problem?`, `replaces?` | `waiting` with `askId` at once, `use_sign_in`, `declined`, `no_card` |
+| `secret.get` | `askId`, `waitMs?` up to 25000, `withdraw?` | `waiting`, `given`, `declined`, `cancelled`, `withdrawn` |
+| `secret.fill` | `secretRef`, `fields` | `filled` |
+
+**The four commands on the wire, steps 1b and 1c** (this is the contract):
+
+- All four are command envelopes like the others, on the same route, with `spaceId`, `pageId`, `expectedEpoch`, `expectedRuntimeGeneration` and `deadlineMs`. `login.fill`, `secret.ask` and `secret.fill` also carry `expectedDocumentGeneration`, wait in the page queue and answer a repeated `requestId` with the same receipt. `secret.get` needs only `askId` (no `pageId`, no document generation; the epoch is not checked), does not wait in the queue, works also while the person has control, and is not kept as a receipt. Its `deadlineMs` must be later than now plus `waitMs`.
+- A ref is a snapshot node's `ref`. `fields` is a list of 1 to 8 `{ref, kind}`, kind `username`, `password` or `code`, all refs of one document. `secret.ask` takes: kind `login`, one `username` and/or one `password` field; kind `password`, 1 to 3 `password` fields; kind `code`, 1 to 8 `code` fields (one box for each character).
+- `params`: `login.fill` `{usernameRef?, passwordRef?, accountId?, username?, reason?}`, at least one ref; `username` (at most 256 bytes) is the account the request names, compared without regard to case, for saved logins and typed ones; `secret.ask` `{kind, fields, reason?, problem?, replaces?}`, where `problem` is the string `refused` (the site refused the last password) and nothing else, and `replaces` is the `secretRef` it was; `secret.get` `{askId, waitMs?, withdraw?}`; `secret.fill` `{secretRef, fields}`. `reason` is at most 1000 bytes.
+- `result` of an `applied` receipt is an object with `status`:
+  - `filled`: from `login.fill` `{status, fields: ["username","password"], username?, savedFor?, source: "saved"|"typed"}`. `fields` names what was filled, `savedFor` is the host of a saved login. From `secret.fill` `{status, fields}` with the kinds filled. Either may add `navigating: true`.
+  - `choose_account`: `{status, accounts: [{accountId, username, savedFor, lastUsed?}]}`, the one used last first; `lastUsed` is milliseconds since 1970. Call `login.fill` again with `accountId`.
+  - `waiting`: `{status, askId}`. Also from `secret.get`, without `askId`.
+  - `given`: `{status, secretRef?, username?}`. Without `secretRef` it was an unlock: call `login.fill` again.
+  - `declined`, `cancelled` (the person took over), `withdrawn`, `use_sign_in`, `no_saved_login` (nothing saved and no card can be shown: `request_takeover`), `no_card` (the same, from `secret.ask`): `{status}`.
+- A refusal is a failed receipt with `failure.reason`: `site_changed` (the page left the site, also from `secret.get`), `wrong_field`, `shown_as_text`, `not_secure`, `secret_gone` (unknown, used or expired `secretRef`, or unknown `askId`), `too_many_tries`, `secret_in_form`, and the earlier `not_for_agents`, `disabled`, `not_visible`, `gone`, `too_many_passwords`. A document that is no longer the tab's is `REF_STALE`. A failure after something reached the page has `inputSent: true`.
+- A secret's text is in no request and no answer.
+- **One open question for each session and site.** The same question again (kind, number of code boxes, new or old password, refused, username) answers with the same `askId` and takes the newer fields. A different one ends the earlier one as `withdrawn`. After **Later**, further questions for that site only light the dot until the person opens one.
+- At most 6 questions are open at once, all programs together; a further one is `no_saved_login` or `no_card`.
+- A code question also ends (`withdrawn`) when its page is replaced, not only when the page leaves the site.
+- **A refused value is not filled again** by `sign_in`: `secret.ask` with `problem: "refused"` marks the last one filled for that site (only a hash is kept), until the person answers, or Stop.
+- **A new password** (a field marked `new-password`) does not sign in until the site took it: `login.fill` passes it over, and `secret_status` says to use `fill_secret` with its `secretRef`.
+- `secret.fill` and `login.fill` hand the renderer the document token of the request; a replaced document answers `gone`.
+- The bar says "filled in the password for X as Y": a fill does not show that the sign-in worked. The note goes when the agent says the password was refused.
+
+The session request has `programId`: 32 lower-case hex characters, random, one for each MCP process, sent with every session request. Without it the browser makes one for that session alone, so no reference outlives the session.
 
 New errors: `SITE_CHANGED`, `WRONG_FIELD`, `SHOWN_AS_TEXT`, `NOT_SECURE`, `SECRET_GONE`, `TOO_MANY_TRIES`, `NOT_FOR_AGENTS`, `FILE_NEEDED`, `SECRET_IN_FORM`, `HTTP_SIGN_IN`.
 
@@ -395,7 +419,7 @@ New errors: `SITE_CHANGED`, `WRONG_FIELD`, `SHOWN_AS_TEXT`, `NOT_SECURE`, `SECRE
 - The browser checks `value` of fill (at most 50000 bytes of UTF-8, so that it fits the 64 KiB body of a request) and `value`, `label` of select (at most 1024). A request outside these forms is `INVALID_ARGUMENT` without `failure`.
 - A refusal of the browser is `status: "failed"`, `errorCode: "INVALID_ARGUMENT"` and `failure: {reason}`: the reasons of `element.ts`, and the new errors in lower case (`not_for_agents`, `file_needed`, `secret_in_form`, `http_sign_in`, `wrong_field`), also for `pages.create` and `page.goto`. `disabled` for an option also has `option`. A look of a site whose hide list is full is `too_many_passwords`. A failure after input was sent has `inputSent: true`, and `typed` and `of` when a text stopped part way. The new names are never an `errorCode`: the SDK rejects a receipt with a code it does not know.
 - Input sent without an answer is `status: "unknown"`, `errorCode: "OUTCOME_UNKNOWN"`. The tool treats `DEADLINE_EXCEEDED` of an action the same way and never repeats one.
-- `page.dialog` and a local `dialog` tool come with step 2, the program id of the session request with step 1c.
+- `page.dialog` and a local `dialog` tool come with step 2.
 
 The method list in `Run()` stays closed by default (`local_agent_service.cc:2189-2213`); all new methods pass one `CheckAct()`. `secret.get` must not wait in the page queue, so it is answered like a held control view. No tool call stays open while the person thinks. There is no parameter for a secret's text.
 
@@ -453,8 +477,31 @@ Text for every session: act without asking the user about single steps when the 
 - **Tooltips were the worst case.** On Wayland any popup of a hidden window shows that window: the agent's mouse passed the search box of Wikipedia, its tooltip opened, the agent's window replaced the person's, and the rest of what they typed went into the agent's page. `ui/views/corewm/tooltip_controller.cc` now shows no tooltip while the window (its `Widget`) is not on screen. `aura::Window::IsVisible()` is not enough for this check, because a hidden Space that is kept drawing counts as visible there. **Whatever later opens a popup from an agent's window must make the same check.**
 - `getDisplayMedia` still opens "Choose what to share" inside the agent's own Space. The person sees it only when they visit; the page waits until then. To refuse in step 2.
 - `alert`, `confirm` and `prompt` in an unseen agent window stay as before (`confirm` answers "no") until step 2; the action now says `dialog`.
-- Section 6: hiding covers snapshots, answers and errors of the local agent. History, cloud tab sync and session restore come with 1b.
-- Text the agent itself typed is not hidden in the field that shows it. What the person typed in a field inside a shadow tree may be missed by the collection at Hand back.
+- Section 6: hiding covers snapshots, answers and errors of the local agent. History, cloud tab sync and session restore came with 1b.
+- Text the agent itself typed is not hidden in the field that shows it. (What the person typed inside a shadow tree is collected since 1b.)
+
+**Steps 1b and 1c, browser side, as built: where they differ or stop short**
+
+- Section 7, save bubbles: `IsActorTaskActive()` only keeps the bubble from popping up; the offer stayed behind the key icon of the agent's window, with the typed password in it. For held tabs the password client now makes no offer at all.
+- The card is built (`views/cloud_chrome/agent_secret_card_view.{h,cc}`), with the dot, "Needs a password" or "Needs a code" and **Type it** in the overview, "signed in to ..." in the bar, and F6. The Spaces button is lit by a painted circle: its ink drop was too faint to see. A window is at least about 700 px wide, so the card is never narrower than its own 360 px.
+- Card words that differ from the tables above: "The saved password did not work" only after a saved one; after a typed one it says "The agent says the site did not accept the last password" (or code), because only the agent knows that. The limit line says "only on X" with "and its subdomains" for a registered domain only. A code card says it is filled once, only on this page. An unlock is its own card with **Unlock**.
+- Old and new: the fields read "Current password" and "New password" when the page marks them. One `secret.ask` that names both is refused `wrong_field`: the agent asks twice, so they are two references. An ask for a new password is never answered `use_sign_in` while a card can be shown. A repeated, identical `secret.ask` returns the same `askId`.
+- A form sent in a held tab is also not kept as form history, and no address or card is offered from it (`AutofillClient::IsTabHeldByAgent`).
+- The same holds after the agent released a tab, for what is still its doing (a form it filled and sent, a page still loading), until the person clicks or types in that tab: no save offer, key icon or form history.
+- Saving (4.4): the wish is saved only when the value went into the page it was filled on, and the same tab then shows the site without a password field. A username step alone saves nothing.
+- "Use the password saved for other.example" asks who is there first where the profile requires it before filling, like any saved login.
+- Session and tab restore know no tab, only an address. They leave out the exact addresses that held a listed value in a tab an agent used. Other tabs and profiles are not affected, and titles are not checked there.
+- On a low window the two buttons of the card stay; the text above them scrolls.
+- The browser does not build for Windows with this: the card's views target depends on the local agent target, which is empty there. Windows is not a target of this feature.
+- A value counts towards the five tries only when it reached the page.
+- A password sent with GET is kept out of history, synced tabs and saved sessions (only for tabs an agent used), but not out of the favicon store, top sites, address bar shortcuts or the HTTP cache. Session and tab restore look at the address only, not the title.
+- "Opened from" uses the referrer. "First visit" looks at history before today.
+- The unlock was run with a stand-in for the system prompt only; no Mac.
+- Not covered by a test: the two tab-sync checks (they use the same test of address and title that is tested), the "Use the password saved for other" button itself (what it does is tested with a made-up grouped login; no affiliation data exists in tests), right-to-left text, 200% text, a screen reader (only the announced words are tested), and the card on Wayland beyond typing one password.
+- Tried in the real browser on the final build (private Sway, real MCP file, local https sites, 2026-12-25): every sign-in case of section 5 that needs no popup, with the agent's Space never shown; saved login, card and reference again after a visit. The list is in the [README](README.md). It found the F6 mistake above, which the test had allowed.
+- **A login saved for another host of the same site is copied.** When the agent signs in on login.hotel.example with the login saved for www.hotel.example, Chromium itself adds a second entry for login.hotel.example, as it does when the person signs in that way. No password that was not saved before gets saved.
+- Successful fills count towards the five in 10 minutes too (section 5). An agent that signs in to one site often, or several agents on the same account, can be told `TOO_MANY_TRIES` although nothing was wrong. To decide in step 3.
+- The password of a GET form is written to the browser log when the browser runs with `--v=1`, as it is for the person. Not in a normal log.
 
 Steps 1a to 2 are internal builds only. macOS has not been built for this feature line. Nothing here is claimed for it.
 

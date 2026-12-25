@@ -104,6 +104,24 @@ class AgentPage final : public content::WebContentsObserver,
   bool held() const { return held_; }
   // Stops whatever a frame is doing for the agent, at once.
   void Cancel();
+  // Puts secrets into the fields of one frame. `failure` empty: they all took
+  // their value.
+  void FillSecrets(
+      content::RenderFrameHost* frame,
+      const std::string& document_token,
+      std::vector<mojom::AgentSecretFieldPtr> fields,
+      base::OnceCallback<void(const std::string& failure, bool input_sent)>
+          callback);
+  // One answer for each node, or none when the frame went away.
+  void InspectFields(
+      content::RenderFrameHost* frame,
+      const std::vector<int32_t>& nodes,
+      base::OnceCallback<void(std::vector<mojom::AgentFieldFactsPtr>)>
+          callback);
+  // Empties the filled fields that were not sent.
+  void ClearFilledSecrets();
+  // Whether the last look showed a field that is or was a password field.
+  bool last_look_had_password_field() const { return password_field_; }
   // Asks every frame what the person typed.
   void TakeTypedSecrets(base::OnceClosure done);
 
@@ -141,6 +159,7 @@ class AgentPage final : public content::WebContentsObserver,
   std::string profile_;
   bool held_ = false;
   bool collecting_ = false;
+  bool password_field_ = false;
   std::set<int64_t> navigations_;
   base::ScopedClosureRunner capture_;
   std::set<uint64_t> generations_;

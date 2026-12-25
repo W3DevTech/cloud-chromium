@@ -6,7 +6,7 @@
 // page) in section 10 of .agents/tasks/2026-12-25/01-agent-actions/DESIGN.md. A session is one named Space;
 // one server holds one session per name.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, readdirSync } from "node:fs";
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -384,6 +384,11 @@ export class LocalConnection {
   private readonly reasons = new Map<number, string>();
   /** The newest session of each Space, to say why a request for one whose session is over cannot be sent. */
   private readonly spaces = new Map<string, number>();
+  /**
+   * Says which sessions are this process's, so that a secret the user typed for one of its tasks serves its later
+   * ones and no other agent's (section 5 of the design of version 3). It goes to the browser and nowhere else.
+   */
+  private readonly programId = randomBytes(16).toString("hex");
 
   constructor(private readonly options: LocalConnectionOptions = {}) {}
 
@@ -571,7 +576,8 @@ export class LocalConnection {
         body: JSON.stringify({
           protocolVersion: LOCAL_PROTOCOL_VERSION,
           clientName: this.clientName().trim().slice(0, 80) || "MCP agent",
-          clientPid: process.pid
+          clientPid: process.pid,
+          programId: this.programId
         })
       });
       if (response.statusCode !== 200) {

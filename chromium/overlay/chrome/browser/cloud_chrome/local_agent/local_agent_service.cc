@@ -54,6 +54,7 @@
 #include "chrome/browser/ui/views/cloud_chrome/onboarding_window.h"  // nogncheck
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/pref_names.h"
+#include "components/url_formatter/elide_url.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
@@ -369,9 +370,18 @@ struct LocalAgentService::Session {
     int connection_id = 0;
     std::unique_ptr<base::OneShotTimer> timer;
   };
+  // A secret.get that waits.
+  struct HeldAsk {
+    int connection_id = 0;
+    std::string request_id;
+    std::string ask_id;
+    std::unique_ptr<base::OneShotTimer> timer;
+  };
 
   std::string id;
   std::string token;
+  // The program's id, which its references belong to.
+  std::string program;
   int stream_connection = 0;
 
   // The task's name, reserved from the moment the Space is asked for.
@@ -415,6 +425,8 @@ struct LocalAgentService::Session {
   std::map<std::string, std::unique_ptr<PageOpenWatcher>> open_watchers;
   NeedsPerson needs = NeedsPerson::kNone;
   std::u16string reason;
+  // What the bar says the agent signed in to last.
+  std::u16string account_note;
   // The last navigation the agent started in each tab, by page id.
   std::map<std::string, std::unique_ptr<AgentLoad>> loads;
 
@@ -427,6 +439,7 @@ struct LocalAgentService::Session {
   std::map<std::string, std::pair<std::string, std::string>> refusals;
   std::multimap<std::string, int> waiting;  // requestId to connection.
   std::vector<HeldView> held_views;
+  std::vector<HeldAsk> held_asks;
 
   const AgentLoad* FindLoad(const std::string& page_id) const {
     const auto it = loads.find(page_id);
@@ -514,6 +527,8 @@ void LocalAgentService::Start() {
       !local_state->FindPreference(prefs::kCloudChromeLocalAgentEnabled)) {
     return;
   }
+  asks_subscription_ = sign_in_.RegisterOnChanged(base::BindRepeating(
+      &LocalAgentService::OnAsksChanged, base::Unretained(this)));
   browser_observation_.Observe(GlobalBrowserCollection::GetInstance());
   if (ProfileManager* manager = g_browser_process->profile_manager()) {
     MigrateSharedProfile();
@@ -540,6 +555,7 @@ void LocalAgentService::Start() {
 void LocalAgentService::Shutdown() {
   weak_factory_.InvalidateWeakPtrs();
   EndAll(EndReason::kBrowserQuit);
+  sign_in_.DropAll();
   StopServer();
   if (thread_) {
     // Stopping joins the thread, which this one must not wait for. The pool
@@ -605,6 +621,7 @@ void LocalAgentService::MigrateSharedProfile() {
 
 void LocalAgentService::OnProfileWasRemoved(const base::FilePath& profile_path,
                                             const std::u16string&) {
+  sign_in_.DropProfile(profile_path);
   SecretHideList::Get().Erase(profile_path.BaseName().AsUTF8Unsafe());
 }
 
@@ -670,6 +687,7 @@ void LocalAgentService::CheckProfile(const base::FilePath& profile_path) {
 }
 
 void LocalAgentService::RevokeProfile(const base::FilePath& profile_path) {
+  sign_in_.DropProfile(profile_path);
   for (const auto& [space_id, record] : agent_spaces_) {
     if (record->shared_profile == profile_path) {
       RequireHandBack(*record);
@@ -970,6 +988,9 @@ void LocalAgentService::OnConnectionClosed(uint64_t generation,
     std::erase_if(session->held_views, [&](const Session::HeldView& held) {
       return held.connection_id == connection_id;
     });
+    std::erase_if(session->held_asks, [&](const Session::HeldAsk& held) {
+      return held.connection_id == connection_id;
+    });
   }
 }
 
@@ -991,6 +1012,8 @@ void LocalAgentService::CreateSession(
   crypto::RandBytes(random);
   session->id = "s-" + base::HexEncodeLower(random);
   session->token = RandomString(32);
+  session->program = parsed->program_id.empty() ? RandomString(16)
+                                                : parsed->program_id;
   session->stream_connection = request.connection_id;
   const std::string first_line = ToJson(
       base::DictValue()
@@ -1042,10 +1065,30 @@ void LocalAgentService::End(const std::string& session_id, EndReason reason) {
   for (const Session::HeldView& held : session->held_views) {
     unanswered.push_back(held.connection_id);
   }
+  for (const Session::HeldAsk& held : session->held_asks) {
+    unanswered.push_back(held.connection_id);
+  }
   for (int connection : unanswered) {
     RespondError(connection, 401, "SESSION_ENDED", "The session has ended.");
   }
   session->create_timer.Stop();
+  // A filled field that was not sent does not stay behind.
+  if (session->window) {
+    for (content::WebContents* contents : ContentsOf(session->window)) {
+      if (AgentPage* page = AgentPage::FromWebContents(contents)) {
+        page->ClearFilledSecrets();
+      }
+    }
+  }
+  sign_in_.OnSessionEnded(session->id, session->program,
+                          session->shared_profile,
+                          reason == EndReason::kStoppedByUser);
+  if (reason == EndReason::kSharingChanged &&
+      !session->shared_profile.empty()) {
+    sign_in_.DropProfile(session->shared_profile);
+  } else if (reason == EndReason::kDisabled) {
+    sign_in_.DropAll();
+  }
   // An agent that leaves by itself may have sent something last. Its answer
   // must still come, or the page would look as if it was never sent.
   ReleaseTabs(*session, /*stop_loads=*/reason != EndReason::kTaskFinished &&
@@ -1777,6 +1820,7 @@ void LocalAgentService::Changed(Session& session) {
     }
     view.snapshot_required = session.phase == Phase::kHandedBack;
     view.profile = ProfileName(session.shared_profile);
+    view.account_note = session.account_note;
     if (session.needs == NeedsPerson::kContinue) {
       view.person_note =
           u"An agent wants to continue here. Press Hand back to allow it.";
@@ -1944,6 +1988,7 @@ void LocalAgentService::TakeOver(const std::string& session_id) {
       ResetRuntime(*session);
     }
     // Nothing the agent started may change the page under the person.
+    sign_in_.OnTakeOver(session_id);
     ReleaseTabs(*session, /*stop_loads=*/true);
     StopAgentLoads(*session);
     Spaces()->window_switcher()->SetAgentDrawing(session->window, false);
@@ -2047,6 +2092,10 @@ void LocalAgentService::HandleCommand(Session& session,
   if (session.space_id.empty() || command.space_id != session.space_id) {
     RespondError(connection_id, 403, "NOT_AUTHORIZED",
                  "That is not this session's Space.");
+    return;
+  }
+  if (command.method == "secret.get") {
+    HandleSecretStatus(session, connection_id, command);
     return;
   }
   const std::string request_id = command.request_id;
@@ -2279,6 +2328,7 @@ void LocalAgentService::Run(Session& session, Command command) {
     return;
   }
   std::optional<ActionRequest> action;
+  std::optional<SecretRequest> secret;
   if (method == "pages.create" || method == "page.goto") {
     const std::string* url = command.params.FindString("url");
     if (url && IsOutOfReachUrl(GURL(*url))) {
@@ -2301,6 +2351,14 @@ void LocalAgentService::Run(Session& session, Command command) {
     // Checked again here, next to the input, though a switch that goes off
     // ends the session.
     if (!action || (!session.shared_profile.empty() &&
+                    !IsAvailable(session.shared_profile))) {
+      fail("INVALID_ARGUMENT");
+      return;
+    }
+  } else if (IsSecretMethod(method)) {
+    secret = ParseSecretRequest(command);
+    // Checked again here, next to the secret.
+    if (!secret || (!session.shared_profile.empty() &&
                     !IsAvailable(session.shared_profile))) {
       fail("INVALID_ARGUMENT");
       return;
@@ -2332,6 +2390,10 @@ void LocalAgentService::Run(Session& session, Command command) {
                      session.id, session.running->serial));
   if (action) {
     RunAction(session, std::move(*action));
+    return;
+  }
+  if (secret) {
+    RunSecret(session, std::move(*secret));
     return;
   }
   const std::string& running_method = session.running->command.method;
@@ -2512,6 +2574,16 @@ void LocalAgentService::OnRuntimeResult(const std::string& session_id,
       value.Set("snapshot", base::DictValue()
                                 .Set("truncated", truncated)
                                 .Set("nodes", std::move(nodes)));
+    }
+  }
+  if (method == "page.snapshot") {
+    content::WebContents* contents =
+        FindPageContents(*session, command.page_id);
+    AgentPage* agent =
+        contents ? AgentPage::FromWebContents(contents) : nullptr;
+    if (agent) {
+      sign_in_.OnLook(session->program, session->shared_profile, contents,
+                      agent->last_look_had_password_field());
     }
   }
   if (method != "pages.list") {
@@ -2720,12 +2792,251 @@ void LocalAgentService::FinishAction(const std::string& session_id,
     }
   }
   content::WebContents* contents = session->running->acted_on.get();
+  if (contents && (method == "page.element_click" ||
+                   method == "page.element_press")) {
+    sign_in_.OnInput(contents);
+  }
   AgentPage* page = contents ? AgentPage::FromWebContents(contents) : nullptr;
   if (page && page->navigating()) {
     value.Set("navigating", true);
   }
   HideSecrets(contents, *session, value);
   FinishRunning(*session, AppliedReceipt(id, std::move(value)));
+}
+
+void LocalAgentService::RunSecret(Session& session, SecretRequest request) {
+  const std::string session_id = session.id;
+  const std::string id = session.running->command.request_id;
+  content::WebContents* contents =
+      FindPageContents(session, session.running->command.page_id);
+  if (!contents) {
+    FinishRunning(session, FailedReceipt(id, "REF_STALE"));
+    return;
+  }
+  const GURL url = contents->GetLastCommittedURL();
+  if (IsOutOfReachUrl(url)) {
+    FinishRunning(session, BrowserRefusalReceipt(id, "not_for_agents"));
+    return;
+  }
+  if (!IsAllowedAgentUrl(url)) {
+    FinishRunning(session, FailedReceipt(id, "INVALID_ARGUMENT"));
+    return;
+  }
+  AgentPage* page = AgentPage::Attach(
+      contents, session.shared_profile.BaseName().AsUTF8Unsafe());
+  bool stale = !page->IsOfThisDocument(request.document_generation);
+  for (SecretField& field : request.fields) {
+    std::string token;
+    stale |= !ParseElementRef(field.ref, &token, &field.node) ||
+             !page->FrameOfDocument(token) ||
+             (!request.document_token.empty() &&
+              request.document_token != token);
+    request.document_token = token;
+  }
+  if (stale) {
+    FinishRunning(session, FailedReceipt(id, "REF_STALE"));
+    return;
+  }
+  page->SetHeld(true);
+  Spaces()->window_switcher()->SetAgentActing(session.window, true);
+  session.running->acted_on = contents->GetWeakPtr();
+  session.refusals.erase(session.running->command.page_id);
+  const uint64_t serial = session.running->serial;
+
+  AgentSignIn::Context context;
+  context.session_id = session_id;
+  context.program = session.program;
+  context.space_id = session.space_id;
+  if (const Session::Task* task = session.CurrentTask()) {
+    context.task_id = task->id;
+  }
+  context.task_name = session.name;
+  context.shared_profile = session.shared_profile;
+  if (!session.shared_profile.empty()) {
+    context.profile_name = ProfileName(session.shared_profile);
+  }
+  context.contents = contents->GetWeakPtr();
+  context.still_running =
+      base::BindRepeating(&LocalAgentService::IsStillRunning,
+                          base::Unretained(this), session_id, serial);
+  context.will_input = base::BindRepeating(&LocalAgentService::WillSendSecret,
+                                           GetWeakPtr(), session_id, serial);
+  auto done = base::BindOnce(&LocalAgentService::OnSecretDone, GetWeakPtr(),
+                             session_id, serial);
+  const std::string method = session.running->command.method;
+  // The site refused it: the bar no longer says anything about it.
+  if (method == "secret.ask" && request.refused &&
+      !session.account_note.empty()) {
+    session.account_note.clear();
+    Changed(session);
+  }
+  if (method == "login.fill") {
+    sign_in_.SignIn(std::move(context), std::move(request), std::move(done));
+  } else if (method == "secret.ask") {
+    sign_in_.Ask(std::move(context), std::move(request), std::move(done));
+  } else {
+    sign_in_.Fill(std::move(context), std::move(request), std::move(done));
+  }
+}
+
+bool LocalAgentService::IsStillRunning(const std::string& session_id,
+                                       uint64_t serial) const {
+  const auto found = sessions_.find(session_id);
+  if (found == sessions_.end()) {
+    return false;
+  }
+  const Session& session = *found->second;
+  return session.running && session.running->serial == serial &&
+         session.phase == Phase::kAgent &&
+         (session.shared_profile.empty() ||
+          IsAvailable(session.shared_profile));
+}
+
+void LocalAgentService::WillSendSecret(const std::string& session_id,
+                                       uint64_t serial) {
+  Session* session = Find(session_id);
+  if (session && session->running && session->running->serial == serial) {
+    session->running->input_sent = true;
+  }
+}
+
+void LocalAgentService::OnSecretDone(const std::string& session_id,
+                                     uint64_t serial,
+                                     AgentSignIn::Outcome outcome) {
+  // As after an action: a moment for a form that sends itself.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(&LocalAgentService::FinishSecret, GetWeakPtr(),
+                     session_id, serial, std::move(outcome)),
+      outcome.input_sent ? kActionSettle : base::TimeDelta());
+}
+
+void LocalAgentService::FinishSecret(const std::string& session_id,
+                                     uint64_t serial,
+                                     AgentSignIn::Outcome outcome) {
+  Session* session = Find(session_id);
+  if (!session || !session->running || session->running->serial != serial) {
+    return;
+  }
+  const std::string id = session->running->command.request_id;
+  content::WebContents* contents = session->running->acted_on.get();
+  Spaces()->window_switcher()->SetAgentActing(session->window, false);
+  // After a sign-in the bar says as whom, where.
+  if (const base::ListValue* filled = outcome.result.FindList("fields");
+      filled && contents && std::ranges::contains(*filled, base::Value("password"))) {
+    session->account_note = base::StrCat(
+        {u"filled in the password for \u2068",
+         url_formatter::FormatOriginForSecurityDisplay(
+             contents->GetPrimaryMainFrame()->GetLastCommittedOrigin(),
+             url_formatter::SchemeDisplay::OMIT_CRYPTOGRAPHIC),
+         u"\u2069"});
+    if (const std::string* username = outcome.result.FindString("username")) {
+      base::StrAppend(&session->account_note,
+                      {u" as ", agent_control::SanitizeDisplayText(*username, 80)});
+    }
+    Changed(*session);
+  }
+  if (!outcome.failure.empty()) {
+    // The frame went away after the page had the value: it may have worked.
+    if (outcome.input_sent && outcome.failure == "gone") {
+      FinishRunning(*session, FailedReceipt(id, "OUTCOME_UNKNOWN"));
+      return;
+    }
+    base::DictValue receipt = BrowserRefusalReceipt(id, outcome.failure);
+    if (outcome.input_sent) {
+      receipt.FindDict("failure")->Set("inputSent", true);
+    }
+    FinishRunning(*session, std::move(receipt));
+    return;
+  }
+  AgentPage* page = contents ? AgentPage::FromWebContents(contents) : nullptr;
+  if (page && outcome.input_sent && page->navigating()) {
+    outcome.result.Set("navigating", true);
+  }
+  FinishRunning(*session, AppliedReceipt(id, std::move(outcome.result)));
+}
+
+void LocalAgentService::HandleSecretStatus(Session& session,
+                                           int connection_id,
+                                           const Command& command) {
+  const std::string& id = command.request_id;
+  auto answer = [&](base::DictValue receipt) {
+    Respond(connection_id, 200, ToJson(receipt));
+  };
+  const std::optional<SecretStatusRequest> request = ParseSecretStatus(command);
+  const double left =
+      command.deadline_ms -
+      base::Time::Now().InMillisecondsFSinceUnixEpoch();
+  if (left <= 0) {
+    answer(FailedReceipt(id, "DEADLINE_EXCEEDED"));
+    return;
+  }
+  if (!request || command.expected_runtime_generation != 1 ||
+      left > kMaxCommandDuration.InMillisecondsF()) {
+    answer(FailedReceipt(id, "INVALID_ARGUMENT"));
+    return;
+  }
+  if (session.held_asks.size() >= kMaxQueuedCommands) {
+    RespondError(connection_id, 429, "TOO_MANY",
+                 "Too many commands are waiting.");
+    return;
+  }
+  if (request->withdraw) {
+    sign_in_.Withdraw(session.program, request->ask_id);
+  }
+  Session::HeldAsk held;
+  held.connection_id = connection_id;
+  held.request_id = id;
+  held.ask_id = request->ask_id;
+  held.timer = std::make_unique<base::OneShotTimer>();
+  // With no wait, answered on the next turn.
+  held.timer->Start(
+      FROM_HERE, std::min(request->wait, base::Milliseconds(left)),
+      base::BindOnce(&LocalAgentService::AnswerHeldAsk, GetWeakPtr(),
+                     session.id, connection_id));
+  session.held_asks.push_back(std::move(held));
+  // At once when there is already something to say.
+  OnAsksChanged();
+}
+
+void LocalAgentService::AnswerHeldAsk(const std::string& session_id,
+                                      int connection_id) {
+  Session* session = Find(session_id);
+  if (!session) {
+    return;
+  }
+  const auto it = std::ranges::find(session->held_asks, connection_id,
+                                    &Session::HeldAsk::connection_id);
+  if (it == session->held_asks.end()) {
+    return;
+  }
+  const std::optional<AgentSignIn::Outcome> outcome =
+      sign_in_.Status(session->program, it->ask_id);
+  base::DictValue receipt =
+      !outcome ? BrowserRefusalReceipt(it->request_id, "secret_gone")
+      : !outcome->failure.empty()
+          ? BrowserRefusalReceipt(it->request_id, outcome->failure)
+          : AppliedReceipt(it->request_id, outcome->result.Clone());
+  session->held_asks.erase(it);
+  Respond(connection_id, 200, ToJson(receipt));
+}
+
+void LocalAgentService::OnAsksChanged() {
+  std::vector<std::pair<std::string, int>> ready;
+  for (const auto& [session_id, session] : sessions_) {
+    for (const Session::HeldAsk& held : session->held_asks) {
+      const std::optional<AgentSignIn::Outcome> outcome =
+          sign_in_.Status(session->program, held.ask_id);
+      const std::string* status =
+          outcome ? outcome->result.FindString("status") : nullptr;
+      if (!status || *status != "waiting") {
+        ready.emplace_back(session_id, held.connection_id);
+      }
+    }
+  }
+  for (const auto& [session_id, connection_id] : ready) {
+    AnswerHeldAsk(session_id, connection_id);
+  }
 }
 
 void LocalAgentService::OnAgentRefused(content::WebContents* contents,

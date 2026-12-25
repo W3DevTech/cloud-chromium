@@ -128,6 +128,17 @@ base::expected<SessionRequest, HttpError> ParseSessionRequest(
         Invalid("clientName (1 to 80 characters) and clientPid are needed."));
   }
   request.client_pid = static_cast<int>(*pid);
+  if (const base::Value* id = dict->Find("programId")) {
+    const std::string* text = id->GetIfString();
+    if (!text || text->size() != 32 ||
+        !std::ranges::all_of(*text, [](char c) {
+          return base::IsAsciiDigit(c) || (c >= 'a' && c <= 'f');
+        })) {
+      return base::unexpected(
+          Invalid("programId is 32 lower-case hex characters."));
+    }
+    request.program_id = *text;
+  }
   return request;
 }
 
@@ -449,6 +460,151 @@ std::optional<ActionRequest> ParseAction(const Command& command) {
   if (request.ref.empty()) {
     return std::nullopt;
   }
+  return request;
+}
+
+SecretRequest::SecretRequest() = default;
+SecretRequest::SecretRequest(const SecretRequest&) = default;
+SecretRequest::SecretRequest(SecretRequest&&) = default;
+SecretRequest& SecretRequest::operator=(const SecretRequest&) = default;
+SecretRequest& SecretRequest::operator=(SecretRequest&&) = default;
+SecretRequest::~SecretRequest() = default;
+
+bool IsSecretMethod(std::string_view method) {
+  return method == "login.fill" || method == "secret.ask" ||
+         method == "secret.fill";
+}
+
+namespace {
+
+constexpr size_t kMaxRefBytes = 64;
+constexpr size_t kMaxUsernameBytes = 256;
+constexpr size_t kMaxSecretFields = 8;
+constexpr size_t kMaxPasswordFields = 3;
+
+// An optional string of at most `max` bytes, without it empty. False when it
+// is there and is not usable.
+bool Optional(const base::DictValue& params,
+              std::string_view key,
+              size_t max,
+              std::string* out) {
+  return !params.Find(key) || ReadString(params, key, max, out);
+}
+
+// The `fields` of secret.ask and secret.fill.
+bool ReadFields(const base::DictValue& params,
+                std::vector<SecretField>* out) {
+  const base::ListValue* fields = params.FindList("fields");
+  if (!fields || fields->empty() || fields->size() > kMaxSecretFields) {
+    return false;
+  }
+  for (const base::Value& value : *fields) {
+    const base::DictValue* dict = value.GetIfDict();
+    const std::string* kind = dict ? dict->FindString("kind") : nullptr;
+    SecretField field;
+    if (!kind || !ReadString(*dict, "ref", kMaxRefBytes, &field.ref)) {
+      return false;
+    }
+    if (*kind == "username") {
+      field.kind = mojom::AgentSecretKind::kUsername;
+    } else if (*kind == "password") {
+      field.kind = mojom::AgentSecretKind::kPassword;
+    } else if (*kind == "code") {
+      field.kind = mojom::AgentSecretKind::kCode;
+    } else {
+      return false;
+    }
+    out->push_back(std::move(field));
+  }
+  return true;
+}
+
+}  // namespace
+
+std::optional<SecretRequest> ParseSecretRequest(const Command& command) {
+  SecretRequest request;
+  const std::optional<double> generation =
+      command.envelope.FindDouble("expectedDocumentGeneration");
+  if (!generation || *generation < 0) {
+    return std::nullopt;
+  }
+  request.document_generation = static_cast<uint64_t>(*generation);
+  const base::DictValue& params = command.params;
+  if (!Optional(params, "reason", kMaxReasonBytes, &request.reason) &&
+      !(params.FindString("reason") && params.FindString("reason")->empty())) {
+    return std::nullopt;
+  }
+  auto count = [&](mojom::AgentSecretKind kind) {
+    return static_cast<size_t>(
+        std::ranges::count(request.fields, kind, &SecretField::kind));
+  };
+  if (command.method == "login.fill") {
+    std::string username;
+    std::string password;
+    if (!Optional(params, "usernameRef", kMaxRefBytes, &username) ||
+        !Optional(params, "passwordRef", kMaxRefBytes, &password) ||
+        !Optional(params, "accountId", kMaxRefBytes, &request.account_id) ||
+        !Optional(params, "username", kMaxUsernameBytes, &request.username) ||
+        (username.empty() && password.empty())) {
+      return std::nullopt;
+    }
+    if (!username.empty()) {
+      request.fields.push_back({username, mojom::AgentSecretKind::kUsername});
+    }
+    if (!password.empty()) {
+      request.fields.push_back({password, mojom::AgentSecretKind::kPassword});
+    }
+  } else if (command.method == "secret.ask") {
+    const std::string* kind = params.FindString("kind");
+    if (!kind || !ReadFields(params, &request.fields) ||
+        !Optional(params, "replaces", kMaxRefBytes, &request.replaces)) {
+      return std::nullopt;
+    }
+    const size_t usernames = count(mojom::AgentSecretKind::kUsername);
+    const size_t passwords = count(mojom::AgentSecretKind::kPassword);
+    const size_t codes = count(mojom::AgentSecretKind::kCode);
+    if (*kind == "login" && !codes && usernames <= 1 && passwords <= 1) {
+      request.ask = SecretRequest::Ask::kLogin;
+    } else if (*kind == "password" && !codes && !usernames &&
+               passwords <= kMaxPasswordFields) {
+      request.ask = SecretRequest::Ask::kPassword;
+    } else if (*kind == "code" && !usernames && !passwords) {
+      request.ask = SecretRequest::Ask::kCode;
+    } else {
+      return std::nullopt;
+    }
+    if (const base::Value* problem = params.Find("problem")) {
+      if (!problem->is_string() || problem->GetString() != "refused") {
+        return std::nullopt;
+      }
+      request.refused = true;
+    }
+  } else if (command.method == "secret.fill") {
+    if (!ReadString(params, "secretRef", kMaxRefBytes, &request.secret_ref) ||
+        !ReadFields(params, &request.fields)) {
+      return std::nullopt;
+    }
+  } else {
+    return std::nullopt;
+  }
+  return request;
+}
+
+std::optional<SecretStatusRequest> ParseSecretStatus(const Command& command) {
+  SecretStatusRequest request;
+  if (!ReadString(command.params, "askId", kMaxRefBytes, &request.ask_id)) {
+    return std::nullopt;
+  }
+  if (command.params.Find("waitMs")) {
+    const std::optional<uint64_t> wait =
+        ReadUnsigned(command.params, "waitMs");
+    if (!wait || *wait > static_cast<uint64_t>(
+                             kMaxSecretWait.InMilliseconds())) {
+      return std::nullopt;
+    }
+    request.wait = base::Milliseconds(*wait);
+  }
+  request.withdraw = command.params.FindBool("withdraw").value_or(false);
   return request;
 }
 
