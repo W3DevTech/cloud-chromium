@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { FakeLocalBrowser, type FakeProfile } from "./fake-local-browser";
+import { FakeLocalBrowser, fakeRef, type FakeControl, type FakeProfile } from "./fake-local-browser";
 
 const root = resolve(import.meta.dir, "../../../..");
 const build = mkdtempSync(join(tmpdir(), "ccl-build-"));
@@ -115,8 +115,11 @@ for (const runtimeUnderTest of runtimes) {
 
     test("opens a Space, loads, reads and waits", async () => {
       const client = await connect();
-      expect(client.getInstructions()).toContain("cannot click");
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("click");
+      expect(client.getInstructions()).toContain("click, type, choose, press keys and scroll");
+      expect(client.getInstructions()).not.toContain("cannot click");
+      const tools = (await client.listTools()).tools;
+      expect(tools.map((tool) => tool.name)).toContain("scroll");
+      expect(JSON.stringify(tools)).not.toMatch(/cannot click|cannot type|click or type/i);
       expect((await ok(client, "task_list")).text).toBe("No tasks.");
       expect(fake.sessions).toBe(0);
       await ok(client, "task_create", { name: "Read the news" });
@@ -125,11 +128,10 @@ for (const runtimeUnderTest of runtimes) {
       expect(page.text).toContain("https://news.ycombinator.com/");
       const snapshot = await ok(client, "page_snapshot");
       expect(snapshot.text).toContain('- link "Example story"');
-      expect(snapshot.text).toContain("Reading only: elements cannot be clicked.");
+      expect(snapshot.text).toContain('- link "Example story" [ref=e1]');
       expect(snapshot.text).not.toContain("no ref");
       // Nameless wrappers take no lines.
       expect(snapshot.text).not.toContain("genericContainer");
-      expect(snapshot.text).not.toContain("[ref=");
       expect(fake.requests).not.toContain("page.element_snapshot");
       await ok(client, "wait_for", { text: "Example" });
       await fails(client, "wait_for", "WAIT_TIMEOUT", { text: "not there", timeoutMs: 200 });
@@ -325,11 +327,13 @@ for (const runtimeUnderTest of runtimes) {
       await until(() => fake.live.length === 0);
     });
 
-    test("a browser of protocol version 1 is refused", async () => {
+    test("a browser of another protocol version is refused, and which side is behind is said", async () => {
       const client = await connect();
-      fake.protocolVersions = [1];
-      expect(await fails(client, "task_create", "BROWSER_VERSION", { name: "x" })).toContain("Update CloudChromium");
+      fake.protocolVersions = [2];
+      expect(await fails(client, "task_create", "BROWSER_VERSION", { name: "x" })).toContain("Update CloudChromium:");
       await fails(client, "profile_list", "BROWSER_VERSION");
+      fake.protocolVersions = [4];
+      expect(await fails(client, "task_create", "BROWSER_VERSION", { name: "x" })).toContain("Update this MCP server:");
       expect(fake.sessions).toBe(0);
     });
 
@@ -337,17 +341,267 @@ for (const runtimeUnderTest of runtimes) {
       const client = await opened();
       const sent = fake.requests.length;
       for (const [name, args] of [
-        ["click", { ref: "e1" }], ["type", { ref: "e1", text: "x" }], ["select_option", { ref: "e1", label: "x" }], ["press_key", { key: "Enter" }]
-      ] as const) {
-        expect(await fails(client, name, "UNSUPPORTED_ENDPOINT", args)).toContain("cannot click or type yet");
-      }
-      for (const [name, args] of [
         ["screenshot", {}], ["page_errors", {}], ["dialog", { action: "accept" }],
         ["wait_for", { textGone: "x" }], ["wait_for", { selector: "a" }], ["wait_for", { text: "x", networkIdle: true }]
       ] as const) {
         expect(await fails(client, name, "UNSUPPORTED_ENDPOINT", args)).toContain("is not available on the local connection yet");
       }
+      expect(await fails(client, "press_key", "INVALID_INPUT", { key: "a" })).toContain("type tool");
+      // Elements are named by ref alone.
+      for (const [name, args] of [
+        ["click", { selector: "a" }], ["click", { x: 1, y: 2 }], ["type", { selector: "input", text: "x" }]
+      ] as const) {
+        expect((await call(client, name, args)).error).toBe(true);
+      }
+      const schema = (await client.listTools()).tools.find((tool) => tool.name === "click")!.inputSchema as any;
+      expect([Object.keys(schema.properties).sort(), schema.required]).toEqual([["adopt", "pageId", "ref", "taskId"], ["ref"]]);
       expect(fake.requests.length).toBe(sent);
+    });
+
+    const form: FakeControl[] = [
+      { id: 10, role: "textField", name: "From", value: "" },
+      { id: 11, role: "textField", name: "Password", password: true, value: "" },
+      { id: 12, role: "comboBoxSelect", name: "Class", value: "Second", options: ["First", "Second"] },
+      { id: 13, role: "button", name: "Pay now" },
+      { id: 14, role: "button", name: "Next page", href: "https://train.example/next" }
+    ];
+    /** The agent's ref of the line that names `name`. */
+    const refOf = (snapshot: string, name: string): string =>
+      new RegExp('"' + name + '" \\[ref=(e\\d+)\\]').exec(snapshot)![1]!;
+
+    async function onForm(): Promise<{ client: Client; pageId: string; ref: (name: string) => string; text: string }> {
+      fake.controls = form;
+      const client = await connect();
+      await ok(client, "task_create", { name: "Book the 9am train" });
+      const pageId = (await ok(client, "page_open", { url: "https://train.example/" })).data.page.pageId;
+      const snapshot = await ok(client, "page_snapshot");
+      return { client, pageId, ref: (name) => refOf(snapshot.text, name), text: snapshot.text };
+    }
+
+    test("a snapshot has refs, and click, type, select, keys and scroll act on them", async () => {
+      const { client, pageId, ref, text } = await onForm();
+      expect(text).toContain('- comboBoxSelect "Class" [ref=' + ref("Class") + '] value="Second"');
+      const again = await ok(client, "page_snapshot");
+      // The same element keeps its ref, and the elements listed are the ones to act on.
+      expect(refOf(again.text, "Pay now")).toBe(ref("Pay now"));
+      expect(again.data.elements.map((element: any) => element.name)).toEqual(["Example story", "From", "Password", "Class", "First", "Second", "Pay now", "Next page"]);
+      const page = { pageId, documentGeneration: 1 };
+
+      const clicked = await ok(client, "click", { ref: ref("Pay now") });
+      expect(clicked.text).toContain('Clicked ref ' + ref("Pay now") + ' (button "Pay now")');
+      expect(fake.actions.at(-1)).toEqual({
+        method: "page.element_click", pageId, document: 1,
+        params: { target: { ref: fakeRef(page, 13) }, presentation: { targetName: "Pay now" } }
+      });
+
+      const typed = await ok(client, "type", { ref: ref("From"), text: "Lisbon" });
+      expect([typed.data.verified, typed.data.submitted, typed.data.leftField]).toEqual([true, false, true]);
+      expect(fake.actions.at(-1)!.params).toMatchObject({ target: { ref: fakeRef(page, 10) }, value: "Lisbon", leaveField: true });
+
+      const secret = await ok(client, "type", { ref: ref("Password"), text: "correct horse battery", submit: true });
+      expect(secret.text + JSON.stringify(secret.data)).not.toContain("correct horse");
+      expect(secret.text).toContain("and pressed Enter");
+      expect(fake.actions.slice(-2).map((action) => [action.method, action.params.leaveField, action.params.key]))
+        .toEqual([["page.element_fill", false, undefined], ["page.element_press", undefined, "Enter"]]);
+
+      await ok(client, "select_option", { ref: ref("Class"), label: "First" });
+      expect(await fails(client, "select_option", "OPTION_NOT_FOUND", { ref: ref("Class"), label: "Third" })).toContain("page_snapshot");
+      await fails(client, "select_option", "TARGET_NOT_SELECT", { ref: ref("From"), index: 0 });
+      await fails(client, "type", "TARGET_NOT_EDITABLE", { ref: ref("Pay now"), text: "x" });
+
+      await ok(client, "press_key", { key: " " });
+      expect(fake.actions.at(-1)!.params).toEqual({ key: "Space" });
+      await ok(client, "press_key", { key: "Shift+Tab" });
+
+      await ok(client, "scroll", { direction: "down" });
+      expect(fake.actions.at(-1)).toMatchObject({ method: "page.scroll", params: { direction: "down" }, document: 1 });
+      expect(fake.actions.at(-1)!.params.target).toBeUndefined();
+      expect((await ok(client, "scroll", { direction: "left" })).text).toContain("Nothing moved left");
+      await ok(client, "scroll", { ref: ref("Class"), direction: "up" });
+      expect(fake.actions.at(-1)!.params).toEqual({ direction: "up", target: { ref: fakeRef(page, 12) } });
+      await fails(client, "click", "REF_UNKNOWN", { ref: "e999" });
+    });
+
+    test("after a click loads another page the old refs are refused and nothing is sent", async () => {
+      const { client, ref } = await onForm();
+      await ok(client, "click", { ref: ref("Next page") });
+      const sent = fake.actions.length;
+      await fails(client, "click", "REF_STALE", { ref: ref("Pay now") });
+      expect(fake.actions.length).toBe(sent);
+      const next = await ok(client, "page_snapshot");
+      expect(refOf(next.text, "Pay now")).not.toBe(ref("Pay now"));
+      await fails(client, "click", "REF_UNKNOWN", { ref: ref("Pay now") });
+    });
+
+    test("why an element was not acted on is passed on", async () => {
+      const { client, ref } = await onForm();
+      for (const [reason, code] of [
+        ["not_found", "REF_NOT_FOUND"], ["gone", "REF_NOT_FOUND"], ["changed", "REF_CHANGED"], ["not_visible", "TARGET_NOT_VISIBLE"],
+        ["disabled", "TARGET_DISABLED"], ["obscured", "TARGET_OBSCURED"], ["not_for_agents", "NOT_FOR_AGENTS"], ["file_needed", "FILE_NEEDED"],
+        ["secret_in_form", "SECRET_IN_FORM"], ["wrong_field", "WRONG_FIELD"], ["http_sign_in", "HTTP_SIGN_IN"],
+        ["download", "DOWNLOAD_REFUSED"], ["other_program", "OTHER_PROGRAM"]
+      ] as const) {
+        fake.actionFailures = [{ failure: { reason, by: "div.banner" } }];
+        await fails(client, "click", code, { ref: ref("Pay now") });
+      }
+      // Each was sent once: nothing is tried again.
+      expect(fake.actions.length).toBe(13);
+      fake.actionFailures = [{ failure: { reason: "disabled", option: "Sleeper" } }];
+      expect((await call(client, "click", { ref: ref("Pay now") })).text).toContain('The option "Sleeper" of ref');
+      // The local browser gives the reason alone.
+      for (const reason of ["obscured", "not_editable", "not_select", "option_not_found"]) {
+        fake.actionFailures = [{ failure: { reason } }];
+        expect((await call(client, "click", { ref: ref("Pay now") })).text).not.toContain("undefined");
+      }
+      fake.actionFailures = [{ failure: { reason: "focus_moved" } }];
+      await fails(client, "type", "VALUE_NOT_APPLIED", { ref: ref("From"), text: "x" });
+      fake.actionFailures = [{ failure: { reason: "not_for_agents" } }];
+      await fails(client, "press_key", "NOT_FOR_AGENTS", { key: "Enter" });
+      fake.actionFailures = [{ failure: { reason: "secret_in_form" } }];
+      await fails(client, "scroll", "SECRET_IN_FORM", { direction: "down" });
+    });
+
+    test("a key with the focus in another site's frame says so, also after typing", async () => {
+      const { client, ref } = await onForm();
+      fake.focusElsewhere = true;
+      const tab = await fails(client, "press_key", "FOCUS_ELSEWHERE", { key: "Tab" });
+      expect(tab).toContain("no key was pressed");
+      expect(tab).toContain("Click an element");
+      const typed = await fails(client, "type", "FOCUS_ELSEWHERE", { ref: ref("From"), text: "Lisbon", submit: true });
+      expect(typed).toContain("The text is in the field.");
+    });
+
+    test("typing that stopped part way does not claim that nothing was typed", async () => {
+      fake.controls = [{ id: 20, role: "textField", name: "Code", value: "", movesFocusAfter: 1 }];
+      const client = await opened();
+      const snapshot = await ok(client, "page_snapshot");
+      const said = await fails(client, "type", "VALUE_NOT_APPLIED", { ref: refOf(snapshot.text, "Code"), text: "493817" });
+      expect(said).toContain("after 1 of 6 characters");
+      expect(said).not.toContain("nothing was typed");
+      expect(fake.actions.length).toBe(1);
+    });
+
+    test("state, addresses, a slow submit and a refused new tab are all told", async () => {
+      fake.controls = [
+        { id: 30, role: "checkBox", name: "Send me offers", checked: "true" },
+        { id: 31, role: "button", name: "Continue", disabled: true },
+        { id: 32, role: "link", name: "Booking", href: "https://train.example/booking/" + "x".repeat(200), newTab: true },
+        { id: 33, role: "link", name: "Place order", href: "https://train.example/done" }
+      ];
+      const client = await opened();
+      const first = await ok(client, "page_snapshot");
+      expect(first.text).toContain('"Send me offers" [ref=' + refOf(first.text, "Send me offers") + "] checked");
+      expect(first.text).toContain('"Continue" [ref=' + refOf(first.text, "Continue") + "] disabled");
+      expect(first.text).toContain('href="https://train.example/booking/' + "x".repeat(200) + '"');
+      await ok(client, "click", { ref: refOf(first.text, "Send me offers") });
+      expect((await ok(client, "page_snapshot")).text).toContain("] unchecked");
+      const refused = await ok(client, "click", { ref: refOf(first.text, "Booking") });
+      expect(refused.text).toContain("[NEW_TAB]");
+      expect(refused.text).toContain("https://train.example/booking/");
+      fake.clickLoadDelayMs = 60_000;
+      const sent = await ok(client, "click", { ref: refOf(first.text, "Place order") });
+      expect(sent.text).toContain("do not repeat this");
+      expect((await ok(client, "page_snapshot")).text).toContain("Do not repeat the last action");
+    });
+
+    test("what was refused while no action ran is told with the next look", async () => {
+      const client = await opened();
+      const page = [...fake.session!.space!.pages.values()][0]!;
+      page.refused = { refused: "new_tab", refusedUrl: "https://signin.example/" };
+      // A listing takes it from the browser first.
+      await ok(client, "page_list");
+      const look = await ok(client, "page_snapshot");
+      expect(look.text).toContain("Since you last looked: [NEW_TAB]");
+      expect(look.text).toContain("https://signin.example/");
+      expect((await ok(client, "page_snapshot")).text).not.toContain("Since you last looked");
+    });
+
+    test("page_open says when the address asked for a sign-in or led to a closed page", async () => {
+      const client = await opened();
+      fake.refuses.set("https://router.example/", "http_sign_in");
+      await fails(client, "page_open", "HTTP_SIGN_IN", { url: "https://router.example/" });
+      fake.refuses.set("https://jump.example/", "not_for_agents");
+      await fails(client, "page_open", "NOT_FOR_AGENTS", { url: "https://jump.example/" });
+    });
+
+    test("an action that may have happened says so, and is not repeated", async () => {
+      const { client, ref } = await onForm();
+      const unanswered = [
+        { status: "unknown" as const, errorCode: "OUTCOME_UNKNOWN" }, { errorCode: "DEADLINE_EXCEEDED" }
+      ];
+      for (const planned of unanswered) {
+        for (const [name, args] of [
+          ["click", { ref: ref("Pay now") }], ["type", { ref: ref("From"), text: "x", submit: true }],
+          ["select_option", { ref: ref("Class"), index: 0 }], ["press_key", { key: "Enter" }], ["scroll", { direction: "down" }]
+        ] as const) {
+          const sent = fake.actions.length;
+          fake.actionFailures = [planned];
+          const said = await fails(client, name, "OUTCOME_UNKNOWN", args);
+          expect(said).toContain("may or may not have happened");
+          expect(said).toContain("Do not repeat it yet");
+          expect(fake.actions.length).toBe(sent + 1);
+        }
+      }
+    });
+
+    test("an action the browser never answers times out as possibly done", async () => {
+      extra = { CLOUD_CHROME_MCP_ACTION_TIMEOUT_MS: "1000" };
+      const { client, ref } = await onForm();
+      fake.beforeAction = () => {
+        // Hold the whole fake for longer than the tool waits.
+        const until = Date.now() + 1_500;
+        while (Date.now() < until) { /* busy */ }
+        return true;
+      };
+      const said = (await call(client, "click", { ref: ref("Pay now") })).text;
+      expect(said).toMatch(/^\[(TOOL_TIMEOUT|OUTCOME_UNKNOWN)\]/);
+      expect(said).toContain("page_snapshot");
+      expect(fake.actions.length).toBe(1);
+    });
+
+    test("what a click led to is named in its answer, and a new tab is the task's", async () => {
+      const { client, ref } = await onForm();
+      fake.actionExtra = [{ refused: "file_needed" }];
+      expect((await ok(client, "click", { ref: ref("Pay now") })).text).toContain("[FILE_NEEDED]");
+      fake.actionExtra = [{ dialog: { kind: "confirm", message: "Delete it?" } }];
+      const asked = await ok(client, "click", { ref: ref("Pay now") });
+      expect(asked.text).toContain('confirm dialog with the message "Delete it?"');
+      expect(asked.data.dialog).toEqual({ kind: "confirm", message: "Delete it?" });
+      const second = (await ok(client, "page_open", { url: "https://other.example/" })).data.page.pageId;
+      await ok(client, "page_close", { pageId: second });
+      // As if the click had opened it.
+      const space = fake.session!.space!;
+      space.pages.set("native-99", { pageId: "native-99", url: "https://pop.example/", title: "Pop", documentGeneration: 1, texts: [], controls: [] });
+      fake.actionExtra = [{ opened: { pageId: "native-99" } }];
+      expect((await ok(client, "press_key", { key: "Enter", pageId: [...space.pages.keys()][0] })).text).toContain("page native-99");
+      await ok(client, "page_snapshot", { pageId: "native-99" });
+    });
+
+    test("Take over during a click: unknown, then the person, then a look and new refs", async () => {
+      const { client, ref } = await onForm();
+      fake.beforeAction = (session) => {
+        delete fake.beforeAction;
+        fake.takeOver(session);
+        return true;
+      };
+      await fails(client, "click", "OUTCOME_UNKNOWN", { ref: ref("Pay now") });
+      await fails(client, "click", "PERSON_IN_CONTROL", { ref: ref("Pay now") });
+      fake.handBack();
+      await fails(client, "click", "SNAPSHOT_REQUIRED", { ref: ref("Pay now") });
+      expect(fake.actions.length).toBe(1);
+      const again = await ok(client, "page_snapshot");
+      await ok(client, "click", { ref: refOf(again.text, "Pay now") });
+    });
+
+    test("Stop during an action says it may have happened", async () => {
+      const { client, ref } = await onForm();
+      fake.beforeAction = (session) => {
+        fake.end("stopped_by_user", session);
+        return true;
+      };
+      const said = await fails(client, "click", "SESSION_ENDED", { ref: ref("Pay now") });
+      expect(said).toContain("The user stopped the agent.");
+      expect(said).toContain("it may have happened");
     });
 
     test("finishing the task ends the session; the next task gets a new one", async () => {
@@ -471,8 +725,7 @@ for (const runtimeUnderTest of runtimes) {
       fake.lookFailures = ["REF_STALE"];
       await ok(client, "page_snapshot");
       fake.lookFailures = ["REF_STALE", "REF_STALE", "REF_STALE"];
-      const stale = await fails(client, "page_snapshot", "REF_STALE");
-      expect(stale).not.toContain("refs");
+      await fails(client, "page_snapshot", "REF_STALE");
     });
 
     test("asking for the person again right after Hand back", async () => {

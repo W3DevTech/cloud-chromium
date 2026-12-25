@@ -137,6 +137,37 @@ SnapshotBuilder::Result SnapshotBuilder::BuildForTesting(
       node.value =
           node_data.GetStringAttribute(ax::mojom::StringAttribute::kValue);
     }
+    switch (node_data.GetCheckedState()) {
+      case ax::mojom::CheckedState::kTrue:
+        node.checked = "true";
+        break;
+      case ax::mojom::CheckedState::kFalse:
+        node.checked = "false";
+        break;
+      case ax::mojom::CheckedState::kMixed:
+        node.checked = "mixed";
+        break;
+      case ax::mojom::CheckedState::kNone:
+        break;
+    }
+    node.selected =
+        node_data.GetBoolAttribute(ax::mojom::BoolAttribute::kSelected);
+    node.disabled =
+        node_data.GetRestriction() == ax::mojom::Restriction::kDisabled;
+    node.readonly =
+        node_data.GetRestriction() == ax::mojom::Restriction::kReadOnly;
+    node.required = node_data.HasState(ax::mojom::State::kRequired);
+    node.invalid = node_data.GetInvalidState() != ax::mojom::InvalidState::kNone &&
+                   node_data.GetInvalidState() != ax::mojom::InvalidState::kFalse;
+    if (node_data.HasState(ax::mojom::State::kExpanded)) {
+      node.expanded = true;
+    } else if (node_data.HasState(ax::mojom::State::kCollapsed)) {
+      node.expanded = false;
+    }
+    if (node_data.role == ax::mojom::Role::kLink) {
+      node.url =
+          node_data.GetStringAttribute(ax::mojom::StringAttribute::kUrl);
+    }
     if (overflow == Overflow::kTruncate) {
       // A child that is not here was cut, by this function or the renderer.
       for (int32_t child_id : node_data.child_ids) {

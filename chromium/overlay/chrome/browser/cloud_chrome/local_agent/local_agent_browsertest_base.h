@@ -143,6 +143,144 @@ inline std::unique_ptr<net::test_server::HttpResponse> ServePages(
         "<title>Quiet</title><p>text</p><script>setTimeout(() => { "
         "document.title = 'stuck'; setTimeout(() => { for (;;) {} }, 100) }, "
         "300)</script>");
+  } else if (request.relative_url == "/act") {
+    response->set_content(R"HTML(<!doctype html><meta charset=utf-8>
+<title>Act</title>
+<button onclick="log.push('click ' + event.isTrusted)">Press me</button>
+<input aria-label="Name" id=name>
+<textarea aria-label="Notes" id=notes></textarea>
+<div contenteditable role=textbox aria-label="Editor" id=ed
+    style="min-height:20px;border:1px solid"></div>
+<select aria-label="Fruit" id=fruit><option value=a>Apple
+<option value=b>Banana<option value=c disabled>Cherry</select>
+<input type=date aria-label="Day" id=day>
+<form onsubmit="log.push('submit'); return false">
+<input aria-label="Query" id=query></form>
+<button disabled>Off</button>
+<div style="position:relative;width:200px"><button>Covered</button>
+<div style="position:absolute;inset:0"></div></div>
+<a href="/title1.html" target=_blank>New tab</a>
+<button onclick="window.open('/title1.html', '_blank')">Pop up</button>
+<a href="https://passwords.google.com/">Vault</a>
+<input type=file aria-label="Upload">
+<button onclick="log.push('answer ' + confirm('Delete?'))">Delete</button>
+<input type=password aria-label="Password" id=pw
+    oninput="echo.textContent = 'You typed ' + this.value">
+<input type=password aria-label="Repeat" id=pw2>
+<button onclick="pw.type = pw.type == 'password' ? 'text' : 'password'">Show
+</button>
+<p id=echo></p>
+<div aria-label="Box" role=region id=box style="height:60px;overflow:auto">
+<p>top of box</p><div style="height:600px"></div></div>
+<iframe src="/frame" title="Inner" style="height:60px"></iframe>
+<div style="height:3000px"></div>
+<script>
+window.log = [];
+window.keys = 0;
+addEventListener('keydown', e => { if (e.isTrusted) ++keys; });
+addEventListener('input', e => log.push('input ' + e.target.id));
+addEventListener('change', e => log.push('change ' + e.target.id));
+window.frames_drawn = 0;
+(function draw() { ++frames_drawn; requestAnimationFrame(draw); })();
+</script>)HTML");
+  } else if (request.relative_url == "/states") {
+    std::string body = R"HTML(<!doctype html><meta charset=utf-8>
+<title>States</title>
+<input type=checkbox aria-label="Terms">
+<input type=checkbox aria-label="Offers" checked>
+<button disabled>Grey</button>
+<a href="/title1.html" target=_blank>Booking</a>
+<select aria-label="Size"><option>S<option disabled>M</select>
+<div tabindex=-1 id=wrap onkeydown="++shortcuts">
+<input aria-label="Wrapped" id=wrapped onfocus="wrap.focus()"></div>
+<input aria-label="Digit one" id=one oninput="two.focus()">
+<input aria-label="Digit two" id=two>
+<a href="#tip" title="A tip for the link">Tipped</a>
+<button onclick="setTimeout(() => window.open('/title1.html'), 400)">Later
+</button>
+<button onclick="location.href = '/act'">Onward</button>
+<form method=post action="/slow"><button>Place order</button></form>
+<a href="/title1.html" download>Invoice</a>
+<script>window.shortcuts = 0;</script>
+<select aria-label="Country">)HTML";
+    for (int i = 0; i < 2500; ++i) {
+      base::StrAppend(&body, {"<option>Country ", base::NumberToString(i)});
+    }
+    base::StrAppend(&body, {"</select><button>Far end</button>"});
+    response->set_content(body);
+  } else if (request.relative_url == "/slow") {
+    auto slow = std::make_unique<net::test_server::DelayedHttpResponse>(
+        base::Seconds(8));
+    slow->set_content_type("text/html");
+    slow->set_content("<title>Ordered</title><p>Order placed</p>");
+    return slow;
+  } else if (request.relative_url == "/poll") {
+    response->set_content(
+        "<title>Poll</title><script>setInterval(() => fetch('/signin'), 50)"
+        "</script>");
+  } else if (request.relative_url.starts_with("/gone?")) {
+    // A frame of the page's origin that takes itself away while acted on.
+    const std::string kind = request.relative_url.substr(6);
+    response->set_content(base::StrCat(
+        {"<title>Gone</title><iframe src='/gone-inner?", kind,
+         "' style='width:400px;height:100px'></iframe>"}));
+  } else if (request.relative_url.starts_with("/gone-inner?")) {
+    const std::string kind = request.relative_url.substr(12);
+    std::string body;
+    if (kind == "date") {
+      body = "<input type=date aria-label=Field "
+             "oninput='frameElement.remove()'>";
+    } else if (kind == "change") {
+      body = "<input type=date aria-label=Field "
+             "onchange='frameElement.remove()'>";
+    } else if (kind == "password" || kind == "backspace") {
+      body = "<input type=password value=old aria-label=Field "
+             "oninput='frameElement.remove()'>";
+    } else if (kind == "keydown") {
+      body = "<input aria-label=Field onkeydown='frameElement.remove()'>";
+    } else {
+      body = "<button onmousedown='const t = Date.now(); "
+             "while (Date.now() - t < 300) {}' "
+             "onmouseup='frameElement.remove()'>Field</button>";
+    }
+    response->set_content(body);
+  } else if (request.relative_url == "/features") {
+    response->set_content(R"HTML(<!doctype html><title>Features</title>
+<button onclick="navigator.credentials.get({publicKey: {challenge:
+    new Uint8Array(32)}}).then(() => done('passkey yes'),
+    () => done('passkey no'))">Passkey</button>
+<button onclick="navigator.credentials.get({identity: {providers: [{configURL:
+    location.origin + '/fedcm.json', clientId: '1'}]}}).then(
+    () => done('fedcm yes'), () => done('fedcm no'))">Federated</button>
+<button onclick="window.print(); done('print returned')">Print</button>
+<button onclick="document.body.requestFullscreen().then(
+    () => done('full yes'), () => done('full no'))">Full screen</button>
+<button onclick="showDirectoryPicker().then(
+    () => done('folder yes'), () => done('folder no'))">Folder</button>
+<video id=video muted></video>
+<button onclick="const c = document.createElement('canvas');
+    c.getContext('2d').fillRect(0, 0, 9, 9);
+    video.srcObject = c.captureStream();
+    video.play().then(() => video.requestPictureInPicture()).then(
+    () => done('small yes'), e => done('small ' + e.name))">Small window
+    </button>
+<a href="mailto:a@example.com">Write to us</a>
+<form><input name=email autocomplete=email aria-label="Email">
+<input name=name autocomplete=name aria-label="Full name"></form>
+<button onclick="onbeforeunload = e => { e.preventDefault(); };
+    location.href = '/title1.html'">Leave</button>
+<script>window.log = []; const done = what => log.push(what);</script>)HTML");
+  } else if (request.relative_url == "/vault") {
+    response->set_code(net::HTTP_FOUND);
+    response->AddCustomHeader("Location", "https://passwords.google.com/");
+  } else if (request.relative_url == "/frame") {
+    response->set_content(
+        "<button onclick=\"parent.log.push('frame click')\">In frame</button>"
+        "<input aria-label='Framed'>");
+  } else if (request.relative_url.starts_with("/echo?")) {
+    const std::string text = request.relative_url.substr(6);
+    response->set_content(base::StrCat(
+        {"<title>Welcome ", text, "</title><p>Signed in with ", text, "</p>"}));
   } else if (request.relative_url == "/large") {
     std::string body = "<title>Large</title>";
     for (int i = 0; i < 3000; ++i) {
@@ -186,7 +324,7 @@ class LocalAgentBrowserTest : public InProcessBrowserTest {
     client->stream = std::make_unique<TestConnection>(service()->socket_path());
     const std::string request = BuildRequest(
         "POST", "/local/v1/session", "",
-        R"({"protocolVersion":2,"clientName":"Tester","clientPid":1})");
+        R"({"protocolVersion":3,"clientName":"Tester","clientPid":1})");
     TestConnection* stream = client->stream.get();
     stream->Send(request);
     const std::string line = OffThread([&] {

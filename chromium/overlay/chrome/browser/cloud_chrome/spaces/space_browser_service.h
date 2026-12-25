@@ -22,6 +22,7 @@
 #include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/cloud_chrome/spaces/space_registry.h"
+#include "url/gurl.h"
 
 class PrefRegistrySimple;
 
@@ -124,6 +125,18 @@ class SpaceBrowserService {
   using AgentOnlyCallback =
       base::RepeatingCallback<bool(BrowserWindowInterface*)>;
   void SetAgentOnlyCallback(AgentOnlyCallback callback);
+
+  // Something a page of an agent tried that the browser refused, by the reason
+  // the running action is told. Does nothing for other tabs.
+  // `main_navigation`: it was where the tab itself was going. `address`: what
+  // the page wanted to open.
+  using AgentRefusedCallback = base::RepeatingCallback<void(
+      content::WebContents*, std::string_view, bool, const GURL&)>;
+  void SetAgentRefusedCallback(AgentRefusedCallback callback);
+  static void ReportAgentRefusal(content::WebContents* contents,
+                                 std::string_view reason,
+                                 bool main_navigation = false,
+                                 const GURL& address = GURL());
   bool IsAgentOnly(BrowserWindowInterface* window) const;
   // Whether `contents` is a local agent's: in a Space whose lease an agent
   // holds, or in an agent's window the person has never had on screen
@@ -214,6 +227,7 @@ class SpaceBrowserService {
   std::vector<std::pair<std::string, std::string>> local_spaces_;
   std::map<std::string, NativeSpaceBinding, std::less<>> native_bindings_;
   AgentOnlyCallback agent_only_;
+  AgentRefusedCallback agent_refused_;
   // Channel tokens are stored OSCrypt-encrypted in Local State. Entries read
   // before OSCrypt was ready wait here.
   scoped_refptr<os_crypt_async::Encryptor> encryptor_;

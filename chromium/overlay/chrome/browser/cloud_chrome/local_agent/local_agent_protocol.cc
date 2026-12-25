@@ -5,6 +5,7 @@
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_protocol.h"
 
 #include <algorithm>
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <optional>
@@ -338,6 +339,15 @@ base::ListValue NodesInReadingOrder(const base::DictValue& snapshot) {
       item.Set("value", value);
     }
     item.Set("depth", depth);
+    if (const std::string* ref = node.FindString("agentRef")) {
+      item.Set("ref", *ref);
+    }
+    for (const char* state : {"checked", "selected", "disabled", "readonly",
+                              "expanded", "required", "invalid", "href"}) {
+      if (const base::Value* set = node.Find(state)) {
+        item.Set(state, set->Clone());
+      }
+    }
     out.Append(std::move(item));
     if (const base::ListValue* children = node.FindList("childIds")) {
       for (size_t i = children->size(); i > 0; --i) {
@@ -348,6 +358,105 @@ base::ListValue NodesInReadingOrder(const base::DictValue& snapshot) {
     }
   }
   return out;
+}
+
+ActionRequest::ActionRequest() = default;
+ActionRequest::ActionRequest(ActionRequest&&) = default;
+ActionRequest& ActionRequest::operator=(ActionRequest&&) = default;
+ActionRequest::~ActionRequest() = default;
+
+bool IsActionMethod(std::string_view method) {
+  return method == "page.element_click" || method == "page.element_fill" ||
+         method == "page.element_select" || method == "page.element_press" ||
+         method == "page.scroll";
+}
+
+std::optional<ActionRequest> ParseAction(const Command& command) {
+  // Bytes. A request body is at most 64 KiB, whatever it holds.
+  constexpr size_t kMaxValue = 50000;
+  constexpr size_t kMaxOption = 1024;
+  constexpr size_t kMaxRef = 64;
+  static constexpr std::string_view kKeys[] = {
+      "Tab",        "Shift+Tab", "Enter",     "Space",     "Escape",
+      "Backspace",  "Delete",    "ArrowUp",   "ArrowDown", "ArrowLeft",
+      "ArrowRight", "Home",      "End",       "PageUp",    "PageDown"};
+  ActionRequest request;
+  request.action = mojom::AgentAction::New();
+  mojom::AgentAction& action = *request.action;
+  const std::optional<double> generation =
+      command.envelope.FindDouble("expectedDocumentGeneration");
+  if (!generation || *generation < 0) {
+    return std::nullopt;
+  }
+  request.document_generation = static_cast<uint64_t>(*generation);
+  const base::DictValue& params = command.params;
+  if (const base::Value* target = params.Find("target")) {
+    const std::string* ref =
+        target->is_dict() ? target->GetDict().FindString("ref") : nullptr;
+    if (!ref || ref->empty() || ref->size() > kMaxRef) {
+      return std::nullopt;
+    }
+    request.ref = *ref;
+  }
+  if (command.method == "page.element_click") {
+    action.kind = mojom::AgentActionKind::kClick;
+  } else if (command.method == "page.element_fill") {
+    action.kind = mojom::AgentActionKind::kFill;
+    const std::string* value = params.FindString("value");
+    if (!value || value->size() > kMaxValue) {
+      return std::nullopt;
+    }
+    action.value = *value;
+    action.leave_field = params.FindBool("leaveField").value_or(true);
+  } else if (command.method == "page.element_select") {
+    action.kind = mojom::AgentActionKind::kSelect;
+    const std::string* value = params.FindString("value");
+    const std::string* label = params.FindString("label");
+    const std::optional<int> index = params.FindInt("index");
+    if ((value != nullptr) + (label != nullptr) + index.has_value() != 1 ||
+        (value && value->size() > kMaxOption) ||
+        (label && label->size() > kMaxOption) || (index && *index < 0)) {
+      return std::nullopt;
+    }
+    if (value) {
+      action.option_value = *value;
+    } else if (label) {
+      action.option_label = *label;
+    } else {
+      action.option_index = *index;
+    }
+  } else if (command.method == "page.element_press") {
+    action.kind = mojom::AgentActionKind::kPress;
+    const std::string* key = params.FindString("key");
+    if (!key || !std::ranges::contains(kKeys, *key)) {
+      return std::nullopt;
+    }
+    action.value = *key;
+    return request.ref.empty() ? std::optional(std::move(request))
+                               : std::nullopt;
+  } else if (command.method == "page.scroll") {
+    action.kind = mojom::AgentActionKind::kScroll;
+    const std::string* direction = params.FindString("direction");
+    if (!direction || (*direction != "up" && *direction != "down" &&
+                       *direction != "left" && *direction != "right")) {
+      return std::nullopt;
+    }
+    action.value = *direction;
+    return request;
+  } else {
+    return std::nullopt;
+  }
+  if (request.ref.empty()) {
+    return std::nullopt;
+  }
+  return request;
+}
+
+base::DictValue BrowserRefusalReceipt(std::string_view request_id,
+                                      std::string_view reason) {
+  base::DictValue receipt = FailedReceipt(request_id, "INVALID_ARGUMENT");
+  receipt.Set("failure", base::DictValue().Set("reason", reason));
+  return receipt;
 }
 
 ReceiptCache::ReceiptCache() = default;

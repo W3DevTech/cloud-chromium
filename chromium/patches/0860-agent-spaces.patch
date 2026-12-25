@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 9bf9d5297157a811d2017119d00dc119a33e4b60..77f6e6184f1816df95b0668e980b32c78042cb33 100644
+index 9bf9d5297157a811d2017119d00dc119a33e4b60..fd75c9d0f6d641286c23399d3c6bedd4806bb2cf 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -82,6 +82,7 @@
@@ -16,16 +16,21 @@ index 9bf9d5297157a811d2017119d00dc119a33e4b60..77f6e6184f1816df95b0668e980b32c7
  #include "chrome/browser/content_settings/cookie_settings_factory.h"
  #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
-@@ -4615,6 +4616,16 @@ bool ChromeContentBrowserClient::CanCreateWindow(
+@@ -4615,6 +4616,21 @@ bool ChromeContentBrowserClient::CanCreateWindow(
    CHECK(profile, base::NotFatalUntil::M163);
    *no_javascript_access = false;
  
 +#if !BUILDFLAG(IS_ANDROID)
-+  // A page in an agent's Space that is not on screen opens nothing: a new
-+  // window or tab would put that Space, or one of its own, in front of the
-+  // person. Only a site they allow its pop-ups gets this far.
++  // A page in an agent's Space that is not on screen, or that the agent holds
++  // while the person watches, opens nothing: a new window or tab would put that
++  // Space, or one of its own, in front of the person, and a window of its own
++  // would be outside what the agent is held to. Only a site they allow its pop-ups gets this far.
 +  if (cloud_chrome::spaces::SpaceBrowserService::IsInUnseenAgentWindow(
++          web_contents) ||
++      cloud_chrome::spaces::SpaceBrowserService::IsAgentHeldContents(
 +          web_contents)) {
++    cloud_chrome::spaces::SpaceBrowserService::ReportAgentRefusal(
++        web_contents, "new_tab", /*main_navigation=*/false, target_url);
 +    return false;
 +  }
 +#endif
@@ -33,21 +38,120 @@ index 9bf9d5297157a811d2017119d00dc119a33e4b60..77f6e6184f1816df95b0668e980b32c7
    // A privileged WebContents (see //chrome's PrivilegedWebContents) must not
    // create related windows: the new window would share an opener relationship
    // (and, for same-site targets, a process) with the privileged page. Deny
-@@ -7782,6 +7793,12 @@ bool ChromeContentBrowserClient::HandleExternalProtocol(
+@@ -7659,6 +7675,18 @@ ChromeContentBrowserClient::CreateLoginDelegate(
+     bool do_not_prompt_for_login,
+     content::GuestPageHolder* guest,
+     content::LoginDelegate::LoginAuthRequiredCallback auth_required_callback) {
++#if !BUILDFLAG(IS_ANDROID)
++  // The browser's own sign-in box is for a person: the request fails, and the
++  // agent is told why.
++  if (web_contents &&
++      cloud_chrome::spaces::SpaceBrowserService::IsAgentHeldContents(
++          web_contents)) {
++    cloud_chrome::spaces::SpaceBrowserService::ReportAgentRefusal(
++        web_contents, "http_sign_in",
++        is_request_for_primary_main_frame_navigation);
++    return nullptr;
++  }
++#endif
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Negotiate challenge is handled via GSSAPI library, which can not receive
+   // external credentials. However, on ChromeOS we can suggest the user to
+@@ -7782,6 +7810,16 @@ bool ChromeContentBrowserClient::HandleExternalProtocol(
      // applications.
      return false;
    }
 +  // Nor does a local agent's page start a program, also not one the person
-+  // once allowed the site to open: they may never have seen this page.
++  // once allowed the site to open: they may never have seen this page. It
++  // counts as handled, since an error page would replace the one the agent
++  // works on.
 +  if (cloud_chrome::spaces::SpaceBrowserService::IsAgentHeldContents(
 +          web_contents)) {
-+    return false;
++    cloud_chrome::spaces::SpaceBrowserService::ReportAgentRefusal(
++        web_contents, "other_program");
++    return true;
 +  }
  #endif  //! BUILDFLAG(IS_ANDROID)
  
  #if BUILDFLAG(ENABLE_EXTENSIONS)
+@@ -9055,6 +9093,14 @@ bool ChromeContentBrowserClient::HasErrorPage(int http_status_code) {
+ std::unique_ptr<content::IdentityRequestDialogController>
+ ChromeContentBrowserClient::CreateIdentityRequestDialogController(
+     content::WebContents* web_contents) {
++#if !BUILDFLAG(IS_ANDROID)
++  // No sign-in sheet of the browser's for an agent: the base class shows none,
++  // and sites then fall back to a page of their own.
++  if (cloud_chrome::spaces::SpaceBrowserService::IsAgentHeldContents(
++          web_contents)) {
++    return std::make_unique<content::IdentityRequestDialogController>();
++  }
++#endif
+   return std::make_unique<IdentityDialogController>(web_contents);
+ }
+ 
+@@ -10141,6 +10187,11 @@ ChromeContentBrowserClient::GetClipboardTypesIfPolicyApplied(
+ #if !BUILDFLAG(IS_ANDROID)
+ bool ChromeContentBrowserClient::ShouldDisallowCredentialRequest(
+     content::WebContents* web_contents) {
++  // A passkey prompt is for a person. Most sites fall back to a password.
++  if (cloud_chrome::spaces::SpaceBrowserService::IsAgentHeldContents(
++          web_contents)) {
++    return true;
++  }
+   if (!base::FeatureList::IsEnabled(password_manager::features::kActorLogin)) {
+     return false;
+   }
+@@ -10151,6 +10202,13 @@ bool ChromeContentBrowserClient::ShouldDisallowCredentialRequest(
+ bool ChromeContentBrowserClient::IsFileSystemAccessApiFilePickerAllowed(
+     WebContents* web_contents) {
+ #if !BUILDFLAG(IS_ANDROID)
++  // As FileSelectHelper: no file chooser on the person's screen.
++  if (cloud_chrome::spaces::SpaceBrowserService::IsAgentHeldContents(
++          web_contents)) {
++    cloud_chrome::spaces::SpaceBrowserService::ReportAgentRefusal(
++        web_contents, "file_needed");
++    return false;
++  }
+   if (base::FeatureList::IsEnabled(
+           actor::kGlicBlockFileSystemAccessApiFilePicker)) {
+     return !IsActorActingOnWebContents(web_contents);
+@@ -10159,6 +10217,22 @@ bool ChromeContentBrowserClient::IsFileSystemAccessApiFilePickerAllowed(
+   return true;
+ }
+ 
++bool ChromeContentBrowserClient::ShouldRefusePopupWidget(
++    content::RenderFrameHost* rfh) {
++#if !BUILDFLAG(IS_ANDROID)
++  // A list or a date picker would open as a real window on the person's screen.
++  content::WebContents* web_contents =
++      content::WebContents::FromRenderFrameHost(rfh);
++  if (cloud_chrome::spaces::SpaceBrowserService::IsInUnseenAgentWindow(
++          web_contents)) {
++    cloud_chrome::spaces::SpaceBrowserService::ReportAgentRefusal(
++        web_contents, "popup_list");
++    return true;
++  }
++#endif
++  return false;
++}
++
+ bool ChromeContentBrowserClient::ShouldSkipBeforeUnloadDialog(
+     content::RenderFrameHost* rfh) {
+   // Skip beforeunload dialogs on chrome://ukm so that browser-initiated
+@@ -10170,6 +10244,11 @@ bool ChromeContentBrowserClient::ShouldSkipBeforeUnloadDialog(
+     return true;
+   }
+ #if !BUILDFLAG(IS_ANDROID)
++  // "Leave this page?" would hold an agent's tab with no one there to answer.
++  if (cloud_chrome::spaces::SpaceBrowserService::IsAgentHeldContents(
++          content::WebContents::FromRenderFrameHost(rfh))) {
++    return true;
++  }
+   if (!base::FeatureList::IsEnabled(
+           actor::kGlicSkipBeforeUnloadDialogAndNavigate)) {
+     return false;
 diff --git a/chrome/browser/download/chrome_download_manager_delegate.cc b/chrome/browser/download/chrome_download_manager_delegate.cc
-index aba2af8774dfcd21ddf7d0d76ffaeeebb21bda95..e537b6d75611afdc9b4a58468347b829208ece4a 100644
+index aba2af8774dfcd21ddf7d0d76ffaeeebb21bda95..f13ef9487b9d8cd927b59f4706a4511e0790776b 100644
 --- a/chrome/browser/download/chrome_download_manager_delegate.cc
 +++ b/chrome/browser/download/chrome_download_manager_delegate.cc
 @@ -2,6 +2,7 @@
@@ -58,7 +162,7 @@ index aba2af8774dfcd21ddf7d0d76ffaeeebb21bda95..e537b6d75611afdc9b4a58468347b829
  #include "chrome/browser/download/chrome_download_manager_delegate.h"
  
  #include <algorithm>
-@@ -2561,6 +2562,16 @@ void ChromeDownloadManagerDelegate::CheckDownloadAllowed(
+@@ -2561,6 +2562,18 @@ void ChromeDownloadManagerDelegate::CheckDownloadAllowed(
      return;
    }
  
@@ -67,6 +171,8 @@ index aba2af8774dfcd21ddf7d0d76ffaeeebb21bda95..e537b6d75611afdc9b4a58468347b829
 +  // never have seen. They can download here once they have control.
 +  if (cloud_chrome::spaces::SpaceBrowserService::IsAgentHeldContents(
 +          web_contents)) {
++    cloud_chrome::spaces::SpaceBrowserService::ReportAgentRefusal(web_contents,
++                                                                  "download");
 +    OnCheckDownloadAllowedFailed(std::move(check_download_allowed_cb));
 +    return;
 +  }

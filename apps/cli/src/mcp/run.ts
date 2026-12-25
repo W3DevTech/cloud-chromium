@@ -174,7 +174,10 @@ export async function runMcpServer(argv: readonly string[], env: NodeJS.ProcessE
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(JSON.stringify({ status: "failed", error: { name: error instanceof Error ? error.name : "Error", message } }) + "\n");
+    process.stderr.write(JSON.stringify({
+      status: "failed",
+      error: { name: error instanceof Error ? error.name : "Error", message, ...(error instanceof McpToolError && error.recovery ? { recovery: error.recovery } : {}) }
+    }) + "\n");
     return error instanceof McpToolError ? 1 : 2;
   } finally {
     connection?.release();

@@ -513,6 +513,7 @@ source_set("local_agent_transport") {
   public_deps = [
     ":agent_control",
     "//base",
+    "//chrome/common:mojo_bindings",
     "//net",
     "//url",
   ]
@@ -541,6 +542,7 @@ source_set("local_agent") {
   public_deps = [
     ":automation",
     ":local_agent_transport",
+    "//chrome/common:mojo_bindings",
     ":spaces",
     "//base",
     "//chrome/browser/ui/browser_window",
@@ -565,11 +567,18 @@ source_set("local_agent") {
     "//components/version_info",
     "//content/public/browser",
     "//crypto",
+    "//net",
+    "//ui/accessibility",
     "//ui/base",
+    "//ui/gfx/geometry",
     "//url",
   ]
   if (is_linux || is_mac) {
     sources += [
+      "local_agent/agent_page.cc",
+      "local_agent/agent_page.h",
+      "local_agent/agent_secrets.cc",
+      "local_agent/agent_secrets.h",
       "local_agent/agent_space_watcher.cc",
       "local_agent/agent_space_watcher.h",
       "local_agent/local_agent_control_backend.cc",
@@ -799,12 +808,15 @@ if (!is_android) {
 
     if (is_linux || is_mac) {
       sources += [
+        "local_agent/agent_page_unittest.cc",
         "local_agent/local_agent_protocol_unittest.cc",
         "local_agent/local_agent_server_unittest.cc",
         "local_agent/local_agent_socket_path_unittest.cc",
       ]
       deps += [
+        ":local_agent",
         ":local_agent_test_client",
+        "//ui/accessibility",
         ":local_agent_transport",
       ]
     }
@@ -988,6 +1000,7 @@ if (!is_android) {
         "update/cloud_update_browsertest.cc",
         "local_agent/local_agent_browsertest.cc",
         "local_agent/local_agent_browsertest_base.h",
+        "local_agent/agent_actions_browsertest.cc",
         "//chrome/browser/ui/views/cloud_chrome/agent_notice_browsertest.cc",
       ]
     }

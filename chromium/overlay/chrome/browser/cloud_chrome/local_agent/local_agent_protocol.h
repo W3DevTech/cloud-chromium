@@ -15,12 +15,13 @@
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
+#include "chrome/common/cloud_chrome/agent_actions.mojom.h"
 #include "chrome/browser/cloud_chrome/agent_control/control_view.h"
 
 // The wire protocol, version 2: what can be decided from the bytes alone.
 namespace cloud_chrome::local_agent {
 
-inline constexpr int kProtocolVersion = 2;
+inline constexpr int kProtocolVersion = 3;
 inline constexpr size_t kMaxNameCharacters = 80;
 // The reason an agent gives with task.interrupt, as received and as shown.
 inline constexpr size_t kMaxReasonBytes = 1000;
@@ -126,6 +127,27 @@ Admission Admit(std::string_view method,
 // The nodes of a page runtime snapshot (`rootId` and `nodes` with `childIds`)
 // in reading order, each with its depth and with long texts cut.
 base::ListValue NodesInReadingOrder(const base::DictValue& snapshot);
+
+// What an action command asks for.
+struct ActionRequest {
+  ActionRequest();
+  ActionRequest(ActionRequest&&);
+  ActionRequest& operator=(ActionRequest&&);
+  ~ActionRequest();
+
+  mojom::AgentActionPtr action;
+  // Empty: the focused element for a key, the page for a scroll.
+  std::string ref;
+  uint64_t document_generation = 0;
+};
+bool IsActionMethod(std::string_view method);
+// Nullopt when the parameters are not those of the method.
+std::optional<ActionRequest> ParseAction(const Command& command);
+
+// An action or an address the browser does not allow, by the reason the agent
+// is told.
+base::DictValue BrowserRefusalReceipt(std::string_view request_id,
+                                      std::string_view reason);
 
 // The last answers by requestId, so that a repeated command runs once.
 class ReceiptCache {

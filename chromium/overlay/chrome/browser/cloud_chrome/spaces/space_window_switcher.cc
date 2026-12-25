@@ -770,6 +770,8 @@ void SpaceWindowSwitcher::OnBrowserActivated(BrowserWindowInterface* browser) {
 }
 
 void SpaceWindowSwitcher::OnBrowserClosed(BrowserWindowInterface* browser) {
+  agent_acting_.erase(browser);
+  agent_drawing_.erase(browser);
   auto it = state_.find(browser);
   if (it == state_.end()) {
     return;
@@ -933,9 +935,7 @@ void SpaceWindowSwitcher::RefreshDueThumbnails() {
       if (now - state.last_thumbnail_refresh > kThumbnailCaptureWatchdog) {
         state.thumbnail_capturer.reset();
         state.thumbnail_capture_in_flight = false;
-        if (!IsOnScreen(window) && wake_callback_) {
-          wake_callback_.Run(window, false);
-        }
+        Park(window);
       }
       continue;
     }
@@ -1050,13 +1050,67 @@ void SpaceWindowSwitcher::OnThumbnailFrame(
     }
   }
   // Park the compositor again; the Space only paints around its captures.
-  if (!IsOnScreen(window.get()) && wake_callback_) {
-    wake_callback_.Run(window.get(), false);
-  }
+  Park(window.get());
   // Destroy the capturer on a later task: this runs inside its own frame
   // callback, and tearing down its mojo receiver in place is fragile.
   base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
       FROM_HERE, std::move(finished_capturer));
+}
+
+void SpaceWindowSwitcher::Park(BrowserWindowInterface* window) {
+  // A window an agent holds goes on drawing: its pages may animate, and lists
+  // may open, between two actions too.
+  if (!IsOnScreen(window) && wake_callback_ &&
+      !agent_acting_.contains(window) && !agent_drawing_.contains(window)) {
+    wake_callback_.Run(window, false);
+  }
+}
+
+void SpaceWindowSwitcher::SetAgentActing(BrowserWindowInterface* window,
+                                         bool acting) {
+  if (!window) {
+    return;
+  }
+  if (!acting) {
+    if (agent_acting_.erase(window)) {
+      Park(window);
+    }
+    return;
+  }
+  agent_acting_.insert(window);
+  if (!IsOnScreen(window) && wake_callback_) {
+    wake_callback_.Run(window, true);
+  }
+}
+
+void SpaceWindowSwitcher::SetAgentDrawingCallback(
+    WakeHiddenSpaceCallback callback) {
+  agent_drawing_callback_ = std::move(callback);
+  if (agent_drawing_callback_) {
+    for (BrowserWindowInterface* window : agent_drawing_) {
+      agent_drawing_callback_.Run(window, true);
+    }
+  }
+}
+
+void SpaceWindowSwitcher::SetAgentDrawing(BrowserWindowInterface* window,
+                                          bool held) {
+  if (!window) {
+    return;
+  }
+  if (held) {
+    agent_drawing_.insert(window);
+  } else if (!agent_drawing_.erase(window)) {
+    return;
+  }
+  if (agent_drawing_callback_) {
+    agent_drawing_callback_.Run(window, held);
+  }
+  if (!held) {
+    Park(window);
+  } else if (!IsOnScreen(window) && wake_callback_) {
+    wake_callback_.Run(window, true);
+  }
 }
 
 void SpaceWindowSwitcher::SetWakeHiddenSpaceCallback(

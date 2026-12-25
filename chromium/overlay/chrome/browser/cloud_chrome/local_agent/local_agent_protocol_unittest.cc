@@ -20,7 +20,7 @@ using agent_control::Phase;
 
 TEST(LocalAgentProtocolTest, SessionRequest) {
   auto parsed = ParseSessionRequest(
-      R"({"protocolVersion":2,"clientName":"Claude","clientPid":7})");
+      R"({"protocolVersion":3,"clientName":"Claude","clientPid":7})");
   ASSERT_TRUE(parsed.has_value());
   EXPECT_EQ("Claude", parsed->client_name);
   EXPECT_EQ(7, parsed->client_pid);
@@ -29,10 +29,15 @@ TEST(LocalAgentProtocolTest, SessionRequest) {
                      R"({"protocolVersion":1,"clientName":"a","clientPid":1})")
                      .error()
                      .status);
+  // A client that only reads is too old: a switch now lets an agent act.
+  EXPECT_EQ(426, ParseSessionRequest(
+                     R"({"protocolVersion":2,"clientName":"a","clientPid":1})")
+                     .error()
+                     .status);
   for (const char* body :
-       {"", "[]", "{}", R"({"protocolVersion":2,"clientPid":1})",
-        R"({"protocolVersion":2,"clientName":"","clientPid":1})",
-        R"({"protocolVersion":2,"clientName":"a","clientPid":-1})"}) {
+       {"", "[]", "{}", R"({"protocolVersion":3,"clientPid":1})",
+        R"({"protocolVersion":3,"clientName":"","clientPid":1})",
+        R"({"protocolVersion":3,"clientName":"a","clientPid":-1})"}) {
     EXPECT_EQ(400, ParseSessionRequest(body).error().status) << body;
   }
 }

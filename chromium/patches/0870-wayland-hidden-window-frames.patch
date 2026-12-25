@@ -5,10 +5,10 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/ui/ozone/platform/wayland/host/wayland_frame_manager.cc b/ui/ozone/platform/wayland/host/wayland_frame_manager.cc
-index 9b34d8d614f01d3c6a56bb87e7e66555cd304972..a756784bf5c7b42ddc56c48ed92365323d100b17 100644
+index 9b34d8d614f01d3c6a56bb87e7e66555cd304972..763d4ad47da96a9b41a90affa8488c12ec0b44ec 100644
 --- a/ui/ozone/platform/wayland/host/wayland_frame_manager.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_frame_manager.cc
-@@ -204,8 +204,18 @@ void WaylandFrameManager::MaybeProcessPendingFrame() {
+@@ -204,8 +204,20 @@ void WaylandFrameManager::MaybeProcessPendingFrame() {
  
    // Window is still neither configured nor has pending configure bounds, need
    // to wait. Probably happens only in early stages of window initialization.
@@ -19,7 +19,9 @@ index 9b34d8d614f01d3c6a56bb87e7e66555cd304972..a756784bf5c7b42ddc56c48ed9236532
 +    // the pages in it stop drawing. A window that was shown and hidden keeps
 +    // its frames as before.
 +    if (window_->type() == PlatformWindowType::kWindow &&
-+        !window_->was_ever_configured() && !window_->IsVisible()) {
++        (!window_->was_ever_configured() ||
++         window_->answers_frames_while_hidden()) &&
++        !window_->IsVisible()) {
 +      DiscardFrame(std::move(pending_frames_.front()));
 +      pending_frames_.pop_front();
 +    }
@@ -29,10 +31,10 @@ index 9b34d8d614f01d3c6a56bb87e7e66555cd304972..a756784bf5c7b42ddc56c48ed9236532
    // Ensure wl_buffer existence. This is called for the first time in the
    // following cases:
 diff --git a/ui/ozone/platform/wayland/host/wayland_frame_manager_unittest.cc b/ui/ozone/platform/wayland/host/wayland_frame_manager_unittest.cc
-index 8a11558e9db99504704c5b03efbc92b7850c2ed1..7b6d4b00cc7122a732a46faa45c2ea4709004f31 100644
+index 8a11558e9db99504704c5b03efbc92b7850c2ed1..16d546bdf4a4168052fa7f30293c4e3b57c08d05 100644
 --- a/ui/ozone/platform/wayland/host/wayland_frame_manager_unittest.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_frame_manager_unittest.cc
-@@ -994,6 +994,53 @@ TEST_F(WaylandFrameManagerTest, HideWithMultipleUnconfiguredPendingFrames) {
+@@ -994,6 +994,87 @@ TEST_F(WaylandFrameManagerTest, HideWithMultipleUnconfiguredPendingFrames) {
    PostToServerAndWait([] {});
  }
  
@@ -83,14 +85,63 @@ index 8a11558e9db99504704c5b03efbc92b7850c2ed1..7b6d4b00cc7122a732a46faa45c2ea47
 +  PostToServerAndWait([] {});
 +}
 +
++// A window an agent works in is answered the same way after it was shown and
++// hidden again; any other window keeps its frames.
++TEST_F(WaylandFrameManagerTest, HiddenWindowAnswersItsFramesOnlyWhenAsked) {
++  InitBufferManager();
++  ASSERT_TRUE(window_->was_ever_configured());
++  window_->Hide();
++  PostToServerAndWait([] {});
++  ASSERT_FALSE(window_->received_configure_event());
++
++  MockSurfaceGpu mock_surface_gpu(buffer_manager_gpu_.get(),
++                                  window_->GetWidget());
++  PostToServerAndWait([] {});
++  EXPECT_CALL(mock_surface_gpu, OnPresentation(_, _)).Times(0);
++  buffer_manager_gpu_->CreateShmBasedBuffer(MakeFD(), kLength, kBufferSize, 1);
++  buffer_manager_gpu_->CommitBuffer(
++      window_->GetWidget(), /*frame_id=*/1, /*buffer_id=*/1, gfx::FrameData(),
++      gfx::Rect(0, 0, kWidth, kHeight), /*enable_blend=*/true,
++      gfx::RoundedCornersF(), /*surface_scale_factor=*/1.0f,
++      gfx::Rect(0, 0, kWidth, kHeight));
++  PostToServerAndWait([] {});
++  Mock::VerifyAndClearExpectations(&mock_surface_gpu);
++
++  base::RunLoop presentation_loop;
++  EXPECT_CALL(mock_surface_gpu, OnSubmission(1, gfx::SwapResult::SWAP_ACK, _));
++  EXPECT_CALL(mock_surface_gpu,
++              OnPresentation(_, Property(&gfx::PresentationFeedback::failed,
++                                         true)))
++      .WillOnce(InvokeWithoutArgs(&presentation_loop, &base::RunLoop::Quit));
++  window_->SetAnswersFramesWhileHidden(true);
++  presentation_loop.Run();
++  PostToServerAndWait([] {});
++  Mock::VerifyAndClearExpectations(&mock_surface_gpu);
++}
++
  // End-to-end regression test for crbug.com/582622866: hiding an unconfigured
  // `WaylandPopup` after multiple GPU swaps have been committed queues >=2
  // unacked frames in `pending_frames_` and acks them in order on `Hide()`.
 diff --git a/ui/ozone/platform/wayland/host/wayland_window.cc b/ui/ozone/platform/wayland/host/wayland_window.cc
-index b904e811573a2decb1d0b6c0037e04914818ae84..a91db9d31e8eaa975059eaf2c8f899db3110c9b9 100644
+index b904e811573a2decb1d0b6c0037e04914818ae84..fbabe095c13f1a1116f0ba6b604fc6099603c926 100644
 --- a/ui/ozone/platform/wayland/host/wayland_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_window.cc
-@@ -699,6 +699,7 @@ void WaylandWindow::OnSurfaceConfigureEvent() {
+@@ -495,6 +495,14 @@ void WaylandWindow::CancelDrag() {
+   connection_->data_drag_controller()->CancelSession();
+ }
+ 
++void WaylandWindow::SetAnswersFramesWhileHidden(bool answers) {
++  answers_frames_while_hidden_ = answers;
++  if (answers) {
++    // A frame may be held already.
++    frame_manager_->MaybeProcessPendingFrame();
++  }
++}
++
+ void WaylandWindow::Show(bool inactive) {
+   // Initially send the window geometry. After this, we only update window
+   // geometry when the value in latched_state_ updates.
+@@ -699,6 +707,7 @@ void WaylandWindow::OnSurfaceConfigureEvent() {
      return;
    }
    received_configure_event_ = true;
@@ -99,7 +150,7 @@ index b904e811573a2decb1d0b6c0037e04914818ae84..a91db9d31e8eaa975059eaf2c8f899db
  }
  
 diff --git a/ui/ozone/platform/wayland/host/wayland_window.h b/ui/ozone/platform/wayland/host/wayland_window.h
-index f7d60760ceb8f26e51203143f6376b41b0b7a46e..30fdbaf835b4fbe657916be6d6900a433d682409 100644
+index f7d60760ceb8f26e51203143f6376b41b0b7a46e..9ca95d2f5c359eeb2553cd4052d3ec67a5a80cde 100644
 --- a/ui/ozone/platform/wayland/host/wayland_window.h
 +++ b/ui/ozone/platform/wayland/host/wayland_window.h
 @@ -223,6 +223,8 @@ class WaylandWindow : public PlatformWindow,
@@ -111,11 +162,38 @@ index f7d60760ceb8f26e51203143f6376b41b0b7a46e..30fdbaf835b4fbe657916be6d6900a43
  
    // Remove WaylandOutput associated with WaylandSurface of this window.
    void RemoveEnteredOutput(uint32_t output_id);
-@@ -707,6 +709,7 @@ class WaylandWindow : public PlatformWindow,
+@@ -242,6 +244,10 @@ class WaylandWindow : public PlatformWindow,
+ 
+   // PlatformWindow
+   void Show(bool inactive) override;
++  void SetAnswersFramesWhileHidden(bool answers) override;
++  bool answers_frames_while_hidden() const {
++    return answers_frames_while_hidden_;
++  }
+   void Hide() override;
+   void Close() override;
+   bool IsVisible() const override;
+@@ -707,6 +713,8 @@ class WaylandWindow : public PlatformWindow,
  
    std::unique_ptr<WaylandFrameManager> frame_manager_;
    bool received_configure_event_ = false;
 +  bool was_ever_configured_ = false;
++  bool answers_frames_while_hidden_ = false;
    // |primary_subsurface| is the primary that shows the widget content.
    std::unique_ptr<WaylandSubsurface> primary_subsurface_;
    // Subsurfaces excluding the primary_subsurface
+diff --git a/ui/platform_window/platform_window.h b/ui/platform_window/platform_window.h
+index 2c4f6359b5fd2ccfac796bbee3a4b45cbcf7c4d5..a5caf61f378a843776ae8ac6c201baa929e2343d 100644
+--- a/ui/platform_window/platform_window.h
++++ b/ui/platform_window/platform_window.h
+@@ -36,6 +36,10 @@ class COMPONENT_EXPORT(PLATFORM_WINDOW) PlatformWindow
+   PlatformWindow();
+   ~PlatformWindow() override;
+ 
++  // Frames are answered also while the window is hidden after having been
++  // shown, so that a page an agent works in keeps running. Wayland only.
++  virtual void SetAnswersFramesWhileHidden(bool answers) {}
++
+   // PlatformWindow may be called with the |inactive| set to true in some cases.
+   // That means that the Window Manager must not activate the window when it is
+   // shown.  Most of PlatformWindow may ignore this value if not supported.

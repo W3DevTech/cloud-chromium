@@ -74,6 +74,7 @@
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/download/public/common/download_item.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -1754,10 +1755,35 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PRE_OldSharedProfileMoves) {
 }
 
 IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, OldSharedProfileMoves) {
-  EXPECT_TRUE(
+  // What was chosen there was reading. It does not let an agent act.
+  EXPECT_FALSE(
       Entry(browser()->GetProfile()->GetPath())->AreLocalAgentsAllowed());
   EXPECT_EQ(
       "", local_state()->GetString(prefs::kCloudChromeLocalAgentSharedProfile));
+}
+
+// A profile switched on for reading, before agents could act, stays off.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, TheReadingSwitchDoesNotLetAct) {
+  const base::FilePath mine = browser()->GetProfile()->GetPath();
+  {
+    ScopedDictPrefUpdate update(local_state(), prefs::kProfileAttributes);
+    base::DictValue* entry =
+        update->FindDict(mine.BaseName().AsUTF8Unsafe());
+    ASSERT_TRUE(entry);
+    entry->Set("cloud_chrome_local_agents_allowed", true);
+  }
+  EXPECT_FALSE(Entry(mine)->AreLocalAgentsAllowed());
+  TurnOn();
+  EXPECT_TRUE(Profiles().empty());
+  auto client = Connect();
+  const TestResponse refused = RequestSpace(
+      *client, "Errand",
+      base::DictValue().Set("profile",
+                            base::UTF16ToUTF8(Entry(mine)->GetName())));
+  EXPECT_NE(200, refused.status) << refused.body;
+  // The new switch is the only one that counts.
+  Allow(mine, true);
+  EXPECT_EQ(1u, Profiles().size());
 }
 
 IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PRE_SwitchSurvivesRestart) {

@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,18 @@ class SnapshotBuilder final {
     std::string name;
     std::string value;
     std::vector<int32_t> child_ids;
+    // What a local agent names this node by. Empty for everyone else.
+    std::string agent_ref;
+    // The state of a control, and where a link goes, for a local agent.
+    // "true", "false" or "mixed"; empty when it cannot be checked.
+    std::string checked;
+    bool selected = false;
+    bool disabled = false;
+    bool readonly = false;
+    bool required = false;
+    bool invalid = false;
+    std::optional<bool> expanded;
+    std::string url;
   };
 
   struct Snapshot {

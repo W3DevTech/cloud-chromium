@@ -761,6 +761,25 @@ void SpaceBrowserService::SetAgentOnlyCallback(AgentOnlyCallback callback) {
   agent_only_ = std::move(callback);
 }
 
+void SpaceBrowserService::SetAgentRefusedCallback(
+    AgentRefusedCallback callback) {
+  agent_refused_ = std::move(callback);
+}
+
+// static
+void SpaceBrowserService::ReportAgentRefusal(content::WebContents* contents,
+                                             std::string_view reason,
+                                             bool main_navigation,
+                                             const GURL& address) {
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  SpaceBrowserService* service =
+      features ? features->space_browser_service() : nullptr;
+  if (service && service->agent_refused_ && contents) {
+    service->agent_refused_.Run(contents, reason, main_navigation, address);
+  }
+}
+
 bool SpaceBrowserService::IsAgentOnly(BrowserWindowInterface* window) const {
   return window && agent_only_ && agent_only_.Run(window);
 }

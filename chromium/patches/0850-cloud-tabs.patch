@@ -5,18 +5,19 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
-index 0a69955f0619d1f7c451d03d4534cab7f30c904b..443b131e73fc3cecc3c71bf54bd69b1e48629782 100644
+index 0a69955f0619d1f7c451d03d4534cab7f30c904b..29100b413bd38c7204271f2f9cb8aed6786245f5 100644
 --- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
 +++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
-@@ -13,6 +13,7 @@
+@@ -13,6 +13,8 @@
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_navigation_throttle.h"
  #include "chrome/browser/contextual_tasks/guest_opener_user_data.h"
 +#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_navigation_throttle.h"
++#include "chrome/browser/cloud_chrome/local_agent/agent_page.h"  // nogncheck
  #include "chrome/browser/custom_handlers/chrome_protocol_handler_navigation_throttle.h"
  #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
  #include "chrome/browser/data_sharing/data_sharing_navigation_throttle.h"
-@@ -297,6 +298,12 @@ void CreateAndAddChromeThrottlesForNavigation(
+@@ -297,6 +299,15 @@ void CreateAndAddChromeThrottlesForNavigation(
      return;
    }
  
@@ -24,6 +25,9 @@ index 0a69955f0619d1f7c451d03d4534cab7f30c904b..443b131e73fc3cecc3c71bf54bd69b1e
 +  // CloudChromium: addresses given to a cloud tab open in the cloud. First, so
 +  // that nothing else acts on a navigation that will not happen here.
 +  cloud_chrome::cloud_tabs::CloudTabNavigationThrottle::CreateAndAdd(registry);
++#endif
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  cloud_chrome::local_agent::AddAgentNavigationThrottle(registry);
 +#endif
 +
    if (handle.IsInMainFrame()) {

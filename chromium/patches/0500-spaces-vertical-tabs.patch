@@ -73,14 +73,14 @@ index 5582ae1d0febd9ad2d9ecc9d62c64390b89fb992..267f3b6c410c489d0bffb2445f956f6f
  // LINT.ThenChange(/tools/metrics/histograms/metadata/profile/enums.xml)
  
 diff --git a/chrome/browser/profiles/profile_attributes_entry.cc b/chrome/browser/profiles/profile_attributes_entry.cc
-index 4039253c571054a82f8fc8733232f06349c24952..5da098ceedf0e05684864f86ee5ad5b03bc42242 100644
+index 4039253c571054a82f8fc8733232f06349c24952..a592aecb4100c4071edb7727a83c1720846be9ee 100644
 --- a/chrome/browser/profiles/profile_attributes_entry.cc
 +++ b/chrome/browser/profiles/profile_attributes_entry.cc
 @@ -61,6 +61,7 @@ const char kProfileManagementOidcAuthToken[] =
  const char kProfileManagementOidcIdToken[] = "profile_management_oidc_id_token";
  const char kProfileManagementId[] = "profile_management_id";
  const char kProfileManagementOidcState[] = "profile_management_oidc_state";
-+const char kLocalAgentsAllowedKey[] = "cloud_chrome_local_agents_allowed";
++const char kLocalAgentsAllowedKey[] = "cloud_chrome_local_agents_can_act";
  const char kUserAcceptedAccountManagement[] =
      "user_accepted_account_management";
  
@@ -609,7 +609,7 @@ index c5d86ed07676b4a91959662c14c6c4ce0cf7cc82..4dc5126750913356ee4d607616f7e79a
      ":browser_frame_view",
      ":browser_native_widget",
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814dc98f1ab4 100644
+index 27d263869758b35bb1b47480f81f2086bd2975b6..53f28f4ad0441ce23a5ec2ffc9274c1bf11d274a 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -33,6 +33,7 @@
@@ -686,7 +686,16 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
  #include "ui/compositor/debug_utils.h"
  #include "ui/compositor/layer.h"
  #include "ui/compositor/paint_recorder.h"
-@@ -428,6 +453,16 @@ namespace {
+@@ -401,6 +426,8 @@
+ #include "ui/aura/client/window_parenting_client.h"
+ #include "ui/aura/window.h"
+ #include "ui/aura/window_tree_host.h"
++#include "ui/aura/window_tree_host_platform.h"
++#include "ui/platform_window/platform_window.h"
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN)
+@@ -428,6 +455,16 @@ namespace {
  // treated as clicks to the frame, rather than clicks to the tab.
  const int kTabShadowSize = 2;
  
@@ -703,7 +712,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
  #if BUILDFLAG(IS_CHROMEOS)
  // UMA histograms that record animation smoothness for tab loading animation.
  constexpr char kTabLoadingSmoothnessHistogramName[] =
-@@ -638,6 +673,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+@@ -638,6 +675,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
    return dst->HitTestPoint(*point);
  }
  
@@ -740,7 +749,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
  }  // namespace
  
  #if BUILDFLAG(IS_WIN)
-@@ -777,6 +842,104 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -777,6 +844,122 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -798,6 +807,24 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
 +            }
 +          }));
 +
++#if BUILDFLAG(IS_LINUX)
++      // A Space an agent holds keeps drawing after it was shown and hidden
++      // again, which Wayland would otherwise not do.
++      switcher->SetAgentDrawingCallback(base::BindRepeating(
++          [](BrowserWindowInterface* window, bool held) {
++            BrowserView* view = BrowserView::GetBrowserViewForBrowser(window);
++            aura::WindowTreeHost* host =
++                view && view->GetWidget()
++                    ? view->GetWidget()->GetNativeWindow()->GetHost()
++                    : nullptr;
++            if (host) {
++              static_cast<aura::WindowTreeHostPlatform*>(host)
++                  ->platform_window()
++                  ->SetAnswersFramesWhileHidden(held);
++            }
++          }));
++#endif
++
 +      // ⌘⇧W / Ctrl+Shift+W close confirmation (spaces layout spec §5): a
 +      // window-modal dialog asks before a Space with more than one tab is
 +      // closed. Choosing "Close Space" closes the window through the switcher,
@@ -845,7 +872,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -889,9 +1052,33 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -889,9 +1072,33 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
    auto* const animation_controller = BrowserAnimationController::From(browser_);
    CHECK(animation_controller);
    animation_controller->set_browser_view(this);
@@ -879,7 +906,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
    // Remove the layout manager to avoid dangling. This needs to be earlier than
    // other cleanups that destroy views referenced in the layout manager.
    SetLayoutManager(nullptr);
-@@ -935,6 +1122,11 @@ BrowserView::~BrowserView() {
+@@ -935,6 +1142,11 @@ BrowserView::~BrowserView() {
    window_scrim_view_ = nullptr;
    side_panel_content_transition_scrim_view_ = nullptr;
    vertical_tab_strip_region_view_ = nullptr;
@@ -891,7 +918,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
    vertical_tab_strip_background_blur_backdrop_ = nullptr;
    vertical_tab_strip_top_corner_ = nullptr;
    vertical_tab_strip_bottom_corner_ = nullptr;
-@@ -2349,6 +2541,12 @@ void BrowserView::ToolbarSizeChanged(bool is_animating) {
+@@ -2349,6 +2561,12 @@ void BrowserView::ToolbarSizeChanged(bool is_animating) {
  }
  
  void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
@@ -904,7 +931,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
  #if !BUILDFLAG(IS_LINUX)
    UpdateFastResizeForContentViews(is_dragging);
  
-@@ -2366,6 +2564,18 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
+@@ -2366,6 +2584,18 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
  
  TabDragTarget* BrowserView::GetTabDragTarget(
      const gfx::Point& point_in_screen) {
@@ -923,7 +950,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
    if (ShouldDrawVerticalTabStrip()) {
      if (vertical_tab_strip_region_view_) {
        if (auto* target = vertical_tab_strip_region_view_->GetTabDragTarget(
-@@ -2390,6 +2600,83 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2390,6 +2620,83 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -1007,7 +1034,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -3147,6 +3434,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3147,6 +3454,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
    }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -1021,7 +1048,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
    content::KeyboardEventProcessingResult result =
        browser_widget_->PreHandleKeyboardEvent(event);
    if (result != content::KeyboardEventProcessingResult::NOT_HANDLED) {
-@@ -4106,6 +4400,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4106,6 +4420,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -1033,7 +1060,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4413,6 +4712,11 @@ void BrowserView::GetAccessiblePanes(std::vector<views::View*>* panes) {
+@@ -4413,6 +4732,11 @@ void BrowserView::GetAccessiblePanes(std::vector<views::View*>* panes) {
  
    panes->push_back(
        ToolbarButtonProvider::From(browser_)->GetAsAccessiblePaneView());
@@ -1045,7 +1072,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
    if (horizontal_tab_strip_region_view_) {
      panes->push_back(horizontal_tab_strip_region_view_);
    }
-@@ -4817,6 +5121,32 @@ void BrowserView::Layout(PassKey) {
+@@ -4817,6 +5141,32 @@ void BrowserView::Layout(PassKey) {
    }
  
    LayoutSuperclass<views::View>(this);
@@ -1078,7 +1105,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
  
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
-@@ -5169,6 +5499,11 @@ const views::View* BrowserView::GetViewByElementId(
+@@ -5169,6 +5519,11 @@ const views::View* BrowserView::GetViewByElementId(
  // BrowserView, ui::AcceleratorTarget overrides:
  
  bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
@@ -1090,7 +1117,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
  #if BUILDFLAG(IS_MAC)
    // Forward accelerators to ExclusiveAccessManager to handle Esc press-and-hold
    // fullscreen exit when native UI has focus on macOS (crbug.com/460745767).
-@@ -5715,6 +6050,28 @@ void BrowserView::LoadAccelerators() {
+@@ -5715,6 +6070,28 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
  
@@ -1119,7 +1146,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814d
  #if BUILDFLAG(IS_MAC)
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
-@@ -5741,6 +6098,264 @@ void BrowserView::LoadAccelerators() {
+@@ -5741,6 +6118,264 @@ void BrowserView::LoadAccelerators() {
  #endif
  }
  

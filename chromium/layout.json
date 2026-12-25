@@ -27,6 +27,8 @@
   ],
   "overlay": [
     "chrome/browser/cloud_chrome/",
+    "chrome/common/cloud_chrome/",
+    "chrome/renderer/cloud_chrome/",
     "chrome/browser/resources/cloud_chrome_command_bar/",
     "chrome/browser/resources/cloud_chrome_onboarding/",
     "chrome/browser/resources/cloud_chrome_remote/",
@@ -236,7 +238,34 @@
         "ui/ozone/platform/wayland/host/wayland_frame_manager.cc",
         "ui/ozone/platform/wayland/host/wayland_frame_manager_unittest.cc",
         "ui/ozone/platform/wayland/host/wayland_window.cc",
-        "ui/ozone/platform/wayland/host/wayland_window.h"
+        "ui/ozone/platform/wayland/host/wayland_window.h",
+        "ui/platform_window/platform_window.h"
+      ]
+    },
+    {
+      "name": "0880-agent-actions.patch",
+      "description": "What an agent clicking and typing needs: the renderer class and its interface to the browser, focus emulation from the renderer, and no popup, dialog, chooser, suggestion list, print preview, tooltip or full screen on the person's screen from a page an agent holds. Their other changes share files with patches 0400, 0500, 0850 and 0860 and stay there.",
+      "paths": [
+        "chrome/common/BUILD.gn",
+        "chrome/renderer/BUILD.gn",
+        "chrome/renderer/chrome_content_renderer_client.cc",
+        "third_party/blink/public/web/web_view.h",
+        "third_party/blink/renderer/core/exported/web_view_impl.cc",
+        "third_party/blink/renderer/core/exported/web_view_impl.h",
+        "content/public/browser/content_browser_client.cc",
+        "content/public/browser/content_browser_client.h",
+        "content/browser/renderer_host/render_frame_host_impl.cc",
+        "chrome/browser/chrome_content_browser_client.h",
+        "chrome/browser/chrome_content_browser_client_receiver_bindings.cc",
+        "chrome/browser/file_select_helper.cc",
+        "chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc",
+        "chrome/browser/password_manager/chrome_password_manager_client.cc",
+        "chrome/browser/printing/print_view_manager.cc",
+        "chrome/browser/ui/autofill/chrome_autofill_client.cc",
+        "chrome/browser/ui/exclusive_access/fullscreen_controller.cc",
+        "chrome/browser/ui/javascript_dialogs/javascript_tab_modal_dialog_manager_delegate_desktop.cc",
+        "ui/views/corewm/tooltip_controller.cc",
+        "ui/views/corewm/tooltip_controller_unittest.cc"
       ]
     }
   ]

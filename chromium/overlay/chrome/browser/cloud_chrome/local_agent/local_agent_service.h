@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "chrome/common/cloud_chrome/agent_actions.mojom-forward.h"
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
@@ -34,6 +35,7 @@
 #include "components/prefs/pref_change_registrar.h"
 
 class BrowserWindowInterface;
+class GURL;
 class PrefRegistrySimple;
 class Profile;
 
@@ -46,6 +48,8 @@ class TabInterface;
 }
 
 namespace cloud_chrome::local_agent {
+
+struct ActionRequest;
 
 // Why an agent needs the person, while it does.
 enum class NeedsPerson {
@@ -139,6 +143,8 @@ class LocalAgentService final : public BrowserCollectionObserver,
   size_t queued_commands_for_testing() const;
   // The windows of the agents' Spaces.
   std::vector<BrowserWindowInterface*> GetAgentWindowsForTesting() const;
+  // Whether the window is kept drawing for an agent.
+  bool IsDrawnForAgentForTesting(BrowserWindowInterface* window) const;
 
  private:
   struct Session;
@@ -160,6 +166,8 @@ class LocalAgentService final : public BrowserCollectionObserver,
       const base::FilePath& profile_path) override;
   void OnProfileNameChanged(const base::FilePath& profile_path,
                             const std::u16string& old_profile_name) override;
+  void OnProfileWasRemoved(const base::FilePath& profile_path,
+                           const std::u16string& profile_name) override;
 
   void OnEnabledChanged();
   void OnPolicyChanged();
@@ -276,6 +284,35 @@ class LocalAgentService final : public BrowserCollectionObserver,
   void OnCommandTimedOut(const std::string& session_id, uint64_t serial);
   // A new runtime, which drops whatever the old one still waits for.
   void ResetRuntime(Session& session);
+  // An action on the page: click, fill, select, key or scroll.
+  void RunAction(Session& session, ActionRequest request);
+  void OnActionResult(const std::string& session_id,
+                      uint64_t serial,
+                      mojom::AgentActionResultPtr result);
+  void FinishAction(const std::string& session_id,
+                    uint64_t serial,
+                    mojom::AgentActionResultPtr result);
+  // Something a tab of an agent's Space tried that the browser refused.
+  // `main_navigation`: it was where the tab itself was going. `address`: what
+  // it wanted to open, when that is a page an agent may open.
+  void OnAgentRefused(content::WebContents* contents,
+                      std::string_view reason,
+                      bool main_navigation,
+                      const GURL& address);
+  // Puts what is known of a tab into what an answer says of it, once.
+  void DescribePage(Session& session,
+                    const std::string& page_id,
+                    content::WebContents* contents,
+                    base::DictValue& page);
+  // A tab is in an agent's Space, or has left it.
+  void OnTabInserted(const std::string& space_id,
+                     content::WebContents* contents);
+  // Stops what runs in the Space's tabs and gives up the hold on them.
+  // `stop_loads` also stops pages that are still on their way.
+  void ReleaseTabs(Session& session, bool stop_loads);
+  void HideSecrets(const content::WebContents* contents,
+                   const Session& session,
+                   base::DictValue& value) const;
   // Stops the navigations the agent started that are still going on.
   void StopAgentLoads(Session& session);
   // Gives a tab whose opening led nowhere a blank page, so that it can be read.

@@ -1,9 +1,11 @@
-// End to end: an agent works in a new Space of a running CloudChromium, through the one-file MCP server under Node.
+// End to end: an agent works in a new Space of a running CloudChromium, through the one-file MCP server under Node:
+// it reads, and clicks, types, chooses, presses keys and scrolls on a local page.
 //
 //   bun tests/integration/local-agent-e2e.ts
 //     Starts its own browser: a throwaway profile and XDG_RUNTIME_DIR on a private Xvfb, with local agents on.
 //     That profile directory has a second profile, "Work", with "Agents can use this profile" on, to check
-//     continuing a name with a second MCP process and choosing a profile.
+//     continuing a name with a second MCP process and choosing a profile, and a third, "Read before", switched on
+//     only for the reading of an earlier version, which must not be offered.
 //     Needs Xvfb. The browser is CLOUD_CHROME_TEST_CHROME_BINARY, or the Linux release build.
 //
 //   bun tests/integration/local-agent-e2e.ts --browser <id>
@@ -68,9 +70,15 @@ async function startBrowser(): Promise<{ id: string; browser: ChildProcess; prof
   await mkdir(runtime, { mode: 0o700 });
   await mkdir(home);
   await mkdir(join(profile, "Profile 1"));
+  await mkdir(join(profile, "Profile 2"));
   await writeFile(join(profile, "Local State"), JSON.stringify({
     cloud_chrome: { local_agent_enabled: true },
-    profile: { info_cache: { "Profile 1": { name: "Work", cloud_chrome_local_agents_allowed: true } } }
+    profile: {
+      info_cache: {
+        "Profile 1": { name: "Work", cloud_chrome_local_agents_can_act: true },
+        "Profile 2": { name: "Read before", cloud_chrome_local_agents_allowed: true }
+      }
+    }
   }));
 
   const xvfb = spawn("Xvfb", ["-displayfd", "1", "-screen", "0", "1400x900x24", "-nolisten", "tcp"], { stdio: ["ignore", "pipe", "ignore"] });
@@ -98,12 +106,19 @@ async function startBrowser(): Promise<{ id: string; browser: ChildProcess; prof
   return { id, browser, profile, env };
 }
 
+// Acting is tried here only: what it sends stays in the page.
+const form = `<!doctype html><title>Form</title><h1>Train form</h1>
+<form onsubmit="event.preventDefault(); out.textContent = 'Sent ' + [from.value, cls.value, secret.value.length].join(' ')">
+<label>From <input id="from"></label><label>Secret <input id="secret" type="password"></label>
+<label>Class <select id="cls"><option>Second</option><option>First</option></select></label><button>Send</button></form>
+<p id="out">Nothing sent</p><p><a href="/">Leave the form</a></p><div style="height: 3000px"></div>`;
+
 const web = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   fetch: async (request) => {
     // A site that takes a second to answer.
     if (new URL(request.url).pathname === "/slow") await new Promise((done) => setTimeout(done, 1_000));
-    return new Response(page, { headers: { "content-type": "text/html" } });
+    return new Response(new URL(request.url).pathname === "/form" ? form : page, { headers: { "content-type": "text/html" } });
   }
 });
 let client: Client | undefined;
@@ -159,8 +174,36 @@ try {
   passed("page_snapshot has the heading and the links");
   await ok("wait_for", { text: "came late", timeoutMs: 15_000 });
   passed("wait_for found the late line");
-  await refused("click", { selector: "a" }, "UNSUPPORTED_ENDPOINT");
-  passed("click is refused");
+  await ok("page_open", { url: url + "form" });
+  const before = await ok("page_snapshot");
+  /** The ref of the line with this role and name. */
+  const refOf = (text: string, role: string, label: string): string => {
+    const found = new RegExp("- " + role + " \"" + label + "\" \\[ref=(e\\d+)\\]", "i").exec(text);
+    assert(found !== null, "No " + role + " " + label + " with a ref in:\n" + text);
+    return found[1]!;
+  };
+  const from = refOf(before, "\\w*field\\w*", "From");
+  const secret = refOf(before, "\\w*field\\w*", "Secret");
+  const cls = refOf(before, "\\w+", "Class");
+  const send = refOf(before, "button", "Send");
+  passed("page_snapshot names the fields and the button");
+  await ok("type", { ref: from, text: "Lisbon" });
+  await ok("select_option", { ref: cls, label: "First" });
+  const typed = await ok("type", { ref: secret, text: "not a real secret" });
+  assert(!typed.includes("not a real secret"), typed);
+  await ok("click", { ref: send });
+  await ok("wait_for", { text: "Sent Lisbon First 17" });
+  assert(!(await ok("page_snapshot")).includes("not a real secret"), "The password is in the snapshot");
+  passed("type, select_option and click filled and sent the form");
+  await ok("type", { ref: from, text: "Porto", submit: true });
+  await ok("wait_for", { text: "Sent Porto First 17" });
+  await ok("press_key", { key: "Tab" });
+  await ok("scroll", { direction: "down" });
+  passed("Enter sends the form; a key and a scroll are accepted");
+  await ok("click", { ref: refOf(await ok("page_snapshot"), "link", "Leave the form") });
+  await ok("wait_for", { text: HEADING });
+  await refused("click", { ref: send }, "REF_STALE");
+  passed("a ref of the page before is refused");
   await refused("page_navigate", { url: "file:///etc/passwd" }, "INVALID_INPUT");
   passed("a file address is refused");
 
@@ -190,7 +233,8 @@ try {
   if (own !== undefined) {
     const listed = await ok("profile_list");
     assert(/Profiles you may use: Work \(p-[0-9a-f]{8}, default\)/.test(listed), listed);
-    passed("profile_list names the profile that is on");
+    assert(!listed.includes("Read before"), "A profile switched on only for reading is offered:\n" + listed);
+    passed("profile_list names the profile that is on, not the one only reading was allowed for");
     const work = await ok("task_create", { name: "In Work", profile: "Work" });
     assert(work.includes("the user's profile \"Work\""), work);
     await ok("page_open", { url });

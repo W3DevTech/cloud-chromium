@@ -36,6 +36,19 @@ export type McpErrorCode =
   | "TARGET_NOT_SELECT"
   | "OPTION_NOT_FOUND"
   | "SELECTOR_INVALID"
+  // Refusals of the browser on this computer when it acts on a page.
+  | "NOT_FOR_AGENTS"
+  | "FILE_NEEDED"
+  | "DOWNLOAD_REFUSED"
+  | "OTHER_PROGRAM"
+  | "SECRET_IN_FORM"
+  | "WRONG_FIELD"
+  | "HTTP_SIGN_IN"
+  | "NEW_TAB"
+  | "POPUP_LIST"
+  | "PAGE_DIALOG"
+  | "TOO_MANY_PASSWORDS"
+  | "FOCUS_ELSEWHERE"
   | "WAIT_TIMEOUT"
   | "SPACE_UNAVAILABLE"
   | "SPACE_NOT_RUNNING"
@@ -213,21 +226,115 @@ export const LOCAL_STUCK_PAGE =
 /** Recovery texts that differ on the local connection, where there is no sign-in and no control plane. */
 const LOCAL_RECOVERY: Partial<Record<McpErrorCode, string>> = {
   NOT_AUTHORIZED: "Call task_create to start a new task.",
-  INVALID_ARGUMENT: "Check the arguments. This connection opens and reads only http and https pages and about:blank; page_list shows where the tabs are.",
+  INVALID_ARGUMENT: "Check the arguments. Agents work only on http and https pages and about:blank; page_list shows where the tabs are.",
   DEADLINE_EXCEEDED: LOCAL_STUCK_PAGE,
   NO_PAGE: "Call page_open with a URL, or page_list and then page_snapshot with pageId and adopt true to read a tab that is already there.",
-  REF_STALE: "Call page_snapshot again, or page_list to see what is open.",
+  REF_STALE: "Call page_snapshot again and use the new refs, or page_list to see what is open.",
   ENDPOINT_REJECTED: "Call task_list, or task_create to start again.",
-  ENDPOINT_UNREACHABLE: "Check with page_list that the browser still answers."
+  ENDPOINT_UNREACHABLE: "Check with page_list that the browser still answers, and look with page_snapshot before you repeat an action."
 };
+
+/** What the browser on this computer refuses when it acts on a page or opens one, by the reason it gives. */
+const LOCAL_REFUSALS: Record<string, { code: McpErrorCode; message: string; recovery: string }> = {
+  not_for_agents: {
+    code: "NOT_FOR_AGENTS",
+    message: "That is closed to agents: an address such as the browser's own settings, password, account and store pages.",
+    recovery: "Do not look for another way into a closed page. If the user's task needs it, call request_takeover."
+  },
+  new_tab: {
+    code: "NEW_TAB",
+    message: "The page wanted to open a new tab or window, which a click of an agent cannot do yet.",
+    recovery: "A link shows its address as href in page_snapshot: open that with page_open. With no address to open, call request_takeover."
+  },
+  popup_list: {
+    code: "POPUP_LIST",
+    message: "The page wanted to open a list or picker of the browser's own, which is not shown for an agent.",
+    recovery: "Use select_option for a select list, and type for a date or time field."
+  },
+  dialog: {
+    code: "PAGE_DIALOG",
+    message: "The page showed an alert, confirm or prompt box, which agents cannot answer yet. An alert was closed; a confirm got " +
+      "\"no\" and a prompt was cancelled, so what needed a \"yes\" did not happen.",
+    recovery: "Look with page_snapshot. After an alert just go on. After a confirm or prompt do not click it again: if the step needs " +
+      "the answer, call request_takeover and say what the page asks."
+  },
+  download: {
+    code: "DOWNLOAD_REFUSED",
+    message: "That was a download, and agents cannot download files yet.",
+    recovery: "Do not try it again. If the user needs the file, give them the address of the page, or call request_takeover."
+  },
+  other_program: {
+    code: "OTHER_PROGRAM",
+    message: "The page wanted to open another program, such as the mail app, which agents cannot do. The page stayed as it was.",
+    recovery: "Go on without it. If the user needs it, give them the link."
+  },
+  too_many_passwords: {
+    code: "TOO_MANY_PASSWORDS",
+    message: "This site has had more passwords typed into it than the browser can keep out of what you read, so it does not let you read it any more.",
+    recovery: "Call request_takeover, or tell the user. It can be read again after the browser was restarted."
+  },
+  file_needed: {
+    code: "FILE_NEEDED",
+    message: "The page asks for a file, and agents cannot choose files yet.",
+    recovery: "Call request_takeover and say which file the page asks for."
+  },
+  secret_in_form: {
+    code: "SECRET_IN_FORM",
+    message: "The form holds a password the user typed, so the browser does not put your text beside it. Nothing was typed.",
+    recovery: "Call request_takeover and ask the user to finish this form."
+  },
+  wrong_field: {
+    code: "WRONG_FIELD",
+    message: "That element cannot take this: a select list is not clicked, and a field that did not take the whole value is emptied.",
+    recovery: "Use select_option for a select list. Otherwise call page_snapshot to see which field the page wants."
+  },
+  http_sign_in: {
+    code: "HTTP_SIGN_IN",
+    message: "The site asks for a user name and password in the browser's own sign-in box, which agents cannot fill.",
+    recovery: "Call request_takeover and ask the user to sign in."
+  }
+};
+
+/** The refusal a receipt names, or undefined when it names none of these. */
+export function localRefused(receipt: Receipt, what: string): McpToolError | undefined {
+  const known = receipt.failure === undefined ? undefined : LOCAL_REFUSALS[receipt.failure.reason];
+  return known === undefined ? undefined
+    : new McpToolError(known.code, what + " was refused. " + known.message, known.recovery);
+}
+
+/** What the browser's refusal of something a click or key caused means, for the answer of that action. */
+export function refusedNote(reason: string, address?: string): string {
+  const known = LOCAL_REFUSALS[reason];
+  return (known === undefined ? "The browser refused what it led to (" + reason + ")."
+    : "[" + known.code + "] " + known.message + " " + known.recovery) +
+    (address === undefined ? "" : " The address it wanted (page content): " + JSON.stringify(address) + ", to open with page_open.");
+}
+
+/** The error for a refusal the browser reported about a page, outside a command of its own. */
+export function refusedError(reason: string, what: string): McpToolError | undefined {
+  const known = LOCAL_REFUSALS[reason];
+  return known === undefined ? undefined
+    : new McpToolError(known.code, what + " was refused. " + known.message, known.recovery);
+}
+
+/** A key or a scroll with no target, while the focus is in a frame agents cannot use. */
+export function focusElsewhere(what: string): McpToolError {
+  return new McpToolError("FOCUS_ELSEWHERE",
+    what + " was not done: the focus is in a frame of another site that agents cannot use; no key was pressed.",
+    "Click an element of the page first, then try again.");
+}
+
+/** An action whose input may or may not have reached the page: it is never repeated by this server. */
+export function unknownOutcome(what: string): McpToolError {
+  return new McpToolError("OUTCOME_UNKNOWN", what + " may or may not have happened: the browser did not confirm it.",
+    "Do not repeat it yet. Call page_snapshot and look at what happened, above all before you send, pay or delete again.");
+}
 
 /** `error` worded for the local connection. */
 export function localError(error: McpToolError): McpToolError {
   // Refusals already speak of the browser and its Hand back button.
   if (error.refusal !== undefined) return error;
-  const word = (text: string): string => text.replace(/The control plane/g, "The browser").replace(/the control plane/g, "the browser")
-    // There are no refs on this connection.
-    .replace(CONTRACT_MESSAGES.REF_STALE.message, "The page changed or was closed while it was being read.");
+  const word = (text: string): string => text.replace(/The control plane/g, "The browser").replace(/the control plane/g, "the browser");
   const recovery = LOCAL_RECOVERY[error.code] ?? (error.recovery === undefined ? undefined : word(error.recovery));
   const out = new McpToolError(error.code, word(error.message), recovery);
   if (error.currentEpoch !== undefined) out.currentEpoch = error.currentEpoch;

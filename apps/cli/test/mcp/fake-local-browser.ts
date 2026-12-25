@@ -1,6 +1,7 @@
 // A browser for tests of the local connection: a real Unix socket server following section 2 of
-// .agents/tasks/2026-12-24/02-local-agent-space/DESIGN.md with protocol version 2 from section 1 of
-// .agents/tasks/2026-12-24/03-agent-space-notices/DESIGN.md. It keeps several sessions, and a record per named Space.
+// .agents/tasks/2026-12-24/02-local-agent-space/DESIGN.md with the changes of section 1 of
+// .agents/tasks/2026-12-24/03-agent-space-notices/DESIGN.md and protocol version 3 from section 10 of
+// .agents/tasks/2026-12-25/01-agent-actions/DESIGN.md. It keeps several sessions, and a record per named Space.
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
@@ -13,7 +14,43 @@ interface Page {
   pageId: string; url: string; title: string; documentGeneration: number; texts: string[];
   /** Set while the address opened in it has not committed. */
   loading?: boolean;
+  /** What can be acted on, as the page holds it now. */
+  controls: FakeControl[];
+  /** What the browser refused the page, said with the next answer about it. */
+  refused?: { refused: string; refusedUrl?: string };
 }
+
+export interface FakeControl {
+  /** The DOM node id: with the document it makes the ref. */
+  id: number;
+  /** As Chromium names it, for example textField, comboBoxSelect, button. */
+  role: string;
+  name: string;
+  value?: string;
+  password?: boolean;
+  options?: string[];
+  /** A click on it loads this address. */
+  href?: string;
+  /** A link that wants a new tab: the click is refused one. */
+  newTab?: boolean;
+  checked?: "true" | "false" | "mixed";
+  disabled?: boolean;
+  /** Takes this many characters and then moves the focus on, as a box of a code does. */
+  movesFocusAfter?: number;
+}
+
+export interface FakeAction { method: string; params: Record<string, any>; pageId: string; document: number }
+
+/** A receipt the next action gets instead of running: a refusal, or no knowledge of what happened. */
+export interface FakeActionFailure {
+  status?: "failed" | "unknown";
+  errorCode?: string;
+  failure?: Record<string, unknown>;
+}
+
+/** The ref of a node of one document, opaque to the client. */
+export const fakeRef = (page: { pageId: string; documentGeneration: number }, id: number): string =>
+  page.pageId + "." + page.documentGeneration + ":" + id;
 
 export interface FakeProfile { id: string; name: string; isDefault: boolean }
 type SpaceProfile = { kind: "empty" } | { kind: "shared"; id: string; name: string };
@@ -71,7 +108,22 @@ export class FakeLocalBrowser {
   readonly reasons: Array<string | undefined> = [];
   /** How often the control view was asked to hold. */
   heldViews = 0;
-  protocolVersions = [2];
+  protocolVersions = [3];
+  /** What every page offers to act on after it loads. */
+  controls: FakeControl[] = [];
+  /** The element commands, scrolls and keys that arrived, in order, whatever their outcome. */
+  readonly actions: FakeAction[] = [];
+  actionFailures: FakeActionFailure[] = [];
+  /** Added to the answer of the next applied action: opened, dialog or refused. */
+  actionExtra: Record<string, unknown>[] = [];
+  /** How long a click on a link takes to load the next page. */
+  clickLoadDelayMs = 0;
+  /** The focus is in a frame of another site, where no key goes. */
+  focusElsewhere = false;
+  /** An address that answers with the browser's sign-in box, or sends on to a closed page. */
+  readonly refuses = new Map<string, "http_sign_in" | "not_for_agents">();
+  /** Runs when an action arrives; true when it has answered for itself. */
+  beforeAction?: (session: FakeSession) => boolean;
   private pageCount = 0;
   /** Answer session/create with this error. */
   createError?: { status: number; code: string; message: string };
@@ -328,7 +380,7 @@ export class FakeLocalBrowser {
   }
 
   private startSession(response: ServerResponse, body: Body): void {
-    if (body.protocolVersion !== 2) return this.error(response, 426, "UNSUPPORTED_PROTOCOL", "This browser speaks version 2.");
+    if (body.protocolVersion !== 3) return this.error(response, 426, "UNSUPPORTED_PROTOCOL", "This browser speaks version 3.");
     if (this.live.length >= 8) return this.error(response, 429, "TOO_MANY", "Too many agents are connected.");
     this.sessions += 1;
     this.clientNames.push(body.clientName);
@@ -338,7 +390,7 @@ export class FakeLocalBrowser {
     };
     this.live.push(session);
     response.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
-    response.write(JSON.stringify({ type: "session", protocolVersion: 2, sessionId: session.id, token: session.token, browserId: this.browserId }) + "\n");
+    response.write(JSON.stringify({ type: "session", protocolVersion: 3, sessionId: session.id, token: session.token, browserId: this.browserId }) + "\n");
     const ping = setInterval(() => response.write(JSON.stringify({ type: "ping" }) + "\n"), this.options.pingMs ?? 15_000);
     ping.unref();
     response.once("close", () => {
@@ -375,10 +427,15 @@ export class FakeLocalBrowser {
     if (command.expectedEpoch !== session.epoch && !(method === "task.create" && session.phase !== "agent")) {
       return failed("LEASE_STALE");
     }
-    const summary = (page: Page) => ({
-      pageId: page.pageId, spaceId: space.spaceId, runtimeGeneration: 1, documentGeneration: page.documentGeneration,
-      url: page.url, title: page.title, active: true, lifecycleState: "open", ...(page.loading === true ? { loading: true } : {})
-    });
+    const summary = (page: Page) => {
+      const refused = page.refused;
+      delete page.refused;
+      return {
+        pageId: page.pageId, spaceId: space.spaceId, runtimeGeneration: 1, documentGeneration: page.documentGeneration,
+        url: page.url, title: page.title, active: true, lifecycleState: "open",
+        ...(page.loading === true ? { loading: true } : {}), ...refused
+      };
+    };
     const task = (entry: { id: string; name?: string; state: string }) =>
       ({ ...entry, ...(entry.state === "active" && session.phase === "person" ? { state: "interrupted" } : {}), spaceId: space.spaceId, createdBy: "local-agent:" + session.id, pages: {} });
     const load = (page: Page, url: string) => {
@@ -386,6 +443,7 @@ export class FakeLocalBrowser {
       page.title = "Title of " + url;
       page.documentGeneration += 1;
       page.texts = [...this.texts];
+      page.controls = this.controls.map((control) => ({ ...control }));
     };
     const page = space.pages.get(command.pageId);
     // A snapshot names no refs, so the browser does not hold it to a document generation.
@@ -435,10 +493,15 @@ export class FakeLocalBrowser {
         return applied({ pages: listed.map(summary) });
       }
       case "pages.create": {
-        const created: Page = { pageId: "native-" + (this.pageCount += 1), url: "about:blank", title: "", documentGeneration: 0, texts: [] };
+        const created: Page = { pageId: "native-" + (this.pageCount += 1), url: "about:blank", title: "", documentGeneration: 0, texts: [], controls: [] };
         space.pages.set(created.pageId, created);
         const url = command.params.url as string;
-        if (this.noPage) {
+        const refusedAs = this.refuses.get(url);
+        if (refusedAs !== undefined) {
+          // A sign-in box leaves the error page; a closed address leaves the tab blank.
+          if (refusedAs === "http_sign_in") load(created, url);
+          created.refused = { refused: refusedAs };
+        } else if (this.noPage) {
           // Blank, and no longer loading.
         } else if (this.loadDelayMs > 0) {
           created.loading = true;
@@ -446,7 +509,12 @@ export class FakeLocalBrowser {
         } else {
           load(created, url);
         }
-        return applied({ page: summary(created) });
+        // The answer to the create says nothing of what comes after.
+        const { refused: later } = created;
+        delete created.refused;
+        const answer = summary(created);
+        if (later !== undefined) created.refused = later;
+        return applied({ page: answer });
       }
       case "page.goto":
         load(page!, command.params.url);
@@ -461,13 +529,25 @@ export class FakeLocalBrowser {
           session.phase = "agent";
           session.sequence += 1;
         }
+        // As the browser does, what it refused is in a snapshot of the page once.
         return applied({
           page: summary(page!),
           snapshot: {
             truncated: false,
-            nodes: [{ role: "rootWebArea", name: page!.title, depth: 0 },
-              { role: "genericContainer", name: "", depth: 1 },
-              ...page!.texts.map((name) => ({ role: "link", name, depth: 2, ref: "ignored" }))]
+            nodes: [{ role: "rootWebArea", name: page!.title, depth: 0, ref: fakeRef(page!, 1) },
+              { role: "genericContainer", name: "", depth: 1, ref: fakeRef(page!, 2) },
+              ...page!.texts.map((name, index) => ({ role: "link", name, depth: 2, ref: fakeRef(page!, 100 + index) })),
+              ...page!.controls.flatMap(({ id, role, name, value, password, checked, disabled, href, options }) => [{
+                role, name, depth: 2, ref: fakeRef(page!, id),
+                // The browser gives no value for a password field.
+                ...(value === undefined || password === true ? {} : { value }),
+                ...(checked === undefined ? {} : { checked }),
+                ...(disabled === true ? { disabled } : {}),
+                ...(role === "link" && href !== undefined ? { href } : {})
+              }, ...(options ?? []).map((option, index) => ({
+                role: "menuListOption", name: option, depth: 3, ref: fakeRef(page!, id * 1000 + index),
+                ...(option === value ? { selected: true } : {})
+              }))])]
           }
         });
       }
@@ -480,6 +560,66 @@ export class FakeLocalBrowser {
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
         return failed("DEADLINE_EXCEEDED");
+      }
+      case "page.element_click":
+      case "page.element_fill":
+      case "page.element_select":
+      case "page.element_press":
+      case "page.scroll": {
+        if (command.expectedDocumentGeneration === undefined) return failed("INVALID_ARGUMENT");
+        this.actions.push({ method, params: command.params, pageId: page!.pageId, document: command.expectedDocumentGeneration });
+        if (this.beforeAction?.(session) === true) {
+          return this.send(response, 200, { ...base, status: "unknown", errorCode: "OUTCOME_UNKNOWN" });
+        }
+        const planned = this.actionFailures.shift();
+        if (planned !== undefined) {
+          return this.send(response, 200, { ...base, status: "failed", errorCode: "INVALID_ARGUMENT", ...planned });
+        }
+        const done = (result: Body = {}) => applied({ ...result, ...this.actionExtra.shift() });
+        // The browser gives a reason, and nothing else about the element.
+        const no = (reason: string, more: Body = {}) => failed("INVALID_ARGUMENT", { failure: { reason, ...more } });
+        const notFound = () => no("not_found");
+        const target = command.params.target as { ref?: string } | undefined;
+        const control = page!.controls.find((candidate) => fakeRef(page!, candidate.id) === target?.ref);
+        const link = page!.texts.some((_, index) => fakeRef(page!, 100 + index) === target?.ref);
+        if (method === "page.scroll") {
+          return target === undefined || control !== undefined || link ? done({ scrolled: command.params.direction !== "left" }) : notFound();
+        }
+        if (method === "page.element_press") return this.focusElsewhere ? no("focus_moved") : done();
+        if (control === undefined && !link) return notFound();
+        if (method === "page.element_click") {
+          if (control?.disabled === true) return no("disabled");
+          if (control?.newTab === true) return done({ refused: "new_tab", refusedUrl: control.href });
+          if (control?.checked !== undefined) control.checked = control.checked === "true" ? "false" : "true";
+          if (control?.href !== undefined && this.clickLoadDelayMs > 0) {
+            const next = control.href;
+            const target = page!;
+            target.loading = true;
+            setTimeout(() => { delete target.loading; load(target, next); }, this.clickLoadDelayMs).unref();
+            return done({ navigating: true });
+          }
+          if (control?.href !== undefined) load(page!, control.href);
+          return done();
+        }
+        if (method === "page.element_fill") {
+          if (control === undefined || !/textfield|searchbox|date|input/i.test(control.role)) {
+            return no("not_editable");
+          }
+          const text = command.params.value as string;
+          if (control.movesFocusAfter !== undefined && text.length > control.movesFocusAfter) {
+            control.value = text.slice(0, control.movesFocusAfter);
+            return no("focus_moved", { inputSent: true, typed: control.movesFocusAfter, of: text.length });
+          }
+          control.value = text;
+          return done({ verified: true, found: true, length: text.length, ...(control.password === true ? {} : { actual: text }) });
+        }
+        const options = control?.options;
+        if (options === undefined) return no("not_select");
+        const { value, label, index } = command.params;
+        const picked = index !== undefined ? options[index] : options.find((option) => option === (label ?? value));
+        if (picked === undefined) return no("option_not_found");
+        control!.value = picked;
+        return done();
       }
       default: return failed("INVALID_ARGUMENT", method === "page.element_snapshot" ? { failure: { reason: "unsupported_runtime" } } : {});
     }

@@ -63,6 +63,12 @@ class NativePageRuntime final {
     bool truncate_large_snapshots = false;
     // page.wait_for matches text contained in a node, not only all of it.
     bool match_text_substring = false;
+    // Takes the look in place of the accessibility snapshot of the tab. The
+    // local agent's gives refs and leaves secrets out.
+    base::RepeatingCallback<void(content::WebContents*,
+                                 size_t max_nodes,
+                                 SnapshotBuilder::Callback)>
+        take_snapshot = {};
   };
 
   // The id under which the tab `web_contents` of a Space is named in commands.
@@ -75,7 +81,7 @@ class NativePageRuntime final {
                     std::string channel_token,
                     std::string profile_ref,
                     uint64_t runtime_generation,
-                    Options options = {false, false});
+                    Options options = {false, false, {}});
   NativePageRuntime(const NativePageRuntime&) = delete;
   NativePageRuntime& operator=(const NativePageRuntime&) = delete;
   ~NativePageRuntime();
@@ -186,6 +192,9 @@ class NativePageRuntime final {
                    ParsedCommand command,
                    std::string principal_id,
                    Callback callback);
+  void TakeSnapshot(content::WebContents* web_contents,
+                    base::TimeDelta timeout,
+                    SnapshotBuilder::Callback callback);
   void PollWait(Profile* profile,
                 ParsedCommand command,
                 std::string principal_id,

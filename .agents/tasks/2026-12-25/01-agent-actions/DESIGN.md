@@ -1,12 +1,12 @@
 # Agents that click, type and sign in on their own
 
-Status: design, 2026-12-25. Nothing is built. It replaces the first design in this file, which asked a question for each site and each serious step; the owner chose full autonomy. Builds on `../../2026-12-24/03-agent-space-notices/DESIGN.md` (commit a3f6bd4), called "03" below. What is not mentioned here stays as it is there.
+Status: design, 2026-12-25. Step 0 and the browser side of step 1a are built (section 12); the rest is not. It replaces the first design in this file, which asked a question for each site and each serious step; the owner chose full autonomy. Builds on `../../2026-12-24/03-agent-space-notices/DESIGN.md` (commit a3f6bd4), called "03" below. What is not mentioned here stays as it is there.
 
 ## For you to read and decide
 
 **What agents may do.** In a profile you switch on, an agent does the whole job in its own background Space: open pages, click, type, sign in, send, buy, delete. It does not ask first. In an empty profile it can do the same, without your sign-ins. The browser never switches to its Space, and no other browser opens.
 
-**One switch for each profile**, in Settings > Labs > Local agents, off at first. Turning it on shows:
+**One switch for each profile**, in Settings > Labs > Local agents, off at first. A profile you already switched on for reading does not get these powers by itself: you turn on the new switch. Turning it on shows:
 
 > **Let agents use "Work"?**
 > Agents, and any other program running under your account on this computer, can then act as you in this profile without asking. They can read, send, buy, delete, change settings, and sign in with the passwords saved here.
@@ -80,34 +80,32 @@ Not defended: what a misled agent does on a site it can use; another program of 
 ## 2. One switch
 
 - **One profile switch**, settled. `AreLocalAgentsAllowed()` (`chrome/browser/profiles/profile_attributes_entry.cc:464`) and `IsAvailable()` (`cc/local_agent/local_agent_profile.cc:60`) stay the only test. Check it at admission **and** again right before input or a secret is sent.
-- **Nobody is moved over silently.** An "on" given for reading does not cover acting. The key becomes `cloud_chrome_local_agents_can_act` in place of `kLocalAgentsAllowedKey` (`:64`); the old value is dropped, not read. No local release tag contains a3f6bd4 or e8a5f4a, so probably only development builds are affected (**VERIFY** the published builds). For the same reason, drop the step of 03 section 2A.1 that turns a switch on from the older "Profile for agents" menu.
+- **Nobody is moved over silently.** An "on" given for reading does not cover acting. The key becomes `cloud_chrome_local_agents_can_act` in place of `kLocalAgentsAllowedKey` (`:64`); the old value is dropped, not read. No local release tag contains a3f6bd4 or e8a5f4a, so probably only development builds are affected (**VERIFY** the published builds). For the same reason, drop the step of 03 section 2A.1 that turns a switch on from the older "Profile for agents" menu. Built this way: the old menu choice now turns no switch on, and the test `TheReadingSwitchDoesNotLetAct` shows that a profile allowed only for reading is not offered.
 - **The main switch now covers acting in empty profiles.** Its texts are wrong after this change (`chrome/app/settings_strings.grdp:994-1035`: "They cannot click or type", "open and read"). New description: "Agents work in Spaces of their own. They open pages, click, type and sign in without asking you first. You can take over or stop them at any time." The warning about any program stays. New note under a profile that is on: "Agents can act as you on every site in this profile and use its saved passwords."
 - An agent in an empty profile can still reach devices on the home network and local servers. That is wanted for development work, and is listed as a risk.
-- Turning the switch off ends sessions at once, as today (`RevokeProfile`, `cc/local_agent/local_agent_service.cc:648`), and forgets secrets.
+- Turning the switch off ends sessions at once, stops a page that is loading, as today (`RevokeProfile`, `cc/local_agent/local_agent_service.cc:648`), and forgets secrets.
 
 ## 3. Running actions in a window nobody sees
 
-**A small renderer class of our own**, `chrome/renderer/cloud_chrome/agent_actions.{h,cc}`, one for each frame, with a Mojo interface `Describe`, `Act`, `FillSecret`, `ListHiddenFields`, `Cancel`. It sends real events through `WebWidget::HandleInputEvent`, always on the frame's **local root**.
+**A small renderer class of our own**, `chrome/renderer/cloud_chrome/agent_actions.{h,cc}`, one for each frame, with a Mojo interface (`chrome/common/cloud_chrome/agent_actions.mojom`) `Snapshot`, `Act`, `FillSecret`, `Cancel`, `SetFocusEmulation`, `TakeTypedSecrets`. It sends real events through `WebWidget::HandleInputEvent`, always on the frame's **local root**.
 
 | Trial result | Rule |
 | --- | --- |
 | Events from the renderer worked in all four window cases; events from the browser process were lost in one | Send from the renderer |
 | Upstream's type tool crashes on a frame that is not a local root (`chrome/renderer/actor/type_tool.cc:644`) and logs typed text and keys (`:366`, `:610`) | Do not use upstream's tools |
 | Without focus emulation, lists that open on focus and checks on blur fail | Hold focus emulation on **every** local root, not only the main one |
-| Take over alone did not stop typing; with `Cancel` it stopped at once | Send `Cancel`; type in steps |
+| Take over alone did not stop typing; with `Cancel` it stopped at once | Send `Cancel`; type in steps. Take over, Stop and the switch also stop a page that is loading. An agent that finishes by itself does not: a form sent just before must still arrive |
 | Clicking a `<select>` opened a real window on the person's screen (X11) | Never click it: set its value. Also refuse popup widgets for held, unseen tabs in the browser. **VERIFY** date pickers and `showPicker()` |
 | `requestAnimationFrame` ran about once a second. Waking the compositor helps never-shown windows only | Wake it during actions, and fix the shown-then-hidden case, below |
 
-**Windows that were shown and hidden again (Wayland).** The cause is known (03 `DESIGN.md:327`): patch 0870 answers held frames only when `!was_ever_configured()`, so a window shown before keeps upstream's handling and its `requestAnimationFrame` pages pause. Every look at the Space, Take over and `request_takeover` leads there. Fix in step 1a: the same answer for **agent-held** windows after they were hidden; all others stay as they are, because of the upstream test for crbug.com/582622866. The Wayland layer does not know which window is held, so it needs a flag from the Space code: **VERIFY** the route. The thumbnail refresh also parks the compositor of such a window (`cc/spaces/space_window_switcher.cc:936`, `:1053`): not while an action runs.
+**Windows that were shown and hidden again (Wayland).** The cause is known (03 `DESIGN.md:327`): patch 0870 answered held frames only when `!was_ever_configured()`, so a window shown before kept upstream's handling and its `requestAnimationFrame` pages paused. Every look at the Space, Take over and `request_takeover` leads there. Built in step 1a: the same answer for **agent-held** windows after they were hidden; all others stay as they are, because of the upstream test for crbug.com/582622866. The route: the Space switcher tells `BrowserView`, which sets `PlatformWindow::SetAnswersFramesWhileHidden`. Without the fix the test of a shown-then-hidden window fails. The thumbnail refresh also parks the compositor of such a window (`cc/spaces/space_window_switcher.cc`), and a parked window stalls `requestAnimationFrame` between two actions, not only during one: a window the agent holds is not parked, and a hidden one is woken. When the session ends or the task is finished it is parked again after 5 seconds, so that a form sent last can still arrive.
 
 **Order of an action**
 
-1. Browser: switch on, phase and epoch right, address allowed (section 8).
-2. `Describe`: finds the node; returns role, name, tag, type, enabled, frame origin.
-3. Browser: checks 1 again, writes the list entry, sends `Act` with the expected facts.
-4. `Act`: moves the mouse, waits 5 ms, then in one task checks that the node is connected, enabled and really hit at that point, and presses. The release follows after 5 ms. A difference means nothing is pressed.
+1. Browser: switch on, phase and epoch right, address allowed (section 8), the ref belongs to the document the tab shows.
+2. `Act`: finds the node; for a click moves the mouse, waits 5 ms, then in one task checks that the node is connected, enabled and really hit at that point, and presses. The release follows after 5 ms. A difference means nothing is pressed.
 
-`Cancel` between press and release sends the release. A ref is the document token plus the DOM node id; accessibility ids of nodes in the DOM are DOM node ids (`third_party/blink/renderer/modules/accessibility/ax_object_cache_impl.cc:1559`). Generated nodes get no ref.
+There is no separate `Describe` yet: nothing needs the facts in the browser until the list of section 8 does (step 3). `Cancel` between press and release sends the release. A ref is the document token plus the DOM node id; accessibility ids of nodes in the DOM are DOM node ids (`third_party/blink/renderer/modules/accessibility/ax_object_cache_impl.cc:1559`). Generated nodes get no ref. Snapshots are built by the same class, frame by frame, and stitched in the browser; the signed-in path of the page runtime is unchanged.
 
 **Actions of the first release**
 
@@ -134,6 +132,18 @@ Later: double and right click, drag, coordinates, screenshots.
 **Focus emulation** is reached today only through DevTools (`content/browser/devtools/protocol/emulation_handler.cc:1054`), so it needs a small route of our own. The trial used the DevTools route. In the trial it did not disturb the person's typing. Hold it from the first action until the agent stops holding the tab: switching it off sends blur, which would close an open list between two actions.
 
 **User gestures.** Upstream's `TrustedUserActivationTriggers` is only "experimental" (`third_party/blink/renderer/platform/runtime_enabled_features.json5:7615`). With it on, our clicks still count in the page but not in the browser process (`content/browser/renderer_host/frame_tree_node.cc:913`; seen in the trial on X11). Check at every Chromium update.
+
+### Step 0 results (2026-12-25)
+
+Browser tests (`cc/local_agent/agent_actions_browsertest.cc`) in a window never shown and in one shown then hidden, on X11 (Xvfb) and Wayland (private headless Sway). The same in all four cases unless said.
+
+| Question | Result |
+| --- | --- |
+| `SetAutofillValue`, as `FillSecret` uses it | Works, without moving focus, and fires `input` and `change`. The real-keys fallback was not tried |
+| A tab opened by a page of an unseen window | Allowed, it lands as a tab in the agent's own window, **but the window becomes visible** (X11: visible and active; Wayland: visible, not active). `window.open` keeps its opener; `<a target="_blank">` has none, as for any page |
+| `confirm` answered later | Works: a dialog manager can keep the callback and answer. The page is blocked meanwhile, and so is the reply to the click that opened it |
+
+**Changes to the design.** The row "Links and buttons that open a new tab" of section 7 cannot be done by allowing the window: step 2 must add the tab to the agent's window without showing it, and test that. For dialogs, step 2 must end the running command from the browser side; it cannot wait for `Act` to answer. Until then new tabs stay refused and `confirm` in an unseen window is answered "no".
 
 ## 4. Sign-in, in order
 
@@ -259,7 +269,9 @@ Today a snapshot drops the value and inner text of a field only while it is prot
 Passwords the person types are taken from the fields during Take over, when a form is sent, and at Hand back before the first snapshot. Which renderer hook sees each of these without touching the page: **VERIFY**.
 
 1. **By field.** Our renderer class keeps its own set of nodes for each document: every field we filled, codes too, and every field that is or was a password field. A node never leaves the set. Blink's own mark is only a source for it, through a small public getter for `HasBeenPasswordField`. It is not enough alone: it is cleared when the type becomes a non-text one (`third_party/blink/renderer/core/html/forms/html_input_element.cc:1177-1188`), and a clone gets the value but not the mark (`:1299-1313`). We never set Blink's mark, because it makes autofill see a password field (`html_form_control_element.cc:379-386`, same folder) and a code could then be offered for saving. `ListHiddenFields` returns the set; the browser asks before and after each snapshot and drops value and inner text. Accessibility does not change, so screen readers behave as before.
-2. **By value.** The hide list is searched in everything that leaves for an agent on the same registered site: node names and values, title, address, dialog text, errors. Compare plain and percent-encoded text; other forms when a test shows the need. A hit becomes `[hidden]`. Do it before texts are cut and **before** `page.wait_for` compares (`cc/automation/native_page_runtime.cc:1114`), or waiting for a text would answer guesses.
+2. **By value.** The hide list is searched in everything that leaves for an agent on the same registered site: node names and values, title, address, dialog text, errors. Compare plain and percent-encoded text; other forms when a test shows the need. A hit becomes `[hidden]`. Do it before texts are cut and **before** `page.wait_for` compares (`cc/automation/native_page_runtime.cc:1114`), or waiting for a text would answer guesses. Percent-encoding is read back before comparing, with `+` as a space and as itself, because pages and browsers leave different characters unencoded. Where two listed values overlap, all of both is replaced.
+
+   A page can make up passwords, so the list is bounded: 200 values and 32 KiB for one site in one profile. Nothing listed is dropped for a new one. When a list is full, every text from that site becomes `[hidden]` and a look is refused with `too_many_passwords`, until the browser closes. Passwords the person typed are collected only in tabs of agents' Spaces, including tabs the person opens there; ordinary tabs keep nothing.
 
    | Length | Replaced |
    | --- | --- |
@@ -372,6 +384,19 @@ One secure card at a time for all agents, oldest first. "1 more waiting" is a bu
 
 New errors: `SITE_CHANGED`, `WRONG_FIELD`, `SHOWN_AS_TEXT`, `NOT_SECURE`, `SECRET_GONE`, `TOO_MANY_TRIES`, `NOT_FOR_AGENTS`, `FILE_NEEDED`, `SECRET_IN_FORM`, `HTTP_SIGN_IN`.
 
+**On the wire, step 1a** (what the agent tool sends and reads; `apps/cli/test/mcp/fake-local-browser.ts` follows it):
+
+- A snapshot node's `ref` is one string of at most 64 characters (`ELEMENT_LIMITS.ref`), opaque to the tool. Generated nodes have none.
+- Every command names the page and `expectedDocumentGeneration`; a later document is `REF_STALE`. Params: click `{target: {ref}}`; fill `{target, value, leaveField}`; select `{target}` plus one of `value`, `label`, `index`; press `{key}`, with the key names of section 3 written `Tab`, `Shift+Tab`, `Enter`, `Space`, `Escape`, `Backspace`, `Delete`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`; `page.scroll` `{direction, target?: {ref}}`, direction `up`, `down`, `left` or `right`, without a target the page, with one its box or the nearest box around it that scrolls. Click, fill and select may carry `presentation.targetName`, which is cosmetic.
+- A node of a local snapshot also says, where it applies, `checked` (`"true"`, `"false"` or `"mixed"`), `selected`, `disabled`, `readonly`, `required`, `invalid`, `expanded`, and for a link `href` (http and https, at most 2000 characters). Nameless wrappers and all but the first 60 options of a list are left out before the 2048-node cut, with a line that says how many.
+- A page in a `snapshot`, `wait_for` or `pages.list` answer may carry `loading: true` (it is still loading another one, so this is the page before it), and, once, `refused` with `refusedUrl`: something the browser refused when no action was waiting. A page's own subresource asking for a password is not reported.
+- An action answers `navigating: true` when the page started loading another one.
+- Fill answers `{verified, found, length?, actual?}` (`ElementFillResult`), never `actual` for a password field. In a snapshot a password field that holds something has the value `[hidden]`, and an empty one none, so that the agent knows whether it is filled. `page.scroll` answers `{scrolled}`, a boolean. Click, select and press answer `{}`. Any of them may add `refused`, a string with a reason as below, when the browser refused something the input led to (`not_for_agents`, `file_needed`, `http_sign_in`, `new_tab` with `refusedUrl`, the address the tab was to open, `popup_list` for a list or picker drawn in a window of its own, `dialog` for a `confirm` or `prompt` answered "no" and an `alert`, `download`, `other_program` for a link such as `mailto:` that another program would open). `opened` (`{pageId}`) and `dialog` (`{kind, message}`) are kept for step 2; the browser never sends them in 1a.
+- The browser checks `value` of fill (at most 50000 bytes of UTF-8, so that it fits the 64 KiB body of a request) and `value`, `label` of select (at most 1024). A request outside these forms is `INVALID_ARGUMENT` without `failure`.
+- A refusal of the browser is `status: "failed"`, `errorCode: "INVALID_ARGUMENT"` and `failure: {reason}`: the reasons of `element.ts`, and the new errors in lower case (`not_for_agents`, `file_needed`, `secret_in_form`, `http_sign_in`, `wrong_field`), also for `pages.create` and `page.goto`. `disabled` for an option also has `option`. A look of a site whose hide list is full is `too_many_passwords`. A failure after input was sent has `inputSent: true`, and `typed` and `of` when a text stopped part way. The new names are never an `errorCode`: the SDK rejects a receipt with a code it does not know.
+- Input sent without an answer is `status: "unknown"`, `errorCode: "OUTCOME_UNKNOWN"`. The tool treats `DEADLINE_EXCEEDED` of an action the same way and never repeats one.
+- `page.dialog` and a local `dialog` tool come with step 2, the program id of the session request with step 1c.
+
 The method list in `Run()` stays closed by default (`local_agent_service.cc:2189-2213`); all new methods pass one `CheckAct()`. `secret.get` must not wait in the page queue, so it is answered like a held control view. No tool call stays open while the person thinks. There is no parameter for a secret's text.
 
 **Compared with T3 Code** (source: DeepWiki on `pingdotgg/t3code`, which names `apps/server/src/secrets/SecretRequests.ts` and `apps/web/src/components/chat/SecretRequestCard.tsx`; the files themselves were not read, **VERIFY**):
@@ -413,14 +438,23 @@ Text for every session: act without asking the user about single steps when the 
 | Step | Holds | Done when |
 | --- | --- | --- |
 | 0. Trial | `FillSecret`, a new tab from an unseen window, and `confirm`, in both window states, X11 and Wayland | Each works, or the design changes first |
-| 1a. Act | Renderer class, focus emulation, refs, click, type, select, keys, scroll; `Cancel` on Take over and Stop; the Wayland fix; no popup on the person's screen; addresses out of reach; hiding by field, and what the person typed, because "show password" can be clicked from here on; the new switch key and its texts | An agent finishes a job on a public site and on one already signed in |
+| 1a. Act (built and tried 2026-12-25, see [README](README.md)) | Renderer class, focus emulation, refs, click, type, select, keys, scroll; `Cancel` on Take over and Stop; the Wayland fix; no popup on the person's screen; addresses out of reach; hiding by field, and what the person typed, because "show password" can be clicked from here on; the new switch key and its texts | An agent finishes a job on a public site and on one already signed in |
 | 1b. Saved login | `sign_in`, filling, the rest of section 6, no save bubbles | Sign-in with a saved password; the search for the value finds nothing |
 | 1c. The card | References across tasks, codes, facts, refusals, save tick | The sign-in cases of section 5 |
 | 2. Real sites | New tabs, dialogs, the rest of section 7, each as a site needs it | The real sites of section 11, popup sign-in first |
-| 3. Before release | The list in Settings, limits, crash files checked | **First public release** |
+| 3. Before release | The list in Settings, limits, crash files checked. With the release, not before: change the sentence on the home page that says agents cannot click or type (`apps/site/src/components/home/AgentDemo.astro`) | **First public release** |
 | 4. Next | Payment and sign-in in another site's frame, then card numbers | |
 | 5. Next | `upload_file`, then downloads | |
 | Later, each its own decision | Screenshots, a password made by the browser for new accounts, saved cards and addresses, a list kept on disk | |
+
+**Step 1a as built, where it differs or stops short**
+
+- Section 7: built are no popup list or date picker on the person's screen, new tabs refused and reported (also while the person watches and the agent holds the tab), no save bubbles or password dropdown, no autofill suggestion list, no file chooser, no file or folder picker of the File System Access API, no video picture-in-picture, no passkey or FedCM sheet, no sign-in box (`http_sign_in`), no "Leave this page?", no print preview, no full screen, downloads refused and reported, and links to other programs refused and reported (they replaced the page with an error before). Browser tests cover new tab, file chooser, folder picker, picture-in-picture, popup list, sign-in box, `alert`, `confirm`, passkey, print, full screen, leaving a page, a `mailto:` link, a download and the tooltips. There is none for save bubbles and the autofill list. The FedCM test uses a provider that does not exist, so it does not show that a working one is refused. Payment sheet, clipboard and form-history saving are not done.
+- **Tooltips were the worst case.** On Wayland any popup of a hidden window shows that window: the agent's mouse passed the search box of Wikipedia, its tooltip opened, the agent's window replaced the person's, and the rest of what they typed went into the agent's page. `ui/views/corewm/tooltip_controller.cc` now shows no tooltip while the window (its `Widget`) is not on screen. `aura::Window::IsVisible()` is not enough for this check, because a hidden Space that is kept drawing counts as visible there. **Whatever later opens a popup from an agent's window must make the same check.**
+- `getDisplayMedia` still opens "Choose what to share" inside the agent's own Space. The person sees it only when they visit; the page waits until then. To refuse in step 2.
+- `alert`, `confirm` and `prompt` in an unseen agent window stay as before (`confirm` answers "no") until step 2; the action now says `dialog`.
+- Section 6: hiding covers snapshots, answers and errors of the local agent. History, cloud tab sync and session restore come with 1b.
+- Text the agent itself typed is not hidden in the field that shows it. What the person typed in a field inside a shadow tree may be missed by the collection at Hand back.
 
 Steps 1a to 2 are internal builds only. macOS has not been built for this feature line. Nothing here is claimed for it.
 
@@ -433,7 +467,7 @@ Steps 1a to 2 are internal builds only. macOS has not been built for this featur
 5. **A password can still leak** through a changed echo, after the browser was restarted, or by guessing whole weak ones.
 6. **The secure card can be copied** by a page picture for somebody who does not look at the toolbar edge, and more easily in full screen.
 7. **Passwords stay in memory** until the browser closes, so that they can be hidden. Crash files may contain them until checked.
-8. **Filling secrets in a hidden window is untested**, and so are new tabs without showing the Space. Step 0 answers both.
+8. **Filling secrets in a hidden window** works (step 0). **New tabs without showing the Space** are unsolved: see step 0 results.
 9. **The Wayland fix** changes frame handling near an upstream regression, and needs a flag for held windows.
 10. **`IsActorTaskActive()` for our tabs** changes upstream behaviour in several places and must be checked at each update, as must `TrustedUserActivationTriggers`.
 11. **The save tick guesses** whether a sign-in worked, and can store a wrong password.

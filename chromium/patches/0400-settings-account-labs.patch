@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index c8b580b62400227c47a3f36b1383708f6da183f5..504b2463aae5cb6416fb68ee35a04dde9f4f56a2 100644
+index c8b580b62400227c47a3f36b1383708f6da183f5..87a1b1bb0f88bac48a54bcb4c94c0d99c838a9b0 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -211,6 +211,12 @@
@@ -59,7 +59,7 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..504b2463aae5cb6416fb68ee35a04dde
 +      Let agents on this computer use the browser
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_DESCRIPTION" desc="Cloud Chromium: What agents can do.">
-+      Agents can open a new Space, load web pages in it and read them. They cannot click or type. You can take over or stop them at any time.
++      Agents work in Spaces of their own. They open pages, click, type and sign in without asking you first. You can take over or stop them at any time.
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_WARNING" desc="Cloud Chromium: Warning about the connection.">
 +      While this is on, any program running under your account on this computer can use this connection.
@@ -71,7 +71,7 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..504b2463aae5cb6416fb68ee35a04dde
 +      Agents see the names of the profiles you turn on. If none is on, each agent gets an empty profile without sign-ins, which is deleted when you close its Space.
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_ON" desc="Cloud Chromium: Note under a profile that agents can use.">
-+      Agents can open and read any site you are signed in to in this profile.
++      Agents can act as you on every site in this profile and use its saved passwords.
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_ONE_AGENT" desc="Cloud Chromium: Added to that note while one agent uses the profile.">
 +      1 agent is using it now.
@@ -95,10 +95,10 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..504b2463aae5cb6416fb68ee35a04dde
 +      Let agents use "<ph name="PROFILE_NAME">$1<ex>Work</ex></ph>"?
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_CONFIRM_BODY" desc="Cloud Chromium: First paragraph of that confirmation.">
-+      Any program running under your account on this computer can then open and read pages as you, on every site you are signed in to in this profile.
++      Agents, and any other program running under your account on this computer, can then act as you in this profile without asking. They can read, send, buy, delete, change settings, and sign in with the passwords saved here.
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_CONFIRM_BODY_MORE" desc="Cloud Chromium: Second paragraph of that confirmation.">
-+      An agent that does not choose a profile may get this one. Pages it opens go into this profile's history. If you sign in to a site to help an agent, that sign-in stays in this profile.
++      A web page can trick an agent into something you did not ask for, and some things cannot be undone. A separate profile without your bank or main mail is safer.
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_CONFIRM" desc="Cloud Chromium: Button of that confirmation.">
 +      Let agents use it

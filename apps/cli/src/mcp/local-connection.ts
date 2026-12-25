@@ -2,7 +2,8 @@
 // same OS account can use. This file finds the browser, holds the session stream and sends requests.
 // It never starts a browser; the only program it may run is getconf, to find the temporary directory on macOS.
 // Protocol: section 2 of .agents/tasks/2026-12-24/02-local-agent-space/DESIGN.md, with the changes of version 2
-// in section 1 of .agents/tasks/2026-12-24/03-agent-space-notices/DESIGN.md. A session is one named Space;
+// in section 1 of .agents/tasks/2026-12-24/03-agent-space-notices/DESIGN.md and of version 3 (acting on the
+// page) in section 10 of .agents/tasks/2026-12-25/01-agent-actions/DESIGN.md. A session is one named Space;
 // one server holds one session per name.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,7 +15,7 @@ import type { AuthorizedFetch } from "./control-plane";
 import { McpToolError, type McpErrorCode } from "./errors";
 
 export const LOCAL_SERVICE = "cloudchromium-local-agent";
-export const LOCAL_PROTOCOL_VERSION = 2;
+export const LOCAL_PROTOCOL_VERSION = 3;
 /** Makes the control plane client use the product routes; only the path is sent, over the socket. */
 export const LOCAL_COMMAND_URL = "http://localhost/product/commands";
 
@@ -47,6 +48,18 @@ const ENDED: Record<string, string> = {
   task_finished: "This session ended because its task finished. Call task_create to start a new one.",
   sharing_changed: "The user no longer lets agents use this profile. Do not go on in another profile unless they ask you to."
 };
+
+/** The browser and this server do not speak the same protocol: say which of the two is behind. */
+function versionError(versions: readonly number[]): McpToolError {
+  const behind = versions.length === 0 ? undefined : Math.max(...versions) < LOCAL_PROTOCOL_VERSION ? "browser" : "server";
+  return new McpToolError("BROWSER_VERSION", "This browser speaks another version of the local agent protocol" +
+    (behind === undefined ? "." : " (" + versions.join(", ") + "; this MCP server speaks " + LOCAL_PROTOCOL_VERSION + ")."),
+    behind === "browser"
+      ? "Update CloudChromium: ask the user to update the browser and restart it, then try again. It is older than this MCP server."
+      : behind === "server"
+        ? "Update this MCP server: ask the user to replace it with the one that comes with their CloudChromium, then restart the agent."
+        : "Update CloudChromium and this MCP server so that they match.");
+}
 
 export function sessionEndedError(reason: string): McpToolError {
   return new McpToolError("SESSION_ENDED", ENDED[reason] ?? "The browser ended this session.");
@@ -395,8 +408,7 @@ export class LocalConnection {
     }
     const browser = browsers[0]!;
     if (!browser.protocolVersions.includes(LOCAL_PROTOCOL_VERSION)) {
-      throw new McpToolError("BROWSER_VERSION", "This browser speaks another version of the local agent protocol.",
-        "Update CloudChromium and this MCP server so that they match.");
+      throw versionError(browser.protocolVersions);
     }
     return browser;
   }

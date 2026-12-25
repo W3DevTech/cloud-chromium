@@ -22,7 +22,9 @@ import {
 } from "../../../../packages/sdk/src";
 import { extractBridge } from "./bridge";
 import { ControlPlane, type AuthorizedFetch, type SpaceInfo } from "./control-plane";
-import { localError, LOCAL_STUCK_PAGE, McpToolError, normalizeError, receiptError, refusalError } from "./errors";
+import {
+  focusElsewhere, localError, localRefused, LOCAL_STUCK_PAGE, McpToolError, normalizeError, receiptError, refusalError, refusedError, refusedNote, unknownOutcome
+} from "./errors";
 import type {
   AvailableProfile, LocalConnection, LocalProfile, ProfileChoice, SpaceProfile
 } from "./local-connection";
@@ -36,7 +38,7 @@ import {
   type AgentTarget,
   type EnumeratedElement
 } from "./page-agent";
-import { formatSnapshot, type SnapshotElement } from "./snapshot";
+import { formatSnapshot, isLocalControl, localReferences, type LocalSnapshotNode, type SnapshotElement } from "./snapshot";
 
 export type ControlHolder = "agent" | "human";
 export type HandBackAnswer = "accepted" | "declined" | "unsupported";
@@ -179,6 +181,8 @@ interface TaskState {
   lastPageId?: string;
   /** Dialogs the browser reported open and not yet closed, from the Space's browser events. */
   dialogs: Map<string, DialogInfo>;
+  /** What the local browser said it refused a page, until an answer about the page passes it on. */
+  refused?: Map<string, { reason: string; url?: string }>;
   events: { cursor: number; retryAtMs: number };
   /** Refs are numbered per task, so a ref never means two elements, even on different pages. */
   refCounter: number;
@@ -200,12 +204,34 @@ const KEY_NAMES = new Set([
   "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space", " "
 ]);
 
+/** The keys the local browser presses. Letters go through `type`. */
+const LOCAL_KEYS = new Set([
+  "Enter", "Tab", "Shift+Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft",
+  "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space"
+]);
+
+/** The most the local browser takes as one field's text: a request to it is at most 64 KiB. */
+const LOCAL_MAX_FILL_BYTES = 50_000;
+
+/** The tools that send input to a page: what one of them left unanswered may still have happened. */
+const ACTION_TOOLS = new Set(["click", "type", "select_option", "press_key", "scroll"]);
+
+const AFTER_UNANSWERED_ACTION = "It may have happened: do not repeat it before page_snapshot has shown what did. ";
+
+/** What a click or key led to, as the local browser reports it. */
+export interface Consequences {
+  /** A new tab of the task. */
+  opened?: string;
+  /** A JavaScript dialog the page opened. */
+  dialog?: { kind: string; message: string };
+  /** Something it led to that the browser refused, by the browser's reason. */
+  refused?: string;
+  /** The tab was on its way to another page when the answer was given. */
+  navigating?: boolean;
+}
+
 /** What the local connection cannot do. These are refused before anything is sent to the browser. */
 function localRefusal(tool: string, input: Record<string, unknown>): McpToolError | undefined {
-  if (["click", "type", "select_option", "press_key"].includes(tool)) {
-    return new McpToolError("UNSUPPORTED_ENDPOINT",
-      "This connection can open and read pages, but cannot click or type yet. Ask the user to do this step in the browser: they press Take over, then Hand back.");
-  }
   let what: string | undefined = ["screenshot", "page_errors", "dialog"].includes(tool) ? tool : undefined;
   if (tool === "wait_for") {
     const other = input.textGone !== undefined ? "textGone" : input.selector !== undefined ? "selector"
@@ -213,7 +239,8 @@ function localRefusal(tool: string, input: Record<string, unknown>): McpToolErro
     if (other !== undefined) what = "wait_for with " + other;
   }
   return what === undefined ? undefined : new McpToolError("UNSUPPORTED_ENDPOINT",
-    what + " is not available on the local connection yet. Use page_snapshot to read the page.");
+    what + " is not available on the local connection yet. " +
+    (tool === "dialog" ? "Call request_takeover if a dialog needs an answer." : "Use page_snapshot to read the page."));
 }
 
 /** How a task that the browser shows in the agent's control came back to it. */
@@ -368,7 +395,8 @@ export class McpSession {
         controller.abort();
         reject(new McpToolError("TOOL_TIMEOUT",
           label + " did not finish within " + Math.round(timeoutMs / 1000) + " s. Its outcome is unknown.",
-          recovery ?? (this.local ? LOCAL_STUCK_PAGE : "Check the page with page_snapshot before repeating it.")));
+          recovery ?? (this.local ? (ACTION_TOOLS.has(label) ? AFTER_UNANSWERED_ACTION : "") + LOCAL_STUCK_PAGE
+            : "Check the page with page_snapshot before repeating it.")));
       }, timeoutMs);
     });
     const running = work(controller.signal);
@@ -1108,7 +1136,11 @@ export class McpSession {
       if (connection !== undefined) {
         await connection.settle(task.connection, 200);
         const ended = connection.fault(task.connection);
-        if (ended !== undefined && task.ended === undefined) throw ended;
+        if (ended !== undefined && task.ended === undefined) {
+          throw ACTION_TOOLS.has(tool)
+            ? new McpToolError(ended.code, ended.message + " If " + tool + " had already started, it may have happened.", ended.recovery)
+            : ended;
+        }
       }
       this.observe(task, error);
       throw await this.explainStall(tool, task, await this.explainStale(tool, task, error, options.remedy === true));
@@ -1291,7 +1323,16 @@ export class McpSession {
   private async listPageSummaries(task: TaskState, signal: AbortSignal): Promise<PageSummary[]> {
     const receipt = await task.space.listPages({ signal });
     if (receipt.status !== "applied") throw receiptError(receipt, "Listing pages");
-    return (receipt.result as { pages?: PageSummary[] } | undefined)?.pages ?? [];
+    const pages = (receipt.result as { pages?: PageSummary[] } | undefined)?.pages ?? [];
+    for (const page of pages) this.noteRefused(task, page);
+    return pages;
+  }
+
+  /** The browser says once what it refused a page: kept until it can be passed on. */
+  private noteRefused(task: TaskState, page: PageSummary): void {
+    const { refused, refusedUrl } = page as PageSummary & { refused?: unknown; refusedUrl?: unknown };
+    if (!this.local || typeof refused !== "string") return;
+    (task.refused ??= new Map()).set(page.pageId, { reason: refused, ...(typeof refusedUrl === "string" ? { url: refusedUrl } : {}) });
   }
 
   /**
@@ -1388,14 +1429,57 @@ export class McpSession {
   private async elementError(
     task: TaskState, located: Located, receipt: Receipt, signal: AbortSignal, what: string
   ): Promise<McpToolError> {
+    const local = this.localActionError(receipt, what);
+    if (local !== undefined) return local;
     if (receipt.failure === undefined) return receiptError(receipt, what);
     return this.failureError(task, located.page.pageId, located.generation, receipt.failure, receipt, signal,
       located.target, what, located.display);
   }
 
   private async ok(receipt: Receipt, what: string): Promise<Receipt> {
-    if (receipt.status !== "applied") throw receiptError(receipt, what);
+    if (receipt.status !== "applied") throw (this.local ? localRefused(receipt, what) : undefined) ?? receiptError(receipt, what);
     return receipt;
+  }
+
+  /**
+   * Why a local action did not apply, when that is not a matter of the element itself: the browser refused it, or
+   * cannot say whether it happened. Undefined on other endpoints.
+   */
+  private localActionError(receipt: Receipt, what: string): McpToolError | undefined {
+    if (!this.local || receipt.status === "applied" || receipt.refusal !== undefined) return undefined;
+    if (receipt.status === "unknown" || receipt.errorCode === "OUTCOME_UNKNOWN" || receipt.errorCode === "DEADLINE_EXCEEDED") {
+      return unknownOutcome(what);
+    }
+    return localRefused(receipt, what);
+  }
+
+  /** The command deadline of a local action: the browser answers before the tool's own deadline passes. */
+  private actionMs(): number | undefined {
+    return this.local ? Math.round(this.quickMs * 0.9) : undefined;
+  }
+
+  /** What an applied local action led to. A tab it opened is the task's. */
+  private consequences(task: TaskState, receipt: Receipt): Consequences {
+    if (!this.local) return {};
+    const result = (receipt.result ?? {}) as {
+      opened?: unknown; dialog?: unknown; refused?: unknown; refusedUrl?: unknown; navigating?: unknown;
+    };
+    const field = (value: unknown, name: string): string | undefined => {
+      const found = value !== null && typeof value === "object" ? (value as Record<string, unknown>)[name] : undefined;
+      return typeof found === "string" ? found : undefined;
+    };
+    const opened = field(result.opened, "pageId");
+    if (opened !== undefined && !task.pages.has(opened)) task.pages.set(opened, { pageId: opened });
+    const kind = field(result.dialog, "kind");
+    const refused = typeof result.refused === "string" ? result.refused : field(result.refused, "reason");
+    return {
+      ...(opened === undefined ? {} : { opened }),
+      ...(kind === undefined ? {} : { dialog: { kind, message: clipText(field(result.dialog, "message") ?? "") } }),
+      ...(refused === undefined ? {} : {
+        refused: refusedNote(refused, typeof result.refusedUrl === "string" ? result.refusedUrl : undefined)
+      }),
+      ...(result.navigating === true ? { navigating: true } : {})
+    };
   }
 
   /** True when the page is gone or is in a later document than `generation`: it navigated. */
@@ -1462,6 +1546,16 @@ export class McpSession {
         "Call page_snapshot again and use the new refs.");
     }
     const who = display;
+    // The local browser says when something had reached the page before it stopped.
+    const partial = failure as { inputSent?: unknown; typed?: unknown; of?: unknown };
+    if (partial.inputSent === true) {
+      const typed = typeof partial.typed === "number" ? partial.typed : 0;
+      const why = failure.reason === "focus_moved" ? "the page moved focus to another element" : "of " + failure.reason;
+      return new McpToolError("VALUE_NOT_APPLIED", what + (typed > 0
+        ? " stopped after " + typed + " of " + String(partial.of) + " characters because " + why + "."
+        : " failed because " + why + ": input reached the page, but none of the text was typed."),
+      "Look at the field with page_snapshot before you do anything else: do not just repeat it.");
+    }
     switch (failure.reason) {
       case "not_found":
         return target.ref !== undefined
@@ -1480,22 +1574,29 @@ export class McpSession {
       case "not_visible":
         return new McpToolError("TARGET_NOT_VISIBLE", who + " is not visible.", "Scroll or open the part of the page that contains it.");
       case "disabled":
-        return new McpToolError("TARGET_DISABLED", who + " is disabled" + (failure.option === undefined ? "" : " (option " + JSON.stringify(failure.option) + ")") + ".",
-          "Complete whatever the page requires first (for example required fields).");
+        return failure.option === undefined
+          ? new McpToolError("TARGET_DISABLED", who + " is disabled.",
+            "Complete whatever the page requires first (for example required fields).")
+          : new McpToolError("TARGET_DISABLED", "The option " + JSON.stringify(failure.option) + " of " + who + " is disabled.",
+            "Choose another option, or look with page_snapshot at what makes this one available.");
       case "obscured":
-        return new McpToolError("TARGET_OBSCURED", who + " is covered by another element (" + String(failure.by) + ").",
+        return new McpToolError("TARGET_OBSCURED", who + " is covered by another element" + (failure.by === undefined ? "" : " (" + String(failure.by) + ")") + ".",
           "Close the dialog or banner that covers it, then retry.");
       case "focus_moved":
         return new McpToolError("VALUE_NOT_APPLIED", what + " failed: the page moved focus to another element, so nothing was typed.",
           "Call page_snapshot to see which field the page wants to be used.");
       case "not_editable":
-        return new McpToolError("TARGET_NOT_EDITABLE", who + " is not a text field you can type into (" + String(failure.tag) +
-          (failure.type ? "[" + String(failure.type) + "]" : "") + ").", "Use click for checkboxes and buttons, select_option for selects.");
+        return new McpToolError("TARGET_NOT_EDITABLE", who + " is not a text field you can type into" + (failure.tag === undefined ? "" :
+          " (" + String(failure.tag) + (failure.type ? "[" + String(failure.type) + "]" : "") + ")") + ".",
+          "Use click for checkboxes and buttons, select_option for selects.");
       case "not_select":
-        return new McpToolError("TARGET_NOT_SELECT", who + " is a " + String(failure.tag) + ", not a select list.", "Use click or type instead.");
+        return new McpToolError("TARGET_NOT_SELECT", who + " is " + (failure.tag === undefined ? "" : "a " + String(failure.tag) + ", ") + "not a select list.", "Use click or type instead.");
       case "option_not_found":
-        return new McpToolError("OPTION_NOT_FOUND", "None of the options of " + who + " matches. Available: " +
-          JSON.stringify(failure.options) + ".", "Pass one of these labels or values.");
+        return failure.options === undefined
+          ? new McpToolError("OPTION_NOT_FOUND", "None of the options of " + who + " matches.",
+            "Call page_snapshot, which lists its options, and pass one of them.")
+          : new McpToolError("OPTION_NOT_FOUND", "None of the options of " + who + " matches. Available: " +
+            JSON.stringify(failure.options) + ".", "Pass one of these labels or values.");
       case "invalid_selector":
         return new McpToolError("SELECTOR_INVALID", "The CSS selector " + JSON.stringify(target.selector) + " is not valid.");
       case "timeout":
@@ -1625,6 +1726,12 @@ export class McpSession {
       } else {
         missing = 0;
         const { loading, ...summary } = found as PageSummary & { loading?: boolean };
+        const refused = task.refused?.get(pageId);
+        if (refused !== undefined && ["http_sign_in", "not_for_agents", "download"].includes(refused.reason)) {
+          task.refused!.delete(pageId);
+          const error = refusedError(refused.reason, "Opening " + url);
+          if (error !== undefined) throw error;
+        }
         if (url === "about:blank" || summary.url !== "about:blank") return summary;
         if (loading !== true) {
           throw new McpToolError("OUTCOME_UNKNOWN",
@@ -1754,7 +1861,7 @@ export class McpSession {
         delete task.unlisted;
       }
       const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true);
-      if (this.local) return this.readOnlySnapshot(task, state, summary.documentGeneration, input.maxLines, signal);
+      if (this.local) return this.localSnapshot(task, state, summary.documentGeneration, input.maxLines, signal);
       let read: Awaited<ReturnType<McpSession["readBridge"]>> & { payload: { elements: EnumeratedElement[]; truncated: boolean; nonce?: string } | undefined };
       try {
         read = this.options.controlPlane.product
@@ -1808,21 +1915,58 @@ export class McpSession {
     }, { remedy: true });
   }
 
-  /** The outline alone, for the local connection: nothing on the page can be acted on. */
-  private async readOnlySnapshot(
+  /** The local browser's snapshot names its elements itself: each node carries a ref. */
+  private async localSnapshot(
     task: TaskState, state: PageState, generation: number, maxLines: number | undefined, signal: AbortSignal
   ): Promise<{ page: PageSummary; text: string; elements: SnapshotElement[]; truncated: boolean }> {
     let sent = await this.handle(task, state.pageId, generation).snapshot(this.opts(signal));
-    // The page moved while it was read. There are no refs to protect, so read it where it is now.
+    // The page moved while it was read. No ref has been given out yet, so read it where it is now.
     for (let attempt = 0; attempt < 2 && sent.refusal === undefined && sent.errorCode === "REF_STALE"; attempt += 1) {
       const now = (await this.freshPage(task, state.pageId, signal)).summary.documentGeneration;
       sent = await this.handle(task, state.pageId, now).snapshot(this.opts(signal));
     }
     const receipt = await this.ok(sent, "Taking the snapshot");
-    const result = receipt.result as { page: PageSummary; snapshot: { nodes: AccessibilitySnapshotNode[]; truncated?: boolean } };
+    const result = receipt.result as { page: PageSummary; snapshot: { nodes: LocalSnapshotNode[]; truncated?: boolean } };
     const truncated = result.snapshot.truncated === true;
-    const outline = formatSnapshot(result.snapshot.nodes, [], { truncated, readOnly: true, ...(maxLines === undefined ? {} : { maxLines }) });
-    return { page: result.page, text: outline.text, elements: [], truncated };
+    const document = result.page.documentGeneration;
+    // The same element keeps its ref across snapshots of one document.
+    if (state.refIds === undefined || state.refIds.generation !== document) {
+      state.refIds = { generation: document, nonce: undefined, ids: new Map() };
+    }
+    const ids = state.refIds.ids;
+    const browserRefs = new Map<string, string>();
+    const named = localReferences(result.snapshot.nodes, (browserRef) => {
+      let ref = ids.get(browserRef);
+      if (ref === undefined) {
+        task.refCounter += 1;
+        ref = "e" + task.refCounter;
+        ids.set(browserRef, ref);
+      }
+      browserRefs.set(ref, browserRef);
+      return ref;
+    });
+    const outline = formatSnapshot(result.snapshot.nodes, [], { truncated, local: named, ...(maxLines === undefined ? {} : { maxLines }) });
+    state.snapshot = {
+      generation: document,
+      refs: new Map(outline.elements.map((element) => [element.ref, {
+        role: element.role, name: element.name, inPageId: browserRefs.get(element.ref)!,
+        ...(element.value === undefined ? {} : { value: element.value })
+      }]))
+    };
+    this.noteRefused(task, result.page);
+    const before: string[] = [];
+    if ((result.page as PageSummary & { loading?: boolean }).loading === true) {
+      before.push("This page is still loading another one, so what you see is the page before it. Do not repeat the last action; look again.");
+    }
+    const refused = task.refused?.get(state.pageId);
+    if (refused !== undefined) {
+      task.refused!.delete(state.pageId);
+      before.push("Since you last looked: " + refusedNote(refused.reason, refused.url));
+    }
+    return {
+      page: result.page, text: before.length === 0 ? outline.text : before.join("\n") + "\n\n" + outline.text,
+      elements: outline.elements.filter(isLocalControl), truncated
+    };
   }
 
   /** page.element_snapshot, shaped like a read of the page script. */
@@ -1839,7 +1983,7 @@ export class McpSession {
     };
   }
 
-  async click(input: { taskId?: string; pageId?: string; ref?: string; selector?: string; x?: number; y?: number; adopt?: boolean }): Promise<{ target: string; pageId: string }> {
+  async click(input: { taskId?: string; pageId?: string; ref?: string; selector?: string; x?: number; y?: number; adopt?: boolean }): Promise<{ target: string; pageId: string } & Consequences> {
     if (input.x !== undefined || input.y !== undefined) {
       const { x, y } = input;
       if (x === undefined || y === undefined) throw new McpToolError("INVALID_INPUT", "A coordinate click needs both x and y.");
@@ -1855,9 +1999,9 @@ export class McpSession {
       const what = "Clicking " + located.display;
       if (this.options.controlPlane.product) {
         const receipt = await this.element(this.handle(task, located.page.pageId, located.generation)
-          .elementClick(elementTarget(located.target), this.opts(signal, undefined, located.label)));
+          .elementClick(elementTarget(located.target), this.opts(signal, this.actionMs(), located.label)));
         if (receipt.status !== "applied") throw await this.elementError(task, located, receipt, signal, what);
-        return { target: located.display, pageId: located.page.pageId };
+        return { target: located.display, pageId: located.page.pageId, ...this.consequences(task, receipt) };
       }
       const { selector } = await this.markTarget(task, located, "click", signal, what);
       await this.ok(await this.handle(task, located.page.pageId, located.generation)
@@ -1868,7 +2012,7 @@ export class McpSession {
 
   async type(input: {
     taskId?: string; pageId?: string; ref?: string; selector?: string; text: string; submit?: boolean; leaveField?: boolean; adopt?: boolean;
-  }): Promise<{ target: string; pageId: string; submitted: boolean; leftField: boolean; verified: boolean; navigated: boolean }> {
+  }): Promise<{ target: string; pageId: string; submitted: boolean; leftField: boolean; verified: boolean; navigated: boolean } & Consequences> {
     return this.act("type", input.taskId, this.quickMs, async (task, signal) => {
       const located = await this.locate(task, input, signal);
       const { page, generation } = located;
@@ -1915,9 +2059,15 @@ export class McpSession {
     const { page, generation } = located;
     const submitted = input.submit === true;
     const leave = input.leaveField !== false && !submitted;
+    if (this.local && Buffer.byteLength(input.text) > LOCAL_MAX_FILL_BYTES) {
+      throw new McpToolError("INVALID_INPUT", "The text is longer than the browser takes at once (" + LOCAL_MAX_FILL_BYTES + " bytes).",
+        "Type less.");
+    }
     const receipt = await this.element(this.handle(task, page.pageId, generation)
-      .elementFill(elementTarget(located.target), input.text, leave, this.opts(signal, undefined, located.label)));
+      .elementFill(elementTarget(located.target), input.text, leave, this.opts(signal, this.actionMs(), located.label)));
     if (receipt.status !== "applied") {
+      const local = this.localActionError(receipt, what);
+      if (local !== undefined) throw local;
       if (receipt.failure !== undefined) throw await this.elementError(task, located, receipt, signal, what);
       if (receipt.errorCode === "REF_STALE" ||
         (receipt.errorCode === "INVALID_ARGUMENT" && await this.navigatedSince(task, page.pageId, generation, signal))) {
@@ -1930,9 +2080,21 @@ export class McpSession {
       if (await this.navigatedSince(task, page.pageId, generation, signal)) throw this.navigatedError(what);
       throw valueNotApplied(result, input.text, what);
     }
+    const filled = this.consequences(task, receipt);
     // Enter is a command of its own, so a takeover between typing and submitting refuses it.
-    const navigated = submitted ? (await this.pressKeyOn(task, page.pageId, generation, "Enter", signal)).navigated : false;
-    return { target: located.display, pageId: page.pageId, submitted, leftField: leave, verified: true, navigated };
+    let pressed: { navigated: boolean } & Consequences = { navigated: false };
+    if (submitted) {
+      try {
+        pressed = await this.pressKeyOn(task, page.pageId, generation, "Enter", signal);
+      } catch (error) {
+        if (!(error instanceof McpToolError)) throw error;
+        const after = new McpToolError(error.code, "The text is in the field. " + error.message, error.recovery);
+        if (error.refusal !== undefined) after.refusal = error.refusal;
+        if (error.currentEpoch !== undefined) after.currentEpoch = error.currentEpoch;
+        throw after;
+      }
+    }
+    return { target: located.display, pageId: page.pageId, submitted, leftField: leave, verified: true, ...filled, ...pressed };
   }
 
   /** Reads the field back. Throws NAVIGATED or VALUE_NOT_APPLIED when the typed text is not in it. */
@@ -1958,7 +2120,7 @@ export class McpSession {
 
   async selectOption(input: {
     taskId?: string; pageId?: string; ref?: string; selector?: string; value?: string; label?: string; index?: number; adopt?: boolean;
-  }): Promise<{ target: string; pageId: string }> {
+  }): Promise<{ target: string; pageId: string } & Consequences> {
     if (input.value === undefined && input.label === undefined && input.index === undefined) {
       throw new McpToolError("INVALID_INPUT", "Give the option to pick as value, label or index.");
     }
@@ -1971,9 +2133,9 @@ export class McpSession {
             ...(input.value === undefined ? {} : { value: input.value }),
             ...(input.label === undefined ? {} : { label: input.label }),
             ...(input.index === undefined ? {} : { index: input.index })
-          }, this.opts(signal, undefined, located.label)));
+          }, this.opts(signal, this.actionMs(), located.label)));
         if (receipt.status !== "applied") throw await this.elementError(task, located, receipt, signal, what);
-        return { target: located.display, pageId: located.page.pageId };
+        return { target: located.display, pageId: located.page.pageId, ...this.consequences(task, receipt) };
       }
       const receipt = await this.agent(task, this.handle(task, located.page.pageId, located.generation), {
         op: "select", mark: "m" + randomToken(), target: located.target,
@@ -1989,11 +2151,17 @@ export class McpSession {
   }
 
   /** Presses one key. `navigated` is true when the key made the page load another document (Enter in a form). */
-  private async pressKeyOn(task: TaskState, pageId: string, generation: number, key: string, signal: AbortSignal): Promise<{ navigated: boolean }> {
+  private async pressKeyOn(task: TaskState, pageId: string, generation: number, key: string, signal: AbortSignal): Promise<{ navigated: boolean } & Consequences> {
     const handle = this.handle(task, pageId, generation);
     if (this.options.controlPlane.product) {
-      await this.ok(await this.element(handle.elementPress(key, this.opts(signal))), "Pressing " + key);
-      return { navigated: await this.navigatedSince(task, pageId, generation, signal) };
+      const what = "Pressing " + key;
+      const receipt = await this.element(handle.elementPress(key, this.opts(signal, this.actionMs())));
+      if (this.local && receipt.failure?.reason === "focus_moved") throw focusElsewhere(what);
+      const local = this.localActionError(receipt, what);
+      if (local !== undefined) throw local;
+      await this.ok(receipt, what);
+      const led = this.consequences(task, receipt);
+      return { navigated: await this.navigatedSince(task, pageId, generation, signal), ...led };
     }
     const sent = key === "Shift+Tab" ? "Tab" : key === "Space" ? " " : key;
     await this.ok(await this.agent(task, handle, { op: "keyArm", key: sent }, signal), "Pressing " + key);
@@ -2005,15 +2173,55 @@ export class McpSession {
     return { navigated: await this.navigatedSince(task, pageId, generation, signal) };
   }
 
-  async pressKey(input: { taskId?: string; pageId?: string; key: string; adopt?: boolean }): Promise<{ key: string; pageId: string; navigated: boolean }> {
-    if (!KEY_NAMES.has(input.key) && !(Array.from(input.key).length === 1)) {
+  async pressKey(input: { taskId?: string; pageId?: string; key: string; adopt?: boolean }): Promise<{ key: string; pageId: string; navigated: boolean } & Consequences> {
+    if (this.local) {
+      if (input.key === " ") input = { ...input, key: "Space" };
+      if (!LOCAL_KEYS.has(input.key)) {
+        throw new McpToolError("INVALID_INPUT", "Unsupported key " + JSON.stringify(input.key) + ".",
+          "Use one of " + [...LOCAL_KEYS].join(", ") + ". Letters and text go through the type tool.");
+      }
+    } else if (!KEY_NAMES.has(input.key) && !(Array.from(input.key).length === 1)) {
       throw new McpToolError("INVALID_INPUT", "Unsupported key " + JSON.stringify(input.key) + ".",
         "Use one of Enter, Tab, Shift+Tab, Escape, Backspace, Delete, Arrow keys, Home, End, PageUp, PageDown, Space, or a single character. Use the type tool for text.");
     }
     return this.act("press_key", input.taskId, this.quickMs, async (task, signal) => {
       const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true);
-      const { navigated } = await this.pressKeyOn(task, state.pageId, summary.documentGeneration, input.key, signal);
-      return { key: input.key, pageId: state.pageId, navigated };
+      const pressed = await this.pressKeyOn(task, state.pageId, summary.documentGeneration, input.key, signal);
+      return { key: input.key, pageId: state.pageId, ...pressed };
+    });
+  }
+
+  /** Scroll the page, or the box that holds `ref` (local connection). */
+  async scroll(input: { taskId?: string; pageId?: string; ref?: string; direction: "up" | "down" | "left" | "right"; adopt?: boolean }): Promise<{
+    pageId: string; direction: string; target?: string; scrolled?: boolean;
+  } & Consequences> {
+    return this.act("scroll", input.taskId, this.quickMs, async (task, signal) => {
+      const located = input.ref === undefined ? undefined : await this.locate(task, input, signal);
+      let pageId: string;
+      let generation: number;
+      if (located === undefined) {
+        const { state, summary } = await this.freshPage(task, input.pageId, signal, input.adopt === true);
+        pageId = state.pageId;
+        generation = summary.documentGeneration;
+      } else {
+        pageId = located.page.pageId;
+        generation = located.generation;
+      }
+      const what = "Scrolling " + input.direction;
+      const receipt = await this.client.dispatch(this.command(task, "page.scroll", {
+        direction: input.direction,
+        ...(located === undefined ? {} : { target: elementTarget(located.target) })
+      }, { pageId, generation, ...(this.actionMs() === undefined ? {} : { timeoutMs: this.actionMs()! }) }), { signal });
+      if (receipt.status !== "applied") {
+        if (located !== undefined) throw await this.elementError(task, located, receipt, signal, what);
+        if (receipt.failure?.reason === "focus_moved") throw focusElsewhere(what);
+        throw this.localActionError(receipt, what) ?? receiptError(receipt, what);
+      }
+      const scrolled = (receipt.result as { scrolled?: unknown } | undefined)?.scrolled;
+      return {
+        pageId, direction: input.direction, ...(located === undefined ? {} : { target: located.display }),
+        ...(typeof scrolled === "boolean" ? { scrolled } : {}), ...this.consequences(task, receipt)
+      };
     });
   }
 

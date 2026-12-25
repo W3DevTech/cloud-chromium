@@ -221,6 +221,18 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
       base::RepeatingCallback<void(BrowserWindowInterface* window, bool)>;
   void SetWakeHiddenSpaceCallback(WakeHiddenSpaceCallback callback);
 
+  // While an agent's action runs in a Space that is not on screen, its
+  // compositor stays awake: lists and animations need frames.
+  void SetAgentActing(BrowserWindowInterface* window, bool acting);
+
+  // Told which windows an agent holds. Their frames are answered also after
+  // they were hidden, which Wayland would otherwise not do.
+  void SetAgentDrawingCallback(WakeHiddenSpaceCallback callback);
+  void SetAgentDrawing(BrowserWindowInterface* window, bool held);
+  bool IsAgentDrawing(BrowserWindowInterface* window) const {
+    return agent_drawing_.contains(window);
+  }
+
   // Background thumbnail refresh (spaces layout spec §3): a hidden Space that
   // keeps rendering (agent/cloud) has its cached thumbnail re-captured at most
   // once per interval, straight from the still-live renderer surface. Ordinary
@@ -340,6 +352,12 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   int close_confirmation_count_ = 0;
   std::set<raw_ptr<BrowserWindowInterface>> closing_confirmations_;
   WakeHiddenSpaceCallback wake_callback_;
+  WakeHiddenSpaceCallback agent_drawing_callback_;
+  std::set<raw_ptr<BrowserWindowInterface>> agent_acting_;
+  // Set before the view that would be told existed.
+  std::set<raw_ptr<BrowserWindowInterface>> agent_drawing_;
+  // Parks a hidden Space's compositor again, unless an action runs there.
+  void Park(BrowserWindowInterface* window);
   NameLoader name_loader_;
   NameSaver name_saver_;
   // Set until startup has settled or the person chose a Space.

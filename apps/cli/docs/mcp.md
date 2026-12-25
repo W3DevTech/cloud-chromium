@@ -14,11 +14,13 @@ stderr.
 ## The browser on this computer (`mcp --local`)
 
 The server can drive the CloudChromium you are already running, with no control
-plane and no sign-in. It is for reading: an agent works in a Space of its own
-that opens in the background, loads pages there and reads them. The browser
-does not switch to it; you do, when you want to look. It cannot click or type
-yet. The browser and the MCP file speak protocol version 2 and ship together.
-Linux and macOS only.
+plane and no sign-in. An agent works in a Space of its own that opens in the
+background: it opens pages there, reads them, clicks, types, chooses, presses
+keys and scrolls, without asking you before any of it. The browser does not
+switch to it; you do, when you want to look, and Take over or Stop work at once.
+The browser and the MCP file speak protocol version 3 and ship together; a
+mismatch is refused with `BROWSER_VERSION`, which says which of the two to
+update. Linux and macOS only.
 
 ### Set it up without Bun
 
@@ -81,12 +83,46 @@ combined with `CLOUD_CHROME_COMMAND_URL`, `--space`, `--epoch` or
 | `profile_list` | Only on this connection. The profiles you let agents use, with their ids; `isDefault` marks what a task gets without a choice. Opens nothing. |
 | `task_create` | `name` is required (1 to 80 characters). `profile` (name or id) or `emptyProfile: true`, not both. |
 | `task_list`, `task_stop` | Work. `task_list` covers every name this server holds. `task_stop` leaves the Space open. |
-| `page_open`, `page_list`, `page_navigate`, `page_close`, `page_snapshot` | Work. Snapshots have no refs. |
+| `page_open`, `page_list`, `page_navigate`, `page_close`, `page_snapshot` | Work. Every line of a snapshot that can be named carries a ref (`[ref=e3]`), kept for the same element while the page stays. A value the browser keeps from agents reads `[hidden]`. |
+| `click`, `select_option` | By `ref` only: no CSS selector, no coordinates. A list is not opened on screen. |
+| `type` | By `ref`. Replaces the content; line breaks never press Enter. A date or time field takes its HTML value. `submit: true` presses Enter as a second command. |
+| `press_key` | `Enter`, `Tab`, `Shift+Tab`, `Space`, `Escape`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown`. Letters go through `type`. |
+| `scroll` | Only on this connection. `direction` (`up`, `down`, `left`, `right`) and optionally a `ref`, to scroll the box that holds it. |
 | `request_takeover` | `reason` (at most 200 characters) is shown to you in a small notice. It returns at once. |
 | `control_status` | With `waitSeconds` (0 to 25) it waits while you have control and answers when you hand back. |
 | `wait_for` | `text` only. The text must be within one element: text split by a link is not found. |
 | `resume_control` | Only reports. You give control back with Hand back in the browser. |
-| `click`, `type`, `select_option`, `press_key`, `screenshot`, `page_errors`, `dialog`, `wait_for` with `textGone`, `selector` or `networkIdle` | Refused with `UNSUPPORTED_ENDPOINT`; nothing is sent to the browser. |
+| `screenshot`, `page_errors`, `dialog`, `wait_for` with `textGone`, `selector` or `networkIdle` | Refused with `UNSUPPORTED_ENDPOINT`; nothing is sent to the browser. |
+
+An action is never repeated by the server. `OUTCOME_UNKNOWN`, `TOOL_TIMEOUT` and
+a `SESSION_ENDED` that says so mean that it may have happened: the agent has to
+look with `page_snapshot` first. Element errors are those of the other endpoints
+(`REF_UNKNOWN`, `REF_STALE`, `TARGET_DISABLED`, `TARGET_OBSCURED` and so on).
+The browser on this computer also refuses with:
+
+| Code | Meaning |
+| --- | --- |
+| `NOT_FOR_AGENTS` | An address or page closed to agents. |
+| `FILE_NEEDED` | The page asks for a file. Agents cannot choose files yet. |
+| `SECRET_IN_FORM` | The form holds a password you typed, so no agent text goes beside it. |
+| `WRONG_FIELD` | The field did not take the whole value and was emptied. |
+| `HTTP_SIGN_IN` | The browser's own sign-in box. The agent asks you to sign in. |
+| `NEW_TAB` | The page wanted to open a new tab, which a click cannot do yet. The address is given, for `page_open`. |
+| `POPUP_LIST` | The page wanted a list or picker of the browser's own. |
+| `PAGE_DIALOG` | An `alert` that was closed, or a `confirm` or `prompt` that was answered "no". |
+| `DOWNLOAD_REFUSED` | A download. Agents cannot download files yet. |
+| `OTHER_PROGRAM` | A link that opens another program, such as `mailto:`. The page stays. |
+| `TOO_MANY_PASSWORDS` | The site had more passwords typed into it than the browser can keep out of what the agent reads, so it is not read until a restart. |
+| `FOCUS_ELSEWHERE` | A key or scroll without `ref`, while the focus is in a frame of another site. |
+
+A sign-in the agent has no password for, a one-time code, a passkey, a picture
+puzzle and a file are still yours: it calls `request_takeover`. It cannot answer
+a JavaScript `confirm` dialog yet.
+
+A snapshot says which boxes are checked, what is selected, disabled, expanded,
+required or invalid, and where each link leads. When a page is still loading
+another one, the answer of an action or a look says so. What the browser refused
+after an action was already answered is told with the next look.
 
 Only `http`, `https` and `about:blank` addresses can be opened and read. A
 snapshot is cut at 2048 nodes, and at `maxLines` lines (default 400, up to
@@ -134,7 +170,10 @@ was still loading.
 ### Profiles
 
 Each of your profiles has a switch, "Agents can use this profile", off at first
-(Settings > Labs, under Local agents). Agents see the names of switched-on
+(Settings > Labs, under Local agents). With it on, an agent can act as you in
+that profile without asking: read, send, buy, delete and change settings on the
+sites you are signed in to. A profile that was switched on before agents could
+act does not get this by itself: you turn the new switch on. Agents see the names of switched-on
 profiles only, through `profile_list` and in the answer of `task_create`.
 
 | `task_create` | What the task gets |

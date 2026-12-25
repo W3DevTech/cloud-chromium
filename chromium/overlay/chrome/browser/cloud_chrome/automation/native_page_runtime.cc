@@ -997,14 +997,10 @@ void NativePageRuntime::ExecuteSnapshot(Profile* profile,
   }
   const base::TimeDelta timeout =
       std::min(kMaxSnapshotDuration, command.deadline - base::Time::Now());
-  snapshot_builder_.Request(
-      page.web_contents, kMaxSnapshotNodes, timeout,
-      SnapshotBuilder::CrossFramePolicy::kSameOriginDirectDescendants,
-      base::BindOnce(&NativePageRuntime::OnSnapshot, weak_factory_.GetWeakPtr(),
+  SnapshotBuilder::Callback taken = base::BindOnce(&NativePageRuntime::OnSnapshot, weak_factory_.GetWeakPtr(),
                      profile, std::move(command), std::move(principal_id),
-                     page.page_id, document_generation, std::move(callback)),
-      options_.truncate_large_snapshots ? SnapshotBuilder::Overflow::kTruncate
-                                        : SnapshotBuilder::Overflow::kFail);
+                     page.page_id, document_generation, std::move(callback));
+  TakeSnapshot(page.web_contents, timeout, std::move(taken));
 }
 
 void NativePageRuntime::ExecuteWait(Profile* profile,
@@ -1065,6 +1061,22 @@ void NativePageRuntime::ExecuteWait(Profile* profile,
            std::move(callback));
 }
 
+void NativePageRuntime::TakeSnapshot(content::WebContents* web_contents,
+                                     base::TimeDelta timeout,
+                                     SnapshotBuilder::Callback callback) {
+  if (options_.take_snapshot) {
+    options_.take_snapshot.Run(web_contents, kMaxSnapshotNodes,
+                               std::move(callback));
+    return;
+  }
+  snapshot_builder_.Request(
+      web_contents, kMaxSnapshotNodes, timeout,
+      SnapshotBuilder::CrossFramePolicy::kSameOriginDirectDescendants,
+      std::move(callback),
+      options_.truncate_large_snapshots ? SnapshotBuilder::Overflow::kTruncate
+                                        : SnapshotBuilder::Overflow::kFail);
+}
+
 void NativePageRuntime::PollWait(Profile* profile,
                                  ParsedCommand command,
                                  std::string principal_id,
@@ -1099,16 +1111,12 @@ void NativePageRuntime::PollWait(Profile* profile,
         "DEADLINE_EXCEEDED", "native page wait condition deadline expired")));
     return;
   }
-  snapshot_builder_.Request(
-      page.web_contents, kMaxSnapshotNodes, snapshot_timeout,
-      SnapshotBuilder::CrossFramePolicy::kSameOriginDirectDescendants,
-      base::BindOnce(&NativePageRuntime::OnWaitSnapshot,
+  SnapshotBuilder::Callback taken = base::BindOnce(&NativePageRuntime::OnWaitSnapshot,
                      weak_factory_.GetWeakPtr(), profile, std::move(command),
                      std::move(principal_id), std::move(page_id),
                      document_generation, std::move(expected_text),
-                     wait_deadline, std::move(callback)),
-      options_.truncate_large_snapshots ? SnapshotBuilder::Overflow::kTruncate
-                                        : SnapshotBuilder::Overflow::kFail);
+                     wait_deadline, std::move(callback));
+  TakeSnapshot(page.web_contents, snapshot_timeout, std::move(taken));
 }
 
 void NativePageRuntime::OnWaitSnapshot(Profile* profile,
@@ -1219,6 +1227,30 @@ void NativePageRuntime::OnSnapshot(Profile* profile,
     node_value.Set("name", node.name);
     node_value.Set("value", node.value);
     node_value.Set("childIds", std::move(children));
+    if (!node.agent_ref.empty()) {
+      node_value.Set("agentRef", node.agent_ref);
+      if (!node.checked.empty()) {
+        node_value.Set("checked", node.checked);
+      }
+      for (const auto& [name, set] :
+           {std::pair{"selected", node.selected},
+            std::pair{"disabled", node.disabled},
+            std::pair{"readonly", node.readonly},
+            std::pair{"required", node.required},
+            std::pair{"invalid", node.invalid}}) {
+        if (set) {
+          node_value.Set(name, true);
+        }
+      }
+      if (node.expanded) {
+        node_value.Set("expanded", *node.expanded);
+      }
+      // Only an address an agent could open, and only a whole one.
+      if (const GURL url(node.url);
+          url.SchemeIsHTTPOrHTTPS() && node.url.size() <= 2000) {
+        node_value.Set("href", node.url);
+      }
+    }
     nodes.Append(std::move(node_value));
   }
   base::DictValue snapshot_value;
