@@ -27,6 +27,8 @@
 #include "chrome/browser/cloud_chrome/automation/native_page_runtime.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_protocol.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_server.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_attributes_storage_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -45,10 +47,44 @@ class TabInterface;
 
 namespace cloud_chrome::local_agent {
 
-// The connection that lets programs of this user drive an agent Space in the
-// running browser. Off by default. It owns the sessions (one per connected
-// program), their Spaces and who is in control of them. UI thread.
-class LocalAgentService final : public BrowserCollectionObserver {
+// Why an agent needs the person, while it does.
+enum class NeedsPerson {
+  kNone,
+  // The agent asked them to take over (task.interrupt).
+  kAsked,
+  // A returning agent waits for them to press Hand back.
+  kContinue,
+};
+
+// A Space an agent made, for as long as its window is open.
+struct AgentSpaceState {
+  AgentSpaceState();
+  AgentSpaceState(const AgentSpaceState&);
+  AgentSpaceState& operator=(const AgentSpaceState&);
+  ~AgentSpaceState();
+
+  std::string space_id;
+  raw_ptr<BrowserWindowInterface> window = nullptr;
+  // The agent's name for it. The person may have given the Space another one:
+  // SpaceWindowSwitcher::GetName() has what is shown.
+  std::u16string name;
+  // The person's profile it is in. Empty: a temporary profile of its own.
+  base::FilePath shared_profile;
+  // An agent is connected to it, and that one is in control.
+  bool connected = false;
+  bool agent_controlled = false;
+  // The person has had it on screen.
+  bool visited = false;
+  NeedsPerson needs = NeedsPerson::kNone;
+  // What the agent said it needs, cleaned; only for kAsked. Untrusted.
+  std::u16string reason;
+};
+
+// The connection that lets programs of this user drive agent Spaces in the
+// running browser. Off by default. It owns the sessions (one per named task of
+// a connected program), the Spaces and who is in control of them. UI thread.
+class LocalAgentService final : public BrowserCollectionObserver,
+                                public ProfileAttributesStorageObserver {
  public:
   enum class Status { kOff, kStarting, kOn, kError };
 
@@ -63,7 +99,9 @@ class LocalAgentService final : public BrowserCollectionObserver {
     kBrowserQuit,
   };
 
-  static constexpr size_t kMaxSessions = 4;
+  static constexpr size_t kMaxSessions = 8;
+  // Agent-made Spaces open at once.
+  static constexpr size_t kMaxAgentSpaces = 12;
 
   LocalAgentService();
   LocalAgentService(const LocalAgentService&) = delete;
@@ -92,6 +130,11 @@ class LocalAgentService final : public BrowserCollectionObserver {
   void Stop(const std::string& session_id);
   void SetWatched(const std::string& session_id, bool watched);
 
+  std::optional<AgentSpaceState> GetAgentSpace(
+      const std::string& space_id) const;
+  // Connected agents that have a Space in the person's profile `path`.
+  size_t AgentsInProfile(const base::FilePath& path) const;
+
   // Page commands waiting behind a running one, over all sessions.
   size_t queued_commands_for_testing() const;
   // The windows of the agents' Spaces.
@@ -100,12 +143,44 @@ class LocalAgentService final : public BrowserCollectionObserver {
  private:
   struct Session;
   struct RunningCommand;
+  struct AgentSpace;
+  class ProfilePolicy;
+  class TabsLeaving;
 
   // BrowserCollectionObserver:
+  void OnBrowserCreated(BrowserWindowInterface* browser) override;
   void OnBrowserClosed(BrowserWindowInterface* browser) override;
 
+  // ProfileAttributesStorageObserver:
+  void OnProfileLocalAgentsAllowedChanged(
+      const base::FilePath& profile_path) override;
+  void OnProfileSigninRequiredChanged(
+      const base::FilePath& profile_path) override;
+  void OnProfileSupervisedUserIdChanged(
+      const base::FilePath& profile_path) override;
+  void OnProfileNameChanged(const base::FilePath& profile_path,
+                            const std::u16string& old_profile_name) override;
+
   void OnEnabledChanged();
-  void OnSharedProfileChanged();
+  void OnPolicyChanged();
+  // Turns on the switch of the profile chosen in the menu this replaces.
+  void MigrateSharedProfile();
+  // Follows the developer tools policy of a profile an agent has been in.
+  void WatchProfilePolicy(Profile* profile);
+  // A profile's availability may have changed.
+  void CheckProfile(const base::FilePath& profile_path);
+  // Ends the sessions in a profile agents may no longer use.
+  void RevokeProfile(const base::FilePath& profile_path);
+
+  // Follows which Space is on screen, once there is a switcher.
+  void WatchSpaces();
+  void OnSpacesChanged();
+  // See SpaceBrowserService::IsAgentOnly().
+  bool IsAgentOnly(BrowserWindowInterface* window) const;
+  bool MayRevealSpace(BrowserWindowInterface* window) const;
+  // The profile of a task that names none; unset: a new empty one.
+  std::optional<base::FilePath> DefaultProfile() const;
+  base::ListValue ProfileList() const;
   void StartServer();
   void StopServer();
   void OnServerStarted(uint64_t generation,
@@ -127,7 +202,27 @@ class LocalAgentService final : public BrowserCollectionObserver {
   void EndAll(EndReason reason);
 
   // The agent's Space.
-  void CreateSpace(Session& session, int connection_id);
+  void CreateSpace(Session& session,
+                   int connection_id,
+                   const std::string& body);
+  // Gives `window` to the session: a new Space, or `record`'s again. False
+  // when that cannot be done; nothing is left behind then but the window.
+  bool HoldSpace(Session& session,
+                 BrowserWindowInterface* window,
+                 AgentSpace* record);
+  // Answers the create request of a session that holds its Space.
+  void SpaceOpened(Session& session);
+  AgentSpace* FindAgentSpace(const std::string& space_id);
+  const AgentSpace* FindAgentSpace(const std::string& space_id) const;
+  const Session* FindHolder(const std::string& space_id) const;
+  Session* FindHolder(const std::string& space_id);
+  AgentSpaceState StateOf(const AgentSpace& record) const;
+  // Tells the browser's notices what `space_id` needs now. `handed_back`: the
+  // person answered.
+  void TellNeeds(const std::string& space_id, bool handed_back = false);
+  void SetNeeds(Session& session, NeedsPerson needs, std::u16string reason);
+  // The Space may not be used again before the person presses Hand back.
+  void RequireHandBack(AgentSpace& record);
   // `own_profile`: the profile was made for this attempt, so it is thrown away
   // when the attempt fails. Said by the caller, never guessed from the session,
   // which may be gone by now.
@@ -158,7 +253,15 @@ class LocalAgentService final : public BrowserCollectionObserver {
                          int connection_id,
                          const base::DictValue& body);
   void AnswerHeldView(const std::string& session_id, int connection_id);
-  void UpdateSpaceName(Session& session);
+  // The tab left the agent's window: it is not the agent's to see again before
+  // the next Hand back, also if the person brings it back.
+  void Forget(const std::string& space_id, content::WebContents* contents);
+  // The tab is the agent's to see from now on, and so are those it opens.
+  void Know(Session& session, content::WebContents* contents);
+  void OnPageOpened(const std::string& session_id,
+                    content::WebContents* contents);
+  bool HasReadablePage(const Session& session) const;
+  std::u16string ProfileName(const base::FilePath& shared_profile) const;
 
   // Commands.
   void HandleCommand(Session& session,
@@ -209,6 +312,16 @@ class LocalAgentService final : public BrowserCollectionObserver {
   std::string error_;
   base::FilePath socket_path_;
   std::map<std::string, std::unique_ptr<Session>> sessions_;
+  // Of the loaded profiles agents have been in, by path.
+  std::map<base::FilePath, std::unique_ptr<ProfilePolicy>> profile_policies_;
+  // By space id. In memory only: nothing matches after a restart.
+  std::map<std::string, std::unique_ptr<AgentSpace>> agent_spaces_;
+  // The profiles of the person's Spaces, the one last on screen first.
+  std::vector<base::FilePath> used_profiles_;
+  base::CallbackListSubscription spaces_subscription_;
+  base::ScopedObservation<ProfileAttributesStorage,
+                          ProfileAttributesStorageObserver>
+      profiles_observation_{this};
   uint64_t next_attempt_ = 0;
   base::RepeatingClosureList changed_callbacks_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>

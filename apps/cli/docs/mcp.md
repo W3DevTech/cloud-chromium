@@ -14,8 +14,10 @@ stderr.
 ## The browser on this computer (`mcp --local`)
 
 The server can drive the CloudChromium you are already running, with no control
-plane and no sign-in. It is for reading: an agent opens a new Space in your
-window, loads pages there and reads them. It cannot click or type yet.
+plane and no sign-in. It is for reading: an agent works in a Space of its own
+that opens in the background, loads pages there and reads them. The browser
+does not switch to it; you do, when you want to look. It cannot click or type
+yet. The browser and the MCP file speak protocol version 2 and ship together.
 Linux and macOS only.
 
 ### Set it up without Bun
@@ -76,8 +78,12 @@ combined with `CLOUD_CHROME_COMMAND_URL`, `--space`, `--epoch` or
 
 | Tool | On this connection |
 | --- | --- |
-| `task_create`, `task_list`, `task_stop` | Work. `task_stop` leaves the Space open. |
-| `page_open`, `page_list`, `page_navigate`, `page_close`, `page_snapshot`, `control_status`, `request_takeover` | Work. Snapshots have no refs. |
+| `profile_list` | Only on this connection. The profiles you let agents use, with their ids; `isDefault` marks what a task gets without a choice. Opens nothing. |
+| `task_create` | `name` is required (1 to 80 characters). `profile` (name or id) or `emptyProfile: true`, not both. |
+| `task_list`, `task_stop` | Work. `task_list` covers every name this server holds. `task_stop` leaves the Space open. |
+| `page_open`, `page_list`, `page_navigate`, `page_close`, `page_snapshot` | Work. Snapshots have no refs. |
+| `request_takeover` | `reason` (at most 200 characters) is shown to you in a small notice. It returns at once. |
+| `control_status` | With `waitSeconds` (0 to 25) it waits while you have control and answers when you hand back. |
 | `wait_for` | `text` only. The text must be within one element: text split by a link is not found. |
 | `resume_control` | Only reports. You give control back with Hand back in the browser. |
 | `click`, `type`, `select_option`, `press_key`, `screenshot`, `page_errors`, `dialog`, `wait_for` with `textGone`, `selector` or `networkIdle` | Refused with `UNSUPPORTED_ENDPOINT`; nothing is sent to the browser. |
@@ -94,18 +100,65 @@ pages still work, and you can press Take over to close the dialog.
 
 ### Sessions
 
-The first `task_create` opens a session and the Space. The session ends when
-you press Stop, close the agent's Space, turn the setting off or quit the
-browser, when the last task finishes, or when the agent program exits. After
-that, page tools fail with `SESSION_ENDED` and the reason; `task_create` starts
-a new session with a new Space. If you press Take over, page tools fail with
-`PERSON_IN_CONTROL` until you press Hand back, and then the agent has to take a
-new snapshot first, unless there is no page it could look at. Take over also
-stops a page the agent was still loading.
+Every agent Space has a name, given to `task_create`. The server holds one
+session, one Space, per name, so one agent can work on several names at once.
+Names match without regard to case and extra spaces. The same name goes on in
+the same Space for as long as that Space is open, also for a later agent
+program. Nothing is remembered across a browser restart.
+
+What `task_create` does with a name that has an open Space:
+
+| The Space | Result |
+| --- | --- |
+| Its agent finished or went away, and you did not use it since | Continues at once. The answer lists the open pages, which belong to the task. Take a `page_snapshot` first. |
+| You used it (clicked, typed, loaded an address, added a tab), pressed Stop, had control when the agent left, or turned the connection off in between | The call succeeds with `control: "human"`. The agent sees nothing of the Space until you open it and press **Hand back**. |
+| Another running agent holds it | `NAME_IN_USE` |
+| It is in another profile than the one asked for | `NAME_IN_OTHER_PROFILE` |
+
+After a wait for Hand back the tabs are not the task's: `page_snapshot` once,
+then `page_list`, then `page_snapshot` with `pageId` and `adopt: true`.
+
+A session ends when you press Stop, close the agent's Space, turn the setting or
+the profile's switch off or quit the browser, when its last task finishes, or
+when the agent program exits. Page tools then fail with `SESSION_ENDED` and the
+reason. Other names go on.
+
+When the agent needs you it calls `request_takeover` with a reason; the browser
+shows a notice and does not switch. Open the Space, do the step and press **Hand
+back**. The agent waits with `control_status` and `waitSeconds`, or ends its
+turn. If you press Take over yourself, page tools fail with `PERSON_IN_CONTROL`
+until you press Hand back, and then the agent has to take a new snapshot first,
+unless there is no page it could look at. Take over also stops a page the agent
+was still loading.
+
+### Profiles
+
+Each of your profiles has a switch, "Agents can use this profile", off at first
+(Settings > Labs, under Local agents). Agents see the names of switched-on
+profiles only, through `profile_list` and in the answer of `task_create`.
+
+| `task_create` | What the task gets |
+| --- | --- |
+| Name of an open agent Space, no profile | That Space, in its profile |
+| `profile` | That profile, or `PROFILE_NOT_AVAILABLE`. Never another one instead. |
+| `emptyProfile: true` | A new empty profile without sign-ins |
+| Neither, no profile on | A new empty profile |
+| Neither, one or more on | The only one, or the one you used last; the answer says which |
+
+The empty profile is deleted when you close its Space. In one of your profiles
+the agent is signed in as you: what it opens goes into that profile's history,
+and a sign-in you make there stays in the profile. While an agent has control,
+downloads and site permissions are refused, and a page cannot start another
+program (also one you once allowed the site to open); they work once you take
+over. The same holds in an agent Space you have never opened, also after the
+agent has finished or left. Tasks
+in one profile share its cookies and settings. An agent Space in your own
+profile does not come back after a browser restart.
 
 While the setting is on, any program running under your account can use the
-connection. A new Space starts signed out unless you chose in Settings to share
-one of your profiles.
+connection.
+
+macOS and a screen reader have not been tested.
 
 ## Connect
 
@@ -376,6 +429,15 @@ server gives it three things:
 - `No running CloudChromium accepts local agents`: open the browser, turn the
   setting on, and run the agent as the same user.
 - `BROWSER_VERSION`: update the browser and the MCP file so that they match.
+- `NAME_IN_USE`: another running agent holds the name. Use another one, or wait
+  until it has finished.
+- `NAME_IN_OTHER_PROFILE`: the name is open in another profile. Leave `profile`
+  and `emptyProfile` out, or use another name.
+- `NAME_NOT_AVAILABLE`: the Space of the name is in a profile whose switch is
+  off. Use another name, or turn the switch on and press Hand back.
+- `PROFILE_NOT_AVAILABLE`: call `profile_list`; only you can turn a profile on,
+  in Settings > Labs. `PROFILE_AMBIGUOUS`: two have that name, use the id.
+- `TOO_MANY_SPACES`: 12 agent Spaces are open. Close some.
 - `mcp: ... is required`: set `CLOUD_CHROME_COMMAND_URL` and a credential. The
   process exits with code 2 and explains on stderr.
 - `ENDPOINT_UNAUTHORIZED`: the session or token expired; sign in again.

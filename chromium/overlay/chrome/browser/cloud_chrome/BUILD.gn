@@ -202,6 +202,8 @@ source_set("agent_control") {
     "agent_control/agent_control_service.h",
     "agent_control/agent_control_session.cc",
     "agent_control/agent_control_session.h",
+    "agent_control/agent_notices.cc",
+    "agent_control/agent_notices.h",
     "agent_control/control_presentation.cc",
     "agent_control/control_presentation.h",
     "agent_control/control_view.cc",
@@ -454,6 +456,7 @@ source_set("spaces") {
   deps = [
     ":cloud_browsing",
     "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
     "//chrome/browser/lifetime",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles/keep_alive",
@@ -513,7 +516,10 @@ source_set("local_agent_transport") {
     "//net",
     "//url",
   ]
-  deps = [ "//crypto" ]
+  deps = [
+    "//base:i18n",
+    "//crypto",
+  ]
   if (is_linux || is_mac) {
     sources += [
       "local_agent/local_agent_protocol.cc",
@@ -549,8 +555,11 @@ source_set("local_agent") {
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles/keep_alive",
     "//chrome/browser/tab_list",
+    "//chrome/browser/ui/browser_window:create_browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common:constants",
     "//chrome/common:non_code_constants",
+    "//third_party/blink/public/common",
     "//components/policy/core/common:common_constants",
     "//components/tabs:public",
     "//components/version_info",
@@ -561,6 +570,8 @@ source_set("local_agent") {
   ]
   if (is_linux || is_mac) {
     sources += [
+      "local_agent/agent_space_watcher.cc",
+      "local_agent/agent_space_watcher.h",
       "local_agent/local_agent_control_backend.cc",
       "local_agent/local_agent_control_backend.h",
       "local_agent/local_agent_profile.cc",
@@ -757,6 +768,7 @@ if (!is_android) {
       "spaces/space_browser_service_unittest.cc",
       "spaces/space_control_lease_unittest.cc",
       "agent_control/agent_control_session_unittest.cc",
+      "agent_control/agent_notices_unittest.cc",
       "agent_control/control_presentation_unittest.cc",
       "agent_control/control_view_tracker_unittest.cc",
       "agent_control/control_view_unittest.cc",
@@ -819,6 +831,7 @@ if (!is_android) {
     sources = [
       "agent_control/agent_control_client_unittest.cc",
       "agent_control/agent_control_session_unittest.cc",
+      "agent_control/agent_notices_unittest.cc",
       "agent_control/control_presentation_unittest.cc",
       "agent_control/control_view_tracker_unittest.cc",
       "agent_control/control_view_unittest.cc",
@@ -974,6 +987,8 @@ if (!is_android) {
         "sync/cloud_tab_sync_browsertest.cc",
         "update/cloud_update_browsertest.cc",
         "local_agent/local_agent_browsertest.cc",
+        "local_agent/local_agent_browsertest_base.h",
+        "//chrome/browser/ui/views/cloud_chrome/agent_notice_browsertest.cc",
       ]
     }
     if (is_linux) {

@@ -310,7 +310,7 @@ void SpaceSetup::CreateWindowIn(Profile* profile) {
   }
   // Behind the onboarding window a new Space stays hidden until that closes.
   SpaceService()->window_switcher()->CreateSpace(
-      profile, std::move(done), /*show=*/!OnboardingHost::Get());
+      profile, std::move(done), {.show = !OnboardingHost::Get()});
 }
 
 void SpaceSetup::OnWindowCreated(BrowserWindowInterface* window) {

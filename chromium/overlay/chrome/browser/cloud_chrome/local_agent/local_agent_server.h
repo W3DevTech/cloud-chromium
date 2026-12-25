@@ -42,12 +42,14 @@ class LocalAgentServer final : public net::HttpServer::Delegate {
     kRuntime,
     kControlView,
     kCommands,
+    // The profiles agents may use; needs no session, like /local/v1/info.
+    kProfiles,
   };
 
   struct Request {
     int connection_id = 0;
     Route route = Route::kSession;
-    // The bearer token; empty only for kSession.
+    // The bearer token; empty only for kSession and kProfiles.
     std::string token;
     std::string body;
   };

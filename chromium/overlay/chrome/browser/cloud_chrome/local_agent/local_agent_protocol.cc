@@ -12,9 +12,13 @@
 #include <utility>
 #include <vector>
 
+#include "base/i18n/case_conversion.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "crypto/sha2.h"
 
 namespace cloud_chrome::local_agent {
 
@@ -23,6 +27,7 @@ namespace {
 constexpr size_t kMaxIdBytes = 256;
 constexpr size_t kMaxRequestIdBytes = 128;
 constexpr size_t kMaxClientNameCharacters = 80;
+constexpr size_t kProfileIdBytes = 4;
 
 HttpError Invalid(std::string message) {
   return {
@@ -106,7 +111,11 @@ base::expected<SessionRequest, HttpError> ParseSessionRequest(
   }
   if (*version != kProtocolVersion) {
     return base::unexpected(HttpError{426, "UNSUPPORTED_PROTOCOL",
-                                      "This browser speaks version 1."});
+                                      base::StrCat(
+                                          {"This browser speaks version ",
+                                           base::NumberToString(
+                                               kProtocolVersion),
+                                           "."})});
   }
   SessionRequest request;
   const std::optional<uint64_t> pid = ReadUnsigned(*dict, "clientPid");
@@ -119,6 +128,69 @@ base::expected<SessionRequest, HttpError> ParseSessionRequest(
   }
   request.client_pid = static_cast<int>(*pid);
   return request;
+}
+
+base::expected<TaskName, HttpError> ParseName(std::string_view utf8) {
+  const HttpError invalid{.status = 400,
+                          .code = "INVALID_NAME",
+                          .message = "Give the task a name of 1 to 80 "
+                                     "characters."};
+  if (CountCharacters(utf8) > kMaxNameCharacters) {
+    return base::unexpected(invalid);
+  }
+  TaskName name;
+  name.shown = agent_control::SanitizeDisplayText(utf8, kMaxNameCharacters);
+  if (name.shown.empty()) {
+    return base::unexpected(invalid);
+  }
+  name.key = base::i18n::FoldCase(name.shown);
+  return name;
+}
+
+CreateRequest::CreateRequest() = default;
+CreateRequest::CreateRequest(const CreateRequest&) = default;
+CreateRequest& CreateRequest::operator=(const CreateRequest&) = default;
+CreateRequest::~CreateRequest() = default;
+
+base::expected<CreateRequest, HttpError> ParseCreateRequest(
+    std::string_view body) {
+  const std::optional<base::DictValue> dict = ReadBody(body);
+  if (!dict) {
+    return base::unexpected(Invalid("The body must be a JSON object."));
+  }
+  CreateRequest request;
+  const std::string* name = nullptr;
+  for (const auto [key, value] : *dict) {
+    if (key == "name" && value.is_string()) {
+      name = &value.GetString();
+    } else if (key == "profile" && value.is_string()) {
+      request.profile = value.GetString();
+    } else if (key == "emptyProfile" && value.is_bool() && value.GetBool()) {
+      request.empty_profile = true;
+    } else {
+      return base::unexpected(Invalid(
+          "The body takes name, and either profile or \"emptyProfile\": "
+          "true."));
+    }
+  }
+  if (request.profile && request.empty_profile) {
+    return base::unexpected(
+        Invalid("Give profile or emptyProfile, not both."));
+  }
+  auto parsed = ParseName(name ? std::string_view(*name) : std::string_view());
+  if (!parsed.has_value()) {
+    return base::unexpected(parsed.error());
+  }
+  request.name = *std::move(parsed);
+  return request;
+}
+
+std::string ProfileId(std::string_view user_data_dir,
+                      std::string_view base_name) {
+  const std::string hash = crypto::SHA256HashString(
+      base::StrCat({user_data_dir, "\n", base_name}));
+  return "p-" + base::HexEncodeLower(
+                    base::as_byte_span(hash).first(kProfileIdBytes));
 }
 
 Command::Command() = default;
@@ -205,6 +277,11 @@ Admission Admit(std::string_view method,
   const bool ends_or_reads_task =
       method == "task.get" || method == "task.list" ||
       method == "task.finish" || method == "task.cancel";
+  // Naming the work touches no page: a returning agent may do it while the
+  // person has the Space and right after they hand it back.
+  if (method == "task.create" && phase != agent_control::Phase::kAgent) {
+    return Admission::kAllow;
+  }
   if (phase == agent_control::Phase::kPerson) {
     // These stay usable whatever epoch the agent last saw.
     return ends_or_reads_task ? Admission::kAllow : Admission::kPersonInControl;

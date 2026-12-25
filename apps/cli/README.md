@@ -182,5 +182,8 @@ To use the browser running on this computer instead, with no endpoint or
 sign-in, turn on Settings > Labs > "Let agents on this computer use the
 browser" and run `mcp --local`. Without Bun, build one Node file with
 `bun run build:mcp` and register `node dist/cloudchromium-mcp.mjs mcp --local`.
-It opens and reads pages in a new Space; it cannot click or type yet. See
+Each named task gets a Space that opens in the background; the same name goes on
+in it. The Space starts signed out unless you switched a profile on under
+"Profiles agents can use". It opens and reads pages; it cannot click or type
+yet. Checked on Linux only. See
 [docs/mcp.md](docs/mcp.md#the-browser-on-this-computer-mcp---local).

@@ -22,6 +22,7 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/image/image_skia.h"
 
 class BrowserWindowInterface;
@@ -106,12 +107,37 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   // that is not a Space or is already visible.
   void SwitchTo(BrowserWindowInterface* target);
 
+  struct CreateOptions {
+    // False: the window stays hidden until it is switched to. Onboarding does
+    // this for the person's own Spaces, which session restore keeps.
+    bool show = true;
+    // The window is an agent's, which the person may never look at: it is not
+    // shown whatever `show` says, takes no focus, is not part of session
+    // restore and is marked so (see WasOpenedHidden()).
+    bool for_agent = false;
+    // The frame of an agent's window, so that its pages have a size.
+    gfx::Rect bounds;
+  };
+
   // Opens a new Space window for `profile` with one new tab and switches to
-  // it, or with `show` false leaves it hidden until it is switched to.
-  // `callback` receives the window, or null on failure.
+  // it, unless `options` say not to show it. `callback` receives the window,
+  // or null on failure.
   void CreateSpace(Profile* profile,
                    CreateCallback callback,
-                   bool show = true);
+                   CreateOptions options);
+  void CreateSpace(Profile* profile, CreateCallback callback) {
+    CreateSpace(profile, std::move(callback), CreateOptions());
+  }
+
+  // Whether `window` was opened for an agent, without being shown. Set before
+  // its first tab and never cleared.
+  bool WasOpenedHidden(BrowserWindowInterface* window) const;
+
+  // Says whether a hidden Space may be shown by itself, when the Space on
+  // screen closes. Without it every Space may.
+  using AutoRevealCallback =
+      base::RepeatingCallback<bool(BrowserWindowInterface*)>;
+  void SetAutoRevealCallback(AutoRevealCallback callback);
 
   // Closes a Space window (and its tabs). Closing the visible Space reveals the
   // most recently used remaining one.
@@ -241,6 +267,7 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
     // when the window is adopted again. A window activation reported while it
     // is set belongs to the hidden window and is stale.
     bool hidden_by_adopt = false;
+    bool opened_hidden = false;
     // Capture holds on the tabs of a hidden, kept-live Space.
     std::map<content::WebContents*, base::ScopedClosureRunner> live_holds;
     // Background thumbnail refresh bookkeeping (spaces layout spec §3).
@@ -302,6 +329,7 @@ class SpaceWindowSwitcher : public BrowserCollectionObserver {
   WillHideCallback will_hide_callback_;
   base::RepeatingCallback<bool()> adoption_veto_;
   KeepLiveCallback keep_live_;
+  AutoRevealCallback auto_reveal_;
   // Picks up tabs opened in a kept-live Space while it is hidden.
   base::RepeatingTimer keep_live_timer_;
   base::TimeDelta thumbnail_refresh_interval_ = kSpaceThumbnailRefreshInterval;

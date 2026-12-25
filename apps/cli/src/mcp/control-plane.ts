@@ -48,10 +48,12 @@ export class ControlPlane {
    * `undefined` when this endpoint has none: only the product gateway
    * (/product/commands) offers it, the operator endpoint does not.
    */
-  async controlView(spaceId: string, signal?: AbortSignal): Promise<ControlView | undefined> {
+  async controlView(
+    spaceId: string, signal?: AbortSignal, hold?: { sinceSequence: number; waitMs: number }
+  ): Promise<ControlView | undefined> {
     if (!this.views.supported) return undefined;
     try {
-      return (await this.views.read(spaceId, signal === undefined ? {} : { signal })).controlView;
+      return (await this.views.read(spaceId, { ...hold, ...(signal === undefined ? {} : { signal }) })).controlView;
     } catch (error) {
       if (error instanceof HttpCommandTransportError && [404, 405, 501].includes(error.status)) return undefined;
       throw error;

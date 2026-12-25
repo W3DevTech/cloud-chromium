@@ -2,12 +2,14 @@
 //
 //   bun tests/integration/local-agent-e2e.ts
 //     Starts its own browser: a throwaway profile and XDG_RUNTIME_DIR on a private Xvfb, with local agents on.
+//     That profile directory has a second profile, "Work", with "Agents can use this profile" on, to check
+//     continuing a name with a second MCP process and choosing a profile.
 //     Needs Xvfb. The browser is CLOUD_CHROME_TEST_CHROME_BINARY, or the Linux release build.
 //
 //   bun tests/integration/local-agent-e2e.ts --browser <id>
 //     Points at a browser that is already running with local agents on (the id is in its socket name,
 //     agent-<id>.sock; XDG_RUNTIME_DIR says where to look). It opens a Space in that browser and leaves it
-//     there. It starts no browser, stops nothing and takes no picture.
+//     there. It asks for empty profiles only, starts no browser, stops nothing and takes no picture.
 //
 // CLOUD_CHROME_TEST_NODE names the Node binary (default /usr/bin/node). Only processes started here are stopped.
 import assert from "node:assert/strict";
@@ -65,7 +67,11 @@ async function startBrowser(): Promise<{ id: string; browser: ChildProcess; prof
   await mkdir(profile);
   await mkdir(runtime, { mode: 0o700 });
   await mkdir(home);
-  await writeFile(join(profile, "Local State"), JSON.stringify({ cloud_chrome: { local_agent_enabled: true } }));
+  await mkdir(join(profile, "Profile 1"));
+  await writeFile(join(profile, "Local State"), JSON.stringify({
+    cloud_chrome: { local_agent_enabled: true },
+    profile: { info_cache: { "Profile 1": { name: "Work", cloud_chrome_local_agents_allowed: true } } }
+  }));
 
   const xvfb = spawn("Xvfb", ["-displayfd", "1", "-screen", "0", "1400x900x24", "-nolisten", "tcp"], { stdio: ["ignore", "pipe", "ignore"] });
   started.push(xvfb);
@@ -112,9 +118,13 @@ try {
     ...(process.env.XDG_RUNTIME_DIR === undefined ? {} : { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR })
   };
 
-  client = new Client({ name: "local-agent-e2e", version: "1" });
   // --browser always: discovery also looks in /run/user/<uid>, where another browser of this account may listen.
-  await client.connect(new StdioClientTransport({ command: node, args: [bundle, "mcp", "--local", "--browser", id], env, stderr: "inherit" }));
+  const connect = async () => {
+    const made = new Client({ name: "local-agent-e2e", version: "1" });
+    await made.connect(new StdioClientTransport({ command: node, args: [bundle, "mcp", "--local", "--browser", id], env, stderr: "inherit" }));
+    return made;
+  };
+  client = await connect();
 
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const result = await client!.callTool({ name, arguments: args });
@@ -132,7 +142,10 @@ try {
   };
 
   const url = "http://127.0.0.1:" + web.port + "/";
-  await ok("task_create", { name: "Read the fixture" });
+  // A name of this run, so that an attached browser has no Space of it yet.
+  const name = "Read the fixture " + process.pid;
+  const first = await ok("task_create", { name, emptyProfile: true });
+  assert(first.includes("started in a new Space") && first.includes("empty profile"), first);
   passed("task_create opened a Space");
   // Straight after task_create, while the Space's first tab is still opening its own page.
   const slow = await ok("page_open", { url: url + "slow" });
@@ -160,11 +173,34 @@ try {
 
   await ok("task_stop");
   passed("task_stop finished the task");
+  // A second agent program goes on in the same Space under the same name.
+  await client.close();
+  client = await connect();
+  const continued = await ok("task_create", { name });
+  assert(continued.includes("continues in its open Space"), continued);
+  await ok("page_snapshot");
+  passed("a second MCP process continued in the Space of the name");
+  await ok("task_stop");
   // The browser is still there, and a new task gets a Space of its own.
   if (own !== undefined) assert(own.browser.exitCode === null, "The browser exited at task_stop");
-  await ok("task_create", { name: "Second look" });
+  await ok("task_create", { name: "Second look " + process.pid, emptyProfile: true });
   await ok("page_open", { url });
   passed("a new task works after the first one ended");
+
+  if (own !== undefined) {
+    const listed = await ok("profile_list");
+    assert(/Profiles you may use: Work \(p-[0-9a-f]{8}, default\)/.test(listed), listed);
+    passed("profile_list names the profile that is on");
+    const work = await ok("task_create", { name: "In Work", profile: "Work" });
+    assert(work.includes("the user's profile \"Work\""), work);
+    await ok("page_open", { url });
+    await ok("page_snapshot");
+    passed("a task runs in a profile chosen by name");
+    const signedOut = await ok("task_create", { name: "Signed out", emptyProfile: true });
+    assert(signedOut.includes("empty profile"), signedOut);
+    await refused("task_create", { name: "In Work", emptyProfile: true }, "NAME_IN_OTHER_PROFILE");
+    passed("emptyProfile gives a task without sign-ins");
+  }
 
   if (own === undefined) {
     await ok("task_stop");
@@ -173,7 +209,7 @@ try {
     await stop(own.browser);
     const text = await refused("page_open", { url }, "SESSION_ENDED");
     assert(text.includes("The browser was closed."), text);
-    await refused("task_create", {}, "BROWSER_UNREACHABLE");
+    await refused("task_create", { name }, "BROWSER_UNREACHABLE");
     const left = spawnSync("pgrep", ["-f", "--", "--user-data-dir=" + own.profile], { encoding: "utf8" }).stdout.trim();
     assert.equal(left, "", "Browser processes are left or were started: " + left);
     passed("a closed browser is reported and none is started");

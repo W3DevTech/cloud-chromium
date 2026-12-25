@@ -32,6 +32,7 @@
 #include "net/http/http_status_code.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/base_window.h"
+#include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/gfx/geometry/size_conversions.h"
 #include "url/gurl.h"
 
@@ -516,25 +517,52 @@ void SpaceWindowSwitcher::EnforceSingleVisibleSpace(bool restore_finished) {
   }
 }
 
+bool SpaceWindowSwitcher::WasOpenedHidden(
+    BrowserWindowInterface* window) const {
+  auto it = state_.find(window);
+  return it != state_.end() && it->second.opened_hidden;
+}
+
+void SpaceWindowSwitcher::SetAutoRevealCallback(AutoRevealCallback callback) {
+  auto_reveal_ = std::move(callback);
+}
+
 void SpaceWindowSwitcher::CreateSpace(Profile* profile,
                                       CreateCallback callback,
-                                      bool show) {
+                                      CreateOptions options) {
   if (!profile || !IsSpaceLayoutEnabled(profile)) {
     if (callback) {
       std::move(callback).Run(nullptr);
     }
     return;
   }
-  BrowserWindowCreateParams create_params(*profile,
-                                           /*from_user_gesture=*/true);
+  const bool show = options.show && !options.for_agent;
+  BrowserWindowCreateParams create_params(
+      *profile, /*from_user_gesture=*/!options.for_agent);
   create_params.should_trigger_session_restore = false;
+  if (options.for_agent) {
+    // Restoring it would replace the session the person left in this profile
+    // and bring back a window they may never have seen.
+    create_params.omit_from_session_restore = true;
+    create_params.initial_bounds = options.bounds;
+    create_params.initial_show_state = ui::mojom::WindowShowState::kNormal;
+  }
   CreateBrowserWindow(
       std::move(create_params),
       base::BindOnce(
           [](base::WeakPtr<SpaceWindowSwitcher> switcher,
-             CreateCallback callback, bool show,
+             CreateCallback callback, bool show, bool for_agent,
              BrowserWindowInterface* window) {
             if (switcher && window) {
+              if (for_agent) {
+                // Before the first tab, which others look at.
+                switcher->Track(window);
+                SpaceState& state = switcher->state_[window];
+                state.opened_hidden = true;
+                // An activation reported for it is stale, as for a window
+                // that Adopt() hid.
+                state.hidden_by_adopt = true;
+              }
               if (TabListInterface* tab_list =
                       TabListInterface::From(window);
                   tab_list && tab_list->GetTabCount() == 0) {
@@ -551,7 +579,8 @@ void SpaceWindowSwitcher::CreateSpace(Profile* profile,
               std::move(callback).Run(switcher ? window : nullptr);
             }
           },
-          weak_ptr_factory_.GetWeakPtr(), std::move(callback), show));
+          weak_ptr_factory_.GetWeakPtr(), std::move(callback), show,
+          options.for_agent));
 }
 
 void SpaceWindowSwitcher::CloseSpace(BrowserWindowInterface* window) {
@@ -764,7 +793,8 @@ void SpaceWindowSwitcher::OnBrowserClosed(BrowserWindowInterface* browser) {
   const gfx::Rect frame =
       browser->GetWindow() ? browser->GetWindow()->GetBounds() : gfx::Rect();
   for (BrowserWindowInterface* window : GetSpacesByRecency()) {
-    if (window->IsDeleteScheduled() || !window->GetWindow()) {
+    if (window->IsDeleteScheduled() || !window->GetWindow() ||
+        (auto_reveal_ && !auto_reveal_.Run(window))) {
       continue;
     }
     base::AutoReset<bool> switching(&switching_, true);

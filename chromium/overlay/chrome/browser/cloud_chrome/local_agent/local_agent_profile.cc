@@ -7,15 +7,22 @@
 #include <memory>
 
 #include "base/functional/callback_helpers.h"
+#include "base/path_service.h"
+#include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/cloud_chrome/agent_control/control_view.h"
+#include "chrome/browser/cloud_chrome/local_agent/local_agent_protocol.h"
 #include "chrome/browser/profiles/delete_profile_helper.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/common/chrome_paths.h"
+#include "chrome/common/pref_names.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
 
@@ -27,22 +34,67 @@ ProfileManager* Manager() {
   return g_browser_process ? g_browser_process->profile_manager() : nullptr;
 }
 
-ProfileAttributesEntry* FindShareable(const std::string& base_name) {
+// The entry of an ordinary profile of the user's: not guest, system, hidden or
+// ephemeral.
+ProfileAttributesEntry* FindOrdinary(const base::FilePath& path) {
   ProfileManager* manager = Manager();
-  if (!manager || base_name.empty()) {
+  if (!manager || path.empty() ||
+      path == ProfileManager::GetGuestProfilePath() ||
+      path == ProfileManager::GetSystemProfilePath()) {
     return nullptr;
   }
-  for (ProfileAttributesEntry* entry :
-       manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
-    if (!entry->IsOmitted() &&
-        entry->GetPath().BaseName().AsUTF8Unsafe() == base_name) {
-      return entry;
-    }
-  }
-  return nullptr;
+  ProfileAttributesEntry* entry =
+      manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path);
+  return entry && !entry->IsOmitted() && !entry->IsEphemeral() ? entry
+                                                               : nullptr;
 }
 
 }  // namespace
+
+bool IsForbiddenByProfilePolicy(Profile* profile) {
+  // DeveloperToolsAvailability = 2, "disallowed".
+  return profile &&
+         profile->GetPrefs()->GetInteger(prefs::kDevToolsAvailability) == 2;
+}
+
+bool IsAvailable(const base::FilePath& path) {
+  const ProfileAttributesEntry* entry = FindOrdinary(path);
+  if (!entry || !entry->AreLocalAgentsAllowed() || entry->IsSigninRequired() ||
+      entry->IsSupervised() || IsProfileDirectoryMarkedForDeletion(path)) {
+    return false;
+  }
+  // RemoteDebuggingAllowed = false says the same for every profile.
+  const PrefService* local_state = g_browser_process->local_state();
+  if (!local_state ||
+      !local_state->GetBoolean(prefs::kDevToolsRemoteDebuggingAllowed)) {
+    return false;
+  }
+  return !IsForbiddenByProfilePolicy(Manager()->GetProfileByPath(path));
+}
+
+std::vector<AvailableProfile> ListAvailableProfiles() {
+  std::vector<AvailableProfile> profiles;
+  ProfileManager* manager = Manager();
+  if (!manager) {
+    return profiles;
+  }
+  base::FilePath user_data_dir;
+  base::PathService::Get(chrome::DIR_USER_DATA, &user_data_dir);
+  for (ProfileAttributesEntry* entry :
+       manager->GetProfileAttributesStorage()
+           .GetAllProfilesAttributesSortedForDisplay()) {
+    const base::FilePath path = entry->GetPath();
+    if (!IsAvailable(path)) {
+      continue;
+    }
+    profiles.push_back(
+        {.path = path,
+         .id = ProfileId(user_data_dir.value(), path.BaseName().AsUTF8Unsafe()),
+         .name = agent_control::SanitizeDisplayText(
+             base::UTF16ToUTF8(entry->GetName()), kMaxNameCharacters)});
+  }
+  return profiles;
+}
 
 void CreateAgentProfile(ProfileCallback callback) {
   ProfileManager::CreateMultiProfileAsync(
@@ -80,38 +132,50 @@ void DeleteUnusedAgentProfile(Profile* profile) {
   }
 }
 
-void LoadSharedProfile(const std::string& base_name, ProfileCallback callback) {
-  ProfileAttributesEntry* entry = FindShareable(base_name);
-  if (!entry) {
+void LoadSharedProfile(const base::FilePath& path, ProfileCallback callback) {
+  if (!IsAvailable(path)) {
     std::move(callback).Run(nullptr);
     return;
   }
   auto split = base::SplitOnceCallback(std::move(callback));
-  if (!Manager()->LoadProfileByPath(entry->GetPath(), /*incognito=*/false,
+  if (!Manager()->LoadProfileByPath(path, /*incognito=*/false,
                                     std::move(split.first))) {
     std::move(split.second).Run(nullptr);
   }
 }
 
-std::vector<std::pair<std::string, std::u16string>> ListShareableProfiles() {
-  std::vector<std::pair<std::string, std::u16string>> profiles;
+std::vector<SwitchProfile> ListSwitchProfiles() {
+  std::vector<SwitchProfile> profiles;
   ProfileManager* manager = Manager();
   if (!manager) {
     return profiles;
   }
+  const PrefService* local_state = g_browser_process->local_state();
+  const bool forbidden =
+      !local_state ||
+      !local_state->GetBoolean(prefs::kDevToolsRemoteDebuggingAllowed);
   for (ProfileAttributesEntry* entry :
        manager->GetProfileAttributesStorage()
            .GetAllProfilesAttributesSortedForDisplay()) {
-    if (!entry->IsOmitted()) {
-      profiles.emplace_back(entry->GetPath().BaseName().AsUTF8Unsafe(),
-                            entry->GetName());
+    const base::FilePath path = entry->GetPath();
+    if (!FindOrdinary(path) || IsProfileDirectoryMarkedForDeletion(path)) {
+      continue;
     }
+    SwitchBlock blocked = SwitchBlock::kNone;
+    if (entry->IsSigninRequired()) {
+      blocked = SwitchBlock::kLocked;
+    } else if (entry->IsSupervised()) {
+      blocked = SwitchBlock::kSupervised;
+    } else if (forbidden ||
+               IsForbiddenByProfilePolicy(manager->GetProfileByPath(path))) {
+      blocked = SwitchBlock::kPolicy;
+    }
+    profiles.push_back({.path = path,
+                        .name = entry->GetName(),
+                        .allowed = entry->AreLocalAgentsAllowed(),
+                        .blocked = blocked});
   }
   return profiles;
-}
-
-bool IsShareableProfile(const std::string& base_name) {
-  return FindShareable(base_name) != nullptr;
 }
 
 }  // namespace cloud_chrome::local_agent

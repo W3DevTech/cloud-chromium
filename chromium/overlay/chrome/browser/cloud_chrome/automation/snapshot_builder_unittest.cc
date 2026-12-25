@@ -55,6 +55,39 @@ TEST(SnapshotBuilderTest, CopiesSemanticNodesAndScopesRefsToGeneration) {
   EXPECT_EQ(result->nodes[1].value, "ready");
 }
 
+TEST(SnapshotBuilderTest, LeavesOutWhatIsInAPasswordField) {
+  ui::AXTreeUpdate update = MakeSnapshot();
+  update.nodes[0].child_ids = {2, 3};
+  ui::AXNodeData password;
+  password.id = 3;
+  password.role = ax::mojom::Role::kTextField;
+  password.AddState(ax::mojom::State::kProtected);
+  password.SetName("Password");
+  password.SetValue("*******");
+  password.child_ids = {4};
+  ui::AXNodeData container;
+  container.id = 4;
+  container.role = ax::mojom::Role::kGenericContainer;
+  container.child_ids = {5};
+  ui::AXNodeData text;
+  text.id = 5;
+  text.role = ax::mojom::Role::kStaticText;
+  text.SetName("*******");
+  update.nodes.push_back(std::move(password));
+  update.nodes.push_back(std::move(container));
+  update.nodes.push_back(std::move(text));
+
+  SnapshotBuilder::Result result = SnapshotBuilder::BuildForTesting(
+      update, 7, 10, SnapshotBuilder::CrossFramePolicy::kAll);
+
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->nodes.size(), 5u);
+  EXPECT_EQ(result->nodes[1].value, "ready");
+  EXPECT_EQ(result->nodes[2].name, "Password");
+  EXPECT_EQ(result->nodes[2].value, "");
+  EXPECT_EQ(result->nodes[4].name, "");
+}
+
 TEST(SnapshotBuilderTest, RejectsUnboundedOrOversizedSnapshots) {
   ui::AXTreeUpdate update = MakeSnapshot();
 

@@ -134,6 +134,15 @@ TEST_F(LocalAgentServerTest, InfoNeedsNoSession) {
   EXPECT_TRUE(requests_.empty());
 }
 
+TEST_F(LocalAgentServerTest, ProfilesNeedNoSession) {
+  StartServer();
+  EXPECT_EQ(200, Status("GET", "/local/v1/profiles", "", ""));
+  ASSERT_EQ(1u, requests_.size());
+  EXPECT_EQ(LocalAgentServer::Route::kProfiles, requests_[0].route);
+  EXPECT_EQ(403, Status("GET", "/local/v1/profiles", "", "",
+                        "Origin: https://example.com\r\n"));
+}
+
 TEST_F(LocalAgentServerTest, RefusesWhatAWebPageWouldSend) {
   StartServer();
   EXPECT_EQ(403, Status("GET", "/local/v1/info", "", "",

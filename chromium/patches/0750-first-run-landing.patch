@@ -45,6 +45,31 @@ index 4772cd2202fc0931fba308dfa8ec5d36299459e7..6c3f0f66f90c9ea3b39b00a43cb801f4
    // Bring all browser windows to the front. Specifically, this brings them in
    // front of any app windows. FocusWindowSet will also unminimize the most
    // recently minimized window if no windows in the set are visible.
+diff --git a/chrome/browser/ui/infobars/browser_infobar_registry.cc b/chrome/browser/ui/infobars/browser_infobar_registry.cc
+index 10c22847380e110c4f18d1c09d6ea85212cd432f..bb8c5c820d99534f2722bcc00a3edecd692dbe88 100644
+--- a/chrome/browser/ui/infobars/browser_infobar_registry.cc
++++ b/chrome/browser/ui/infobars/browser_infobar_registry.cc
+@@ -15,6 +15,7 @@
+ #include "build/buildflag.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"  // nogncheck
+ #include "chrome/browser/infobars/browser_infobar_manager.h"
+ #include "chrome/browser/infobars/infobar_features.h"
+ #include "chrome/browser/infobars/infobar_spec.h"
+@@ -400,6 +401,12 @@ void RegisterInfoBars() {
+             .SetIsPromotional(true)
+             .SetBrowserFilter(
+                 base::BindRepeating([](BrowserWindowInterface* browser) {
++                  // Not in a window opened for an agent, which the person has
++                  // not asked for.
++                  if (cloud_chrome::spaces::SpaceBrowserService::
++                          WasOpenedHiddenWindow(browser)) {
++                    return false;
++                  }
+                   const Profile* profile = browser->GetProfile();
+                   return browser->GetType() ==
+                              BrowserWindowInterface::TYPE_NORMAL &&
 diff --git a/chrome/browser/ui/profiles/BUILD.gn b/chrome/browser/ui/profiles/BUILD.gn
 index 614724fed5220b0ac67cc525a71c9fd7acc29a49..520b61cbf9b3cdca2f057e29df5086b481a7579e 100644
 --- a/chrome/browser/ui/profiles/BUILD.gn
@@ -95,6 +120,67 @@ index a3f355e8e394a4082f818fa8716d1c32211b19af..1ee66fa108bf15942d246bb818fa60c5
      "//chrome/browser/devtools",
      "//chrome/browser/first_run",
      "//chrome/browser/headless",
+diff --git a/chrome/browser/ui/startup/default_browser_prompt/default_browser_infobar_manager.cc b/chrome/browser/ui/startup/default_browser_prompt/default_browser_infobar_manager.cc
+index cb5eae437245fed9521c89e7b4c9da99862c37a2..06d1d740e42ad31e0a65b0db547bb542d63e61cc 100644
+--- a/chrome/browser/ui/startup/default_browser_prompt/default_browser_infobar_manager.cc
++++ b/chrome/browser/ui/startup/default_browser_prompt/default_browser_infobar_manager.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"  // nogncheck
+ #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_infobar_manager.h"
+ 
+ #include <utility>
+@@ -31,6 +32,7 @@
+ #include "chrome/grit/generated_resources.h"
+ #include "components/infobars/core/infobar.h"
+ #include "components/prefs/pref_service.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/base/l10n/l10n_util.h"
+ 
+@@ -190,6 +192,16 @@ void DefaultBrowserInfoBarManager::OnTabStripModelChanged(
+     const TabStripSelectionChange& selection) {
+   if (change.type() == TabStripModelChange::kInserted) {
+     for (const auto& contents : change.GetInsert()->contents) {
++      // A window can have been accepted before it was marked as an agent's, so
++      // the tab's window is asked again. The migrated prompt (above) has its own
++      // filter, in chrome/browser/ui/infobars/browser_infobar_registry.cc.
++      tabs::TabInterface* tab =
++          tabs::TabInterface::MaybeGetFromContents(contents.contents);
++      if (tab &&
++          cloud_chrome::spaces::SpaceBrowserService::WasOpenedHiddenWindow(
++              tab->GetBrowserWindowInterface())) {
++        continue;
++      }
+       if (!infobars_.contains(contents.contents)) {
+         CreateInfoBarForWebContents(contents.contents,
+                                     tab_strip_model->profile());
+diff --git a/chrome/browser/ui/startup/default_browser_prompt/default_browser_surface_manager.cc b/chrome/browser/ui/startup/default_browser_prompt/default_browser_surface_manager.cc
+index 01d79927b5f46b28ad77abb849eda930c307eb19..2df3a079603e45d7280c5eff5b02dd0fe2144830 100644
+--- a/chrome/browser/ui/startup/default_browser_prompt/default_browser_surface_manager.cc
++++ b/chrome/browser/ui/startup/default_browser_prompt/default_browser_surface_manager.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"  // nogncheck
+ #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_surface_manager.h"
+ 
+ #include <algorithm>
+@@ -110,6 +111,11 @@ void DefaultBrowserSurfaceManager::CloseAll() {
+ 
+ bool DefaultBrowserSurfaceManager::IsBrowserValidForShowing(
+     BrowserWindowInterface* browser) {
++  // Not in a window opened for an agent, which the person has not asked for.
++  if (cloud_chrome::spaces::SpaceBrowserService::WasOpenedHiddenWindow(
++          browser)) {
++    return false;
++  }
+   return browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+          !browser->GetProfile()->IsPrimaryOTRProfileWithRegularParent() &&
+          !browser->GetProfile()->IsGuestSession();
 diff --git a/chrome/browser/ui/startup/first_run_service.cc b/chrome/browser/ui/startup/first_run_service.cc
 index 0ab672afcd6f86bb7e778a7d97176a575e86fcd0..ae885046dc13af86c0b460ceb5fd6313f88d988f 100644
 --- a/chrome/browser/ui/startup/first_run_service.cc
@@ -220,6 +306,41 @@ index e9687f7f8b507e77fc60fd43984ae55790b2d533..17289676884411afa90c0c2fc7fdaf16
      // `TopChromeWebUIProfile` exists by now, and the startup window does not.
      if (process_startup == chrome::startup::IsProcessStartup::kYes &&
          restore_tabbed_browser &&
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index 23a56131e3f17654eec61d54b9fdc8577657e1c4..6facd04f5fbc69152e9f3c7bb6cfd9700f04657a 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -24,6 +24,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/apps/platform_apps/install_chrome_app.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"  // nogncheck
+ #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
+ #include "chrome/browser/defaults.h"
+ #include "chrome/browser/headless/headless_command_processor.h"
+@@ -145,7 +146,10 @@ BrowserWindowInterface* GetExistingBrowserForOpenBehavior(
+   ProfileBrowserCollection::GetForProfile(profile)->ForEach(
+       [&](BrowserWindowInterface* window) {
+         if (window->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
+-            window->IsDeleteScheduled()) {
++            window->IsDeleteScheduled() ||
++            // An agent's window: another program's link does not go there.
++            cloud_chrome::spaces::SpaceBrowserService::IsAgentOnlyWindow(
++                window)) {
+           return true;
+         }
+         workspace_browser = window;
+@@ -197,7 +201,9 @@ BrowserWindowInterface* GetExistingBrowserForOpenBehavior(
+             return true;
+           }
+ 
+-          if (window->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
++          if (window->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
++              cloud_chrome::spaces::SpaceBrowserService::IsAgentOnlyWindow(
++                  window)) {
+             return true;
+           }
+ 
 diff --git a/chrome/browser/ui/startup/startup_tab_provider.cc b/chrome/browser/ui/startup/startup_tab_provider.cc
 index df5b77eccfcf7deb7f027a51e60d5ff3412bc3f5..2d11ec5ae6aea2152a0545598b6c1def5e96ff20 100644
 --- a/chrome/browser/ui/startup/startup_tab_provider.cc

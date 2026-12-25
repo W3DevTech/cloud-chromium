@@ -18,6 +18,9 @@
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/cloud_chrome/agent_control/agent_notices.h"
+#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -99,7 +102,10 @@ std::u16string ProfileDisplayName(Profile* profile) {
     if (ProfileAttributesEntry* entry =
             manager->GetProfileAttributesStorage()
                 .GetProfileAttributesWithPath(profile->GetPath())) {
-      return entry->GetName();
+      // An agent's own temporary profile has an internal name.
+      return entry->IsOmitted() && entry->IsEphemeral()
+                 ? std::u16string(u"Empty profile")
+                 : entry->GetName();
     }
   }
   return base::UTF8ToUTF16(profile->GetProfileUserName());
@@ -279,6 +285,11 @@ class SpaceOverviewView::TileView : public ::views::Button,
     name_->SetFontList(gfx::FontList().DeriveWithWeight(gfx::Font::Weight::MEDIUM));
     // The grid animates on its own transparent layer.
     name_->SetSubpixelRenderingEnabled(false);
+    // Before the name while an agent in this Space needs the person.
+    dot_ = AddChildView(std::make_unique<::views::View>());
+    dot_->SetBackground(
+        ::views::CreateRoundedRectBackground(ui::kColorSysPrimary, 4));
+    dot_->SetCanProcessEventsWithinSubtree(false);
     profile_ = AddChildView(std::make_unique<::views::Label>());
     profile_->SetHorizontalAlignment(gfx::ALIGN_RIGHT);
     profile_->SetEnabledColor(ui::kColorSysOnSurfaceSubtle);
@@ -306,11 +317,15 @@ class SpaceOverviewView::TileView : public ::views::Button,
     spaces::SpaceWindowSwitcher* switcher = overview_->switcher_;
     const std::u16string name = switcher->GetName(window_);
     name_->SetText(name);
-    profile_->SetText(ProfileDisplayName(window_->GetProfile()));
+    const bool needs_you = overview_->NeedsPerson(window_);
+    dot_->SetVisible(needs_you && !name_field_->GetVisible());
+    const std::u16string profile = ProfileDisplayName(window_->GetProfile());
+    profile_->SetText(needs_you ? u"Needs you \u00b7 " + profile : profile);
     thumbnail_->SetImage(switcher->GetThumbnail(window_));
     thumbnail_->SetPlaceholderText(ActiveTabTitle(window_));
-    GetViewAccessibility().SetName(name + u", " +
-                                   std::u16string(profile_->GetText()));
+    GetViewAccessibility().SetName(name + u", " + profile +
+                                   (needs_you ? u", needs you" : u""));
+    InvalidateLayout();
   }
 
   void SetRingState(bool current, bool highlighted) {
@@ -326,6 +341,7 @@ class SpaceOverviewView::TileView : public ::views::Button,
     close_->SetVisible(edit_mode);
     name_field_->SetVisible(edit_mode);
     name_->SetVisible(!edit_mode);
+    dot_->SetVisible(!edit_mode && overview_->NeedsPerson(window_));
     if (edit_mode) {
       name_field_->SetText(overview_->switcher_->GetName(window_));
     }
@@ -350,9 +366,19 @@ class SpaceOverviewView::TileView : public ::views::Button,
     thumbnail_->SetBounds(0, 0, bounds.width(), thumb_height);
     const int label_y = thumb_height + 6;
     const int half = bounds.width() / 2;
-    name_->SetBounds(4, label_y, half - 4, kLabelHeight - 8);
+    // The mark is words, so it gets the room it needs, up to two thirds.
+    const int profile_x =
+        dot_->GetVisible()
+            ? bounds.width() - 4 -
+                  std::min(profile_->GetPreferredSize().width(),
+                           bounds.width() * 2 / 3)
+            : half;
+    const int name_x = dot_->GetVisible() ? 16 : 4;
+    dot_->SetBounds(4, label_y + (kLabelHeight - 8 - 8) / 2, 8, 8);
+    name_->SetBounds(name_x, label_y, std::max(0, profile_x - name_x - 8),
+                     kLabelHeight - 8);
     name_field_->SetBounds(0, label_y - 2, half + 20, kLabelHeight - 4);
-    profile_->SetBounds(half, label_y, bounds.width() - half - 4,
+    profile_->SetBounds(profile_x, label_y, bounds.width() - profile_x - 4,
                         kLabelHeight - 8);
     close_->SetBounds(bounds.width() - 30, 6, 24, 24);
   }
@@ -459,6 +485,7 @@ class SpaceOverviewView::TileView : public ::views::Button,
   raw_ptr<BrowserWindowInterface> window_;
   raw_ptr<ThumbnailView> thumbnail_ = nullptr;
   raw_ptr<::views::Label> name_ = nullptr;
+  raw_ptr<::views::View> dot_ = nullptr;
   raw_ptr<::views::Label> profile_ = nullptr;
   raw_ptr<::views::Textfield> name_field_ = nullptr;
   raw_ptr<::views::ImageButton> close_ = nullptr;
@@ -739,9 +766,37 @@ SpaceOverviewView::SpaceOverviewView(BrowserWindowInterface* browser,
         }
       },
       base::Unretained(this)));
+  if (agent_control::AgentNotices* notices = Notices()) {
+    notices_subscription_ = notices->RegisterOnChanged(base::BindRepeating(
+        [](SpaceOverviewView* overview) {
+          for (TileView* tile : overview->tiles_) {
+            tile->Refresh();
+          }
+        },
+        base::Unretained(this)));
+  }
 }
 
 SpaceOverviewView::~SpaceOverviewView() = default;
+
+agent_control::AgentNotices* SpaceOverviewView::Notices() const {
+  GlobalFeatures* features = g_browser_process->GetFeatures();
+  return features && features->space_browser_service()
+             ? features->space_browser_service()->agent_notices()
+             : nullptr;
+}
+
+bool SpaceOverviewView::NeedsPerson(BrowserWindowInterface* window) const {
+  agent_control::AgentNotices* notices = Notices();
+  if (!notices) {
+    return false;
+  }
+  const auto dots = notices->Dots(browser_);
+  return std::ranges::any_of(
+      dots, [&](const agent_control::PersonNeed& need) {
+        return need.window == window;
+      });
+}
 
 BrowserWindowInterface* SpaceOverviewView::tile_window_for_testing(
     size_t index) const {
@@ -1195,7 +1250,16 @@ void SpaceOverviewView::StartOrAdvanceQuickSwitch(bool reverse) {
   }
   const size_t count = tiles_.size();
   const size_t from = highlighted_index_.value_or(CurrentIndex());
-  highlighted_index_ = reverse ? (from + count - 1) % count : (from + 1) % count;
+  size_t next = from;
+  do {
+    next = reverse ? (next + count - 1) % count : (next + 1) % count;
+    // Not to an agent's Space the person has never opened, unless it needs
+    // them. A click in the overview still goes there.
+  } while (next != from &&
+           spaces::SpaceBrowserService::IsAgentOnlyWindow(
+               tiles_[next]->window()) &&
+           !NeedsPerson(tiles_[next]->window()));
+  highlighted_index_ = next;
   UpdateHighlight();
 }
 

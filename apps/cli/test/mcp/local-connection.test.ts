@@ -104,20 +104,20 @@ test("a directory or socket of another user is not trusted", async () => {
 });
 
 test("another protocol version", async () => {
-  (await browser()).protocolVersions = [2];
+  (await browser()).protocolVersions = [1];
   expect((await code(connect().find())).code).toBe("BROWSER_VERSION");
 });
 
 test("pings keep the session, silence loses it", async () => {
   await browser("pinging", { pingMs: 30 });
   const connection = connect({ idleTimeoutMs: 200 });
-  const number = await connection.openSession();
+  const { number } = await connection.openSession("Pinging");
   await new Promise((done) => setTimeout(done, 500));
-  expect(connection.live).toBe(number);
+  expect(connection.live(number)).toBe(true);
   await browsers[0]!.crash();
   await browser("silent");
   const quiet = connect({ idleTimeoutMs: 100 });
-  const silent = await quiet.openSession();
+  const { number: silent } = await quiet.openSession("Silent");
   await new Promise((done) => setTimeout(done, 300));
   expect(quiet.fault(silent)?.code).toBe("SESSION_ENDED");
 });
@@ -125,7 +125,7 @@ test("pings keep the session, silence loses it", async () => {
 test("closing the connection ends the session in the browser", async () => {
   const fake = await browser();
   const connection = connect();
-  await connection.openSession();
+  await connection.openSession("Closing");
   expect(fake.session).toBeDefined();
   connection.release();
   for (let attempt = 0; attempt < 50 && fake.session !== undefined; attempt += 1) await new Promise((done) => setTimeout(done, 20));

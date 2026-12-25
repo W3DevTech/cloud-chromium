@@ -1,10 +1,11 @@
 // A browser for tests of the local connection: a real Unix socket server following section 2 of
-// .agents/tasks/2026-12-24/02-local-agent-space/DESIGN.md. It keeps just enough state for one session at a time.
+// .agents/tasks/2026-12-24/02-local-agent-space/DESIGN.md with protocol version 2 from section 1 of
+// .agents/tasks/2026-12-24/03-agent-space-notices/DESIGN.md. It keeps several sessions, and a record per named Space.
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import { browserIdFor } from "../../src/mcp/local-connection";
+import { browserIdFor, nameKey } from "../../src/mcp/local-connection";
 
 export type FakePhase = "agent" | "person" | "handed_back";
 
@@ -14,19 +15,41 @@ interface Page {
   loading?: boolean;
 }
 
-interface Session {
+export interface FakeProfile { id: string; name: string; isDefault: boolean }
+type SpaceProfile = { kind: "empty" } | { kind: "shared"; id: string; name: string };
+
+/** An agent-made Space: it stays when its session ends, until it is closed. */
+export interface FakeSpace {
+  spaceId: string;
+  key: string;
+  name: string;
+  profile: SpaceProfile;
+  pages: Map<string, Page>;
+  epoch: number;
+  sequence: number;
+  /** The next agent sees nothing until Hand back. */
+  needsHandBack: boolean;
+}
+
+export interface FakeSession {
   id: string;
   token: string;
   stream: ServerResponse;
-  spaceId?: string;
+  space?: FakeSpace;
   phase: FakePhase;
   epoch: number;
   sequence: number;
+  /** The agent asked the person to take over. */
+  asked?: boolean;
+  /** Control views being held. */
+  held?: number;
   tasks: Map<string, { id: string; name?: string; state: string }>;
-  pages: Map<string, Page>;
 }
 
 type Body = Record<string, any>;
+
+// The browser cleans a name as it cleans every text it shows: no control, direction or zero width characters.
+const key = nameKey;
 
 export class FakeLocalBrowser {
   readonly browserId: string;
@@ -36,8 +59,20 @@ export class FakeLocalBrowser {
   readonly requests: string[] = [];
   readonly clientNames: string[] = [];
   sessions = 0;
-  session?: Session;
-  protocolVersions = [1];
+  /** The open sessions, oldest first. */
+  readonly live: FakeSession[] = [];
+  /** The agent-made Spaces, by name key. */
+  readonly spaces = new Map<string, FakeSpace>();
+  /** The profiles agents can use. */
+  profiles: FakeProfile[] = [];
+  /** The bodies of the create requests. */
+  readonly creates: Body[] = [];
+  /** The reasons sent with task.interrupt. */
+  readonly reasons: Array<string | undefined> = [];
+  /** How often the control view was asked to hold. */
+  heldViews = 0;
+  protocolVersions = [2];
+  private pageCount = 0;
   /** Answer session/create with this error. */
   createError?: { status: number; code: string; message: string };
   /** Text every page holds after it loads. */
@@ -48,11 +83,16 @@ export class FakeLocalBrowser {
   noPage = false;
   /** How many listings leave the newest page out. */
   hideListings = 0;
+  /** How long pages.list takes to answer. */
+  listDelayMs = 0;
+  /** pages.list fails this way, this many times. */
+  listFailures: string[] = [];
+  /** task.interrupt fails, this many times. */
+  interruptFailures = 0;
   /** Looks at a page fail this way, this many times. */
   lookFailures: string[] = [];
   private server?: Server;
   private readonly sockets = new Set<Socket>();
-  private ping?: ReturnType<typeof setInterval>;
 
   constructor(runtimeDirectory: string, name = "profile", private readonly options: { pingMs?: number } = {}) {
     this.userDataDir = join(runtimeDirectory, name);
@@ -75,10 +115,19 @@ export class FakeLocalBrowser {
     return this;
   }
 
+  /** The newest open session. */
+  get session(): FakeSession | undefined {
+    return this.live.at(-1);
+  }
+
+  /** The open session of a name. */
+  sessionOf(name: string): FakeSession | undefined {
+    return this.live.find((session) => session.space?.key === key(name));
+  }
+
   /** The browser dies: every connection drops with no `ended` line. */
   async crash(): Promise<void> {
-    clearInterval(this.ping);
-    delete this.session;
+    this.live.length = 0;
     for (const socket of this.sockets) socket.destroy();
     const server = this.server;
     delete this.server;
@@ -86,24 +135,43 @@ export class FakeLocalBrowser {
     rmSync(this.socketPath, { force: true });
   }
 
-  /** Ends the session, as the browser does for Stop, a closed Space and so on. */
-  end(reason: string): void {
-    const session = this.session;
-    if (session === undefined) return;
-    delete this.session;
-    clearInterval(this.ping);
+  /** Ends a session, as the browser does for Stop, a closed Space and so on. */
+  end(reason: string, session = this.session): void {
+    if (session === undefined || !this.drop(session, reason)) return;
     session.stream.end(JSON.stringify({ type: "ended", reason }) + "\n");
   }
 
-  takeOver(): void { this.change("person"); }
-  handBack(): void {
-    // With no page to look at, the browser asks for no look.
-    this.change(this.session!.pages.size === 0 ? "agent" : "handed_back");
+  private drop(session: FakeSession, reason: string): boolean {
+    const at = this.live.indexOf(session);
+    if (at < 0) return false;
+    this.live.splice(at, 1);
+    const space = session.space;
+    if (space !== undefined) {
+      space.epoch = session.epoch;
+      space.sequence = session.sequence;
+      if (["stopped_by_user", "disabled", "sharing_changed"].includes(reason) || session.phase === "person") {
+        space.needsHandBack = true;
+      }
+      if (reason === "space_closed") this.spaces.delete(space.key);
+    }
+    return true;
   }
 
-  private change(phase: FakePhase): void {
-    const session = this.session!;
+  /** The person used the Space of a name after its agent had left. */
+  use(name: string): void {
+    this.spaces.get(key(name))!.needsHandBack = true;
+  }
+
+  takeOver(session = this.session!): void { this.change(session, "person"); }
+  handBack(session = this.session!): void {
+    session.space!.needsHandBack = false;
+    // With no page to look at, the browser asks for no look.
+    this.change(session, session.space!.pages.size === 0 ? "agent" : "handed_back");
+  }
+
+  private change(session: FakeSession, phase: FakePhase): void {
     session.phase = phase;
+    if (phase !== "person") session.asked = false;
     session.epoch += 1;
     session.sequence += 1;
   }
@@ -121,10 +189,94 @@ export class FakeLocalBrowser {
     this.send(response, status, { error: { code, message } });
   }
 
-  private space(session: Session): Body {
+  private space(session: FakeSession): Body {
     return {
-      spaceId: session.spaceId, runtimeState: "running", runtimeGeneration: 1,
+      spaceId: session.space!.spaceId, runtimeState: "running", runtimeGeneration: 1,
       lease: { holder: session.phase === "person" ? "human" : "agent", epoch: session.epoch, runtimeGeneration: 1 }
+    };
+  }
+
+  private createSpace(session: FakeSession, response: ServerResponse, body: Body): void {
+    this.creates.push(body);
+    if (this.createError !== undefined) {
+      return this.error(response, this.createError.status, this.createError.code, this.createError.message);
+    }
+    if (Object.keys(body).some((field) => !["name", "profile", "emptyProfile"].includes(field)) ||
+      (body.profile !== undefined && body.emptyProfile !== undefined) ||
+      (body.emptyProfile !== undefined && body.emptyProfile !== true)) {
+      return this.error(response, 400, "INVALID_ARGUMENT", "Unknown fields.");
+    }
+    if (typeof body.name !== "string" || key(body.name) === "" || body.name.length > 80) {
+      return this.error(response, 400, "INVALID_NAME", "Give the task a name of 1 to 80 characters.");
+    }
+    if (session.space !== undefined) return this.error(response, 409, "SPACE_EXISTS", "This session has a Space.");
+    if (this.sessionOf(body.name) !== undefined) {
+      return this.error(response, 409, "NAME_IN_USE",
+        "Another agent is working under this name. Use another name, or wait until it has finished.");
+    }
+    const found = this.spaces.get(key(body.name));
+    const own = found?.profile;
+    if (own?.kind === "shared" && !this.profiles.some((profile) => profile.id === own.id)) {
+      return this.error(response, 409, "NAME_NOT_AVAILABLE",
+        "This name belongs to an open Space that agents can no longer use. Use another name.");
+    }
+    let requested: FakeProfile | undefined;
+    if (body.profile !== undefined) {
+      let matches = this.profiles.filter((profile) => profile.id === body.profile);
+      if (matches.length === 0) matches = this.profiles.filter((profile) => key(profile.name) === key(body.profile));
+      if (matches.length === 0) {
+        return this.error(response, 409, "PROFILE_NOT_AVAILABLE",
+          "No profile called " + JSON.stringify(body.profile) + " is available to agents.");
+      }
+      if (matches.length > 1) {
+        return this.error(response, 409, "PROFILE_AMBIGUOUS", "More than one available profile has this name. Use its id.");
+      }
+      requested = matches[0];
+    }
+    let space = found;
+    let chosenBy = "space";
+    if (space !== undefined) {
+      const used = space.profile;
+      if ((body.emptyProfile === true && used.kind !== "empty") ||
+        (requested !== undefined && (used.kind !== "shared" || used.id !== requested.id))) {
+        return this.error(response, 409, "NAME_IN_OTHER_PROFILE",
+          "This name is already open in another profile. Leave the profile out to go on there, or use another name.");
+      }
+    } else {
+      if (this.spaces.size >= 12) {
+        return this.error(response, 409, "TOO_MANY_SPACES", "Too many agent Spaces are open. Ask the user to close some.");
+      }
+      chosenBy = requested !== undefined || body.emptyProfile === true ? "agent" : "browser";
+      const chosen = body.emptyProfile === true ? undefined
+        : requested ?? this.profiles.find((profile) => profile.isDefault) ?? this.profiles[0];
+      space = {
+        spaceId: "window-" + session.id, key: key(body.name), name: body.name.trim(),
+        profile: chosen === undefined ? { kind: "empty" } : { kind: "shared", id: chosen.id, name: chosen.name },
+        pages: new Map(), epoch: 0, sequence: 0, needsHandBack: false
+      };
+      this.spaces.set(space.key, space);
+    }
+    session.space = space;
+    session.epoch = space.epoch + 1;
+    session.sequence = space.sequence + 1;
+    session.phase = space.needsHandBack ? "person" : found !== undefined && space.pages.size > 0 ? "handed_back" : "agent";
+    return this.send(response, 200, {
+      ...this.space(session), name: space.name, continued: found !== undefined, waitingForPerson: space.needsHandBack,
+      profile: space.profile, profileChosenBy: chosenBy,
+      availableProfiles: this.profiles.map(({ id, name }) => ({ id, name }))
+    });
+  }
+
+  private view(session: FakeSession): Body {
+    const waiting = session.phase !== "person" ? undefined
+      : session.asked === true ? "asked" : session.space!.needsHandBack ? "continue" : undefined;
+    return {
+      spaceId: session.space!.spaceId, phase: session.phase, sequence: session.sequence, leaseEpoch: session.epoch,
+      runtimeGeneration: 1, agentPrincipalId: "local-agent:" + session.id, inFlight: 0, clickWasInFlight: false,
+      snapshotRequired: session.phase === "handed_back", updatedAtMs: Date.now(),
+      ...(waiting === undefined ? {} : { waitingForPerson: waiting }),
+      pausedTaskIds: session.phase !== "person" ? []
+        : [...session.tasks.values()].filter((task) => task.state === "active").map((task) => task.id)
     };
   }
 
@@ -147,52 +299,55 @@ export class FakeLocalBrowser {
         browserVersion: "160.0.0.0", userDataDir: this.userDataDir
       });
     }
+    if (path === "/local/v1/profiles") return this.send(response, 200, { profiles: this.profiles });
     if (path === "/local/v1/session") return this.startSession(response, body);
-    const session = this.session;
-    if (session === undefined || headers.authorization !== "Bearer " + session.token) {
-      return this.error(response, 401, "SESSION_ENDED", "Unknown token.");
-    }
-    if (path === "/product/spaces") return this.send(response, 200, session.spaceId === undefined ? [] : [this.space(session)]);
-    if (path === "/product/spaces/create") {
-      if (this.createError !== undefined) {
-        return this.error(response, this.createError.status, this.createError.code, this.createError.message);
-      }
-      if (Object.keys(body).length !== 0) return this.error(response, 400, "INVALID_ARGUMENT", "No fields are allowed.");
-      session.spaceId = "window-" + session.id;
-      return this.send(response, 200, this.space(session));
+    const session = this.live.find((candidate) => headers.authorization === "Bearer " + candidate.token);
+    if (session === undefined) return this.error(response, 401, "SESSION_ENDED", "Unknown token.");
+    if (path === "/product/spaces") return this.send(response, 200, session.space === undefined ? [] : [this.space(session)]);
+    if (path === "/product/spaces/create") return this.createSpace(session, response, body);
+    // A session reaches its own Space only.
+    if (session.space === undefined || body.spaceId !== session.space.spaceId) {
+      return this.error(response, 403, "NOT_AUTHORIZED", "Not the Space of this session.");
     }
     if (path === "/product/control/view") {
-      return this.send(response, 200, {
-        controlView: {
-          spaceId: session.spaceId, phase: session.phase, sequence: session.sequence, leaseEpoch: session.epoch,
-          runtimeGeneration: 1, agentPrincipalId: "local-agent:" + session.id, inFlight: 0, clickWasInFlight: false,
-          snapshotRequired: session.phase === "handed_back", pausedTaskIds: [], updatedAtMs: Date.now()
-        },
-        watched: true
-      });
+      // The browser holds two views of a session at most.
+      if (body.waitMs !== undefined && (session.held ?? 0) < 2) {
+        this.heldViews += 1;
+        session.held = (session.held ?? 0) + 1;
+        const until = Date.now() + body.waitMs;
+        while (Date.now() < until && this.live.includes(session) && session.sequence <= body.sinceSequence && !response.destroyed) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        session.held! -= 1;
+        if (!this.live.includes(session)) return this.error(response, 401, "SESSION_ENDED", "Unknown token.");
+      }
+      return this.send(response, 200, { controlView: this.view(session), watched: true });
     }
     if (path === "/product/commands") return this.command(session, response, body);
     return this.error(response, 404, "NOT_FOUND", "Unknown route.");
   }
 
   private startSession(response: ServerResponse, body: Body): void {
-    if (body.protocolVersion !== 1) return this.error(response, 426, "UNSUPPORTED_PROTOCOL", "Version 1 only.");
-    this.end("lost");
+    if (body.protocolVersion !== 2) return this.error(response, 426, "UNSUPPORTED_PROTOCOL", "This browser speaks version 2.");
+    if (this.live.length >= 8) return this.error(response, 429, "TOO_MANY", "Too many agents are connected.");
     this.sessions += 1;
     this.clientNames.push(body.clientName);
-    const session: Session = {
+    const session: FakeSession = {
       id: "s-" + this.sessions.toString(16).padStart(8, "0"), token: "token-" + this.sessions + "-" + "x".repeat(32), stream: response,
-      phase: "agent", epoch: 1, sequence: 1, tasks: new Map(), pages: new Map()
+      phase: "agent", epoch: 1, sequence: 1, tasks: new Map()
     };
-    this.session = session;
+    this.live.push(session);
     response.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
-    response.write(JSON.stringify({ type: "session", protocolVersion: 1, sessionId: session.id, token: session.token, browserId: this.browserId }) + "\n");
-    this.ping = setInterval(() => response.write(JSON.stringify({ type: "ping" }) + "\n"), this.options.pingMs ?? 15_000);
-    this.ping.unref();
-    response.once("close", () => { if (this.session === session) delete this.session; });
+    response.write(JSON.stringify({ type: "session", protocolVersion: 2, sessionId: session.id, token: session.token, browserId: this.browserId }) + "\n");
+    const ping = setInterval(() => response.write(JSON.stringify({ type: "ping" }) + "\n"), this.options.pingMs ?? 15_000);
+    ping.unref();
+    response.once("close", () => {
+      clearInterval(ping);
+      this.drop(session, "lost");
+    });
   }
 
-  private async command(session: Session, response: ServerResponse, command: Body): Promise<void> {
+  private async command(session: FakeSession, response: ServerResponse, command: Body): Promise<void> {
     const base = { requestId: command.requestId, runtimeGeneration: 1 };
     const applied = (result: unknown) => this.send(response, 200, { ...base, status: "applied", result });
     const failed = (errorCode: string, extra: Body = {}) => this.send(response, 200, { ...base, status: "failed", errorCode, ...extra });
@@ -200,9 +355,10 @@ export class FakeLocalBrowser {
       refusal: { reason, message: reason, retryable: reason === "snapshot_required", nextStep: "wait", currentEpoch: session.epoch }
     });
     const method = command.method as string;
+    const space = session.space!;
     // The browser's Admit rules (local_agent_protocol.cc).
     const refusal = (): boolean => {
-      const task = ["task.get", "task.list", "task.finish", "task.cancel"].includes(method);
+      const task = ["task.create", "task.get", "task.list", "task.finish", "task.cancel"].includes(method);
       if (session.phase === "person" && !task) {
         refused("person_in_control");
         return true;
@@ -215,20 +371,23 @@ export class FakeLocalBrowser {
       return false;
     };
     if (refusal()) return;
-    if (command.expectedEpoch !== session.epoch) return failed("LEASE_STALE");
+    // task.create touches no page: any epoch is fine while the person has control and right after Hand back.
+    if (command.expectedEpoch !== session.epoch && !(method === "task.create" && session.phase !== "agent")) {
+      return failed("LEASE_STALE");
+    }
     const summary = (page: Page) => ({
-      pageId: page.pageId, spaceId: session.spaceId, runtimeGeneration: 1, documentGeneration: page.documentGeneration,
+      pageId: page.pageId, spaceId: space.spaceId, runtimeGeneration: 1, documentGeneration: page.documentGeneration,
       url: page.url, title: page.title, active: true, lifecycleState: "open", ...(page.loading === true ? { loading: true } : {})
     });
     const task = (entry: { id: string; name?: string; state: string }) =>
-      ({ ...entry, spaceId: session.spaceId, createdBy: "local-agent:" + session.id, pages: {} });
+      ({ ...entry, ...(entry.state === "active" && session.phase === "person" ? { state: "interrupted" } : {}), spaceId: space.spaceId, createdBy: "local-agent:" + session.id, pages: {} });
     const load = (page: Page, url: string) => {
       page.url = url;
       page.title = "Title of " + url;
       page.documentGeneration += 1;
       page.texts = [...this.texts];
     };
-    const page = session.pages.get(command.pageId);
+    const page = space.pages.get(command.pageId);
     // A snapshot names no refs, so the browser does not hold it to a document generation.
     if (command.pageId !== undefined && (page === undefined || (method !== "page.snapshot" &&
       command.expectedDocumentGeneration !== undefined && page.documentGeneration !== command.expectedDocumentGeneration))) {
@@ -236,6 +395,7 @@ export class FakeLocalBrowser {
     }
     switch (method) {
       case "task.create": {
+        if (typeof command.params.name !== "string" || key(command.params.name) !== space.key) return failed("INVALID_ARGUMENT");
         const entry = { id: "task-" + session.id.slice(2) + "-" + (session.tasks.size + 1), state: "active", ...(command.params.name ? { name: command.params.name } : {}) };
         session.tasks.set(entry.id, entry);
         return applied({ task: task(entry) });
@@ -243,31 +403,40 @@ export class FakeLocalBrowser {
       case "task.get": return applied({ task: task(session.tasks.get(command.taskId)!) });
       case "task.list": return applied({ tasks: [...session.tasks.values()].map(task) });
       case "task.interrupt":
-        this.takeOver();
+        if (this.interruptFailures > 0) {
+          this.interruptFailures -= 1;
+          return failed("OUTCOME_UNKNOWN");
+        }
+        this.reasons.push(command.params.reason);
+        this.takeOver(session);
+        session.asked = true;
         return applied({ task: task(session.tasks.get(command.taskId)!) });
       case "task.finish":
       case "task.cancel": {
         const entry = session.tasks.get(command.taskId)!;
         entry.state = method === "task.finish" ? "finished" : "cancelled";
-        applied({ task: task(entry), closedPageIds: [], retainedTaskPageIds: [...session.pages.keys()] });
-        if ([...session.tasks.values()].every((other) => other.state !== "active")) this.end("task_finished");
+        applied({ task: task(entry), closedPageIds: [], retainedTaskPageIds: [...space.pages.keys()] });
+        if ([...session.tasks.values()].every((other) => other.state !== "active")) this.end("task_finished", session);
         return;
       }
       case "pages.list": {
-        const listed = [...session.pages.values()];
+        const unlisted = this.listFailures.shift();
+        if (unlisted !== undefined) return failed(unlisted);
+        if (this.listDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.listDelayMs));
+        const listed = [...space.pages.values()];
         if (this.hideListings > 0) {
           this.hideListings -= 1;
           listed.pop();
         }
-        if (session.pages.size === 0 && session.phase === "handed_back") {
+        if (space.pages.size === 0 && session.phase === "handed_back") {
           session.phase = "agent";
           session.sequence += 1;
         }
         return applied({ pages: listed.map(summary) });
       }
       case "pages.create": {
-        const created: Page = { pageId: "native-" + (session.pages.size + 1), url: "about:blank", title: "", documentGeneration: 0, texts: [] };
-        session.pages.set(created.pageId, created);
+        const created: Page = { pageId: "native-" + (this.pageCount += 1), url: "about:blank", title: "", documentGeneration: 0, texts: [] };
+        space.pages.set(created.pageId, created);
         const url = command.params.url as string;
         if (this.noPage) {
           // Blank, and no longer loading.
@@ -283,7 +452,7 @@ export class FakeLocalBrowser {
         load(page!, command.params.url);
         return applied(summary(page!));
       case "page.close":
-        session.pages.delete(command.pageId);
+        space.pages.delete(command.pageId);
         return applied({});
       case "page.snapshot": {
         const failure = this.lookFailures.shift();
@@ -306,7 +475,7 @@ export class FakeLocalBrowser {
         const wanted = String(command.params.condition).slice("text:".length);
         const deadline = Date.now() + command.params.timeoutMs;
         while (Date.now() < deadline) {
-          if (response.destroyed || this.session !== session || refusal()) return;
+          if (response.destroyed || !this.live.includes(session) || refusal()) return;
           if (page!.texts.some((text) => text.includes(wanted))) return applied({ matched: true, text: wanted, page: summary(page!) });
           await new Promise((resolve) => setTimeout(resolve, 20));
         }

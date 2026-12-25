@@ -1,6 +1,6 @@
 # Agent Spaces: named, reused, in profiles you allow, never shown by themselves, and quiet notices
 
-Status: design, 2026-12-24. Nothing here is built. Claims about existing code come from reading it. None was confirmed by a build, a test or a browser run. Points that need a run are marked **VERIFY**.
+Status: built and checked on Linux, 2026-12-25; what was checked is in [README.md](README.md). The text below was written before the build, so claims about existing code came from reading it. Points marked **VERIFY** needed a run.
 
 Builds on `../02-local-agent-space/DESIGN.md` (commit e8a5f4a). What is not mentioned here stays as it is there. Replaced there: 2.5 (body of the create request), 4.2 (sharing a profile), 4.3 (showing the Space once), the shared-profile half of "Restart" in 3, the `SHARED_PROFILE_MISSING` error, and in 8 the "Profile for agents" menu.
 
@@ -198,6 +198,8 @@ Split `OnWindowCreated` so that new and continued Spaces share the second half, 
 
 **Small related fix.** `SaveSpaceName` skips local agent Spaces only while bound. Also skip a window whose profile is omitted and ephemeral, or renaming an idle one leaves a useless entry on disk.
 
+Added after review: a tab that leaves the agent's window is forgotten at once, so bringing it back does not show it before the next Hand back. A first tab in which the person has a page at Hand back is no longer the "untouched" one that `pages.create` loads into. If the person has no window left when the profile has loaded, the request fails with `NO_WINDOW`. `DeveloperToolsAvailability` is also observed while the profile is loaded, so a change ends its sessions.
+
 ## 2A. Profiles agents can use
 
 ### 2A.1 The switch
@@ -294,9 +296,10 @@ The 30 s limit for opening a Space covers the load. If the request has ended by 
 
 ### 2A.6 What an agent does in the person's profile
 
-- **Cookies and sign-ins:** the site sees the person. The agent still has no command to read cookies, passwords or bookmarks. A login form may be filled in by the password manager when it loads. **VERIFY** that a snapshot has no value for a password field (`SnapshotBuilder` copies `kValue` as it is); if it has, leave the value out for protected fields. This applies to every snapshot, not only here.
+- **Cookies and sign-ins:** the site sees the person. The agent still has no command to read cookies, passwords or bookmarks. A login form may be filled in by the password manager when it loads. Resolved by a run: a snapshot never had the password, but it had its dots, both as the field's value and as text inside the field, so it said how long the password is. `SnapshotBuilder` now leaves out both; the field's label stays. This applies to every snapshot, also in the cloud.
 - **Downloads:** the earlier design let them through in a shared profile. Now that the Space is hidden, a file could land in Downloads unseen. `ChromeDownloadManagerDelegate::CheckDownloadAllowed` refuses while an agent holds the lease of the tab's Space. Nothing is written into the profile's own download setting. The person can download there once they have control. `page_open` then reports that the address gave no page, as today. Empty profiles keep their block.
 - **Permission prompts:** while an agent holds the lease, every permission is denied for that page and nothing is saved: `ChromePermissionsClient::IsActorOperatingOnWebContents` also returns true for such a tab, and `PermissionContextBase::GetPermissionStatus` then answers `ACTOR_OVERRIDE`. This also holds back a camera or location permission the person gave the site earlier. Without it, unanswered prompts would count against the site in the person's profile, and it could end up blocked for them. When the person has control everything works as normal.
+- Corrected after review: refusing only while an agent holds the lease left the reason above unmet, because a page in a Space nobody has opened goes on running after the agent finishes, leaves or asks for help. Downloads and permissions are refused while an agent holds the lease **or** the window is agent-only (3.2 point 1). Pages there also cannot start another program (`HandleExternalProtocol`), whatever the person once allowed. The Settings switch handler uses the same, wider test.
 - **History:** pages go into the profile's history, and to the person's other devices if history sync is on, as with any window. No separate marking. The confirmation says it.
 - **Open tabs on other devices:** `CloudTabSyncService::CollectLocalSpaces` skips Spaces for which `IsAgentOnly(window)` is true. A finished Space the person has opened is published like any other. **VERIFY** the same for the "open tabs" type of account sync.
 - **Take over and Hand back** do not change. During control the person acts as themselves in their own profile. Hand back gives the agent the tabs of this Space, not more of the profile: it had the sign-ins already.
@@ -313,6 +316,7 @@ The 30 s limit for opening a Space covers the load. If the request has ended by 
    - `initial_bounds = bounds`, `initial_show_state = kNormal`.
    - The window's state gets `opened_hidden = true` **before** the first tab is opened (section 7 needs it), and `hidden_by_adopt = true`. The second matters: `OnBrowserActivated` ignores a stray activation only for windows with that flag, and today a never-shown window does not have it.
    - No `kSpaceCreated` change: it is recorded as now.
+   Found while building: the welcome guide also calls `CreateSpace` with `show == false`, for the person's own Spaces, which session restore has to keep. So the struct has a second flag, `for_agent`, which implies hidden; everything above hangs on it, and `show == false` alone behaves as before.
 3. The service passes the anchor window's `GetBounds()`, or `GetRestoredBounds()` when it is full screen. The window sizer would otherwise add its 10 pixel tile offset. `GetBounds()` of a maximized anchor gives the page the size the person would see.
 4. First appearance needs no code: `SwitchTo` → `Adopt(match_frame=true)` gives the window the current frame or maximized state and then shows it.
 
@@ -320,7 +324,7 @@ Page size: the first layout of a `BrowserView` runs although the window was neve
 
 | Platform | Expectation | Check |
 | --- | --- | --- |
-| Wayland (Sway) | The surface is never mapped, so the compositor cannot focus or tile it. The main risk is frames: with no mapped surface the display may never draw. Reading does not need drawn frames; thumbnails and rAF pages might. | Real run |
+| Wayland (Sway) | The surface is never mapped, so the compositor cannot focus or tile it. Found in the real run: with no configure event the frame was held for good and rAF pages stopped after one frame. `WaylandFrameManager` now answers the frames of a window that was never shown as not presented (patch 0870). A window that was shown and hidden again keeps the upstream handling, so after the person has looked at an agent's Space and left it, its rAF pages pause until it is on screen again (reading it still works). Changing that too would break an upstream test (crbug.com/582622866). | Real run |
 | X11 | Not mapped. Patch 0760 covers a hidden window that is shown later. | Browser tests on Xvfb, plus focus check |
 | macOS | Not ordered in, no Dock or Mission Control entry. | Cannot be tested here. Say so in the README. |
 
@@ -330,7 +334,8 @@ Page size: the first layout of a `BrowserView` runs although the window was neve
 2. **No window of the person's is left.** `CheckLastWindow` counts live agent Spaces. Count the same set as in 1, and drop its early return when no session is live. These Spaces then close with the last window, as live ones do today, and the browser quits. A result the person never opened is lost with it; so it is when they quit.
 3. **`visited`** is set from `window_switcher()->RegisterOnChanged` when `visible_space()` is that window.
 4. **Pages.** `window.focus()`, `alert()`, a permission prompt, HTTP sign-in, file chooser, `print()`, `window.open()` (a popup is a window of its own) and `beforeunload` in a hidden, never-shown window. None may show the window or a floating dialog. **VERIFY** each with a page in the test server. Where one does, refuse it at the delegate for a Space that is not visible, and list it in the README.
-5. **Links from other programs.** A never-shown shared-profile window must not be picked as the last active window of its profile (`FindTabbedBrowser`, 2A.4). **VERIFY** by opening an address the way another program does, with an idle shared-profile agent Space open: it must land in the person's window.
+   Found by the tests: only `window.open()` on a site the person allows its pop-ups (possible in their own profile) showed the window, as a tab or a popup. `CanCreateWindow` now refuses a page whose tab is in an agent's window that is not on screen, so there "tabs those pages opened" happens only while the Space is on screen. The others showed nothing.
+5. **Links from other programs.** A never-shown shared-profile window must not be picked as the last active window of its profile (`FindTabbedBrowser`, 2A.4). **VERIFY** by opening an address the way another program does, with an idle shared-profile agent Space open: it must land in the person's window. Found by the test: the startup code has its own search (`GetExistingBrowserForOpenBehavior`) that did pick the agent's window; it skips it now too.
 
 ## 4. Notices: model
 
@@ -361,6 +366,8 @@ class AgentNotices {
 
 `LocalAgentService` is the only caller of the first three. The cloud path is untouched.
 
+As built, the sketch above differs: the struct is `PersonNeed` and holds the window, the profile path, the reason and the kind (names are read by the view when shown); `ClearNeedsPerson` takes `handed_back`, after which a later need is news again; there is one `RegisterOnChanged` and no `RegisterOnStarted`, with `StartLine(window)` for the starts; `Dots` returns the needs, not ids. The class takes a callback that gives the shown window and Space, so it is tested without a browser. The 10-minute times of 4.3 are kept in this class, not in the service's Space record. `LocalAgentService` has no observer of its own.
+
 ### 4.1 Which events need the person
 
 Only these two:
@@ -384,6 +391,8 @@ Everything else shows nothing: a sign-in page, an error, a page dialog, a slow p
 - A session that drops and comes back: a card for the same Space within 10 minutes of the last one (`last_card`) starts as `seen`, so only the dot shows.
 - Start notice: not repeated for the same Space within 10 minutes (`last_start_notice`).
 
+Corrected after review: the 10 minutes of 4.3 count from a card that was shown (announced), not from a need whose card was held back.
+
 ## 5. Notices: views
 
 New `views/agent_notice_controller.{h,cc}`, owned by `BrowserView` and created and destroyed beside `agent_control_controller_`; and `views/agent_notice_view.{h,cc}`. Modelled on `AgentControlWindowController` and its overlay: a last child of `BrowserView` with its own layer, taking events only inside its own bounds.
@@ -393,15 +402,18 @@ Why not a bubble or a toast: a bubble is a window of its own (activation, Waylan
 ### 5.1 Place
 
 - Below the toolbar, 8 px under it, its end edge aligned with the end edge of `toolbar_->spaces_button()`, at least 8 px from the window edge. If the button is hidden, align with the toolbar's end.
+- As built, the start line is at most as wide as the card, and the 8 px from the window edge wins over the end alignment (the Spaces button can sit closer to the edge than that).
 - Width `min(320, window width - 16)`. Views mirror it for right-to-left, so it sits at the top left there, under the button. Convert the button's rect as `EnsureSpacesOverview` does.
 - The controller places it again on `BrowserView` bounds changes and after toolbar layout. The sidebar, open or collapsed, does not matter: the card hangs on the other side.
 - When a card and a start notice are both there, the start notice is below the card.
 - While the Spaces overview is open the views are hidden. The overview shows the dots.
 - The agent control overlay is also a last child. The notice must be above it: re-add order is handled by the controller calling `ReorderChildView(notice, children().size())` when it shows. The overview stays above both.
 
+While the find bar is open and would be under the card, the card and the line go below it (added after review).
+
 ### 5.2 Start notice
 
-One line, `STYLE_BODY_5`, `kColorSysOnSurfaceSubtle` on `kColorSysSurface`, 1 px `kColorSysTonalOutline`, 8 px corners, no shadow, no icon, no buttons. The name is cut with an ellipsis.
+One line, `STYLE_BODY_5`, `kColorSysOnSurfaceSubtle` on `kColorSysSurface`, 1 px `kColorSysDivider` (corrected after review: the tonal outline is blue, louder than the card's grey), 8 px corners, no shadow, no icon, no buttons. The name is cut with an ellipsis.
 
 | Case | Text |
 | --- | --- |
@@ -442,12 +454,14 @@ Several: one card, not a pile.
 
 ```
  │ ● 2 agents need you            ✕ │   ✕ dismisses all
- │ Book the 9am train · Work [Open] │   name and profile, then the reason, one line each
+ │ Book the 9am train · Work [Open] │   name and profile on one line, then the reason, wrapped
  │ "Please sign in"                 │
  │ Compare prices · Empty profile   │
  │                           [Open] │
  │ "Choose a size"                  │
 ```
+
+The profile beside a name is at most 100 px wide, as in 5.2; our own words "Empty profile" are always shown whole (a run showed "Empty profi...").
 
 At most 3 rows, newest first, then a text button "Show all in Spaces" that opens the overview.
 
@@ -456,9 +470,11 @@ At most 3 rows, newest first, then a text button "Show all in Spaces" that opens
 - Not focused when it appears. The card is an `AccessiblePaneView`, added to `BrowserView::GetAccessiblePanes` after the toolbar when visible, so F6 reaches it. Tab moves between the buttons. Escape inside it dismisses and gives focus back to where it was.
 - Role `kGroup` with the name "Agent needs you". Announced once with `AnnounceAlert`: "Agent needs you: Book the 9am train, profile Work. The agent says: ...". No second announcement when it moves to another window or is laid out again. Button names say which: "Open Space Book the 9am train", "Dismiss".
 
+Added after review: with focus or the pointer in the card a new request goes below the others, and the focused button stays focused. Every request is shown whole, on the card and in the bar of 5.6. Alt+S skips agent-only Spaces that do not need the person. The profile menu's close button names the agents' Spaces apart from the person's windows, short enough to show whole: "Close profile and 2 agent Spaces", or "Close 2 windows and 2 agent Spaces". The menu's agent button opens `labs?localAgents=<profile directory>`, and the page scrolls to the list and focuses that switch.
+
 ### 5.4 The dot
 
-- **Spaces button:** an 8 px `kColorSysPrimary` dot with a 2 px `kColorToolbar` ring at the top end corner, a child view added to the button in `ToolbarView`, set with `ToolbarView::SetSpacesAttention(int count)`. It is there while `Dots(window)` is not empty, so also while the card shows. Tooltip and accessible name become "Spaces, 1 agent needs you" or "Spaces, 2 agents need you".
+- **Spaces button:** an 8 px `kColorSysPrimary` dot with a 2 px `kColorToolbar` ring at the top end corner, a child view added to the button by `AgentNoticeController`, which also sets the tooltip and name (as built; `ToolbarView` is not changed, so there is no `SetSpacesAttention`). It is there while `Dots(window)` is not empty, so also while the card shows. Tooltip and accessible name become "Spaces, 1 agent needs you" or "Spaces, 2 agents need you".
 - **Overview:** on the tile, the same dot before the name, and the profile label becomes "Needs you · Work". The label itself exists (`ProfileDisplayName`). For a temporary profile it reads "Empty profile" instead of the internal name "Agent". The tile's accessible name ends with ", needs you". `TileView::Refresh` reads it, and `SpaceOverviewView` refreshes on `RegisterOnChanged`.
 
 ### 5.5 Window states
@@ -497,7 +513,8 @@ The status stays "You are in control", the button Hand back. Stop during `contin
 - `listProfiles()`: finds the browser and calls 1.4. Opens no session.
 - Local `listSpaces` asks each live session and joins the answers.
 - `live`, `fault`, `check`, `settle`, `release` take the session number a task holds in `task.connection`. `Stop` on one name leaves the others working.
-- `createTask` (local) uses the create answer directly instead of `resolveSpace`. The `creating` mutex stays.
+- `createTask` (local) uses the create answer directly instead of `resolveSpace`. The `creating` mutex is one per name (corrected after review), so a slow profile load for one name does not use up another call's time.
+- Found while building: locally `task_create` has no `spaceId` any more (the name decides the Space). For a name whose session this server still holds, the server itself checks `NAME_NOT_AVAILABLE` and the profile errors against a fresh `/local/v1/profiles`, and `pages` lists only tabs that tasks of this session opened or adopted, so that a tab of the person's still needs `adopt`.
 
 ### 6.2 Tools
 
@@ -506,7 +523,7 @@ The status stays "You are in control", the button Hand back. Stop during `contin
 | `profile_list` | **New, local only** (not registered in cloud mode). No input. Answer: `profiles` as in 1.4. Text: `Profiles you may use: Work (p-4be01c77, default), Shop (p-90d2aa15). Tasks there run with the user's sign-ins.`, or `The user has not let agents use a profile. Tasks start in an empty profile without sign-ins.` |
 | `task_create` | `name` required. New optional `profile` (string, 1 to 80: "Name or id from profile_list. Leave it out for the default.") and `emptyProfile` (boolean: "Start without any sign-ins. Use this when the task needs none."). Both together: `INVALID_INPUT`, nothing is sent. `emptyProfile: false` is the same as leaving it out. In cloud mode `name` stays optional and the two others do not exist: `registerTools` builds the schema from `session.local`. Answer adds `profile`, `profileChosenBy`, `availableProfiles`, `continued`, `control` (`agent` or `human`), and `pages` (id, title, address) when it continues at once. Those pages count as opened by the task, no `adopt` needed. After a wait for Hand back they need `adopt`, as today. |
 | `request_takeover` | Sends the reason to the browser with `task.interrupt` through `this.command`, not `task.handle.interrupt`, which has no parameters. The SDK stays as it is. `reason` max is 200 in local mode. |
-| `control_status` | New optional `waitSeconds`, 0 to 25, local only. Waits with the held view until the phase changes, then answers. |
+| `control_status` | New optional `waitSeconds`, 0 to 25, local only. Waits with the held view until the phase changes, then answers. It waits only while the person has control; otherwise it answers at once. |
 | `resume_control` | No change. It reports only. |
 | `task_list` | Lists the tasks of all sessions of this server, with the Space's name and `profile`. |
 | `task_stop` | Releases only that name's session. |
@@ -517,6 +534,7 @@ The status stays "You are in control", the button Hand back. Stop during `contin
 - PROFILE, chosen by the agent: `It uses the user's profile "Work", with their sign-ins.`
 - PROFILE, default of several: `It uses the user's profile "Work", with their sign-ins, because they used it last. Also available: "Shop". For another one, stop this task and start one under another name.` With only one available, the text ends after "sign-ins".
 - PROFILE, empty: `It uses an empty profile without sign-ins.`
+- Corrected after review: for a **continued** Space in an empty profile the text is `It uses its own profile, separate from the user's. Sign-ins the user made in this Space are still there.` (2.3 says they are). Also: when the pages of a continued Space cannot be listed, the answer says so; the next step is `page_snapshot` when a look is required. A Space that continues at once is not said to have been changed by the person. `request_takeover` while the person has control already counts as done.
 - Continued: `... continues in its open Space. PROFILE Open pages: ... Next: page_snapshot.`
 - Waiting: `... has an open Space, but the user has used it since. They have to open it and press Hand back first. Tell them, then call control_status with waitSeconds 25.` In this case the call **succeeds** with `control: "human"` and `observedHuman` set, so page tools fail with `PERSON_IN_CONTROL`.
 
@@ -527,7 +545,7 @@ The status stays "You are in control", the button Hand back. Stop during `contin
 1. `request_takeover` with a reason. The browser shows the card.
 2. The agent tells the user in the chat what is needed.
 3. It either ends its turn, or calls `control_status` with `waitSeconds: 25` a few times. The text says to stop after about 5 minutes and leave it to the user.
-4. When control is back: `page_snapshot`, then go on.
+4. When control is back: `page_snapshot`, then go on. A task that waited from its start has no page of its own, and `page_list` is refused until a look: `page_snapshot` once (it answers `NO_PAGE`, which says so), then `page_list`, then `page_snapshot` with `pageId` and `adopt`.
 
 The task stays active meanwhile. There is no time limit in the browser: the lease does not run out while the stream is open.
 
@@ -546,24 +564,24 @@ The task stays active meanwhile. There is no time limit in the browser: the leas
 - `SpaceWindowSwitcher::WasOpenedHidden(window)` returns the `opened_hidden` flag from 3.1. It is set before the first tab and never cleared.
 - `DefaultBrowserSurfaceManager::IsBrowserValidForShowing` returns false for such a window. This also stops the bubble variant and keeps agent windows out of the "last window closed" count.
 - A tracker can already have accepted the window before the flag was set. So `OnTabStripModelChanged` also checks the tab's window (`tabs::TabInterface::MaybeGetFromContents`) before it makes a bar.
-- The migrated path is not covered. Leave a comment there.
+- Corrected while building the UI: the migrated path is the one this build runs. `kMigratedDefaultBrowser` is off in code, but the field trial testing config of an unbranded build turns it on, so the bar showed in agent windows. The `BrowserFilter` of the default browser spec in `chrome/browser/ui/infobars/browser_infobar_registry.cc` now leaves out windows opened hidden; `AgentNoticeBrowserTest.NoDefaultBrowserBarForAgents` checks it. The changes above stay for builds where the old path runs.
 
-Both files are covered by the `chrome/browser/ui/startup/` path of patch 0750.
+The two startup files and the registry are claimed by patch 0750.
 
 ## 8. Files
 
 | Area | Files |
 | --- | --- |
-| New | `cc/local_agent/agent_space_watcher.{h,cc}`, `cc/agent_control/agent_notices.{h,cc}`, `agent_notices_unittest.cc`, `views/agent_notice_controller.{h,cc}`, `views/agent_notice_view.{h,cc}`, `views/agent_notice_browsertest.cc` |
+| New | `cc/local_agent/agent_space_watcher.{h,cc}`, `cc/agent_control/agent_notices.{h,cc}`, `agent_notices_unittest.cc`, `views/agent_notice_controller.{h,cc}`, `views/agent_notice_view.{h,cc}`, `views/agent_notice_browsertest.cc`, `cc/local_agent/local_agent_browsertest_base.h` (the fixture both browser test files share) |
 | Service | `cc/local_agent/local_agent_service.{h,cc}`, `local_agent_protocol.{h,cc}`, `local_agent_server.{h,cc}` (route 1.4), `local_agent_profile.{h,cc}`, tests beside them |
 | Profiles | `chrome/browser/profiles/profile_attributes_entry.{h,cc}`, `profile_attributes_storage.{h,cc}`, `profile_attributes_storage_observer.h`, `profile_manager.cc`; `chrome/browser/ui/browser_window/internal/profile_browser_collection.cc` |
 | Settings | `ui/webui/settings/cloud_local_agent_handler.{h,cc}`, `resources/settings/labs_page/labs_page.{ts,html.ts}`, `chrome/app/settings_strings.grdp`, `settings_localized_strings_provider.cc` |
-| Profile menu | `chrome/browser/ui/views/profiles/profile_menu_view.cc` |
+| Profile menu | `chrome/browser/ui/views/profiles/profile_menu_view.{h,cc}` |
 | While an agent has control | `chrome/browser/download/chrome_download_manager_delegate.cc`, `chrome/browser/permissions/chrome_permissions_client.cc`, `cc/sync/cloud_tab_sync_service.cc` |
 | Spaces | `cc/spaces/space_window_switcher.{h,cc}`, `space_browser_service.{h,cc}` |
 | Bar | `cc/agent_control/control_view.h`, `control_presentation.cc` |
-| Window | `chrome/browser/ui/views/frame/browser_view.{h,cc}`, `toolbar/toolbar_view.{h,cc}`, `views/space_overview_view.cc` |
-| Default browser bar | `default_browser_surface_manager.cc`, `default_browser_infobar_manager.cc` |
+| Window | `chrome/browser/ui/views/frame/browser_view.{h,cc}`, `views/space_overview_view.{h,cc}` |
+| Default browser bar | `default_browser_surface_manager.cc`, `default_browser_infobar_manager.cc`, `ui/infobars/browser_infobar_registry.cc` |
 | Build | `BUILD.gn` of `cc/`, `views/` and the test targets |
 | MCP | `apps/cli/src/mcp/{local-connection,session,server,control-plane,errors}.ts` |
 | Docs | `apps/cli/docs/mcp.md`, `apps/cli/README.md` |

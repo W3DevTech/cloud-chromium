@@ -36,6 +36,8 @@ struct Presentation {
   std::u16string status;
   // The second line: the task name, or a note about what is happening.
   std::u16string detail;
+  // The profile the Space is in, drawn after the status. Empty: not said.
+  std::u16string profile;
   PrimaryAction primary = PrimaryAction::kNone;
   bool primary_enabled = false;
   bool stop_enabled = false;

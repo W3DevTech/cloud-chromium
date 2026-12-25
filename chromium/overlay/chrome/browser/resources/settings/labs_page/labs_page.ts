@@ -9,13 +9,14 @@
  */
 import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_dialog/cr_dialog.js';
+import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
 import '../controls/settings_toggle_button.js';
 import '../settings_page/settings_section.js';
 
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import {getCss as getCrSharedStyle} from 'chrome://resources/cr_elements/cr_shared_style_lit.css.js';
-import {getCss as getMdSelect} from 'chrome://resources/cr_elements/md_select_lit.css.js';
+import type {CrToggleElement} from 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
 import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
 import {sendWithPromise} from 'chrome://resources/js/cr.js';
 
@@ -27,9 +28,21 @@ import {getCss as getSettingsSharedLit} from '../settings_shared_lit.css.js';
 import {getHtml} from './labs_page.html.js';
 
 // Local agents, as the browser reports them. `status` is empty while off.
+export interface LocalAgentProfile {
+  id: string;
+  name: string;
+  avatar: string;
+  allowed: boolean;
+  // The switch cannot be turned on; `note` says why.
+  blocked: boolean;
+  note: string;
+  switchLabel: string;
+  confirmTitle: string;
+}
+
 export interface LocalAgentState {
-  sharedProfile: string;
-  profiles: Array<{id: string, name: string}>;
+  enabled: boolean;
+  profiles: LocalAgentProfile[];
   status: string;
 }
 
@@ -47,7 +60,7 @@ export class SettingsLabsPageElement extends SettingsLabsPageElementBase
   }
 
   static override get styles() {
-    return [getCrSharedStyle(), getSettingsSharedLit(), getMdSelect()];
+    return [getCrSharedStyle(), getSettingsSharedLit()];
   }
 
   override render() {
@@ -57,13 +70,13 @@ export class SettingsLabsPageElement extends SettingsLabsPageElementBase
   static override get properties() {
     return {
       localAgents_: {type: Object},
-      profileToShare_: {type: Object},
+      profileToAllow_: {type: Object},
     };
   }
 
   protected accessor localAgents_: LocalAgentState|null = null;
   // The profile waiting for the person to confirm that agents may use it.
-  protected accessor profileToShare_: {id: string, name: string}|null = null;
+  protected accessor profileToAllow_: LocalAgentProfile|null = null;
 
   override connectedCallback() {
     super.connectedCallback();
@@ -80,15 +93,38 @@ export class SettingsLabsPageElement extends SettingsLabsPageElementBase
         });
   }
 
+  // The profile menu opens this page for one profile's switch, once.
+  private switchWanted_: string|null =
+      new URLSearchParams(window.location.search).get('localAgents');
+
+  private showWantedSwitch_() {
+    const toggle = [...this.shadowRoot.querySelectorAll<CrToggleElement>(
+                        'cr-toggle[data-id]')]
+                       .find(t => t.dataset['id'] === this.switchWanted_);
+    if (!toggle) {
+      return;
+    }
+    this.switchWanted_ = null;
+    // After the page around it has been laid out.
+    requestAnimationFrame(() => {
+      this.shadowRoot.querySelector('#localAgentsListTitle')!.scrollIntoView();
+      toggle.focus({preventScroll: true});
+    });
+  }
+
   override updated(changedProperties: PropertyValues<this>) {
     super.updated(changedProperties);
-    // The `selected` attributes no longer move the menu once the person has
-    // used it, so it is set to what the browser says each time.
+    // A switch the person has used no longer follows the attribute, so it is
+    // set to what the browser says each time.
     if ((changedProperties as Map<PropertyKey, unknown>).has('localAgents_')) {
-      const select = this.shadowRoot.querySelector<HTMLSelectElement>(
-          '#localAgentsProfile');
-      if (select) {
-        select.value = this.localAgents_?.sharedProfile ?? '';
+      for (const toggle of this.shadowRoot.querySelectorAll<CrToggleElement>(
+               'cr-toggle[data-id]')) {
+        toggle.checked = !!this.localAgents_?.profiles.find(
+                               p => p.id === toggle.dataset['id'])
+                               ?.allowed;
+      }
+      if (this.switchWanted_) {
+        this.showWantedSwitch_();
       }
     }
   }
@@ -98,44 +134,38 @@ export class SettingsLabsPageElement extends SettingsLabsPageElementBase
         loadTimeData.getBoolean('showLocalAgents');
   }
 
-  protected getShareTitle_(): string {
-    return loadTimeData.getStringF(
-        'localAgentsShareTitle', this.profileToShare_?.name ?? '');
-  }
-
-  protected onAgentProfileChange_(e: Event) {
-    const select = e.target as HTMLSelectElement;
-    const chosen = select.value;
-    const current = this.localAgents_?.sharedProfile ?? '';
-    // Sharing needs a confirmation first; the menu keeps the old choice until
-    // the browser says otherwise.
-    select.value = current;
-    if (chosen === current) {
+  protected onAgentSwitchChange_(e: Event) {
+    const toggle = e.target as CrToggleElement;
+    const profile =
+        this.localAgents_?.profiles.find(p => p.id === toggle.dataset['id']);
+    if (!profile) {
       return;
     }
-    if (!chosen) {
-      chrome.send('cloudLocalAgentSetSharedProfile', ['']);
+    // Turning it off works at once; turning it on needs a confirmation, and
+    // the switch stays off until the browser says otherwise.
+    if (!toggle.checked) {
+      chrome.send('cloudLocalAgentSetProfileAllowed', [profile.id, false]);
       return;
     }
-    this.profileToShare_ =
-        this.localAgents_?.profiles.find(p => p.id === chosen) ?? null;
+    toggle.checked = false;
+    this.profileToAllow_ = profile;
   }
 
-  protected onShareConfirmClick_() {
-    if (this.profileToShare_) {
+  protected onAllowConfirmClick_() {
+    if (this.profileToAllow_) {
       chrome.send(
-          'cloudLocalAgentSetSharedProfile', [this.profileToShare_.id]);
+          'cloudLocalAgentSetProfileAllowed', [this.profileToAllow_.id, true]);
     }
-    this.profileToShare_ = null;
+    this.profileToAllow_ = null;
   }
 
-  protected onShareCancelClick_() {
-    this.profileToShare_ = null;
+  protected onAllowCancelClick_() {
+    this.profileToAllow_ = null;
   }
 
   // Escape closes the dialog without a button.
-  protected onShareDialogClose_() {
-    this.profileToShare_ = null;
+  protected onAllowDialogClose_() {
+    this.profileToAllow_ = null;
   }
 
   // The welcome guide has a window of its own, not this tab.

@@ -142,6 +142,7 @@ class AgentControlBarView : public ::views::BoxLayoutView {
 
   ::views::Label* status_label() { return status_label_; }
   ::views::Label* detail_label() { return detail_label_; }
+  ::views::Label* profile_label() { return profile_label_; }
   ::views::MdTextButton* primary_button() { return primary_button_; }
   ::views::MdTextButton* stop_button() { return stop_button_; }
 
@@ -154,6 +155,7 @@ class AgentControlBarView : public ::views::BoxLayoutView {
   raw_ptr<::views::View> dot_ = nullptr;
   raw_ptr<::views::Label> status_label_ = nullptr;
   raw_ptr<::views::Label> detail_label_ = nullptr;
+  raw_ptr<::views::Label> profile_label_ = nullptr;
   raw_ptr<::views::MdTextButton> primary_button_ = nullptr;
   raw_ptr<::views::MdTextButton> stop_button_ = nullptr;
   std::u16string last_announcement_;

@@ -72,6 +72,160 @@ index 5582ae1d0febd9ad2d9ecc9d62c64390b89fb992..267f3b6c410c489d0bffb2445f956f6f
  };
  // LINT.ThenChange(/tools/metrics/histograms/metadata/profile/enums.xml)
  
+diff --git a/chrome/browser/profiles/profile_attributes_entry.cc b/chrome/browser/profiles/profile_attributes_entry.cc
+index 4039253c571054a82f8fc8733232f06349c24952..5da098ceedf0e05684864f86ee5ad5b03bc42242 100644
+--- a/chrome/browser/profiles/profile_attributes_entry.cc
++++ b/chrome/browser/profiles/profile_attributes_entry.cc
+@@ -61,6 +61,7 @@ const char kProfileManagementOidcAuthToken[] =
+ const char kProfileManagementOidcIdToken[] = "profile_management_oidc_id_token";
+ const char kProfileManagementId[] = "profile_management_id";
+ const char kProfileManagementOidcState[] = "profile_management_oidc_state";
++const char kLocalAgentsAllowedKey[] = "cloud_chrome_local_agents_allowed";
+ const char kUserAcceptedAccountManagement[] =
+     "user_accepted_account_management";
+ 
+@@ -460,6 +461,10 @@ bool ProfileAttributesEntry::IsSigninRequired() const {
+   return GetBool(kForceSigninProfileLockedKey);
+ }
+ 
++bool ProfileAttributesEntry::AreLocalAgentsAllowed() const {
++  return GetBool(kLocalAgentsAllowedKey);
++}
++
+ std::string ProfileAttributesEntry::GetSupervisedUserId() const {
+   return GetString(kSupervisedUserId);
+ }
+@@ -773,6 +778,13 @@ void ProfileAttributesEntry::SetIsEphemeral(bool value) {
+   SetBool(kProfileIsEphemeral, value);
+ }
+ 
++void ProfileAttributesEntry::SetLocalAgentsAllowed(bool allowed) {
++  if (SetBool(kLocalAgentsAllowedKey, allowed)) {
++    profile_attributes_storage_->NotifyProfileLocalAgentsAllowedChanged(
++        GetPath());
++  }
++}
++
+ void ProfileAttributesEntry::SetUserAcceptedAccountManagement(bool value) {
+   if (SetBool(kUserAcceptedAccountManagement, value))
+     profile_attributes_storage_->NotifyProfileUserManagementAcceptanceChanged(
+diff --git a/chrome/browser/profiles/profile_attributes_entry.h b/chrome/browser/profiles/profile_attributes_entry.h
+index c260d92ba4e7c0863514fcdd8025d066e881312a..d16cd86057083cd5b213b8c283ffedc1f9cf9c3c 100644
+--- a/chrome/browser/profiles/profile_attributes_entry.h
++++ b/chrome/browser/profiles/profile_attributes_entry.h
+@@ -181,6 +181,10 @@ class ProfileAttributesEntry {
+   std::string GetSupervisedUserId() const;
+   // Returns true if the profile is an ephemeral profile.
+   bool IsEphemeral() const;
++  // Whether agents that programs on this computer run may use this profile
++  // (cloud_chrome/local_agent). Off for every profile until the person turns it
++  // on; never synced.
++  bool AreLocalAgentsAllowed() const;
+   // Returns true if the profile is using a default name, typically of the
+   // format "Person %d".
+   bool IsUsingDefaultName() const;
+@@ -264,6 +268,7 @@ class ProfileAttributesEntry {
+   // responsibility of the caller to make sure that the entry is set as
+   // non-ephemeral only if prefs::kForceEphemeralProfiles is false.
+   void SetIsEphemeral(bool value);
++  void SetLocalAgentsAllowed(bool allowed);
+   void SetUserAcceptedAccountManagement(bool value);
+   bool UserAcceptedAccountManagement() const;
+   void SetIsUsingDefaultAvatar(bool value);
+diff --git a/chrome/browser/profiles/profile_attributes_storage.cc b/chrome/browser/profiles/profile_attributes_storage.cc
+index c5f3692950446f1e7b4b0dc88817e7bfc1ec3413..ef33219430dca1ea933dcd528e9d1effc85090ef 100644
+--- a/chrome/browser/profiles/profile_attributes_storage.cc
++++ b/chrome/browser/profiles/profile_attributes_storage.cc
+@@ -950,6 +950,13 @@ void ProfileAttributesStorage::NotifyProfileIsOmittedChanged(
+     observer.OnProfileIsOmittedChanged(profile_path);
+ }
+ 
++void ProfileAttributesStorage::NotifyProfileLocalAgentsAllowedChanged(
++    const base::FilePath& profile_path) const {
++  for (auto& observer : observer_list_) {
++    observer.OnProfileLocalAgentsAllowedChanged(profile_path);
++  }
++}
++
+ void ProfileAttributesStorage::NotifyProfileThemeColorsChanged(
+     const base::FilePath& profile_path) const {
+   for (auto& observer : observer_list_)
+diff --git a/chrome/browser/profiles/profile_attributes_storage.h b/chrome/browser/profiles/profile_attributes_storage.h
+index 098ed7ab4fac386e39591780cf9c34553c2736ef..c3b2693d42a5a1f146e0e025c888462c8788fea4 100644
+--- a/chrome/browser/profiles/profile_attributes_storage.h
++++ b/chrome/browser/profiles/profile_attributes_storage.h
+@@ -202,6 +202,8 @@ class ProfileAttributesStorage {
+   void NotifyProfileSupervisedUserIdChanged(
+       const base::FilePath& profile_path) const;
+   void NotifyProfileIsOmittedChanged(const base::FilePath& profile_path) const;
++  void NotifyProfileLocalAgentsAllowedChanged(
++      const base::FilePath& profile_path) const;
+   void NotifyProfileThemeColorsChanged(
+       const base::FilePath& profile_path) const;
+   void NotifyProfileHostedDomainChanged(
+diff --git a/chrome/browser/profiles/profile_attributes_storage_observer.h b/chrome/browser/profiles/profile_attributes_storage_observer.h
+index d87297fde25bd29a6200721f2b84bc60d6e65186..8ebafe6429128fda25525f1e3d0939ce74381fcf 100644
+--- a/chrome/browser/profiles/profile_attributes_storage_observer.h
++++ b/chrome/browser/profiles/profile_attributes_storage_observer.h
+@@ -44,6 +44,8 @@ class ProfileAttributesStorageObserver {
+   virtual void OnProfileSupervisedUserIdChanged(
+       const base::FilePath& profile_path) {}
+   virtual void OnProfileIsOmittedChanged(const base::FilePath& profile_path) {}
++  virtual void OnProfileLocalAgentsAllowedChanged(
++      const base::FilePath& profile_path) {}
+   virtual void OnProfileThemeColorsChanged(const base::FilePath& profile_path) {
+   }
+   virtual void OnProfileHostedDomainChanged(
+diff --git a/chrome/browser/profiles/profile_manager.cc b/chrome/browser/profiles/profile_manager.cc
+index 359a6fff5675a8c8b84706e31887f851f63404fd..2f2cbc0ec5e4a9d9dc9a053f4890f9157dd1c996 100644
+--- a/chrome/browser/profiles/profile_manager.cc
++++ b/chrome/browser/profiles/profile_manager.cc
+@@ -125,6 +125,7 @@
+ #include "chrome/browser/accessibility/live_caption/live_caption_controller_factory.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+ #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
++#include "chrome/browser/ui/browser_init_state.h"  // nogncheck
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"  // nogncheck
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"  // nogncheck
+ #include "components/live_caption/live_caption_controller.h"
+@@ -337,6 +338,19 @@ void OnProfileInitialized(ProfileManager::ProfileLoadedCallback client_callback,
+                      : profile);
+ }
+ 
++#if !BUILDFLAG(IS_ANDROID)
++// A window that no session restores (an agent's Space) does not make its
++// profile one that opens again at the next start. Asked when it opens and when
++// it closes, so that the counts match.
++bool IsOutsideSessionRestore(BrowserWindowInterface* browser) {
++  if (browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
++    return false;
++  }
++  BrowserInitState* state = BrowserInitState::From(browser);
++  return state && state->omit_from_session_restore();
++}
++#endif
++
+ // Helper function for `ProfileManager` to identify if a profile is ephemeral.
+ bool IsRegisteredAsEphemeral(ProfileAttributesStorage* storage,
+                              const base::FilePath& profile_dir) {
+@@ -2256,7 +2270,7 @@ void ProfileManager::OnBrowserOpened(BrowserWindowInterface* browser) {
+   Profile* profile = browser->GetProfile();
+   CHECK(profile, base::NotFatalUntil::M162);
+ 
+-  if (!profile->IsOffTheRecord() &&
++  if (!profile->IsOffTheRecord() && !IsOutsideSessionRestore(browser) &&
+       !IsRegisteredAsEphemeral(&GetProfileAttributesStorage(),
+                                profile->GetPath()) &&
+       browser->GetType() != BrowserWindowInterface::Type::TYPE_APP &&
+@@ -2274,7 +2288,7 @@ void ProfileManager::OnBrowserOpened(BrowserWindowInterface* browser) {
+ void ProfileManager::OnBrowserClosed(BrowserWindowInterface* browser) {
+   Profile* profile = browser->GetProfile();
+   CHECK(profile, base::NotFatalUntil::M162);
+-  if (!profile->IsOffTheRecord() &&
++  if (!profile->IsOffTheRecord() && !IsOutsideSessionRestore(browser) &&
+       browser->GetType() != BrowserWindowInterface::Type::TYPE_APP &&
+       --browser_counts_[profile] == 0) {
+     active_profiles_.erase(std::ranges::find(active_profiles_, profile));
 diff --git a/chrome/browser/profiles/profiles_state.cc b/chrome/browser/profiles/profiles_state.cc
 index a8a67b1dc64d835e6acdaf94470db18c56387dac..6cf1e3191ed35efe78e527afb52f03bbd5c41f11 100644
 --- a/chrome/browser/profiles/profiles_state.cc
@@ -455,7 +609,7 @@ index c5d86ed07676b4a91959662c14c6c4ce0cf7cc82..4dc5126750913356ee4d607616f7e79a
      ":browser_frame_view",
      ":browser_native_widget",
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a63598b9d6 100644
+index 27d263869758b35bb1b47480f81f2086bd2975b6..c53b3b9e4f2bf500200ae0cd5201814dc98f1ab4 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -33,6 +33,7 @@
@@ -505,13 +659,14 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
  #include "chrome/browser/ui/tabs/features.h"
  #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
-@@ -149,6 +161,17 @@
+@@ -149,6 +161,18 @@
  #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
  #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
  #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/agent_control/agent_control_service.h"
 +#include "chrome/browser/ui/views/cloud_chrome/agent_control_window_controller.h"
++#include "chrome/browser/ui/views/cloud_chrome/agent_notice_controller.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_overview_view.h"
 +#include "chrome/browser/ui/views/cloud_chrome/space_sidebar_host_view.h"
 +#include "chrome/browser/ui/views/message_box_dialog.h"
@@ -523,7 +678,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  #include "chrome/browser/ui/views/color_provider_browser_helper.h"
  #include "chrome/browser/ui/views/download/download_in_progress_dialog_view.h"
  #include "chrome/browser/ui/views/extensions/extension_keybinding_registry_views.h"
-@@ -327,6 +350,7 @@
+@@ -327,6 +351,7 @@
  #include "ui/base/ui_base_features.h"
  #include "ui/base/window_open_disposition_utils.h"
  #include "ui/color/color_id.h"
@@ -531,7 +686,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  #include "ui/compositor/debug_utils.h"
  #include "ui/compositor/layer.h"
  #include "ui/compositor/paint_recorder.h"
-@@ -428,6 +452,16 @@ namespace {
+@@ -428,6 +453,16 @@ namespace {
  // treated as clicks to the frame, rather than clicks to the tab.
  const int kTabShadowSize = 2;
  
@@ -548,7 +703,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  #if BUILDFLAG(IS_CHROMEOS)
  // UMA histograms that record animation smoothness for tab loading animation.
  constexpr char kTabLoadingSmoothnessHistogramName[] =
-@@ -638,6 +672,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
+@@ -638,6 +673,36 @@ bool ConvertedHitTest(views::View* src, views::View* dst, gfx::Point* point) {
    return dst->HitTestPoint(*point);
  }
  
@@ -585,7 +740,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  }  // namespace
  
  #if BUILDFLAG(IS_WIN)
-@@ -777,6 +841,104 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -777,6 +842,104 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
      vertical_tab_strip_region_view_ =
          AddChildView(std::move(vertical_tab_strip_container));
  
@@ -690,7 +845,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
      vertical_tab_strip_top_corner_ =
          AddChildView(std::make_unique<CustomFloatingCorner>(
              *this, CornerOrientation::kTopLeading,
-@@ -889,9 +1051,28 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -889,9 +1052,33 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
    auto* const animation_controller = BrowserAnimationController::From(browser_);
    CHECK(animation_controller);
    animation_controller->set_browser_view(this);
@@ -709,17 +864,22 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
 +                ->space_browser_service()
 +                ->agent_control());
 +  }
++  if (space_sidebar_controller_) {
++    CreateAgentNotices();
++  }
 +#endif
  }
  
  BrowserView::~BrowserView() {
 +#if !BUILDFLAG(IS_ANDROID)
 +  agent_control_controller_.reset();
++  agent_notice_fullscreen_subscription_ = {};
++  agent_notice_controller_.reset();
 +#endif
    // Remove the layout manager to avoid dangling. This needs to be earlier than
    // other cleanups that destroy views referenced in the layout manager.
    SetLayoutManager(nullptr);
-@@ -935,6 +1116,11 @@ BrowserView::~BrowserView() {
+@@ -935,6 +1122,11 @@ BrowserView::~BrowserView() {
    window_scrim_view_ = nullptr;
    side_panel_content_transition_scrim_view_ = nullptr;
    vertical_tab_strip_region_view_ = nullptr;
@@ -731,7 +891,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
    vertical_tab_strip_background_blur_backdrop_ = nullptr;
    vertical_tab_strip_top_corner_ = nullptr;
    vertical_tab_strip_bottom_corner_ = nullptr;
-@@ -2349,6 +2535,12 @@ void BrowserView::ToolbarSizeChanged(bool is_animating) {
+@@ -2349,6 +2541,12 @@ void BrowserView::ToolbarSizeChanged(bool is_animating) {
  }
  
  void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
@@ -744,7 +904,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  #if !BUILDFLAG(IS_LINUX)
    UpdateFastResizeForContentViews(is_dragging);
  
-@@ -2366,6 +2558,18 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
+@@ -2366,6 +2564,18 @@ void BrowserView::TabDraggingStatusChanged(bool is_dragging) {
  
  TabDragTarget* BrowserView::GetTabDragTarget(
      const gfx::Point& point_in_screen) {
@@ -763,7 +923,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
    if (ShouldDrawVerticalTabStrip()) {
      if (vertical_tab_strip_region_view_) {
        if (auto* target = vertical_tab_strip_region_view_->GetTabDragTarget(
-@@ -2390,6 +2594,83 @@ TabDragTarget* BrowserView::GetTabDragTarget(
+@@ -2390,6 +2600,83 @@ TabDragTarget* BrowserView::GetTabDragTarget(
    return &multi_contents_view_->drop_target_controller();
  }
  
@@ -847,7 +1007,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  #if BUILDFLAG(IS_CHROMEOS)
  
  void BrowserView::OnLockedForOnTaskUpdated(bool locked_for_on_task) {
-@@ -3147,6 +3428,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3147,6 +3434,13 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
    }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -861,7 +1021,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
    content::KeyboardEventProcessingResult result =
        browser_widget_->PreHandleKeyboardEvent(event);
    if (result != content::KeyboardEventProcessingResult::NOT_HANDLED) {
-@@ -4106,6 +4394,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4106,6 +4400,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -873,7 +1033,19 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4817,6 +5110,19 @@ void BrowserView::Layout(PassKey) {
+@@ -4413,6 +4712,11 @@ void BrowserView::GetAccessiblePanes(std::vector<views::View*>* panes) {
+ 
+   panes->push_back(
+       ToolbarButtonProvider::From(browser_)->GetAsAccessiblePaneView());
++#if !BUILDFLAG(IS_ANDROID)
++  if (agent_notice_controller_ && agent_notice_controller_->accessible_pane()) {
++    panes->push_back(agent_notice_controller_->accessible_pane());
++  }
++#endif
+   if (horizontal_tab_strip_region_view_) {
+     panes->push_back(horizontal_tab_strip_region_view_);
+   }
+@@ -4817,6 +5121,32 @@ void BrowserView::Layout(PassKey) {
    }
  
    LayoutSuperclass<views::View>(this);
@@ -889,11 +1061,24 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
 +  if (space_sidebar_peek_strip_) {
 +    UpdateSpaceSidebarPeek();
 +  }
++  if (agent_notice_controller_) {
++    if (!agent_notice_fullscreen_subscription_) {
++      if (ExclusiveAccessManager* manager =
++              ExclusiveAccessManager::From(browser_)) {
++        agent_notice_fullscreen_subscription_ =
++            manager->fullscreen_controller()->RegisterOnFullscreenStateChanged(
++                base::BindRepeating(
++                    &cloud_chrome::views::AgentNoticeController::ScheduleUpdate,
++                    base::Unretained(agent_notice_controller_.get())));
++      }
++    }
++    agent_notice_controller_->Place();
++  }
 +#endif
  
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
-@@ -5169,6 +5475,11 @@ const views::View* BrowserView::GetViewByElementId(
+@@ -5169,6 +5499,11 @@ const views::View* BrowserView::GetViewByElementId(
  // BrowserView, ui::AcceleratorTarget overrides:
  
  bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
@@ -905,7 +1090,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  #if BUILDFLAG(IS_MAC)
    // Forward accelerators to ExclusiveAccessManager to handle Esc press-and-hold
    // fullscreen exit when native UI has focus on macOS (crbug.com/460745767).
-@@ -5715,6 +6026,28 @@ void BrowserView::LoadAccelerators() {
+@@ -5715,6 +6050,28 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
  
@@ -934,7 +1119,7 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  #if BUILDFLAG(IS_MAC)
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
-@@ -5741,6 +6074,204 @@ void BrowserView::LoadAccelerators() {
+@@ -5741,6 +6098,264 @@ void BrowserView::LoadAccelerators() {
  #endif
  }
  
@@ -942,6 +1127,59 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
 +bool BrowserView::IsSpaceLayout() const {
 +  return vertical_tab_strip_region_view_ &&
 +         vertical_tab_strip_region_view_->space_layout();
++}
++
++void BrowserView::CreateAgentNotices() {
++  auto* const service =
++      g_browser_process->GetFeatures()->space_browser_service();
++  cloud_chrome::views::AgentNoticeController::Delegate delegate;
++  delegate.spaces_button = base::BindRepeating(
++      [](BrowserView* view) -> views::View* {
++        return view->toolbar_ ? view->toolbar_->spaces_button() : nullptr;
++      },
++      base::Unretained(this));
++  delegate.toolbar = base::BindRepeating(
++      [](BrowserView* view) -> views::View* { return view->toolbar_; },
++      base::Unretained(this));
++  delegate.page_fullscreen = base::BindRepeating(
++      [](BrowserView* view) {
++        ExclusiveAccessManager* manager =
++            ExclusiveAccessManager::From(view->browser_);
++        return manager && manager->fullscreen_controller()
++                              ->IsWindowFullscreenForTabOrPending();
++      },
++      base::Unretained(this));
++  delegate.window_fullscreen = base::BindRepeating(
++      [](BrowserView* view) { return view->IsFullscreen(); },
++      base::Unretained(this));
++  delegate.overview_open = base::BindRepeating(
++      [](BrowserView* view) { return !!view->spaces_overview_; },
++      base::Unretained(this));
++  delegate.show_overview = base::BindRepeating(
++      [](BrowserView* view) {
++        if (!view->spaces_overview_) {
++          view->ToggleSpacesOverview();
++        }
++      },
++      base::Unretained(this));
++  delegate.focus_page = base::BindRepeating(
++      [](BrowserView* view) {
++        if (views::View* contents = view->GetContentsView()) {
++          contents->RequestFocus();
++        }
++      },
++      base::Unretained(this));
++  agent_notice_controller_ =
++      std::make_unique<cloud_chrome::views::AgentNoticeController>(
++          this, browser_, service->agent_notices(), service->window_switcher(),
++          std::move(delegate));
++}
++
++void BrowserView::OnFindBarBoundsForAgentNotices(
++    const gfx::Rect& screen_bounds) {
++  if (agent_notice_controller_) {
++    agent_notice_controller_->SetFindBarBounds(screen_bounds);
++  }
 +}
 +
 +void BrowserView::EnsureSpacesOverview() {
@@ -963,6 +1201,10 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
 +    spaces_overview_->SetCloseButtonAnchor(views::View::ConvertRectToTarget(
 +        spaces_button->parent(), spaces_overview_, spaces_button->bounds()));
 +  }
++  // The notices go while it is open: it shows the marks itself.
++  if (agent_notice_controller_) {
++    agent_notice_controller_->Update();
++  }
 +}
 +
 +void BrowserView::CloseSpacesOverview() {
@@ -974,6 +1216,9 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
 +  views::View* overview = spaces_overview_.get();
 +  spaces_overview_ = nullptr;
 +  overview->SetVisible(false);
++  if (agent_notice_controller_) {
++    agent_notice_controller_->ScheduleUpdate();
++  }
 +  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
 +      FROM_HERE, base::BindOnce(
 +                     [](base::WeakPtr<BrowserView> view, views::View* overview) {
@@ -1140,10 +1385,10 @@ index 27d263869758b35bb1b47480f81f2086bd2975b6..96380866d3197e6c54cb97d1c2cbb4a6
  #if BUILDFLAG(IS_WIN)
    switch (app_command_id) {
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
-index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a98c665481 100644
+index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..0cd0ebac121a8cc3524b0df10b2990e57c16aa5b 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
-@@ -112,6 +112,16 @@ namespace tabs {
+@@ -112,6 +112,17 @@ namespace tabs {
  class VerticalTabStripStateController;
  }  // namespace tabs
  
@@ -1153,6 +1398,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a9
 +}  // namespace cloud_chrome::spaces
 +namespace cloud_chrome::views {
 +class AgentControlWindowController;
++class AgentNoticeController;
 +class SpaceOverviewView;
 +}  // namespace cloud_chrome::views
 +#endif
@@ -1160,7 +1406,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a9
  namespace ui {
  class NativeTheme;
  }  // namespace ui
-@@ -123,6 +133,7 @@ enum class Channel;
+@@ -123,6 +134,7 @@ enum class Channel;
  namespace views {
  class LabelButton;
  class NativeViewHost;
@@ -1168,7 +1414,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a9
  class WebView;
  }  // namespace views
  
-@@ -749,6 +760,35 @@ class BrowserView : public BrowserWindow,
+@@ -749,6 +761,40 @@ class BrowserView : public BrowserWindow,
  
    // GlobalErrorObserver:
    void OnGlobalErrorsChanged() override;
@@ -1177,6 +1423,11 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a9
 +  bool IsSpaceLayout() const;
 +  // Opens the in-window Spaces overview, or closes it when it is open.
 +  void ToggleSpacesOverview();
++  // Where the find bar is, for the notices that would be under it.
++  void OnFindBarBoundsForAgentNotices(const gfx::Rect& screen_bounds);
++  cloud_chrome::views::AgentNoticeController* agent_notices_for_testing() {
++    return agent_notice_controller_.get();
++  }
 +  bool IsSpacesOverviewOpen() const { return !!spaces_overview_; }
 +  cloud_chrome::views::SpaceOverviewView* spaces_overview_for_testing() {
 +    return spaces_overview_;
@@ -1204,7 +1455,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a9
  
    // ImmersiveModeController::Observer:
    void OnImmersiveFullscreenEntered() override;
-@@ -822,6 +862,14 @@ class BrowserView : public BrowserWindow,
+@@ -822,6 +868,14 @@ class BrowserView : public BrowserWindow,
  
    // Returns a `TabDragHandler`, if any available, to handle a tab drag.
    TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);
@@ -1219,7 +1470,7 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a9
  
  #if BUILDFLAG(IS_CHROMEOS)
    // This is used only for SWA/PWA scenario. Not used when
-@@ -1228,6 +1276,25 @@ class BrowserView : public BrowserWindow,
+@@ -1228,6 +1282,30 @@ class BrowserView : public BrowserWindow,
  
    // The view responsible for housing the contents of the vertical tab strip.
    raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view_ = nullptr;
@@ -1232,6 +1483,11 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a9
 +  // The agent control overlay of this window (glow, agent cursor, control bar).
 +  std::unique_ptr<cloud_chrome::views::AgentControlWindowController>
 +      agent_control_controller_;
++  // What the person is told about local agents' Spaces.
++  std::unique_ptr<cloud_chrome::views::AgentNoticeController>
++      agent_notice_controller_;
++  base::CallbackListSubscription agent_notice_fullscreen_subscription_;
++  void CreateAgentNotices();
 +  void EnsureSpacesOverview();
 +  void CloseSpacesOverview();
 +  // SP-04: opens the overview after a dragged tab hovers the Spaces button.
@@ -1245,6 +1501,18 @@ index 4145694c0e7cdc29ec6ba70b9241b039a967f62b..2e092d2456f4f16fd748a30a3222f7a9
    raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
        vertical_tab_strip_background_blur_backdrop_ = nullptr;
  
+diff --git a/chrome/browser/ui/views/frame/find_bar_owner_views.cc b/chrome/browser/ui/views/frame/find_bar_owner_views.cc
+index 3080d1f3b06de36ae6f98efe433b5dc88223777f..0aaf17add0102205f63d533a298349b8ede77548 100644
+--- a/chrome/browser/ui/views/frame/find_bar_owner_views.cc
++++ b/chrome/browser/ui/views/frame/find_bar_owner_views.cc
+@@ -57,6 +57,7 @@ void FindBarOwnerViews::OnFindBarVisibilityChanged(gfx::Rect visible_bounds) {
+       ->OnFindBarVisibleBoundsChanged(visible_bounds);
+   FindBarController::From(browser_view_->browser())
+       ->OnFindBarVisibilityChanged();
++  browser_view_->OnFindBarBoundsForAgentNotices(visible_bounds);
+ }
+ 
+ void FindBarOwnerViews::CloseOverlappingBubbles() {
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 index 9a3cbaabc1fc2dc165101dd58b86b833459377e5..8c66029884fd9562ea937387b536414d43e39165 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc

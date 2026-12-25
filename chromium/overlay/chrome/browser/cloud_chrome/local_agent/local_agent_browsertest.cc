@@ -26,42 +26,68 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
+#include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/cloud_chrome/local_agent/local_agent_browsertest_base.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_service.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_session.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_service.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_test_client.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 #include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/external_protocol/external_protocol_handler.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "components/keep_alive_registry/keep_alive_types.h"
+#include "components/keep_alive_registry/scoped_keep_alive.h"
+#include "chrome/browser/ui/tabs/tab_model.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
+#include "ui/events/keycodes/dom/dom_key.h"
 #include "chrome/browser/global_features.h"
+#include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/profiles/profiles_state.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/startup/startup_browser_creator.h"
+#include "chrome/browser/ui/startup/startup_types.h"
+#include "chrome/browser/ui/sync/browser_synced_window_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/cloud_chrome/onboarding_window.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/content_settings_types.h"
+#include "components/download/public/common/download_item.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/hit_test_region_observer.h"
+#include "content/public/test/download_test_observer.h"
 #include "net/dns/mock_host_resolver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/base_window.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/dom/dom_code.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -76,307 +102,46 @@
 namespace cloud_chrome::local_agent {
 namespace {
 
-// A program's session: the held stream and its token.
-struct Client {
-  std::unique_ptr<TestConnection> stream;
-  std::string token;
-  std::string space_id;
-  int epoch = 1;
-  int next_request = 0;
-};
-
-std::unique_ptr<net::test_server::HttpResponse> ServePages(
-    const net::test_server::HttpRequest& request) {
-  auto response = std::make_unique<net::test_server::BasicHttpResponse>();
-  response->set_content_type("text/html");
-  if (request.relative_url == "/late") {
-    response->set_content(
-        "<title>Late</title><h1>Heading</h1><a href='/one'>First link</a>"
-        "<script>setTimeout(() => document.body.append('arrived later'), "
-        "500)</script>");
-  } else if (request.relative_url == "/hang") {
-    return std::make_unique<net::test_server::HungResponse>();
-  } else if (request.relative_url.starts_with("/busy")) {
-    // Never finishes loading and keeps changing its address.
-    response->set_content(
-        "<title>Busy</title><h1>Busy heading</h1><img src='/hang'><script>"
-        "let n = 0; setInterval(() => history.pushState(0, '', "
-        "'/busy?' + ++n), 100)</script>");
-  } else if (request.relative_url == "/alert") {
-    response->set_content(
-        "<title>Quiet</title><p>text</p><script>setTimeout(() => { "
-        "document.title = 'stuck'; setTimeout(() => alert('hi'), 100) }, 300)"
-        "</script>");
-  } else if (request.relative_url == "/loop") {
-    response->set_content(
-        "<title>Quiet</title><p>text</p><script>setTimeout(() => { "
-        "document.title = 'stuck'; setTimeout(() => { for (;;) {} }, 100) }, "
-        "300)</script>");
-  } else if (request.relative_url == "/large") {
-    std::string body = "<title>Large</title>";
-    for (int i = 0; i < 3000; ++i) {
-      base::StrAppend(
-          &body, {"<p><a href='#'>link ", base::NumberToString(i), "</a></p>"});
-    }
-    response->set_content(body);
-  } else {
-    return nullptr;
-  }
-  return response;
-}
-
-class LocalAgentBrowserTest : public InProcessBrowserTest {
+// Stands in for the programs other than the browser: counts what pages ask it
+// to open, and opens nothing.
+class AlwaysBlockingHandler : public ExternalProtocolHandler::Delegate {
  public:
-  void SetUp() override {
-    // The socket goes into a runtime directory of the test's own.
-    ASSERT_TRUE(
-        runtime_dir_.CreateUniqueTempDirUnderPath(base::FilePath("/tmp")));
-    ASSERT_EQ(0, chmod(runtime_dir_.GetPath().value().c_str(), 0700));
-    base::Environment::Create()->SetVar("XDG_RUNTIME_DIR",
-                                        runtime_dir_.GetPath().value());
-    InProcessBrowserTest::SetUp();
+  AlwaysBlockingHandler() {
+    ExternalProtocolHandler::SetDelegateForTesting(this);
   }
+  ~AlwaysBlockingHandler() override {
+    ExternalProtocolHandler::SetDelegateForTesting(nullptr);
+  }
+  int asked() const { return asked_; }
 
-  void SetUpCommandLine(base::CommandLine* command_line) override {
-    InProcessBrowserTest::SetUpCommandLine(command_line);
-    command_line->AppendSwitch(switches::kEnableCloudBrowsing);
+  scoped_refptr<shell_integration::DefaultSchemeClientWorker> CreateShellWorker(
+      const GURL& url) override {
+    NOTREACHED();
   }
+  ExternalProtocolHandler::BlockState GetBlockState(const std::string& scheme,
+                                                    Profile* profile) override {
+    ++asked_;
+    return ExternalProtocolHandler::BLOCK;
+  }
+  void BlockRequest() override {}
+  void RunExternalProtocolDialog(
+      const GURL& url,
+      content::WebContents* web_contents,
+      ::ui::PageTransition page_transition,
+      bool has_user_gesture,
+      const std::optional<url::Origin>& initiating_origin,
+      const std::u16string& program_name) override {
+    NOTREACHED();
+  }
+  void LaunchUrlWithoutSecurityCheck(
+      const GURL& url,
+      content::WebContents* web_contents) override {
+    NOTREACHED();
+  }
+  void FinishedProcessingCheck() override {}
 
-  void SetUpOnMainThread() override {
-    InProcessBrowserTest::SetUpOnMainThread();
-    host_resolver()->AddRule("*", "127.0.0.1");
-    embedded_test_server()->RegisterRequestHandler(
-        base::BindRepeating(&ServePages));
-    ASSERT_TRUE(embedded_test_server()->Start());
-  }
-
- protected:
-  LocalAgentService* service() { return LocalAgentService::Get(); }
-  spaces::SpaceBrowserService* space_service() {
-    return g_browser_process->GetFeatures()->space_browser_service();
-  }
-  spaces::SpaceWindowSwitcher* switcher() {
-    return space_service()->window_switcher();
-  }
-  PrefService* local_state() { return g_browser_process->local_state(); }
-  std::string Url(const std::string& path) {
-    return embedded_test_server()->GetURL(path).spec();
-  }
-
-  void TurnOn() {
-    local_state()->SetBoolean(prefs::kCloudChromeLocalAgentEnabled, true);
-    ASSERT_TRUE(base::test::RunUntil(
-        [&] { return service()->status() == LocalAgentService::Status::kOn; }));
-  }
-
-  std::unique_ptr<Client> Connect() {
-    auto client = std::make_unique<Client>();
-    client->stream = std::make_unique<TestConnection>(service()->socket_path());
-    const std::string request = BuildRequest(
-        "POST", "/local/v1/session", "",
-        R"({"protocolVersion":1,"clientName":"Tester","clientPid":1})");
-    TestConnection* stream = client->stream.get();
-    stream->Send(request);
-    const std::string line = OffThread([&] {
-      return stream->ReadStreamStatus() == 200 ? stream->ReadLine().value_or("")
-                                               : std::string();
-    });
-    const base::DictValue first =
-        TestResponse{.status = 200, .body = line}.Dict();
-    const std::string* token = first.FindString("token");
-    EXPECT_TRUE(token) << line;
-    client->token = token ? *token : "";
-    return client;
-  }
-
-  // The reason of the stream's last line.
-  std::string EndReason(Client& client) {
-    TestConnection* stream = client.stream.get();
-    const std::string line =
-        OffThread([&] { return stream->ReadLine().value_or(""); });
-    const base::DictValue dict =
-        TestResponse{.status = 200, .body = line}.Dict();
-    const std::string* reason = dict.FindString("reason");
-    return reason ? *reason : line;
-  }
-
-  TestResponse Post(const Client& client,
-                    const std::string& path,
-                    const std::string& body) {
-    const std::string request = BuildRequest("POST", path, client.token, body);
-    const base::FilePath socket = service()->socket_path();
-    return OffThread([&] { return Exchange(socket, request); });
-  }
-
-  bool CreateSpace(Client& client) {
-    const TestResponse response = Post(client, "/product/spaces/create", "{}");
-    const base::DictValue space = response.Dict();
-    const std::string* id = space.FindString("spaceId");
-    EXPECT_EQ(200, response.status) << response.body;
-    client.space_id = id ? *id : "";
-    return id;
-  }
-
-  BrowserWindowInterface* AgentWindow() {
-    const auto windows = service()->GetAgentWindowsForTesting();
-    return windows.empty() ? nullptr : windows.front();
-  }
-
-  std::string Envelope(Client& client,
-                       const std::string& method,
-                       base::DictValue params = base::DictValue(),
-                       const std::string& page_id = "",
-                       const std::string& task_id = "") {
-    base::DictValue command;
-    command.Set("protocolVersion", "v1");
-    command.Set("requestId", "r" + base::NumberToString(++client.next_request));
-    command.Set("spaceId", client.space_id);
-    command.Set("method", method);
-    command.Set("expectedEpoch", client.epoch);
-    command.Set("expectedRuntimeGeneration", 1);
-    command.Set(
-        "deadlineMs",
-        static_cast<double>(static_cast<int64_t>(
-            base::Time::Now().InMillisecondsFSinceUnixEpoch() +
-            command_timeout_ms_)));
-    command.Set("params", std::move(params));
-    if (!page_id.empty()) {
-      command.Set("pageId", page_id);
-    }
-    if (!task_id.empty()) {
-      command.Set("taskId", task_id);
-    }
-    return base::WriteJson(command).value_or("");
-  }
-
-  base::DictValue Run(Client& client,
-                      const std::string& method,
-                      base::DictValue params = base::DictValue(),
-                      const std::string& page_id = "",
-                      const std::string& task_id = "") {
-    return Post(client, "/product/commands",
-                Envelope(client, method, std::move(params), page_id, task_id))
-        .Dict();
-  }
-
-  static std::string Field(const base::DictValue& dict,
-                           const std::string& path) {
-    const std::string* value = dict.FindStringByDottedPath(path);
-    return value ? *value : std::string();
-  }
-
-  static base::DictValue Param(const std::string& key,
-                               const std::string& value) {
-    return base::DictValue().Set(key, value);
-  }
-
-  // Opens `url` in the agent's Space and returns its page id.
-  std::string Open(Client& client, const std::string& url) {
-    const base::DictValue receipt =
-        Run(client, "pages.create", Param("url", url));
-    EXPECT_EQ("applied", Field(receipt, "status"));
-    return Field(receipt, "result.page.pageId");
-  }
-
-  base::DictValue Snapshot(Client& client, const std::string& page_id) {
-    return Run(client, "page.snapshot", base::DictValue(), page_id);
-  }
-
-  static std::string Text(const base::DictValue& receipt) {
-    return base::WriteJson(receipt).value_or("");
-  }
-
-  std::vector<std::string> ListedPages(Client& client) {
-    const base::DictValue receipt = Run(client, "pages.list");
-    std::vector<std::string> ids;
-    if (const base::ListValue* pages =
-            receipt.FindListByDottedPath("result.pages")) {
-      for (const base::Value& page : *pages) {
-        ids.push_back(*page.GetDict().FindString("pageId"));
-      }
-    }
-    return ids;
-  }
-
-  agent_control::AgentControlSession* Bar(const Client& client) {
-    return space_service()->agent_control()->GetSession(client.space_id);
-  }
-
-  void WaitForPhase(const Client& client, agent_control::Phase phase) {
-    EXPECT_TRUE(base::test::RunUntil(
-        [&] { return Bar(client) && Bar(client)->phase() == phase; }));
-  }
-
-  // The listed page, or an empty dict.
-  base::DictValue ListedPage(Client& client, const std::string& page_id) {
-    const base::DictValue receipt = Run(client, "pages.list");
-    if (const base::ListValue* pages =
-            receipt.FindListByDottedPath("result.pages")) {
-      for (const base::Value& page : *pages) {
-        if (*page.GetDict().FindString("pageId") == page_id) {
-          return page.GetDict().Clone();
-        }
-      }
-    }
-    return base::DictValue();
-  }
-
-  // The tab of the agent's window that is in front.
-  content::WebContents* AgentContents() {
-    return AgentWindow()->GetTabStripModel()->GetActiveWebContents();
-  }
-
-  bool Committed(const std::string& url) {
-    return base::test::RunUntil([&] {
-      return AgentContents()->GetLastCommittedURL().spec() == url &&
-             !AgentContents()->IsLoading();
-    });
-  }
-
-  // Waits for a page that stops answering 100 ms after it sets its title.
-  void WaitUntilStuck() {
-    ASSERT_TRUE(base::test::RunUntil(
-        [&] { return AgentContents()->GetTitle() == u"stuck"; }));
-    base::RunLoop run_loop;
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, run_loop.QuitClosure(), base::Milliseconds(500));
-    run_loop.Run();
-  }
-
-  void StuckPageDoesNotBlockTheSession(const std::string& path) {
-    TurnOn();
-    auto client = Connect();
-    ASSERT_TRUE(CreateSpace(*client));
-    const std::string stuck = Open(*client, Url(path));
-    ASSERT_TRUE(Committed(Url(path)));
-    WaitUntilStuck();
-    command_timeout_ms_ = 2000;
-    // Two looks: the second is queued behind the first.
-    TestConnection first(service()->socket_path());
-    first.Send(BuildRequest(
-        "POST", "/product/commands", client->token,
-        Envelope(*client, "page.snapshot", base::DictValue(), stuck)));
-    command_timeout_ms_ = 30000;
-    TestConnection second(service()->socket_path());
-    second.Send(BuildRequest("POST", "/product/commands", client->token,
-                             Envelope(*client, "pages.list")));
-    EXPECT_EQ("DEADLINE_EXCEEDED",
-              Field(OffThread([&] { return first.ReadResponse(); }).Dict(),
-                    "errorCode"));
-    EXPECT_EQ("applied",
-              Field(OffThread([&] { return second.ReadResponse(); }).Dict(),
-                    "status"));
-    const std::string other =
-        Open(*client, embedded_test_server()
-                          ->GetURL("other.test", "/title1.html")
-                          .spec());
-    const base::DictValue look = Snapshot(*client, other);
-    EXPECT_EQ("applied", Field(look, "status")) << Text(look);
-  }
-
-  int command_timeout_ms_ = 30000;
-  base::ScopedTempDir runtime_dir_;
-  base::ScopedAllowBlockingForTesting allow_blocking_;
+ private:
+  int asked_ = 0;
 };
 
 // Runs `action` when the profile at `path` starts to load.
@@ -467,23 +232,609 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, LoadsReadsAndWaits) {
   EXPECT_TRUE(AgentWindow());
 }
 
-IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, ShowsTheSpaceOnce) {
+// The agent's Space is made, used and left without ever being on screen.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, NeverShowsTheSpace) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client, "Read the news"));
+  BrowserWindowInterface* window = AgentWindow();
+  EXPECT_EQ(u"Read the news", switcher()->GetName(window));
+  EXPECT_TRUE(switcher()->WasOpenedHidden(window));
+  EXPECT_TRUE(space_service()->IsAgentOnly(window));
+  EXPECT_FALSE(window->GetWindow()->IsVisible());
+  // Its tabs are not part of what the person's other devices see.
+  EXPECT_FALSE(BrowserSyncedWindowDelegate::From(window)->ShouldSync());
+  EXPECT_TRUE(BrowserSyncedWindowDelegate::From(browser())->ShouldSync());
+
+  const std::string page = Open(*client, Url("/size"));
+  ASSERT_TRUE(Committed(Url("/size")));
+  // Its pages run and have the size the person would see.
+  content::WebContents* contents = AgentContents();
+  EXPECT_EQ("visible",
+            content::EvalJs(contents, "document.visibilityState"));
+  EXPECT_TRUE(content::EvalJs(contents,
+                              "new Promise(done => requestAnimationFrame("
+                              "() => requestAnimationFrame(() => done(true))))")
+                  .ExtractBool());
+  EXPECT_EQ(content::EvalJs(browser()->GetTabStripModel()
+                                ->GetActiveWebContents(),
+                            "window.innerWidth")
+                .ExtractInt(),
+            content::EvalJs(contents, "window.innerWidth").ExtractInt());
+  EXPECT_GT(content::EvalJs(contents, "window.innerHeight").ExtractInt(), 200);
+  // A lazy image far down the page is not waited for, one on screen loads.
+  EXPECT_EQ("applied", Field(Run(*client, "page.wait_for",
+                                 Param("condition", "text:image loaded"), page),
+                             "status"));
+  for (int i = 0; i < 4; ++i) {
+    Snapshot(*client, page);
+  }
+  Open(*client, Url("/title2.html"));
+  EXPECT_FALSE(window->GetWindow()->IsVisible());
+  EXPECT_EQ(browser(), switcher()->visible_space());
+  // The overview has a picture of it.
+  switcher()->SetThumbnailRefreshIntervalForTesting(base::Milliseconds(100));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return !switcher()->GetThumbnail(window).isNull(); }));
+  EXPECT_FALSE(window->GetWindow()->IsVisible());
+  const gfx::Rect frame = browser()->GetWindow()->GetBounds();
+
+  // Once the person has seen it, it is one of their windows too.
+  Bar(*client)->Takeover();
+  WaitForPhase(*client, agent_control::Phase::kPerson);
+  switcher()->SwitchTo(window);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return switcher()->visible_space() == window; }));
+  EXPECT_FALSE(space_service()->IsAgentOnly(window));
+  EXPECT_EQ(frame, window->GetWindow()->GetBounds());
+}
+
+// A Space of the person's that is made hidden, as the welcome guide does, is
+// not taken for an agent's: session restore keeps it.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, HiddenSpaceOfThePersonStaysTheirs) {
+  base::test::TestFuture<BrowserWindowInterface*> made;
+  switcher()->CreateSpace(browser()->GetProfile(), made.GetCallback(),
+                          {.show = false});
+  BrowserWindowInterface* window = made.Get();
+  ASSERT_TRUE(window);
+  EXPECT_FALSE(window->GetWindow()->IsVisible());
+  EXPECT_FALSE(switcher()->WasOpenedHidden(window));
+  EXPECT_FALSE(space_service()->IsAgentOnly(window));
+  EXPECT_FALSE(BrowserInitState::From(window)->omit_from_session_restore());
+}
+
+// What a page can do by itself does not put the Space on screen.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PagesCannotShowTheSpace) {
   TurnOn();
   auto client = Connect();
   ASSERT_TRUE(CreateSpace(*client));
-  EXPECT_TRUE(base::test::RunUntil(
-      [&] { return switcher()->visible_space() == AgentWindow(); }));
-  EXPECT_EQ(u"Agent: Tester", switcher()->GetName(AgentWindow()));
-
-  switcher()->SwitchTo(browser());
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return switcher()->visible_space() == browser(); }));
-  const std::string page = Open(*client, Url("/title1.html"));
-  Open(*client, Url("/title2.html"));
-  for (int i = 0; i < 8; ++i) {
-    Snapshot(*client, page);
+  BrowserWindowInterface* window = AgentWindow();
+  Open(*client, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  const size_t windows = GlobalBrowserCollection::GetInstance()->GetSize();
+  for (const char* script :
+       {"window.focus()", "window.open('/title2.html', '_blank', 'popup')",
+        "setTimeout(() => print(), 0)",
+        "Notification.requestPermission()",
+        "navigator.geolocation.getCurrentPosition(() => {})",
+        "document.body.innerHTML = '<input type=file>';"
+        "document.querySelector('input').click()",
+        "onbeforeunload = () => 'stay'", "setTimeout(() => alert('a'), 0)"}) {
+    SCOPED_TRACE(script);
+    ASSERT_TRUE(content::ExecJs(AgentContents(), script,
+                                content::EXECUTE_SCRIPT_NO_USER_GESTURE |
+                                    content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, run_loop.QuitClosure(), base::Milliseconds(500));
+    run_loop.Run();
+    EXPECT_FALSE(window->GetWindow()->IsVisible());
+    EXPECT_EQ(browser(), switcher()->visible_space());
+    EXPECT_EQ(windows, GlobalBrowserCollection::GetInstance()->GetSize());
   }
+  // A site that asks for a sign-in.
+  Open(*client, Url("/signin"));
+  content::RunAllTasksUntilIdle();
+  EXPECT_FALSE(window->GetWindow()->IsVisible());
   EXPECT_EQ(browser(), switcher()->visible_space());
+}
+
+// Where the person allows a site its popups, as they may in their own profile,
+// a page of an agent's Space that is not on screen still opens nothing.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, AllowedPopupsStayOffScreen) {
+  TurnOn();
+  Allow(browser()->GetProfile()->GetPath(), true);
+  HostContentSettingsMapFactory::GetForProfile(browser()->GetProfile())
+      ->SetDefaultContentSetting(ContentSettingsType::POPUPS,
+                                 CONTENT_SETTING_ALLOW);
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  BrowserWindowInterface* window = AgentWindow();
+  Open(*client, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  content::WebContents* contents = AgentContents();
+  for (const char* script :
+       {"window.open('/title2.html')",
+        "window.open('/title2.html', '_blank', 'popup,width=300,height=300')"}) {
+    SCOPED_TRACE(script);
+    ASSERT_TRUE(content::ExecJs(contents, script,
+                                content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, run_loop.QuitClosure(), base::Seconds(1));
+    run_loop.Run();
+    EXPECT_FALSE(window->GetWindow()->IsVisible());
+    EXPECT_EQ(browser(), switcher()->visible_space());
+    EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
+    EXPECT_EQ(1, window->GetTabStripModel()->count());
+  }
+}
+
+// The same name, however it is written, goes on in the same Space.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SameNameContinues) {
+  TurnOn();
+  auto client = Connect();
+  base::DictValue made = OpenSpace(*client, "Plan the Trip");
+  EXPECT_EQ(false, made.FindBool("continued"));
+  EXPECT_EQ(false, made.FindBool("waitingForPerson"));
+  EXPECT_EQ("empty", Field(made, "profile.kind"));
+  EXPECT_EQ("browser", Field(made, "profileChosenBy"));
+  const std::string space = client->space_id;
+  BrowserWindowInterface* window = AgentWindow();
+  const std::string page = Open(*client, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  const std::string task = CreateTask(*client);
+
+  auto other = Connect();
+  const TestResponse in_use = RequestSpace(*other, "plan the trip");
+  EXPECT_EQ(409, in_use.status);
+  EXPECT_EQ("NAME_IN_USE", ErrorCode(in_use));
+  Leave(*client);
+  // The person renames the Space; the agent's name stays.
+  switcher()->SetName(window, u"Mine now");
+
+  base::DictValue again = OpenSpace(*other, "PLAN THE TRIP");
+  EXPECT_EQ(true, again.FindBool("continued"));
+  EXPECT_EQ(false, again.FindBool("waitingForPerson"));
+  EXPECT_EQ("space", Field(again, "profileChosenBy"));
+  EXPECT_EQ("Plan the Trip", Field(again, "name"));
+  EXPECT_EQ(space, other->space_id);
+  EXPECT_EQ(window, WindowOf(space));
+  EXPECT_EQ(u"Mine now", switcher()->GetName(window));
+  EXPECT_EQ(std::vector<std::string>{page}, ListedPages(*other));
+  // It looks before it acts, with a task of its own.
+  EXPECT_EQ("snapshot_required",
+            Field(Run(*other, "page.goto", Param("url", Url("/title2.html")),
+                      page),
+                  "refusal.reason"));
+  EXPECT_EQ("applied", Field(Snapshot(*other, page), "status"));
+  EXPECT_NE(task, CreateTask(*other));
+}
+
+// A Space the person has used, or stopped, waits for Hand back.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, UsedSpaceWaitsForHandBack) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client, "Errand"));
+  Open(*client, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  BrowserWindowInterface* window = AgentWindow();
+  Leave(*client);
+  content::WebContents* contents =
+      window->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title2.html")));
+
+  client = Connect();
+  base::DictValue space = OpenSpace(*client, "Errand");
+  EXPECT_EQ(true, space.FindBool("continued"));
+  EXPECT_EQ(true, space.FindBool("waitingForPerson"));
+  EXPECT_EQ("human", Field(space, "lease.holder"));
+  EXPECT_EQ(agent_control::Phase::kPerson, Bar(*client)->phase());
+  EXPECT_EQ("person_in_control",
+            Field(Run(*client, "pages.list"), "refusal.reason"));
+  // The task may be made while it waits.
+  EXPECT_FALSE(CreateTask(*client).empty());
+  EXPECT_EQ(NeedsPerson::kContinue,
+            service()->GetAgentSpace(client->space_id)->needs);
+  Bar(*client)->HandBack();
+  WaitForPhase(*client, agent_control::Phase::kHandedBack);
+  EXPECT_EQ(NeedsPerson::kNone,
+            service()->GetAgentSpace(client->space_id)->needs);
+
+  // Stop: the next one waits too.
+  Bar(*client)->Stop();
+  EXPECT_EQ("stopped_by_user", EndReason(*client));
+  client = Connect();
+  space = OpenSpace(*client, "Errand");
+  EXPECT_EQ(true, space.FindBool("waitingForPerson"));
+}
+
+// Tabs the person opens stay theirs until they hand back.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PersonsTabsAreLearnedAtHandBack) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client, "Tabs"));
+  const std::string page = Open(*client, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  BrowserWindowInterface* window = AgentWindow();
+  Leave(*client);
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      window, embedded_test_server()->GetURL("/late"),
+      ::ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  client = Connect();
+  OpenSpace(*client, "Tabs");
+  Bar(*client)->HandBack();
+  WaitForPhase(*client, agent_control::Phase::kHandedBack);
+  RefreshEpoch(*client);
+  EXPECT_EQ(2u, ListedPages(*client).size());
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, NamesAreRequired) {
+  TurnOn();
+  auto client = Connect();
+  for (const std::string& body :
+       {std::string("{}"), std::string(R"({"name":"  "})"),
+        base::StrCat({R"({"name":")", std::string(81, 'a'), R"("})"})}) {
+    const TestResponse response =
+        Post(*client, "/product/spaces/create", body);
+    EXPECT_EQ(400, response.status) << body;
+    EXPECT_EQ("INVALID_NAME", ErrorCode(response)) << body;
+  }
+  ASSERT_TRUE(CreateSpace(*client, "Right name"));
+  EXPECT_EQ("INVALID_ARGUMENT",
+            Field(Run(*client, "task.create", Param("name", "Other name")),
+                  "errorCode"));
+  EXPECT_EQ("INVALID_ARGUMENT",
+            Field(Run(*client, "task.create"), "errorCode"));
+  EXPECT_FALSE(CreateTask(*client).empty());
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, InterruptSaysWhy) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  const std::string task = CreateTask(*client);
+  const base::DictValue paused =
+      Run(*client, "task.interrupt",
+          Param("reason", "Please sign in\nto the shop"), "", task);
+  EXPECT_EQ("applied", Field(paused, "status")) << Text(paused);
+  WaitForPhase(*client, agent_control::Phase::kPerson);
+  const auto state = service()->GetAgentSpace(client->space_id);
+  EXPECT_EQ(NeedsPerson::kAsked, state->needs);
+  EXPECT_FALSE(state->reason.empty());
+  const base::DictValue view =
+      Post(*client, "/product/control/view",
+           base::StrCat({R"({"spaceId":")", client->space_id, R"("})"}))
+          .Dict();
+  EXPECT_EQ("asked", Field(view, "controlView.waitingForPerson"))
+      << Text(view);
+  Leave(*client);
+  EXPECT_EQ(NeedsPerson::kNone,
+            service()->GetAgentSpace(state->space_id)->needs);
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, TooManySpaces) {
+  TurnOn();
+  for (size_t i = 0; i < LocalAgentService::kMaxAgentSpaces; ++i) {
+    auto client = Connect();
+    ASSERT_TRUE(CreateSpace(*client));
+    Leave(*client);
+  }
+  auto client = Connect();
+  const TestResponse refused = RequestSpace(*client, "One more");
+  EXPECT_EQ("TOO_MANY_SPACES", ErrorCode(refused)) << refused.body;
+  // An open one can still be gone on with.
+  EXPECT_EQ(true, OpenSpace(*client, "Task 1").FindBool("continued"));
+}
+
+// In the person's own profile, with what they once allowed the site: nothing
+// is downloaded, used or started from a Space no one has looked at, whether the
+// agent still holds it, has finished, has left or waits for the person. Once
+// they have it, all of it works.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest,
+                       NothingIsSavedOrGrantedUnseen) {
+  Profile* profile = browser()->GetProfile();
+  const GURL origin = embedded_test_server()->GetURL("/title1.html");
+  HostContentSettingsMapFactory::GetForProfile(profile)
+      ->SetContentSettingDefaultScope(origin, origin,
+                                      ContentSettingsType::GEOLOCATION,
+                                      CONTENT_SETTING_ALLOW);
+  TurnOn();
+  Allow(profile->GetPath(), true);
+  auto grant = [](content::WebContents* contents) {
+    return content::EvalJs(
+               contents,
+               "navigator.permissions.query({name: 'geolocation'})"
+               ".then(status => status.state)")
+        .ExtractString();
+  };
+  auto download = [](content::WebContents* contents) {
+    return content::ExecJs(
+        contents,
+        "const a = document.createElement('a'); a.href = '/title2.html';"
+        "a.download = 'got.html'; document.body.append(a); a.click();");
+  };
+  auto downloads = [&] {
+    content::DownloadManager::DownloadVector items;
+    profile->GetDownloadManager()->GetAllDownloads(&items);
+    return items.size();
+  };
+  AlwaysBlockingHandler handler;
+  auto launch = [](content::WebContents* contents) {
+    return content::ExecJs(contents, "location.href = 'myapp://join'");
+  };
+
+  std::vector<BrowserWindowInterface*> windows;
+  std::vector<std::unique_ptr<Client>> clients;
+  for (const char* how : {"holds", "finished", "left", "asks"}) {
+    SCOPED_TRACE(how);
+    auto client = Connect();
+    ASSERT_TRUE(CreateSpace(*client, how));
+    const std::string task = CreateTask(*client);
+    BrowserWindowInterface* window = WindowOf(client->space_id);
+    ASSERT_EQ(profile, window->GetProfile());
+    Open(*client, origin.spec());
+    content::WebContents* contents =
+        window->GetTabStripModel()->GetActiveWebContents();
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return contents->GetLastCommittedURL() == origin &&
+             !contents->IsLoading();
+    }));
+    if (how == std::string("finished")) {
+      Run(*client, "task.finish", base::DictValue(), "", task);
+      EXPECT_EQ("task_finished", EndReason(*client));
+    } else if (how == std::string("left")) {
+      Leave(*client);
+    } else if (how == std::string("asks")) {
+      Run(*client, "task.interrupt", base::DictValue(), "", task);
+      WaitForPhase(*client, agent_control::Phase::kPerson);
+    }
+    EXPECT_TRUE(spaces::SpaceBrowserService::IsAgentHeldContents(contents));
+    EXPECT_EQ("denied", grant(contents));
+    ASSERT_TRUE(download(contents));
+    ASSERT_TRUE(launch(contents));
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, run_loop.QuitClosure(), base::Seconds(1));
+    run_loop.Run();
+    EXPECT_EQ(0u, downloads());
+    EXPECT_EQ(0, handler.asked());
+    windows.push_back(window);
+    clients.push_back(std::move(client));
+  }
+
+  // The person opens one and takes it over: the same page may do all of it.
+  switcher()->SwitchTo(windows.front());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return switcher()->visible_space() == windows.front(); }));
+  Bar(*clients.front())->Takeover();
+  WaitForPhase(*clients.front(), agent_control::Phase::kPerson);
+  content::WebContents* contents =
+      windows.front()->GetTabStripModel()->GetActiveWebContents();
+  EXPECT_FALSE(spaces::SpaceBrowserService::IsAgentHeldContents(contents));
+  ASSERT_TRUE(content::NavigateToURLFromRenderer(contents, origin));
+  EXPECT_EQ("granted", grant(contents));
+  content::DownloadTestObserverTerminal finished(
+      profile->GetDownloadManager(), 1,
+      content::DownloadTestObserver::ON_DANGEROUS_DOWNLOAD_FAIL);
+  ASSERT_TRUE(download(contents));
+  finished.WaitForFinished();
+  EXPECT_EQ(1u, downloads());
+  ASSERT_TRUE(launch(contents));
+  EXPECT_TRUE(base::test::RunUntil([&] { return handler.asked() == 1; }));
+}
+
+// The agent's own empty profile saves nothing either, also once taken over.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, EmptyProfileSavesNothing) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  Open(*client, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  EXPECT_EQ("denied", content::EvalJs(AgentContents(),
+                                      "Notification.requestPermission()"));
+}
+
+// A policy of the profile's that arrives while an agent works there ends it.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, ProfilePolicyEndsItsSessions) {
+  TurnOn();
+  Allow(browser()->GetProfile()->GetPath(), true);
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client, "Managed"));
+  browser()->GetProfile()->GetPrefs()->SetInteger(prefs::kDevToolsAvailability,
+                                                  2);
+  EXPECT_EQ("sharing_changed", EndReason(*client));
+  EXPECT_TRUE(Profiles().empty());
+}
+
+// Turning the switch off stops a command that is running, and also reaches a
+// session whose Space the person has taken.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SwitchOffStopsWhatRuns) {
+  const base::FilePath path = browser()->GetProfile()->GetPath();
+  TurnOn();
+  Allow(path, true);
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client, "Busy"));
+  const std::string page = Open(*client, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  content::WebContents* contents = AgentContents();
+  TestConnection going(service()->socket_path());
+  going.Send(BuildRequest(
+      "POST", "/product/commands", client->token,
+      Envelope(*client, "page.goto", Param("url", Url("/hang")), page)));
+  ASSERT_TRUE(base::test::RunUntil([&] { return contents->IsLoading(); }));
+  Allow(path, false);
+  EXPECT_EQ(401, OffThread([&] { return going.ReadResponse(); }).status);
+  EXPECT_EQ("sharing_changed", EndReason(*client));
+  EXPECT_TRUE(base::test::RunUntil([&] { return !contents->IsLoading(); }));
+
+  Allow(path, true);
+  auto taken = Connect();
+  ASSERT_TRUE(CreateSpace(*taken, "Taken"));
+  Bar(*taken)->Takeover();
+  WaitForPhase(*taken, agent_control::Phase::kPerson);
+  Allow(path, false);
+  EXPECT_EQ("sharing_changed", EndReason(*taken));
+}
+
+// A press, a key or a touch in a page is use; scrolling is not.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, InputInAnIdleSpaceIsUse) {
+  TurnOn();
+  int number = 0;
+  auto waits = [&](auto&& input) {
+    const std::string name = "Input " + base::NumberToString(++number);
+    auto client = Connect();
+    EXPECT_TRUE(CreateSpace(*client, name));
+    BrowserWindowInterface* window = WindowOf(client->space_id);
+    Open(*client, Url("/title1.html"));
+    content::WebContents* contents =
+        window->GetTabStripModel()->GetActiveWebContents();
+    EXPECT_TRUE(base::test::RunUntil([&] {
+      return contents->GetLastCommittedURL().spec() == Url("/title1.html") &&
+             !contents->IsLoading();
+    }));
+    Leave(*client);
+    switcher()->SwitchTo(window);
+    EXPECT_TRUE(base::test::RunUntil(
+        [&] { return switcher()->visible_space() == window; }));
+    content::WaitForHitTestData(contents->GetPrimaryMainFrame());
+    input(contents);
+    content::RunAllTasksUntilIdle();
+    auto next = Connect();
+    const bool waiting =
+        OpenSpace(*next, name).FindBool("waitingForPerson").value_or(false);
+    Leave(*next);
+    switcher()->SwitchTo(browser());
+    return waiting;
+  };
+  EXPECT_FALSE(waits([](content::WebContents* contents) {
+    content::SimulateGestureScrollSequence(contents, gfx::Point(20, 20),
+                                           gfx::Vector2dF(0, -20));
+  }));
+  EXPECT_TRUE(waits([](content::WebContents* contents) {
+    content::SimulateMouseClickAt(contents, 0,
+                                  blink::WebMouseEvent::Button::kLeft,
+                                  gfx::Point(20, 20));
+  }));
+  EXPECT_TRUE(waits([](content::WebContents* contents) {
+    content::SimulateKeyPress(contents, ::ui::DomKey::FromCharacter('a'),
+                              ::ui::DomCode::US_A, ::ui::VKEY_A, false, false,
+                              false, false);
+  }));
+  EXPECT_TRUE(waits([](content::WebContents* contents) {
+    content::SimulateTouchEventAt(contents, ::ui::EventType::kTouchPressed,
+                                  gfx::Point(20, 20));
+  }));
+}
+
+// A tab that leaves the agent's Space is not the agent's again by coming back.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, ATabMovedOutStaysOut) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client, "Tabs"));
+  const std::string page = Open(*client, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  const std::string other = Open(*client, Url("/title2.html"));
+  ASSERT_TRUE(Committed(Url("/title2.html")));
+  ASSERT_EQ(2u, ListedPages(*client).size());
+  TabStripModel* agents = AgentWindow()->GetTabStripModel();
+  TabStripModel* mine = browser()->GetTabStripModel();
+  ASSERT_EQ(2, agents->count());
+  // To a window of the person's and back.
+  std::unique_ptr<tabs::TabModel> tab = agents->DetachTabAtForInsertion(0);
+  mine->InsertDetachedTabAt(mine->count(), std::move(tab), AddTabTypes::ADD_NONE);
+  tab = mine->DetachTabAtForInsertion(mine->count() - 1);
+  agents->InsertDetachedTabAt(0, std::move(tab), AddTabTypes::ADD_NONE);
+  EXPECT_EQ(std::vector<std::string>{other}, ListedPages(*client));
+  EXPECT_EQ("failed", Field(Snapshot(*client, page), "status"));
+
+  // Hand back gives it again.
+  Bar(*client)->Takeover();
+  WaitForPhase(*client, agent_control::Phase::kPerson);
+  Bar(*client)->HandBack();
+  WaitForPhase(*client, agent_control::Phase::kHandedBack);
+  RefreshEpoch(*client);
+  EXPECT_EQ(2u, ListedPages(*client).size());
+}
+
+// The person's page in the tab the Space opened with is not loaded over.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, TheFirstTabThePersonUsedStays) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client, "Sign in"));
+  Bar(*client)->Takeover();
+  WaitForPhase(*client, agent_control::Phase::kPerson);
+  ASSERT_TRUE(content::NavigateToURL(AgentContents(),
+                                     GURL(Url("/title1.html"))));
+  Bar(*client)->HandBack();
+  WaitForPhase(*client, agent_control::Phase::kHandedBack);
+  RefreshEpoch(*client);
+  const std::vector<std::string> theirs = ListedPages(*client);
+  ASSERT_EQ(1u, theirs.size());
+  ASSERT_EQ("applied", Field(Snapshot(*client, theirs[0]), "status"));
+  Open(*client, Url("/title2.html"));
+  ASSERT_TRUE(Committed(Url("/title2.html")));
+  EXPECT_EQ(2u, ListedPages(*client).size());
+}
+
+#if !BUILDFLAG(IS_MAC)
+// The person closes their last window while the profile asked for loads: no
+// Space of an agent's opens with nothing of theirs beside it.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, NoWindowLeftWhileLoading) {
+  TurnOn();
+  auto client = Connect();
+  ScopedKeepAlive keep_alive(KeepAliveOrigin::BROWSER,
+                             KeepAliveRestartOption::DISABLED);
+  // The agent's own profile is made on demand.
+  class Closer : public ProfileManagerObserver {
+   public:
+    explicit Closer(BrowserWindowInterface* window) : window_(window) {
+      g_browser_process->profile_manager()->AddObserver(this);
+    }
+    ~Closer() override {
+      g_browser_process->profile_manager()->RemoveObserver(this);
+    }
+    void OnProfileCreationStarted(Profile* profile) override {
+      if (window_) {
+        std::exchange(window_, nullptr)->GetWindow()->Close();
+      }
+    }
+
+   private:
+    raw_ptr<BrowserWindowInterface> window_;
+  };
+  Profile* profile = browser()->GetProfile();
+  ScopedProfileKeepAlive keep_profile(profile,
+                                      ProfileKeepAliveOrigin::kBrowserWindow);
+  Closer closer(browser());
+  const TestResponse response = RequestSpace(*client, "Nobody there");
+  EXPECT_EQ("NO_WINDOW", ErrorCode(response)) << response.body;
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return GlobalBrowserCollection::GetInstance()->GetSize() == 0u; }));
+  // Releasing the last keep-alive outside a run loop is a crash of the test's
+  // own, so a window takes over from it.
+  CreateBrowser(profile);
+}
+#endif
+
+// A password the person typed is not part of what the agent reads.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PasswordsAreNotRead) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  const std::string page = Open(*client, Url("/title1.html"));
+  ASSERT_TRUE(Committed(Url("/title1.html")));
+  ASSERT_TRUE(content::ExecJs(
+      AgentContents(),
+      "document.body.innerHTML = '<input type=password aria-label=Secret>';"
+      "document.querySelector('input').value = 'hunter2hunter2';"));
+  const base::DictValue look = Snapshot(*client, page);
+  EXPECT_NE(std::string::npos, Text(look).find("Secret")) << Text(look);
+  EXPECT_EQ(std::string::npos, Text(look).find("hunter2")) << Text(look);
+  // Nor the dots, which would say how long it is.
+  EXPECT_EQ(std::string::npos, Text(look).find("\u2022")) << Text(look);
 }
 
 IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, OwnProfileIsEmptyAndThrownAway) {
@@ -519,31 +870,55 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SharedProfileIsTheUsersChoice) {
       browser(), embedded_test_server()->GetURL("/set-cookie?mine=1")));
   TurnOn();
 
-  local_state()->SetString(prefs::kCloudChromeLocalAgentSharedProfile,
-                           "Nothing Here");
+  const base::FilePath mine = browser()->GetProfile()->GetPath();
+  EXPECT_TRUE(Profiles().empty());
   auto client = Connect();
-  // A request cannot name a profile.
-  EXPECT_EQ(400,
-            Post(*client, "/product/spaces/create", R"({"profile":"Default"})")
-                .status);
-  const TestResponse missing = Post(*client, "/product/spaces/create", "{}");
-  EXPECT_EQ(409, missing.status);
-  EXPECT_EQ("SHARED_PROFILE_MISSING", Field(missing.Dict(), "error.code"));
+  const std::string my_name = base::UTF16ToUTF8(Entry(mine)->GetName());
+  TestResponse refused = RequestSpace(*client, "Mail",
+                                      Param("profile", my_name));
+  EXPECT_EQ(409, refused.status);
+  EXPECT_EQ("PROFILE_NOT_AVAILABLE", ErrorCode(refused)) << refused.body;
+  EXPECT_EQ("PROFILE_NOT_AVAILABLE",
+            ErrorCode(RequestSpace(*client, "Mail",
+                                   Param("profile", "Nothing Here"))));
   EXPECT_FALSE(AgentWindow());
 
-  local_state()->SetString(
-      prefs::kCloudChromeLocalAgentSharedProfile,
-      browser()->GetProfile()->GetPath().BaseName().AsUTF8Unsafe());
-  client = Connect();
-  ASSERT_TRUE(CreateSpace(*client));
+  // The only profile that is on is the one used.
+  Allow(mine, true);
+  const base::ListValue profiles = Profiles();
+  ASSERT_EQ(1u, profiles.size());
+  const std::string id = Field(profiles[0].GetDict(), "id");
+  EXPECT_TRUE(id.starts_with("p-")) << id;
+  EXPECT_EQ(true, profiles[0].GetDict().FindBool("isDefault"));
+  base::DictValue space = OpenSpace(*client, "Mail");
+  EXPECT_EQ("shared", Field(space, "profile.kind"));
+  EXPECT_EQ(id, Field(space, "profile.id"));
   EXPECT_EQ(browser()->GetProfile(), AgentWindow()->GetProfile());
   const std::string page = Open(*client, Url("/echoheader?Cookie"));
   EXPECT_NE(std::string::npos, Text(Snapshot(*client, page)).find("mine=1"));
   // The user's own tabs are not the agent's to see.
   EXPECT_EQ(std::vector<std::string>{page}, ListedPages(*client));
 
-  local_state()->SetString(prefs::kCloudChromeLocalAgentSharedProfile, "");
+  // An empty profile when asked for, and not for a name open elsewhere.
+  auto other = Connect();
+  base::DictValue empty = OpenSpace(
+      *other, "Alone", base::DictValue().Set("emptyProfile", true));
+  EXPECT_EQ("empty", Field(empty, "profile.kind"));
+  EXPECT_EQ("agent", Field(empty, "profileChosenBy"));
+  Leave(*other);
+  other = Connect();
+  EXPECT_EQ("NAME_IN_OTHER_PROFILE",
+            ErrorCode(RequestSpace(*other, "Alone", Param("profile", id))));
+
+  Allow(mine, false);
   EXPECT_EQ("sharing_changed", EndReason(*client));
+  client = Connect();
+  EXPECT_EQ("NAME_NOT_AVAILABLE",
+            ErrorCode(RequestSpace(*client, "Mail")));
+  // On again: the Space waits for the person.
+  Allow(mine, true);
+  EXPECT_EQ(true,
+            OpenSpace(*client, "Mail").FindBool("waitingForPerson"));
 }
 
 IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, TakeOverAndHandBack) {
@@ -606,6 +981,9 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PagesTakeNoInputUntilTakenOver) {
   const std::string page = Open(*client, Url("/title1.html"));
   Snapshot(*client, page);
   BrowserWindowInterface* window = AgentWindow();
+  switcher()->SwitchTo(window);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return switcher()->visible_space() == window; }));
   content::WebContents* contents =
       window->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(content::ExecJs(
@@ -690,14 +1068,14 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, HowSessionsEnd) {
   BrowserWindowInterface* window = AgentWindow();
   Bar(*client)->Stop();
   EXPECT_EQ("stopped_by_user", EndReason(*client));
-  EXPECT_EQ(401, Post(*client, "/product/spaces/create", "{}").status);
+  EXPECT_EQ(401, RequestSpace(*client, "Again").status);
   EXPECT_EQ(2u, switcher()->GetSpaces().size());
   EXPECT_FALSE(space_service()->IsLocalAgentSpace(client->space_id));
 
   // Another session's Space is out of reach.
   auto first = Connect();
   auto second = Connect();
-  ASSERT_TRUE(CreateSpace(*first));
+  ASSERT_TRUE(CreateSpace(*first, "Read news"));
   ASSERT_TRUE(CreateSpace(*second));
   EXPECT_EQ(403,
             Post(*second, "/product/control/view",
@@ -731,22 +1109,33 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, LastUserWindowTakesAgentsAlong) {
   EXPECT_TRUE(base::test::RunUntil(
       [&] { return GlobalBrowserCollection::GetInstance()->GetSize() == 0u; }));
 }
+
+// Also one whose agent has left, which no one has looked at.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, LastUserWindowTakesIdleSpaces) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  Leave(*client);
+  CloseBrowserAsynchronously(browser());
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return GlobalBrowserCollection::GetInstance()->GetSize() == 0u; }));
+}
 #endif
 
-// Settings > Labs > Local agents: the switch, the status and the confirmation
-// before a profile is shared.
+// Settings > Labs > Local agents: the switch, the status, a switch for each
+// profile and the confirmation before agents may use one.
 IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SettingsPage) {
   ASSERT_TRUE(
       ui_test_utils::NavigateToURL(browser(), GURL("chrome://settings/labs")));
   content::WebContents* page =
       browser()->GetTabStripModel()->GetActiveWebContents();
-  // The element with `id`, wherever it is among the shadow roots; its text, or
-  // "-" while it is not there.
-  auto run = [&](const std::string& id, const std::string& action) {
-    return content::EvalJs(page, base::StrCat({R"JS(
+  // Runs `action` on the element with `id`, wherever it is among the shadow
+  // roots, and gives its text, or "-" while it is not there.
+  auto script = [](const std::string& id, const std::string& action) {
+    return base::StrCat({R"JS(
         (() => {
           const find = root => root.getElementById?.(')JS",
-                                               id, R"JS(') ??
+                         id, R"JS(') ??
               [...root.querySelectorAll('*')].reduce(
                   (found, e) =>
                       found ?? (e.shadowRoot ? find(e.shadowRoot) : null),
@@ -754,16 +1143,27 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SettingsPage) {
           const element = find(document);
           if (!element) return '-';
           )JS",
-                                               action, R"JS(
+                         action, R"JS(
           return element.textContent.trim();
-        })())JS"}))
-        .ExtractString();
+        })())JS"});
+  };
+  auto run = [&](const std::string& id, const std::string& action) {
+    return content::EvalJs(page, script(id, action)).ExtractString();
   };
   auto shown = [&](const std::string& id) {
     return base::test::RunUntil([&] { return run(id, "") != "-"; });
   };
   auto says = [&](const std::string& id, const std::string& text) {
     return base::test::RunUntil([&] { return run(id, "") == text; });
+  };
+  const base::FilePath path = browser()->GetProfile()->GetPath();
+  const std::string mine = path.BaseName().AsUTF8Unsafe();
+  const std::string toggle = "agentSwitch-" + mine;
+  auto allowed = [&] { return Entry(path)->AreLocalAgentsAllowed(); };
+  auto checked = [&](const std::string& value) {
+    return base::test::RunUntil([&] {
+      return run(toggle, "return 'is ' + element.checked;") == "is " + value;
+    });
   };
 
   ASSERT_TRUE(shown("localAgentsToggle"));
@@ -774,46 +1174,66 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SettingsPage) {
   auto client = Connect();
   EXPECT_TRUE(says("localAgentsStatus", "On. 1 agent is connected."));
 
-  const std::string mine =
-      browser()->GetProfile()->GetPath().BaseName().AsUTF8Unsafe();
-  auto choose = [&] {
-    ASSERT_TRUE(base::test::RunUntil([&] {
-      return run("localAgentsProfile",
-                 base::StrCat({"if (element.options.length < 2) return '-';"
-                               "element.value = '",
-                               mine,
-                               "';element.dispatchEvent(new "
-                               "Event('change'));"})) != "-";
-    }));
-    ASSERT_TRUE(shown("localAgentsShareConfirm"));
-  };
-  choose();
-  run("localAgentsShareCancel", "element.click();");
-  ASSERT_TRUE(says("localAgentsShareConfirm", "-"));
-  EXPECT_EQ(
-      "", local_state()->GetString(prefs::kCloudChromeLocalAgentSharedProfile));
-  choose();
-  run("localAgentsShareConfirm", "element.click();");
-  EXPECT_TRUE(base::test::RunUntil([&] {
-    return local_state()->GetString(
-               prefs::kCloudChromeLocalAgentSharedProfile) == mine;
-  }));
-  // The menu shows the shared profile, and choosing the empty one ends it.
-  auto menu_shows = [&](const std::string& value) {
-    return base::test::RunUntil([&] {
-      return run("localAgentsProfile", "return 'is ' + element.value;") ==
-             "is " + value;
-    });
-  };
-  EXPECT_TRUE(menu_shows(mine));
-  run("localAgentsProfile",
-      "element.value = ''; element.dispatchEvent(new Event('change'));");
-  EXPECT_TRUE(base::test::RunUntil([&] {
-    return local_state()
-        ->GetString(prefs::kCloudChromeLocalAgentSharedProfile)
-        .empty();
-  }));
-  EXPECT_TRUE(menu_shows(""));
+  // Every switch is off at first.
+  ASSERT_TRUE(shown(toggle));
+  EXPECT_TRUE(checked("false"));
+  EXPECT_FALSE(allowed());
+
+  // Cancel and Escape leave it off.
+  run(toggle, "element.click();");
+  ASSERT_TRUE(shown("localAgentsAllowConfirm"));
+  EXPECT_TRUE(checked("false"));
+  run("localAgentsAllowCancel", "element.click();");
+  ASSERT_TRUE(says("localAgentsAllowConfirm", "-"));
+  EXPECT_FALSE(allowed());
+  run(toggle, "element.click();");
+  ASSERT_TRUE(shown("localAgentsAllowDialog"));
+  run("localAgentsAllowDialog", "element.cancel();");
+  ASSERT_TRUE(says("localAgentsAllowConfirm", "-"));
+  EXPECT_FALSE(allowed());
+
+  run(toggle, "element.click();");
+  ASSERT_TRUE(shown("localAgentsAllowConfirm"));
+  run("localAgentsAllowConfirm", "element.click();");
+  EXPECT_TRUE(base::test::RunUntil([&] { return allowed(); }));
+  EXPECT_TRUE(checked("true"));
+
+  // Off works at once.
+  run(toggle, "element.click();");
+  EXPECT_TRUE(base::test::RunUntil([&] { return !allowed(); }));
+  EXPECT_TRUE(checked("false"));
+  // A change made elsewhere shows.
+  Allow(path, true);
+  EXPECT_TRUE(checked("true"));
+  Allow(path, false);
+  EXPECT_TRUE(checked("false"));
+
+  // The extension API cannot write a switch: it is not a preference.
+  EXPECT_EQ(false, content::EvalJs(page, R"JS(
+      new Promise(resolve => chrome.settingsPrivate.getAllPrefs(prefs =>
+          resolve(prefs.some(p => p.key.includes('local_agents_allowed')))))
+  )JS"));
+
+  // A profile that is not listed cannot be switched.
+  ASSERT_TRUE(content::ExecJs(
+      page,
+      "chrome.send('cloudLocalAgentSetProfileAllowed', ['Nowhere', true]);"));
+  content::RunAllTasksUntilIdle();
+  EXPECT_FALSE(allowed());
+
+  // Nor does a page an agent has control of turn one.
+  ASSERT_TRUE(CreateSpace(*client));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(AgentWindow(),
+                                           GURL("chrome://settings/labs")));
+  content::WebContents* held =
+      AgentWindow()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(spaces::SpaceBrowserService::IsAgentHeldContents(held));
+  ASSERT_TRUE(content::ExecJs(
+      held, base::StrCat({"chrome.send('cloudLocalAgentSetProfileAllowed', ['",
+                          mine, "', true]);"})));
+  content::RunAllTasksUntilIdle();
+  EXPECT_TRUE(content::ExecJs(held, "0"));
+  EXPECT_FALSE(allowed());
 
   run("localAgentsToggle", "element.click();");
   EXPECT_EQ("disabled", EndReason(*client));
@@ -835,17 +1255,15 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SharedProfileOutlivesItsSession) {
   ASSERT_TRUE(storage.GetProfileAttributesWithPath(path));
   ASSERT_FALSE(manager->GetProfileByPath(path));
   TurnOn();
-  local_state()->SetString(prefs::kCloudChromeLocalAgentSharedProfile, "Work");
+  Allow(path, true);
   auto client = Connect();
-  OnProfileLoadStarted loading(path, base::BindLambdaForTesting([&] {
-                                 local_state()->SetString(
-                                     prefs::kCloudChromeLocalAgentSharedProfile,
-                                     "");
-                               }));
+  OnProfileLoadStarted loading(
+      path, base::BindLambdaForTesting([&] { Allow(path, false); }));
   TestConnection creating(service()->socket_path());
   creating.Send(BuildRequest("POST", "/product/spaces/create", client->token,
-                             "{}"));
-  EXPECT_EQ("sharing_changed", EndReason(*client));
+                             R"({"name":"Work errand"})"));
+  EXPECT_EQ("PROFILE_NOT_AVAILABLE",
+            ErrorCode(OffThread([&] { return creating.ReadResponse(); })));
   EXPECT_TRUE(loading.started());
   ASSERT_TRUE(
       base::test::RunUntil([&] { return manager->GetProfileByPath(path); }));
@@ -873,14 +1291,13 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SharedLocalSpaceProfile) {
         });
     return local != nullptr;
   }));
-  const std::string profile =
-      local->GetProfile()->GetPath().BaseName().AsUTF8Unsafe();
+  const base::FilePath profile = local->GetProfile()->GetPath();
   local->GetWindow()->Close();
   ASSERT_TRUE(base::test::RunUntil([&] {
     return GlobalBrowserCollection::GetInstance()->GetSize() == 1u;
   }));
   TurnOn();
-  local_state()->SetString(prefs::kCloudChromeLocalAgentSharedProfile, profile);
+  Allow(profile, true);
   for (int round = 0; round < 2; ++round) {
     SCOPED_TRACE(round);
     auto client = Connect();
@@ -980,6 +1397,19 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, AlertDoesNotBlockTheSession) {
   StuckPageDoesNotBlockTheSession("/alert");
 }
 
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest,
+                       AlertInAHiddenSpaceHoldsNothingUp) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  const std::string page = Open(*client, Url("/alert"));
+  ASSERT_TRUE(Committed(Url("/alert")));
+  WaitUntilStuck();
+  const base::DictValue look = Snapshot(*client, page);
+  EXPECT_EQ("applied", Field(look, "status")) << Text(look);
+  EXPECT_FALSE(AgentWindow()->GetWindow()->IsVisible());
+}
+
 IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, BusyScriptDoesNotBlockTheSession) {
   StuckPageDoesNotBlockTheSession("/loop");
 }
@@ -1047,8 +1477,7 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, TaskIdsAreNotReused) {
   for (int round = 0; round < 2; ++round) {
     auto client = Connect();
     ASSERT_TRUE(CreateSpace(*client));
-    const std::string id =
-        Field(Run(*client, "task.create"), "result.task.id");
+    const std::string id = CreateTask(*client);
     EXPECT_FALSE(id.empty());
     EXPECT_NE(first, id);
     first = id;
@@ -1062,8 +1491,7 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, InterruptAfterHandBack) {
   TurnOn();
   auto client = Connect();
   ASSERT_TRUE(CreateSpace(*client));
-  const std::string task =
-      Field(Run(*client, "task.create"), "result.task.id");
+  const std::string task = CreateTask(*client);
   Open(*client, Url("/title1.html"));
   // Taking over would stop a load still going on.
   ASSERT_TRUE(Committed(Url("/title1.html")));
@@ -1078,11 +1506,276 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, InterruptAfterHandBack) {
   WaitForPhase(*client, agent_control::Phase::kPerson);
 }
 
+// An agent's window in a profile the person has closed does not stand in the
+// way of getting their tabs back.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PersonsTabsComeBackBesideAnAgent) {
+  ProfileManager* manager = g_browser_process->profile_manager();
+  Profile& work = profiles::testing::CreateProfileSync(
+      manager, manager->user_data_dir().AppendASCII("Work"));
+  SessionStartupPref::SetStartupPref(
+      &work, SessionStartupPref(SessionStartupPref::LAST));
+  // Closing its last window may unload the profile.
+  const base::FilePath path = work.GetPath();
+  BrowserWindowInterface* theirs = CreateBrowser(&work);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      theirs, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      theirs, embedded_test_server()->GetURL("/title2.html"),
+      ::ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  const int tabs = theirs->GetTabStripModel()->count();
+  CloseBrowserSynchronously(theirs);
+
+  TurnOn();
+  Allow(path, true);
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  BrowserWindowInterface* agent = AgentWindow();
+  Profile* profile = agent->GetProfile();
+  ASSERT_EQ(path, profile->GetPath());
+  Open(*client, Url("/late"));
+
+  base::test::TestFuture<BrowserWindowInterface*> opened;
+  profiles::OpenBrowserWindowForProfile(
+      opened.GetCallback(), /*always_create=*/false,
+      /*is_new_profile=*/false, /*open_command_line_urls=*/false, profile);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    bool back = false;
+    GlobalBrowserCollection::GetInstance()->ForEach(
+        [&](BrowserWindowInterface* window) {
+          back |= window != agent && window->GetProfile() == profile &&
+                  window->GetTabStripModel()->count() == tabs;
+          return true;
+        });
+    return back;
+  }));
+}
+
+// A profile no window has ever opened in gets the agent's page and nothing
+// else.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PRE_ProfileNeverOpened) {
+  ProfileManager* manager = g_browser_process->profile_manager();
+  profiles::testing::CreateProfileSync(
+      manager, manager->user_data_dir().AppendASCII("Work"));
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, ProfileNeverOpened) {
+  ProfileManager* manager = g_browser_process->profile_manager();
+  const base::FilePath path = manager->user_data_dir().AppendASCII("Work");
+  ASSERT_FALSE(manager->GetProfileByPath(path));
+  TurnOn();
+  Allow(path, true);
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  const size_t windows = GlobalBrowserCollection::GetInstance()->GetSize();
+  content::RunAllTasksUntilIdle();
+  EXPECT_EQ(2u, windows);
+  EXPECT_EQ(windows, GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_EQ(1, AgentWindow()->GetTabStripModel()->count());
+  EXPECT_FALSE(onboarding_window::IsOpen());
+}
+
+// Several profiles: only those switched on are named or used, and the one the
+// person had on screen last is the default.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, ChoosingAProfile) {
+  ProfileManager* manager = g_browser_process->profile_manager();
+  Profile& work = profiles::testing::CreateProfileSync(
+      manager, manager->user_data_dir().AppendASCII("Work"));
+  Profile& hidden = profiles::testing::CreateProfileSync(
+      manager, manager->user_data_dir().AppendASCII("Off"));
+  const base::FilePath mine = browser()->GetProfile()->GetPath();
+  Entry(work.GetPath())->SetLocalProfileName(u"Work", false);
+  Entry(hidden.GetPath())->SetLocalProfileName(u"Private", false);
+  TurnOn();
+  Allow(mine, true);
+  Allow(work.GetPath(), true);
+  EXPECT_EQ(2u, Profiles().size());
+  auto client = Connect();
+  // A profile that is off and one that does not exist get one answer.
+  const TestResponse off =
+      RequestSpace(*client, "A", Param("profile", "Private"));
+  const TestResponse none =
+      RequestSpace(*client, "A", Param("profile", "Nowhere"));
+  EXPECT_EQ(off.status, none.status);
+  EXPECT_EQ("PROFILE_NOT_AVAILABLE", ErrorCode(off));
+  EXPECT_EQ("PROFILE_NOT_AVAILABLE", ErrorCode(none));
+
+  // By name, however it is written.
+  base::DictValue space =
+      OpenSpace(*client, "A", base::DictValue().Set("profile", "  wORK "));
+  EXPECT_EQ("Work", Field(space, "profile.name"));
+  EXPECT_EQ("agent", Field(space, "profileChosenBy"));
+  EXPECT_EQ(2u, space.FindList("availableProfiles")->size());
+  EXPECT_EQ(std::string::npos, Text(space).find("Private"));
+  Leave(*client);
+
+  // With none named, the one the person used last, not the agent's.
+  client = Connect();
+  space = OpenSpace(*client, "B");
+  EXPECT_EQ(mine, AgentWindow()->GetProfile()->GetPath());
+  EXPECT_EQ("browser", Field(space, "profileChosenBy"));
+  Leave(*client);
+
+  // Two of one name are told apart by id only.
+  Entry(mine)->SetLocalProfileName(u"Work", false);
+  client = Connect();
+  EXPECT_EQ("PROFILE_AMBIGUOUS",
+            ErrorCode(RequestSpace(*client, "C", Param("profile", "Work"))));
+
+  // The policy that forbids remote debugging forbids them all.
+  local_state()->SetBoolean(prefs::kDevToolsRemoteDebuggingAllowed, false);
+  EXPECT_TRUE(Profiles().empty());
+  EXPECT_EQ("empty", Field(OpenSpace(*client, "D"), "profile.kind"));
+}
+
+// With the connection off and on again the same Space waits for the person.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, TurnedOffAndOnWaits) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client, "Chore"));
+  const std::string space = client->space_id;
+  local_state()->SetBoolean(prefs::kCloudChromeLocalAgentEnabled, false);
+  EXPECT_EQ("disabled", EndReason(*client));
+  TurnOn();
+  client = Connect();
+  EXPECT_EQ(true, OpenSpace(*client, "Chore").FindBool("waitingForPerson"));
+  EXPECT_EQ(space, client->space_id);
+}
+
+// A locked profile ends the sessions in it.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, LockedProfileEndsItsSessions) {
+  ProfileManager* manager = g_browser_process->profile_manager();
+  Profile& work = profiles::testing::CreateProfileSync(
+      manager, manager->user_data_dir().AppendASCII("Work"));
+  TurnOn();
+  Allow(work.GetPath(), true);
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  Entry(work.GetPath())->LockForceSigninProfile(true);
+  EXPECT_EQ("sharing_changed", EndReason(*client));
+  EXPECT_TRUE(Profiles().empty());
+}
+
+// Another program's link goes to a window of the person's, never into an
+// agent's in a profile they have no window of.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, LinksDoNotGoToTheAgent) {
+  ProfileManager* manager = g_browser_process->profile_manager();
+  Profile& work = profiles::testing::CreateProfileSync(
+      manager, manager->user_data_dir().AppendASCII("Work"));
+  TurnOn();
+  Allow(work.GetPath(), true);
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  Leave(*client);
+  BrowserWindowInterface* agent = nullptr;
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [&](BrowserWindowInterface* window) {
+        if (window->GetProfile() == &work) {
+          agent = window;
+        }
+        return true;
+      });
+  ASSERT_TRUE(agent);
+  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+  command_line.AppendArg(Url("/title2.html"));
+  StartupBrowserCreator::ProcessCommandLineAlreadyRunning(
+      command_line, {},
+      {work.GetPath(), StartupProfileMode::kBrowserWindow});
+  BrowserWindowInterface* theirs = nullptr;
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    GlobalBrowserCollection::GetInstance()->ForEach(
+        [&](BrowserWindowInterface* window) {
+          if (window != agent && window->GetProfile() == &work) {
+            theirs = window;
+          }
+          return true;
+        });
+    return theirs != nullptr;
+  }));
+  EXPECT_EQ(1, agent->GetTabStripModel()->count());
+  EXPECT_FALSE(agent->GetWindow()->IsVisible());
+}
+
+// A closed profile's saved tabs outlive an agent's work in it and a restart,
+// and the agent's work does not make the profile open at the next start.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PRE_PRE_SavedTabsSurviveAnAgent) {
+  ProfileManager* manager = g_browser_process->profile_manager();
+  Profile& work = profiles::testing::CreateProfileSync(
+      manager, manager->user_data_dir().AppendASCII("Work"));
+  SessionStartupPref::SetStartupPref(
+      &work, SessionStartupPref(SessionStartupPref::LAST));
+  BrowserWindowInterface* theirs = CreateBrowser(&work);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      theirs, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      theirs, embedded_test_server()->GetURL("/title2.html"),
+      ::ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  CloseBrowserSynchronously(theirs);
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PRE_SavedTabsSurviveAnAgent) {
+  const base::FilePath path =
+      g_browser_process->profile_manager()->user_data_dir().AppendASCII("Work");
+  TurnOn();
+  Allow(path, true);
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  Open(*client, Url("/late"));
+  ASSERT_TRUE(Committed(Url("/late")));
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SavedTabsSurviveAnAgent) {
+  ProfileManager* manager = g_browser_process->profile_manager();
+  const base::FilePath path = manager->user_data_dir().AppendASCII("Work");
+  EXPECT_FALSE(manager->GetProfileByPath(path));
+  Profile& work = profiles::testing::CreateProfileSync(manager, path);
+  base::test::TestFuture<BrowserWindowInterface*> opened;
+  profiles::OpenBrowserWindowForProfile(
+      opened.GetCallback(), /*always_create=*/false,
+      /*is_new_profile=*/false, /*open_command_line_urls=*/false, &work);
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    bool back = false;
+    GlobalBrowserCollection::GetInstance()->ForEach(
+        [&](BrowserWindowInterface* window) {
+          back |= window->GetProfile() == &work &&
+                  window->GetTabStripModel()->count() == 2;
+          return true;
+        });
+    return back;
+  }));
+}
+
+// The one profile the old menu shared has its switch on after the update.
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PRE_OldSharedProfileMoves) {
+  local_state()->SetString(
+      prefs::kCloudChromeLocalAgentSharedProfile,
+      browser()->GetProfile()->GetPath().BaseName().AsUTF8Unsafe());
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, OldSharedProfileMoves) {
+  EXPECT_TRUE(
+      Entry(browser()->GetProfile()->GetPath())->AreLocalAgentsAllowed());
+  EXPECT_EQ(
+      "", local_state()->GetString(prefs::kCloudChromeLocalAgentSharedProfile));
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PRE_SwitchSurvivesRestart) {
+  const base::FilePath mine = browser()->GetProfile()->GetPath();
+  EXPECT_FALSE(Entry(mine)->AreLocalAgentsAllowed());
+  Allow(mine, true);
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, SwitchSurvivesRestart) {
+  EXPECT_TRUE(
+      Entry(browser()->GetProfile()->GetPath())->AreLocalAgentsAllowed());
+}
+
 IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PRE_NothingOfASessionIsSaved) {
   TurnOn();
   auto client = Connect();
-  ASSERT_TRUE(CreateSpace(*client));
-  Run(*client, "task.create", Param("name", "Secret errand"));
+  ASSERT_TRUE(CreateSpace(*client, "Secret errand"));
+  CreateTask(*client);
   Open(*client, Url("/title1.html"));
 }
 

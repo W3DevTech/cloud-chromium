@@ -28,6 +28,20 @@ TEST(PresentationTest, NoSessionShowsNothing) {
   EXPECT_EQ(p.primary, PrimaryAction::kNone);
 }
 
+TEST(PresentationTest, ProfileAndWhyThePersonHasTheSpace) {
+  ControlView view = ViewIn(Phase::kPerson);
+  view.profile = u"Work";
+  view.person_note = u"The agent asked you to take over";
+  const Presentation person = Present(view, PendingRequest::kNone, u"");
+  EXPECT_EQ(u"Work", person.profile);
+  EXPECT_EQ(view.person_note, person.detail);
+  EXPECT_EQ(u"Failed", Present(view, PendingRequest::kNone, u"Failed").detail);
+  view.phase = Phase::kAgent;
+  const Presentation agent = Present(view, PendingRequest::kNone, u"");
+  EXPECT_EQ(u"Work", agent.profile);
+  EXPECT_EQ(view.task_name, agent.detail);
+}
+
 TEST(PresentationTest, AgentInControlGlowsAndOffersTakeOver) {
   const Presentation p = Present(ViewIn(Phase::kAgent), PendingRequest::kNone, u"");
   EXPECT_TRUE(p.bar_visible);

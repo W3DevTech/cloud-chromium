@@ -276,19 +276,32 @@ AgentControlBarView::AgentControlBarView(Callbacks callbacks)
   text_column->SetCrossAxisAlignment(
       ::views::BoxLayout::CrossAxisAlignment::kStart);
   SetFlexForView(text_column, 1);
-  status_label_ =
-      text_column->AddChildView(std::make_unique<::views::Label>());
+  auto* status_row =
+      text_column->AddChildView(std::make_unique<::views::BoxLayoutView>());
+  status_row->SetOrientation(::views::BoxLayout::Orientation::kHorizontal);
+  status_row->SetCrossAxisAlignment(
+      ::views::BoxLayout::CrossAxisAlignment::kCenter);
+  status_label_ = status_row->AddChildView(std::make_unique<::views::Label>());
   status_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   status_label_->SetTextStyle(::views::style::STYLE_BODY_3_MEDIUM);
   status_label_->SetElideBehavior(gfx::ELIDE_TAIL);
   status_label_->SetMaximumWidthSingleLine(kMaxWidth - 260);
   status_label_->SetEnabledColor(ui::kColorSysOnSurface);
+  // A label of its own, so that status and announcements keep their texts.
+  profile_label_ = status_row->AddChildView(std::make_unique<::views::Label>());
+  profile_label_->SetTextStyle(::views::style::STYLE_BODY_5);
+  profile_label_->SetElideBehavior(gfx::ELIDE_TAIL);
+  profile_label_->SetMaximumWidthSingleLine(140);
+  profile_label_->SetEnabledColor(ui::kColorSysOnSurfaceSubtle);
+  profile_label_->SetVisible(false);
   detail_label_ =
       text_column->AddChildView(std::make_unique<::views::Label>());
   detail_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   detail_label_->SetTextStyle(::views::style::STYLE_BODY_5);
-  detail_label_->SetElideBehavior(gfx::ELIDE_TAIL);
-  detail_label_->SetMaximumWidthSingleLine(kMaxWidth - 260);
+  // Whole, also when it is what an agent asks the person to do.
+  detail_label_->SetMultiLine(true);
+  detail_label_->SetAllowCharacterBreak(true);
+  detail_label_->SetMaximumWidth(kMaxWidth - 260);
   detail_label_->SetEnabledColor(ui::kColorSysOnSurfaceSubtle);
 
   primary_button_ = AddChildView(std::make_unique<::views::MdTextButton>(
@@ -326,6 +339,15 @@ void AgentControlBarView::SetPresentation(const Presentation& presentation) {
   status_label_->SetText(presentation.status);
   detail_label_->SetText(presentation.detail);
   detail_label_->SetVisible(!presentation.detail.empty());
+  detail_label_->SetTooltipText(presentation.detail);
+  profile_label_->SetText(u" \u00b7 \u2068" + presentation.profile + u"\u2069");
+  profile_label_->SetVisible(!presentation.profile.empty());
+  GetViewAccessibility().SetDescription(
+      presentation.profile.empty() ? std::u16string()
+                                   : u"Profile: " + presentation.profile,
+      presentation.profile.empty()
+          ? ax::mojom::DescriptionFrom::kAttributeExplicitlyEmpty
+          : ax::mojom::DescriptionFrom::kAriaDescription);
   dot_->SetBackground(::views::CreateRoundedRectBackground(
       presentation.glow_visible ? kBorderBlue : kPersonGreen, 5));
   primary_button_->SetVisible(presentation.primary != PrimaryAction::kNone);

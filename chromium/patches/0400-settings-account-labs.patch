@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index c8b580b62400227c47a3f36b1383708f6da183f5..dc01e4c6b7b15336337c9c81b98dd433e48bbaf5 100644
+index c8b580b62400227c47a3f36b1383708f6da183f5..504b2463aae5cb6416fb68ee35a04dde9f4f56a2 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -211,6 +211,12 @@
@@ -21,7 +21,7 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..dc01e4c6b7b15336337c9c81b98dd433
      <message name="IDS_SETTINGS_CTRL_TAB_MRU" desc="Label for the checkbox which enables or disables switching between the two most recently used tabs with Ctrl+Tab.">
        Switch between two most recently used tabs with Ctrl+Tab
      </message>
-@@ -952,6 +958,204 @@
+@@ -952,6 +958,222 @@
        Please enter a shorter URL
      </message>
  
@@ -64,26 +64,44 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..dc01e4c6b7b15336337c9c81b98dd433
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_WARNING" desc="Cloud Chromium: Warning about the connection.">
 +      While this is on, any program running under your account on this computer can use this connection.
 +    </message>
-+    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_LABEL" desc="Cloud Chromium: Label of the menu choosing the profile agents use.">
-+      Profile for agents
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_LIST_TITLE" desc="Cloud Chromium: Title of the list of profiles agents can use.">
++      Profiles agents can use
 +    </message>
-+    <message name="IDS_SETTINGS_LOCAL_AGENTS_NEW_PROFILE" desc="Cloud Chromium: Menu entry: every agent gets an empty profile.">
-+      New empty profile
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_LIST_NOTE" desc="Cloud Chromium: Note under the title of that list.">
++      Agents see the names of the profiles you turn on. If none is on, each agent gets an empty profile without sign-ins, which is deleted when you close its Space.
 +    </message>
-+    <message name="IDS_SETTINGS_LOCAL_AGENTS_NEW_PROFILE_NOTE" desc="Cloud Chromium: Note under the menu for empty profiles.">
-+      Each agent starts with no sign-ins. Its data is deleted when you close its Space.
-+    </message>
-+    <message name="IDS_SETTINGS_LOCAL_AGENTS_SHARED_NOTE" desc="Cloud Chromium: Note under the menu when a profile is shared.">
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_ON" desc="Cloud Chromium: Note under a profile that agents can use.">
 +      Agents can open and read any site you are signed in to in this profile.
 +    </message>
-+    <message name="IDS_SETTINGS_LOCAL_AGENTS_SHARE_TITLE" desc="Cloud Chromium: Title of the confirmation before sharing a profile.">
-+      Share "<ph name="PROFILE_NAME">$1<ex>Work</ex></ph>" with agents?
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_ONE_AGENT" desc="Cloud Chromium: Added to that note while one agent uses the profile.">
++      1 agent is using it now.
 +    </message>
-+    <message name="IDS_SETTINGS_LOCAL_AGENTS_SHARE_BODY" desc="Cloud Chromium: Body of the confirmation before sharing a profile.">
-+      Any program that uses this connection can read pages as you, on every site you are signed in to in this profile.
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_MANY_AGENTS" desc="Cloud Chromium: Added to that note while agents use the profile.">
++      <ph name="COUNT">$1<ex>2</ex></ph> agents are using it now.
 +    </message>
-+    <message name="IDS_SETTINGS_LOCAL_AGENTS_SHARE_CONFIRM" desc="Cloud Chromium: Button that confirms sharing a profile.">
-+      Share profile
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_LOCKED" desc="Cloud Chromium: Note under a locked profile.">
++      Sign in to this profile first.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_SUPERVISED" desc="Cloud Chromium: Note under a supervised profile.">
++      Not available for this profile.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_POLICY" desc="Cloud Chromium: Note under a profile a policy keeps from agents.">
++      Turned off by your organization.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_PROFILE_SWITCH" desc="Cloud Chromium: Accessible name of a profile's switch.">
++      Agents can use <ph name="PROFILE_NAME">$1<ex>Work</ex></ph>
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_CONFIRM_TITLE" desc="Cloud Chromium: Title of the confirmation before agents can use a profile.">
++      Let agents use "<ph name="PROFILE_NAME">$1<ex>Work</ex></ph>"?
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_CONFIRM_BODY" desc="Cloud Chromium: First paragraph of that confirmation.">
++      Any program running under your account on this computer can then open and read pages as you, on every site you are signed in to in this profile.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_CONFIRM_BODY_MORE" desc="Cloud Chromium: Second paragraph of that confirmation.">
++      An agent that does not choose a profile may get this one. Pages it opens go into this profile's history. If you sign in to a site to help an agent, that sign-in stays in this profile.
++    </message>
++    <message name="IDS_SETTINGS_LOCAL_AGENTS_CONFIRM" desc="Cloud Chromium: Button of that confirmation.">
++      Let agents use it
 +    </message>
 +    <message name="IDS_SETTINGS_LOCAL_AGENTS_NONE" desc="Cloud Chromium: Status of the connection.">
 +      On. No agent is connected.
@@ -452,7 +470,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..34732757d773e34afea7d99ee77e578b
      sources += [
        "mac_system_settings_handler.cc",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..a2a441f16c1fd8c09d1f99d4993683a39b9da00b 100644
+index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..030217f1b295ad722116a55741dffe2a9f6c69db 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -23,6 +23,7 @@
@@ -511,7 +529,7 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..a2a441f16c1fd8c09d1f99d4993683a3
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1386,6 +1421,69 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1386,6 +1421,67 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
        {"performanceGeneralPageTitle",
         IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
@@ -570,18 +588,16 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..a2a441f16c1fd8c09d1f99d4993683a3
 +      {"localAgentsSwitch", IDS_SETTINGS_LOCAL_AGENTS_SWITCH},
 +      {"localAgentsDescription", IDS_SETTINGS_LOCAL_AGENTS_DESCRIPTION},
 +      {"localAgentsWarning", IDS_SETTINGS_LOCAL_AGENTS_WARNING},
-+      {"localAgentsProfileLabel", IDS_SETTINGS_LOCAL_AGENTS_PROFILE_LABEL},
-+      {"localAgentsNewProfile", IDS_SETTINGS_LOCAL_AGENTS_NEW_PROFILE},
-+      {"localAgentsNewProfileNote",
-+       IDS_SETTINGS_LOCAL_AGENTS_NEW_PROFILE_NOTE},
-+      {"localAgentsSharedNote", IDS_SETTINGS_LOCAL_AGENTS_SHARED_NOTE},
-+      {"localAgentsShareTitle", IDS_SETTINGS_LOCAL_AGENTS_SHARE_TITLE},
-+      {"localAgentsShareBody", IDS_SETTINGS_LOCAL_AGENTS_SHARE_BODY},
-+      {"localAgentsShareConfirm", IDS_SETTINGS_LOCAL_AGENTS_SHARE_CONFIRM},
++      {"localAgentsListTitle", IDS_SETTINGS_LOCAL_AGENTS_LIST_TITLE},
++      {"localAgentsListNote", IDS_SETTINGS_LOCAL_AGENTS_LIST_NOTE},
++      {"localAgentsConfirmBody", IDS_SETTINGS_LOCAL_AGENTS_CONFIRM_BODY},
++      {"localAgentsConfirmBodyMore",
++       IDS_SETTINGS_LOCAL_AGENTS_CONFIRM_BODY_MORE},
++      {"localAgentsConfirm", IDS_SETTINGS_LOCAL_AGENTS_CONFIRM},
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
        {"memorySaverModeLabel",
-@@ -1462,6 +1560,24 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1462,6 +1558,24 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"cpuPerformanceTierUltra", IDS_SETTINGS_CPU_PERFORMANCE_TIER_ULTRA},
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);

@@ -355,6 +355,10 @@ std::vector<LocalSpace> CloudTabSyncService::CollectLocalSpaces(
         !IsTabSyncEnabled(profile)) {
       continue;
     }
+    // An agent's Space that the person has not seen is not theirs to publish.
+    if (service->IsAgentOnly(registry->GetBrowserWindow(space_id))) {
+      continue;
+    }
     *any_enabled = true;
     LocalSpace space;
     space.space_id = space_id;
@@ -372,7 +376,8 @@ std::vector<LocalSpace> CloudTabSyncService::CollectLocalSpaces(
     }
     for (BrowserWindowInterface* window : windows) {
       TabListInterface* tab_list = TabListInterface::From(window);
-      if (!tab_list || window->GetProfile() != profile) {
+      if (!tab_list || window->GetProfile() != profile ||
+          service->IsAgentOnly(window)) {
         continue;
       }
       for (tabs::TabInterface* tab : tab_list->GetAllTabs()) {

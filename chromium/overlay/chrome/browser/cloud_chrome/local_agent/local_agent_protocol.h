@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -16,10 +17,14 @@
 #include "base/values.h"
 #include "chrome/browser/cloud_chrome/agent_control/control_view.h"
 
-// The wire protocol, version 1: what can be decided from the bytes alone.
+// The wire protocol, version 2: what can be decided from the bytes alone.
 namespace cloud_chrome::local_agent {
 
-inline constexpr int kProtocolVersion = 1;
+inline constexpr int kProtocolVersion = 2;
+inline constexpr size_t kMaxNameCharacters = 80;
+// The reason an agent gives with task.interrupt, as received and as shown.
+inline constexpr size_t kMaxReasonBytes = 1000;
+inline constexpr size_t kMaxReasonCharacters = 200;
 inline constexpr base::TimeDelta kMaxCommandDuration = base::Seconds(120);
 inline constexpr size_t kMaxSnapshotNodes = 2048;
 inline constexpr size_t kMaxNodeTextBytes = 2000;
@@ -41,6 +46,38 @@ struct SessionRequest {
 };
 base::expected<SessionRequest, HttpError> ParseSessionRequest(
     std::string_view body);
+
+// The name of a task, which is also the name of its Space.
+struct TaskName {
+  // As shown: cleaned of characters that could mislead.
+  std::u16string shown;
+  // Two names with the same key are the same name.
+  std::u16string key;
+};
+// Fails with INVALID_NAME. Nothing is cut: two long names with the same start
+// must not be one.
+base::expected<TaskName, HttpError> ParseName(std::string_view utf8);
+
+// The body of /product/spaces/create.
+struct CreateRequest {
+  CreateRequest();
+  CreateRequest(const CreateRequest&);
+  CreateRequest& operator=(const CreateRequest&);
+  ~CreateRequest();
+
+  TaskName name;
+  // The id or the name of a profile of the person's.
+  std::optional<std::string> profile;
+  // A new empty profile, even when profiles are switched on.
+  bool empty_profile = false;
+};
+base::expected<CreateRequest, HttpError> ParseCreateRequest(
+    std::string_view body);
+
+// The id of the profile in directory `base_name`: it survives a rename and
+// shows no path.
+std::string ProfileId(std::string_view user_data_dir,
+                      std::string_view base_name);
 
 struct Command {
   Command();

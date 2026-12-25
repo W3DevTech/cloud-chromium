@@ -63,28 +63,27 @@ ${this.showLocalAgents_() ? html`
       </div>
     </div>
   </div>
-  <div class="cr-row">
-    <div class="flex cr-padded-text">
-      <div id="localAgentsProfileLabel">$i18n{localAgentsProfileLabel}</div>
-      <div class="secondary" id="localAgentsProfileNote">
-        ${this.localAgents_?.sharedProfile ?
-            html`$i18n{localAgentsSharedNote}` :
-            html`$i18n{localAgentsNewProfileNote}`}
+  ${this.localAgents_?.enabled ? html`
+    <div class="cr-row">
+      <div class="flex cr-padded-text">
+        <div id="localAgentsListTitle">$i18n{localAgentsListTitle}</div>
+        <div class="secondary">$i18n{localAgentsListNote}</div>
       </div>
     </div>
-    <select class="md-select" id="localAgentsProfile"
-        aria-labelledby="localAgentsProfileLabel"
-        @change="${this.onAgentProfileChange_}">
-      <option value="" ?selected="${!this.localAgents_?.sharedProfile}">
-        $i18n{localAgentsNewProfile}
-      </option>
-      ${(this.localAgents_?.profiles ?? []).map(item => html`
-        <option value="${item.id}"
-            ?selected="${item.id === this.localAgents_?.sharedProfile}">
-          ${item.name}
-        </option>`)}
-    </select>
-  </div>
+    ${this.localAgents_.profiles.map(item => html`
+      <div class="cr-row">
+        <img src="${item.avatar}" alt="" width="20" height="20"
+            style="border-radius: 50%; margin-inline-end: 12px">
+        <div class="flex cr-padded-text">
+          <div>${item.name}</div>
+          <div class="secondary" id="agentNote-${item.id}">${item.note}</div>
+        </div>
+        <cr-toggle id="agentSwitch-${item.id}" data-id="${item.id}"
+            aria-label="${item.switchLabel}" ?checked="${item.allowed}"
+            ?disabled="${item.blocked}"
+            @change="${this.onAgentSwitchChange_}">
+        </cr-toggle>
+      </div>`)}` : ''}
   ${this.localAgents_?.status ? html`
     <div class="cr-row">
       <div class="flex cr-padded-text">
@@ -93,19 +92,22 @@ ${this.showLocalAgents_() ? html`
         </div>
       </div>
     </div>` : ''}
-  ${this.profileToShare_ ? html`
-    <cr-dialog id="localAgentsShareDialog" show-on-attach
-        @close="${this.onShareDialogClose_}">
-      <div slot="title">${this.getShareTitle_()}</div>
-      <div slot="body">$i18n{localAgentsShareBody}</div>
+  ${this.profileToAllow_ ? html`
+    <cr-dialog id="localAgentsAllowDialog" show-on-attach
+        @close="${this.onAllowDialogClose_}">
+      <div slot="title">${this.profileToAllow_.confirmTitle}</div>
+      <div slot="body">
+        <p>$i18n{localAgentsConfirmBody}</p>
+        <p>$i18n{localAgentsConfirmBodyMore}</p>
+      </div>
       <div slot="button-container">
-        <cr-button class="cancel-button" id="localAgentsShareCancel"
-            @click="${this.onShareCancelClick_}">
+        <cr-button class="cancel-button" id="localAgentsAllowCancel"
+            @click="${this.onAllowCancelClick_}">
           $i18n{cancel}
         </cr-button>
-        <cr-button class="action-button" id="localAgentsShareConfirm"
-            @click="${this.onShareConfirmClick_}">
-          $i18n{localAgentsShareConfirm}
+        <cr-button class="action-button" id="localAgentsAllowConfirm"
+            @click="${this.onAllowConfirmClick_}">
+          $i18n{localAgentsConfirm}
         </cr-button>
       </div>
     </cr-dialog>` : ''}

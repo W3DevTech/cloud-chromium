@@ -17,17 +17,22 @@
 #include "chrome/browser/browser_process.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_service.h"
+#include "chrome/browser/cloud_chrome/agent_control/agent_notices.h"
 #include "chrome/browser/cloud_chrome/spaces/space_profile_manager.h"
 #include "chrome/browser/cloud_chrome/spaces/space_sidebar_controller.h"
 #include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "components/prefs/pref_registry_simple.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
@@ -85,6 +90,31 @@ agent_control::AgentControlService* SpaceBrowserService::agent_control() {
     }));
   }
   return agent_control_.get();
+}
+
+agent_control::AgentNotices* SpaceBrowserService::agent_notices() {
+  if (!agent_notices_) {
+    agent_notices_ = std::make_unique<agent_control::AgentNotices>(
+        base::BindRepeating(
+            [](SpaceBrowserService* service) {
+              BrowserWindowInterface* window =
+                  service->window_switcher()->visible_space();
+              const std::optional<std::string> space_id =
+                  window && !window->IsDeleteScheduled()
+                      ? service->GetSpaceForWindow(window)
+                      : std::nullopt;
+              return space_id ? std::make_pair(window, *space_id)
+                              : std::make_pair(static_cast<
+                                                   BrowserWindowInterface*>(
+                                                   nullptr),
+                                               std::string());
+            },
+            base::Unretained(this)));
+    notices_subscription_ = window_switcher()->RegisterOnChanged(
+        base::BindRepeating(&agent_control::AgentNotices::OnShownSpaceChanged,
+                            base::Unretained(agent_notices_.get())));
+  }
+  return agent_notices_.get();
 }
 
 SpaceWindowSwitcher* SpaceBrowserService::window_switcher() {
@@ -280,6 +310,17 @@ std::u16string SpaceBrowserService::LoadSpaceName(
 void SpaceBrowserService::SaveSpaceName(BrowserWindowInterface* window,
                                         const std::u16string& name) {
   const std::optional<std::string> space_id = GetSpaceForWindow(window);
+  // An agent's Space of its own profile leaves with its profile: a name kept
+  // for it would be of no use, also once the connection no longer binds it.
+  const ProfileAttributesEntry* entry =
+      window && g_browser_process && g_browser_process->profile_manager()
+          ? g_browser_process->profile_manager()
+                ->GetProfileAttributesStorage()
+                .GetProfileAttributesWithPath(window->GetProfile()->GetPath())
+          : nullptr;
+  if (entry && entry->IsOmitted() && entry->IsEphemeral()) {
+    return;
+  }
   if (!space_id || IsLocalAgentSpace(*space_id) || !g_browser_process ||
       !g_browser_process->local_state()) {
     return;
@@ -714,6 +755,77 @@ void SpaceBrowserService::UnbindLocalAgentSpace(
   native_bindings_.erase(local_space_id);
   native_command_consumers_.erase(local_space_id);
   control_leases_.ClearForProfileShutdown(local_space_id);
+}
+
+void SpaceBrowserService::SetAgentOnlyCallback(AgentOnlyCallback callback) {
+  agent_only_ = std::move(callback);
+}
+
+bool SpaceBrowserService::IsAgentOnly(BrowserWindowInterface* window) const {
+  return window && agent_only_ && agent_only_.Run(window);
+}
+
+bool SpaceBrowserService::IsHeldByLocalAgent(
+    content::WebContents* contents) const {
+  if (!contents) {
+    return false;
+  }
+  // Also in a Space no one has looked at, whoever holds it by now: its pages
+  // go on running after the agent has finished or left.
+  if (tabs::TabInterface* tab =
+          tabs::TabInterface::MaybeGetFromContents(contents);
+      tab && IsAgentOnly(tab->GetBrowserWindowInterface())) {
+    return true;
+  }
+  const std::optional<std::string> space_id = GetSpaceForWebContents(contents);
+  if (!space_id || !IsLocalAgentSpace(*space_id)) {
+    return false;
+  }
+  const std::optional<SpaceControlLeaseRegistry::Lease> lease =
+      control_leases_.GetLease(*space_id);
+  return lease &&
+         lease->holder == SpaceControlLeaseRegistry::Holder::kAgent &&
+         lease->expires_at > base::Time::Now();
+}
+
+// static
+bool SpaceBrowserService::IsAgentOnlyWindow(BrowserWindowInterface* window) {
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  SpaceBrowserService* service =
+      features ? features->space_browser_service() : nullptr;
+  return service && service->IsAgentOnly(window);
+}
+
+// static
+bool SpaceBrowserService::IsAgentHeldContents(content::WebContents* contents) {
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  SpaceBrowserService* service =
+      features ? features->space_browser_service() : nullptr;
+  return service && service->IsHeldByLocalAgent(contents);
+}
+
+// static
+bool SpaceBrowserService::IsInUnseenAgentWindow(
+    content::WebContents* contents) {
+  tabs::TabInterface* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  BrowserWindowInterface* window =
+      tab ? tab->GetBrowserWindowInterface() : nullptr;
+  return window && window->GetWindow() && !window->GetWindow()->IsVisible() &&
+         IsAgentOnlyWindow(window);
+}
+
+// static
+bool SpaceBrowserService::WasOpenedHiddenWindow(
+    BrowserWindowInterface* window) {
+  GlobalFeatures* features =
+      g_browser_process ? g_browser_process->GetFeatures() : nullptr;
+  SpaceBrowserService* service =
+      features ? features->space_browser_service() : nullptr;
+  return service && service->window_switcher_ &&
+         service->window_switcher_->WasOpenedHidden(window);
 }
 
 bool SpaceBrowserService::IsLocalAgentSpace(

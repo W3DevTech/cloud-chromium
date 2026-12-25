@@ -41,6 +41,10 @@ class Textfield;
 class Widget;
 }  // namespace views
 
+namespace cloud_chrome::agent_control {
+class AgentNotices;
+}
+
 namespace cloud_chrome::spaces {
 class SpaceWindowSwitcher;
 }
@@ -151,6 +155,9 @@ class SpaceOverviewView : public ::views::View {
   bool OnMousePressed(const ui::MouseEvent& event) override;
 
  private:
+  agent_control::AgentNotices* Notices() const;
+  // Whether an agent in `window`'s Space needs the person.
+  bool NeedsPerson(BrowserWindowInterface* window) const;
   void Rebuild();
   void UpdateHeader();
   void UpdateHighlight();
@@ -213,6 +220,7 @@ class SpaceOverviewView : public ::views::View {
   // part-way through.
   bool committing_name_ = false;
   base::CallbackListSubscription switcher_subscription_;
+  base::CallbackListSubscription notices_subscription_;
   base::WeakPtrFactory<SpaceOverviewView> weak_ptr_factory_{this};
 };
 

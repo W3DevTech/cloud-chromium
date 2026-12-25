@@ -9,10 +9,12 @@
 #include <algorithm>
 #include <array>
 #include <deque>
+#include <set>
 #include <utility>
 
 #include "base/base64url.h"
 #include "base/functional/bind.h"
+#include "base/i18n/case_conversion.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/path_service.h"
@@ -26,8 +28,10 @@
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_service.h"
+#include "chrome/browser/cloud_chrome/agent_control/agent_notices.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_session.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
+#include "chrome/browser/cloud_chrome/local_agent/agent_space_watcher.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_control_backend.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_profile.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_url_policy.h"
@@ -36,9 +40,15 @@
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/views/cloud_chrome/onboarding_window.h"  // nogncheck
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/pref_names.h"
@@ -65,7 +75,6 @@ using automation::NativePageRuntime;
 constexpr size_t kMaxQueuedCommands = 8;
 constexpr size_t kMaxTabs = 20;
 constexpr size_t kMaxActiveTasks = 8;
-constexpr size_t kMaxTaskNameCharacters = 80;
 constexpr size_t kMaxHeldViews = 2;
 constexpr int kMaxViewWaitMs = 25000;
 constexpr base::TimeDelta kCreateSpaceTimeout = base::Seconds(30);
@@ -153,6 +162,38 @@ class AgentLoad final : public content::WebContentsObserver {
   bool committed_ = false;
 };
 
+// Says which tabs or windows a tab of the agent's opens: those are the agent's
+// too.
+class PageOpenWatcher final : public content::WebContentsObserver {
+ public:
+  using Opened = base::RepeatingCallback<void(content::WebContents*)>;
+
+  PageOpenWatcher(content::WebContents* contents, Opened opened)
+      : content::WebContentsObserver(contents), opened_(std::move(opened)) {}
+
+  // content::WebContentsObserver:
+  void DidOpenRequestedURL(content::WebContents* new_contents,
+                           content::RenderFrameHost* source_render_frame_host,
+                           const GURL& url,
+                           const content::Referrer& referrer,
+                           WindowOpenDisposition disposition,
+                           ui::PageTransition transition,
+                           bool started_from_context_menu,
+                           bool renderer_initiated) override {
+    if (new_contents && new_contents != web_contents()) {
+      opened_.Run(new_contents);
+    }
+  }
+
+ private:
+  const Opened opened_;
+};
+
+std::string ProfileNotAvailable(const std::u16string& label) {
+  return base::StrCat({"No profile called \"", base::UTF16ToUTF8(label),
+                       "\" is available to agents."});
+}
+
 // The window an agent Space opens next to: the Space on screen, or else any
 // normal window.
 BrowserWindowInterface* AnchorWindow() {
@@ -161,11 +202,13 @@ BrowserWindowInterface* AnchorWindow() {
   if (visible && !visible->IsDeleteScheduled()) {
     return visible;
   }
+  // Not one of the windows that no one has looked at.
   BrowserWindowInterface* found = nullptr;
   GlobalBrowserCollection::GetInstance()->ForEach(
       [&](BrowserWindowInterface* window) {
         if (window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-            !window->IsDeleteScheduled()) {
+            !window->IsDeleteScheduled() &&
+            !spaces::SpaceBrowserService::IsAgentOnlyWindow(window)) {
           found = window;
           return false;
         }
@@ -211,11 +254,88 @@ const char* PhaseName(Phase phase) {
 
 }  // namespace
 
+// DeveloperToolsAvailability is kept in the profile itself and can change
+// while an agent works there.
+class LocalAgentService::ProfilePolicy final : public ProfileObserver {
+ public:
+  ProfilePolicy(LocalAgentService* service, Profile* profile)
+      : service_(service), path_(profile->GetPath()) {
+    observation_.Observe(profile);
+    registrar_.Init(profile->GetPrefs());
+    registrar_.Add(prefs::kDevToolsAvailability,
+                   base::BindRepeating(&LocalAgentService::CheckProfile,
+                                       base::Unretained(service), path_));
+  }
+
+  // ProfileObserver:
+  void OnProfileWillBeDestroyed(Profile* profile) override {
+    // Deletes this.
+    service_->profile_policies_.erase(base::FilePath(path_));
+  }
+
+ private:
+  const raw_ptr<LocalAgentService> service_;
+  const base::FilePath path_;
+  PrefChangeRegistrar registrar_;
+  base::ScopedObservation<Profile, ProfileObserver> observation_{this};
+};
+
+// Says which tabs leave an agent's window.
+class LocalAgentService::TabsLeaving final : public TabStripModelObserver {
+ public:
+  TabsLeaving(LocalAgentService* service,
+              std::string space_id,
+              TabStripModel* model)
+      : service_(service), space_id_(std::move(space_id)) {
+    model->AddObserver(this);
+  }
+
+  // TabStripModelObserver:
+  void OnTabStripModelChanged(
+      TabStripModel* tab_strip_model,
+      const TabStripModelChange& change,
+      const TabStripSelectionChange& selection) override {
+    if (change.type() != TabStripModelChange::kRemoved) {
+      return;
+    }
+    for (const auto& removed : change.GetRemove()->contents) {
+      service_->Forget(space_id_, removed.contents);
+    }
+  }
+
+ private:
+  const raw_ptr<LocalAgentService> service_;
+  const std::string space_id_;
+};
+
 struct LocalAgentService::RunningCommand {
   Command command;
   uint64_t serial = 0;
   base::Time load_deadline;
   base::OneShotTimer timer;
+};
+
+struct LocalAgentService::AgentSpace {
+  std::string space_id;
+  raw_ptr<BrowserWindowInterface> window = nullptr;
+  std::u16string name_key;
+  std::u16string name;
+  // Empty: its own temporary profile.
+  base::FilePath shared_profile;
+  // What the last session left: the tabs it could see, and where its lease and
+  // view counters stood.
+  std::set<std::string> known_pages;
+  std::string first_page;
+  uint64_t epoch = 0;
+  uint64_t sequence = 0;
+  // The next agent sees nothing until the person presses Hand back.
+  bool needs_hand_back = false;
+  // The person has had it on screen.
+  bool visited = false;
+  // Only while no session holds it and the person has not used it.
+  std::unique_ptr<AgentSpaceWatcher> watcher;
+  // For as long as the Space is there.
+  std::unique_ptr<TabsLeaving> leaving;
 };
 
 struct LocalAgentService::Session {
@@ -231,8 +351,18 @@ struct LocalAgentService::Session {
 
   std::string id;
   std::string token;
-  std::u16string client_name;
   int stream_connection = 0;
+
+  // The task's name, reserved from the moment the Space is asked for.
+  std::u16string name;
+  std::u16string name_key;
+  // The person's profile. Empty: a temporary one of the agent's own.
+  base::FilePath shared_profile;
+  // What an error says the profile is called.
+  std::u16string profile_label;
+  // "agent", "browser" or "space".
+  std::string chosen_by;
+  bool continued = false;
 
   // Set while the Space is being made.
   uint64_t attempt = 0;
@@ -241,7 +371,6 @@ struct LocalAgentService::Session {
 
   // The Space. `space_id` is empty until there is one.
   std::string space_id;
-  std::string shared_profile;
   std::string channel_token;
   raw_ptr<BrowserWindowInterface> window = nullptr;
   // The key of the window in AgentControlService, kept after it is gone.
@@ -259,6 +388,12 @@ struct LocalAgentService::Session {
 
   // The tab the Space opened with, until a command takes it.
   std::string first_page;
+  // The tabs of the Space that the agent may see: those it opened, those they
+  // opened, and all that were there when the person pressed Hand back.
+  std::set<std::string> known_pages;
+  std::map<std::string, std::unique_ptr<PageOpenWatcher>> open_watchers;
+  NeedsPerson needs = NeedsPerson::kNone;
+  std::u16string reason;
   // The last navigation the agent started in each tab, by page id.
   std::map<std::string, std::unique_ptr<AgentLoad>> loads;
 
@@ -320,6 +455,11 @@ struct LocalAgentService::Session {
   }
 };
 
+AgentSpaceState::AgentSpaceState() = default;
+AgentSpaceState::AgentSpaceState(const AgentSpaceState&) = default;
+AgentSpaceState& AgentSpaceState::operator=(const AgentSpaceState&) = default;
+AgentSpaceState::~AgentSpaceState() = default;
+
 LocalAgentService::LocalAgentService() = default;
 
 LocalAgentService::~LocalAgentService() {
@@ -351,13 +491,23 @@ void LocalAgentService::Start() {
     return;
   }
   browser_observation_.Observe(GlobalBrowserCollection::GetInstance());
+  if (ProfileManager* manager = g_browser_process->profile_manager()) {
+    MigrateSharedProfile();
+    profiles_observation_.Observe(&manager->GetProfileAttributesStorage());
+  }
+  if (Spaces()) {
+    Spaces()->SetAgentOnlyCallback(base::BindRepeating(
+        &LocalAgentService::IsAgentOnly, base::Unretained(this)));
+  }
   prefs_.Init(local_state);
   prefs_.Add(prefs::kCloudChromeLocalAgentEnabled,
              base::BindRepeating(&LocalAgentService::OnEnabledChanged,
                                  base::Unretained(this)));
-  prefs_.Add(prefs::kCloudChromeLocalAgentSharedProfile,
-             base::BindRepeating(&LocalAgentService::OnSharedProfileChanged,
-                                 base::Unretained(this)));
+  if (local_state->FindPreference(prefs::kDevToolsRemoteDebuggingAllowed)) {
+    prefs_.Add(prefs::kDevToolsRemoteDebuggingAllowed,
+               base::BindRepeating(&LocalAgentService::OnPolicyChanged,
+                                   base::Unretained(this)));
+  }
   OnEnabledChanged();
 }
 
@@ -376,6 +526,16 @@ void LocalAgentService::Shutdown() {
   }
   prefs_.Reset();
   browser_observation_.Reset();
+  profiles_observation_.Reset();
+  agent_spaces_.clear();
+  profile_policies_.clear();
+  if (Spaces()) {
+    Spaces()->SetAgentOnlyCallback(base::NullCallback());
+    if (spaces_subscription_) {
+      Spaces()->window_switcher()->SetAutoRevealCallback(base::NullCallback());
+    }
+  }
+  spaces_subscription_ = {};
 }
 
 void LocalAgentService::OnEnabledChanged() {
@@ -387,23 +547,223 @@ void LocalAgentService::OnEnabledChanged() {
     return;
   }
   EndAll(EndReason::kDisabled);
+  for (const auto& [space_id, record] : agent_spaces_) {
+    RequireHandBack(*record);
+  }
   StopServer();
   SetStatus(Status::kOff, std::string());
 }
 
-void LocalAgentService::OnSharedProfileChanged() {
-  const std::string chosen = g_browser_process->local_state()->GetString(
-      prefs::kCloudChromeLocalAgentSharedProfile);
-  std::vector<std::string> ending;
+void LocalAgentService::OnPolicyChanged() {
+  std::set<base::FilePath> profiles;
+  for (const auto& [space_id, record] : agent_spaces_) {
+    profiles.insert(record->shared_profile);
+  }
   for (const auto& [id, session] : sessions_) {
-    if (!session->shared_profile.empty() && session->shared_profile != chosen) {
-      ending.push_back(id);
+    profiles.insert(session->shared_profile);
+  }
+  for (const base::FilePath& path : profiles) {
+    if (!path.empty()) {
+      CheckProfile(path);
     }
   }
-  for (const std::string& id : ending) {
-    End(id, EndReason::kSharingChanged);
+}
+
+void LocalAgentService::MigrateSharedProfile() {
+  PrefService* local_state = g_browser_process->local_state();
+  const std::string chosen =
+      local_state->GetString(prefs::kCloudChromeLocalAgentSharedProfile);
+  if (chosen.empty()) {
+    return;
+  }
+  // The person confirmed the same thing in the menu this replaces.
+  for (ProfileAttributesEntry* entry : g_browser_process->profile_manager()
+                                           ->GetProfileAttributesStorage()
+                                           .GetAllProfilesAttributes()) {
+    if (!entry->IsOmitted() &&
+        entry->GetPath().BaseName().AsUTF8Unsafe() == chosen) {
+      entry->SetLocalAgentsAllowed(true);
+    }
+  }
+  local_state->ClearPref(prefs::kCloudChromeLocalAgentSharedProfile);
+}
+
+void LocalAgentService::OnProfileLocalAgentsAllowedChanged(
+    const base::FilePath& profile_path) {
+  CheckProfile(profile_path);
+}
+
+void LocalAgentService::OnProfileSigninRequiredChanged(
+    const base::FilePath& profile_path) {
+  CheckProfile(profile_path);
+}
+
+void LocalAgentService::OnProfileSupervisedUserIdChanged(
+    const base::FilePath& profile_path) {
+  CheckProfile(profile_path);
+}
+
+void LocalAgentService::OnProfileNameChanged(
+    const base::FilePath& profile_path,
+    const std::u16string& old_profile_name) {
+  for (const auto& [id, session] : sessions_) {
+    if (session->shared_profile == profile_path && !session->space_id.empty()) {
+      Changed(*session);
+    }
+  }
+  if (Spaces()) {
+    Spaces()->agent_notices()->Refresh();
+  }
+}
+
+void LocalAgentService::WatchProfilePolicy(Profile* profile) {
+  std::unique_ptr<ProfilePolicy>& watched =
+      profile_policies_[profile->GetPath()];
+  if (!watched) {
+    watched = std::make_unique<ProfilePolicy>(this, profile);
+  }
+}
+
+void LocalAgentService::Forget(const std::string& space_id,
+                               content::WebContents* contents) {
+  const std::string page_id =
+      NativePageRuntime::PageIdFor(space_id, contents);
+  if (AgentSpace* record = FindAgentSpace(space_id)) {
+    record->known_pages.erase(page_id);
+  }
+  if (Session* session = FindHolder(space_id)) {
+    session->known_pages.erase(page_id);
+    session->open_watchers.erase(page_id);
+    session->loads.erase(page_id);
+  }
+}
+
+void LocalAgentService::CheckProfile(const base::FilePath& profile_path) {
+  if (!IsAvailable(profile_path)) {
+    RevokeProfile(profile_path);
   }
   changed_callbacks_.Notify();
+}
+
+void LocalAgentService::RevokeProfile(const base::FilePath& profile_path) {
+  for (const auto& [space_id, record] : agent_spaces_) {
+    if (record->shared_profile == profile_path) {
+      RequireHandBack(*record);
+    }
+  }
+  std::vector<std::string> ids;
+  for (const auto& [id, session] : sessions_) {
+    if (session->shared_profile == profile_path) {
+      ids.push_back(id);
+    }
+  }
+  for (const std::string& id : ids) {
+    Session* session = Find(id);
+    if (session && session->attempt) {
+      FailSpace(*session, 409, "PROFILE_NOT_AVAILABLE",
+                ProfileNotAvailable(session->profile_label));
+    } else if (session && !session->space_id.empty()) {
+      End(id, EndReason::kSharingChanged);
+    }
+  }
+}
+
+void LocalAgentService::WatchSpaces() {
+  if (spaces_subscription_ || !Spaces()) {
+    return;
+  }
+  spaces::SpaceWindowSwitcher* switcher = Spaces()->window_switcher();
+  spaces_subscription_ = switcher->RegisterOnChanged(base::BindRepeating(
+      &LocalAgentService::OnSpacesChanged, base::Unretained(this)));
+  switcher->SetAutoRevealCallback(base::BindRepeating(
+      &LocalAgentService::MayRevealSpace, base::Unretained(this)));
+  OnSpacesChanged();
+}
+
+void LocalAgentService::OnSpacesChanged() {
+  BrowserWindowInterface* visible =
+      Spaces()->window_switcher()->visible_space();
+  if (!visible || visible->IsDeleteScheduled()) {
+    return;
+  }
+  const std::optional<std::string> space_id =
+      Spaces()->GetSpaceForWindow(visible);
+  if (AgentSpace* record = space_id ? FindAgentSpace(*space_id) : nullptr) {
+    if (record->window == visible) {
+      record->visited = true;
+    }
+    return;
+  }
+  if (spaces::SpaceBrowserService::WasOpenedHiddenWindow(visible)) {
+    return;
+  }
+  const base::FilePath path = visible->GetProfile()->GetPath();
+  std::erase(used_profiles_, path);
+  used_profiles_.insert(used_profiles_.begin(), path);
+}
+
+bool LocalAgentService::IsAgentOnly(BrowserWindowInterface* window) const {
+  const std::optional<std::string> space_id =
+      Spaces()->GetSpaceForWindow(window);
+  const AgentSpace* record = space_id ? FindAgentSpace(*space_id) : nullptr;
+  if (!record) {
+    // One being made for an agent, not yet its Space.
+    return spaces::SpaceBrowserService::WasOpenedHiddenWindow(window);
+  }
+  const Session* holder = FindHolder(record->space_id);
+  return (holder && holder->AgentControlled()) || !record->visited;
+}
+
+bool LocalAgentService::MayRevealSpace(BrowserWindowInterface* window) const {
+  return !IsAgentOnly(window);
+}
+
+std::optional<base::FilePath> LocalAgentService::DefaultProfile() const {
+  const std::vector<AvailableProfile> available = ListAvailableProfiles();
+  if (available.empty()) {
+    return std::nullopt;
+  }
+  if (available.size() == 1) {
+    return available.front().path;
+  }
+  auto offered = [&](const base::FilePath& path) {
+    return std::ranges::contains(available, path, &AvailableProfile::path);
+  };
+  // The one the person used last: by the Spaces they had on screen, then by
+  // what the browser keeps.
+  for (const base::FilePath& path : used_profiles_) {
+    if (offered(path)) {
+      return path;
+    }
+  }
+  ProfileManager* manager = g_browser_process->profile_manager();
+  if (offered(manager->GetLastUsedProfileDir())) {
+    return manager->GetLastUsedProfileDir();
+  }
+  base::FilePath latest = available.front().path;
+  base::Time latest_time;
+  for (const AvailableProfile& profile : available) {
+    const ProfileAttributesEntry* entry =
+        manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
+            profile.path);
+    if (entry && entry->GetActiveTime() > latest_time) {
+      latest_time = entry->GetActiveTime();
+      latest = profile.path;
+    }
+  }
+  return latest;
+}
+
+base::ListValue LocalAgentService::ProfileList() const {
+  const std::optional<base::FilePath> chosen = DefaultProfile();
+  base::ListValue list;
+  for (const AvailableProfile& profile : ListAvailableProfiles()) {
+    list.Append(base::DictValue()
+                    .Set("id", profile.id)
+                    .Set("name", base::UTF16ToUTF8(profile.name))
+                    .Set("isDefault", chosen == profile.path));
+  }
+  return list;
 }
 
 void LocalAgentService::StartServer() {
@@ -510,6 +870,12 @@ void LocalAgentService::OnRequest(uint64_t generation,
     CreateSession(request);
     return;
   }
+  if (request.route == LocalAgentServer::Route::kProfiles) {
+    WatchSpaces();
+    Respond(connection, 200,
+            ToJson(base::DictValue().Set("profiles", ProfileList())));
+    return;
+  }
   Session* session = FindByToken(request.token);
   if (!session) {
     RespondError(connection, 401, "SESSION_ENDED", "The session has ended.");
@@ -527,20 +893,15 @@ void LocalAgentService::OnRequest(uint64_t generation,
     HandleCommand(*session, connection, request.body);
     return;
   }
+  if (request.route == LocalAgentServer::Route::kCreateSpace) {
+    CreateSpace(*session, connection, request.body);
+    return;
+  }
   const std::optional<base::DictValue> body =
       base::JSONReader::ReadDict(request.body, base::JSON_PARSE_RFC);
   if (!body) {
     RespondError(connection, 400, "INVALID_ARGUMENT",
                  "The body must be a JSON object.");
-    return;
-  }
-  if (request.route == LocalAgentServer::Route::kCreateSpace) {
-    // No field at all: an agent cannot name a profile or anything else.
-    if (!body->empty()) {
-      RespondError(connection, 400, "INVALID_ARGUMENT", "The body must be {}.");
-      return;
-    }
-    CreateSpace(*session, connection);
     return;
   }
   const std::string* space_id = body->FindString("spaceId");
@@ -602,8 +963,6 @@ void LocalAgentService::CreateSession(
   crypto::RandBytes(random);
   session->id = "s-" + base::HexEncodeLower(random);
   session->token = RandomString(32);
-  session->client_name = agent_control::SanitizeDisplayText(
-      parsed->client_name, kMaxTaskNameCharacters);
   session->stream_connection = request.connection_id;
   const std::string first_line = ToJson(
       base::DictValue()
@@ -637,6 +996,7 @@ void LocalAgentService::End(const std::string& session_id, EndReason reason) {
   // Out of the table first: nothing below may find it again.
   std::unique_ptr<Session> session = std::move(found->second);
   sessions_.erase(found);
+  const bool needed_person = session->needs != NeedsPerson::kNone;
   if (session->stream_connection && server_ && reason != EndReason::kNone) {
     server_.AsyncCall(&LocalAgentServer::EndStream)
         .WithArgs(session->stream_connection,
@@ -661,6 +1021,32 @@ void LocalAgentService::End(const std::string& session_id, EndReason reason) {
   session->running.reset();
   session->runtime.reset();
   StopAgentLoads(*session);
+  session->open_watchers.clear();
+  // What the next agent of this name finds. The window may be gone, and the
+  // record with it.
+  if (AgentSpace* record = FindAgentSpace(session->space_id)) {
+    record->epoch = session->epoch;
+    record->sequence = session->sequence + 1;
+    record->first_page = session->first_page;
+    record->known_pages = session->known_pages;
+    if (reason == EndReason::kStoppedByUser || reason == EndReason::kDisabled ||
+        reason == EndReason::kSharingChanged ||
+        session->phase == Phase::kPerson) {
+      RequireHandBack(*record);
+    } else if (!record->needs_hand_back) {
+      // After the loads were stopped, so that they do not count.
+      record->watcher = std::make_unique<AgentSpaceWatcher>(
+          record->window,
+          base::BindOnce(
+              [](LocalAgentService* service, const std::string& space_id) {
+                // Not destroyed here: the watcher is what calls.
+                if (AgentSpace* used = service->FindAgentSpace(space_id)) {
+                  used->needs_hand_back = true;
+                }
+              },
+              base::Unretained(this), session->space_id));
+    }
+  }
   session->profile = nullptr;
   session->window = nullptr;
   if (!session->space_id.empty() && Spaces()) {
@@ -679,10 +1065,21 @@ void LocalAgentService::End(const std::string& session_id, EndReason reason) {
     }
     control->StopWatching(session->space_id);
   }
+  if (needed_person) {
+    // The session is gone, so this clears it.
+    TellNeeds(session->space_id);
+  }
   changed_callbacks_.Notify();
 }
 
-void LocalAgentService::CreateSpace(Session& session, int connection_id) {
+void LocalAgentService::CreateSpace(Session& session,
+                                    int connection_id,
+                                    const std::string& body) {
+  const auto request = ParseCreateRequest(body);
+  if (!request.has_value()) {
+    Respond(connection_id, request.error().status, ErrorBody(request.error()));
+    return;
+  }
   if (!session.space_id.empty() || session.create_connection) {
     RespondError(connection_id, 409, "SPACE_EXISTS",
                  "This session already has a Space.");
@@ -702,10 +1099,123 @@ void LocalAgentService::CreateSpace(Session& session, int connection_id) {
     RespondError(connection_id, 409, "SPACES_OFF", "Spaces are turned off.");
     return;
   }
+  WatchSpaces();
+
+  // The order of these checks matters: an agent learns nothing about the
+  // profile another one works in.
+  const TaskName& name = request->name;
+  for (const auto& [id, other] : sessions_) {
+    if (other->name_key == name.key) {
+      RespondError(connection_id, 409, "NAME_IN_USE",
+                   "Another agent is working under this name. Use another "
+                   "name, or wait until it has finished.");
+      return;
+    }
+  }
+  // Only a Space an agent made is ever matched.
+  AgentSpace* record = nullptr;
+  for (const auto& [space_id, candidate] : agent_spaces_) {
+    if (candidate->name_key == name.key && candidate->window &&
+        !candidate->window->IsDeleteScheduled()) {
+      record = candidate.get();
+    }
+  }
+  if (record && !record->shared_profile.empty() &&
+      !IsAvailable(record->shared_profile)) {
+    RespondError(connection_id, 409, "NAME_NOT_AVAILABLE",
+                 "This name belongs to an open Space that agents can no longer "
+                 "use. Use another name.");
+    return;
+  }
+  const std::vector<AvailableProfile> available = ListAvailableProfiles();
+  const AvailableProfile* requested = nullptr;
+  std::u16string requested_label;
+  if (request->profile) {
+    requested_label = agent_control::SanitizeDisplayText(*request->profile,
+                                                         kMaxNameCharacters);
+    for (const AvailableProfile& profile : available) {
+      if (profile.id == *request->profile) {
+        requested = &profile;
+      }
+    }
+    int named = 0;
+    const auto wanted = ParseName(*request->profile);
+    if (!requested && wanted.has_value()) {
+      for (const AvailableProfile& profile : available) {
+        if (base::i18n::FoldCase(profile.name) == wanted->key) {
+          requested = &profile;
+          ++named;
+        }
+      }
+    }
+    if (named > 1) {
+      RespondError(connection_id, 409, "PROFILE_AMBIGUOUS",
+                   "More than one available profile has this name. Use its "
+                   "id.");
+      return;
+    }
+    if (!requested) {
+      // The same answer whether there is no such profile or it is off.
+      RespondError(connection_id, 409, "PROFILE_NOT_AVAILABLE",
+                   ProfileNotAvailable(requested_label));
+      return;
+    }
+  }
+
+  if (record) {
+    if ((requested && requested->path != record->shared_profile) ||
+        (request->empty_profile && !record->shared_profile.empty())) {
+      RespondError(connection_id, 409, "NAME_IN_OTHER_PROFILE",
+                   "This name is already open in another profile. Leave the "
+                   "profile out to go on there, or use another name.");
+      return;
+    }
+    if (!IsSpaceLayoutEnabled(record->window->GetProfile())) {
+      RespondError(connection_id, 409, "SPACES_OFF", "Spaces are turned off.");
+      return;
+    }
+    session.create_connection = connection_id;
+    session.name = record->name;
+    session.name_key = record->name_key;
+    session.shared_profile = record->shared_profile;
+    session.chosen_by = "space";
+    session.continued = true;
+    if (!HoldSpace(session, record->window, record)) {
+      FailSpace(session, 409, "NAME_NOT_AVAILABLE",
+                "This name belongs to an open Space that agents can no longer "
+                "use. Use another name.");
+      return;
+    }
+    SpaceOpened(session);
+    return;
+  }
+
+  size_t open = agent_spaces_.size();
+  for (const auto& [id, other] : sessions_) {
+    open += other->attempt ? 1 : 0;
+  }
+  if (open >= kMaxAgentSpaces) {
+    RespondError(connection_id, 409, "TOO_MANY_SPACES",
+                 "Too many agent Spaces are open. Ask the user to close some.");
+    return;
+  }
   session.create_connection = connection_id;
   session.attempt = ++next_attempt_;
-  session.shared_profile = g_browser_process->local_state()->GetString(
-      prefs::kCloudChromeLocalAgentSharedProfile);
+  session.name = name.shown;
+  session.name_key = name.key;
+  session.continued = false;
+  session.shared_profile.clear();
+  session.chosen_by = "browser";
+  if (requested) {
+    session.shared_profile = requested->path;
+    session.profile_label = requested_label;
+    session.chosen_by = "agent";
+  } else if (request->empty_profile) {
+    session.chosen_by = "agent";
+  } else if (const std::optional<base::FilePath> chosen = DefaultProfile()) {
+    session.shared_profile = *chosen;
+    session.profile_label = ProfileName(*chosen);
+  }
   session.create_timer.Start(
       FROM_HERE, kCreateSpaceTimeout,
       base::BindOnce(
@@ -734,6 +1244,9 @@ void LocalAgentService::FailSpace(Session& session,
   session.create_connection = 0;
   session.attempt = 0;
   session.create_timer.Stop();
+  // The name is free again.
+  session.name.clear();
+  session.name_key.clear();
   session.shared_profile.clear();
 }
 
@@ -750,28 +1263,77 @@ void LocalAgentService::OnProfileReady(const std::string& session_id,
     }
     return;
   }
+  const std::string unavailable = ProfileNotAvailable(session->profile_label);
   if (!profile) {
     if (own_profile) {
       FailSpace(*session, 500, "INTERNAL", "The profile could not be made.");
     } else {
-      FailSpace(*session, 409, "SHARED_PROFILE_MISSING",
-                "The profile chosen for agents cannot be loaded.");
+      // Never another profile instead, nor an empty one.
+      FailSpace(*session, 409, "PROFILE_NOT_AVAILABLE", unavailable);
     }
     return;
   }
-  if (!IsSpaceLayoutEnabled(profile)) {
+  // The person may have closed their last window while the profile loaded:
+  // an agent's Space would then be all there is, with nothing to show it.
+  if (!AnchorWindow()) {
     if (own_profile) {
       DeleteUnusedAgentProfile(profile);
     }
-    FailSpace(*session, 409, "SPACES_OFF", "Spaces are turned off.");
+    FailSpace(*session, 409, "NO_WINDOW", "No browser window is open.");
     return;
   }
-  // Hidden until it is bound: the window is the agent's from its first frame.
+  if (!own_profile) {
+    WatchProfilePolicy(profile);
+    if (IsForbiddenByProfilePolicy(profile)) {
+      // Known only now that it is loaded. Its switch goes off, so that it is
+      // not named again; that fails this request.
+      if (ProfileAttributesEntry* entry =
+              g_browser_process->profile_manager()
+                  ->GetProfileAttributesStorage()
+                  .GetProfileAttributesWithPath(profile->GetPath())) {
+        entry->SetLocalAgentsAllowed(false);
+      }
+      session = Find(session_id);
+      if (session && session->attempt == attempt) {
+        FailSpace(*session, 409, "PROFILE_NOT_AVAILABLE", unavailable);
+      }
+      return;
+    }
+    if (!IsAvailable(session->shared_profile)) {
+      FailSpace(*session, 409, "PROFILE_NOT_AVAILABLE", unavailable);
+      return;
+    }
+  }
+  const bool spaces_off = !IsSpaceLayoutEnabled(profile);
+  if (spaces_off || GetBrowserWindowCreationStatusForProfile(*profile) !=
+                        BrowserWindowInterface::CreationStatus::kOk) {
+    if (own_profile) {
+      DeleteUnusedAgentProfile(profile);
+    }
+    if (spaces_off) {
+      FailSpace(*session, 409, "SPACES_OFF", "Spaces are turned off.");
+    } else if (own_profile) {
+      FailSpace(*session, 500, "INTERNAL", "The Space could not be opened.");
+    } else {
+      FailSpace(*session, 409, "PROFILE_NOT_AVAILABLE", unavailable);
+    }
+    return;
+  }
+  // Never shown: the person switches to it when they want to. Its pages get the
+  // size the person would see.
+  spaces::SpaceWindowSwitcher::CreateOptions options;
+  options.for_agent = true;
+  if (BrowserWindowInterface* anchor = AnchorWindow();
+      anchor && anchor->GetWindow()) {
+    options.bounds = anchor->GetWindow()->IsFullscreen()
+                         ? anchor->GetWindow()->GetRestoredBounds()
+                         : anchor->GetWindow()->GetBounds();
+  }
   Spaces()->window_switcher()->CreateSpace(
       profile,
       base::BindOnce(&LocalAgentService::OnWindowCreated, GetWeakPtr(),
                      session_id, attempt, own_profile, profile->GetWeakPtr()),
-      /*show=*/false);
+      options);
 }
 
 void LocalAgentService::OnWindowCreated(const std::string& session_id,
@@ -781,73 +1343,151 @@ void LocalAgentService::OnWindowCreated(const std::string& session_id,
                                         BrowserWindowInterface* window) {
   Session* session = Find(session_id);
   const bool wanted = session && session->attempt == attempt;
-  if (!wanted || !window ||
-      !Spaces()->BindLocalAgentSpaceForWindow(window, RandomString(32))) {
+  const bool allowed =
+      wanted && (own_profile || IsAvailable(session->shared_profile));
+  // As in OnProfileReady(). The new window does not count: it is the agent's.
+  const bool alone = wanted && !AnchorWindow();
+  if (!allowed || alone || !window ||
+      !HoldSpace(*session, window, nullptr)) {
     if (window && window->GetWindow()) {
       window->GetWindow()->Close();
     } else if (own_profile && profile) {
       DeleteUnusedAgentProfile(profile.get());
     }
-    if (wanted) {
+    if (wanted && !allowed) {
+      FailSpace(*session, 409, "PROFILE_NOT_AVAILABLE",
+                ProfileNotAvailable(session->profile_label));
+    } else if (alone) {
+      FailSpace(*session, 409, "NO_WINDOW", "No browser window is open.");
+    } else if (wanted) {
       FailSpace(*session, 500, "INTERNAL", "The Space could not be opened.");
     }
     return;
   }
-  session->create_timer.Stop();
-  session->attempt = 0;
-  session->window = window;
-  session->window_key = window;
-  session->profile = window->GetProfile();
-  session->space_id = *Spaces()->GetSpaceForWindow(window);
-  const auto binding = Spaces()->GetNativeSpaceBinding(session->space_id);
-  session->channel_token = binding->channel_token;
-  ResetRuntime(*session);
+  SpaceOpened(*session);
+}
+
+bool LocalAgentService::HoldSpace(Session& session,
+                                  BrowserWindowInterface* window,
+                                  AgentSpace* record) {
+  // A window that has a Space of its own keeps its id, so page ids stay valid.
+  if (!Spaces()->BindLocalAgentSpaceForWindow(window, RandomString(32))) {
+    return false;
+  }
+  session.window = window;
+  session.window_key = window;
+  session.profile = window->GetProfile();
+  session.space_id = *Spaces()->GetSpaceForWindow(window);
+  const auto binding = Spaces()->GetNativeSpaceBinding(session.space_id);
+  session.channel_token = binding->channel_token;
+  ResetRuntime(session);
   const std::vector<content::WebContents*> tabs = ContentsOf(window);
-  if (!tabs.empty()) {
-    session->first_page =
-        NativePageRuntime::PageIdFor(session->space_id, tabs.front());
+  if (record) {
+    session.first_page = record->first_page;
+    session.known_pages = record->known_pages;
+    // Higher than what the last session left, which the lease registry and the
+    // bar would refuse as old.
+    session.epoch = record->epoch;
+    session.sequence = record->sequence;
+  } else if (!tabs.empty()) {
+    session.first_page =
+        NativePageRuntime::PageIdFor(session.space_id, tabs.front());
+    session.known_pages = {session.first_page};
+  }
+  for (content::WebContents* contents : tabs) {
+    if (session.known_pages.contains(
+            NativePageRuntime::PageIdFor(session.space_id, contents))) {
+      Know(session, contents);
+    }
   }
 
   agent_control::AgentControlService* control = Spaces()->agent_control();
   auto bar =
-      std::make_unique<agent_control::AgentControlSession>(session->space_id);
+      std::make_unique<agent_control::AgentControlSession>(session.space_id);
   bar->SetBackend(
-      std::make_unique<LocalAgentControlBackend>(GetWeakPtr(), session->id));
+      std::make_unique<LocalAgentControlBackend>(GetWeakPtr(), session.id));
   control->AdoptSession(std::move(bar));
-  control->AttachWindow(session->window_key, session->space_id);
-  session->phase = Phase::kAgent;
-  ++session->epoch;
-  if (!ApplyLease(*session)) {
+  control->AttachWindow(session.window_key, session.space_id);
+  if (record && record->needs_hand_back) {
+    session.phase = Phase::kPerson;
+    session.needs = NeedsPerson::kContinue;
+  } else if (record && HasReadablePage(session)) {
+    // It has to look before it acts.
+    session.phase = Phase::kHandedBack;
+  } else {
+    session.phase = Phase::kAgent;
+  }
+  ++session.epoch;
+  if (!ApplyLease(session)) {
     // Without the lease the agent could do nothing and the person's input
-    // would not be held back: no Space rather than one in that state.
-    const int connection = std::exchange(session->create_connection, 0);
-    session->phase = Phase::kNone;
-    session->runtime.reset();
-    session->profile = nullptr;
-    session->window = nullptr;
-    Spaces()->UnbindLocalAgentSpace(session->space_id);
-    control->DetachWindow(session->window_key);
-    session->window_key = nullptr;
-    session->space_id.clear();
-    session->shared_profile.clear();
-    window->GetWindow()->Close();
-    RespondError(connection, 500, "INTERNAL", "The Space could not be opened.");
-    return;
+    // would not be held back: no session rather than one in that state.
+    session.phase = Phase::kNone;
+    session.needs = NeedsPerson::kNone;
+    session.runtime.reset();
+    session.open_watchers.clear();
+    session.known_pages.clear();
+    session.first_page.clear();
+    session.profile = nullptr;
+    session.window = nullptr;
+    Spaces()->UnbindLocalAgentSpace(session.space_id);
+    control->DetachWindow(session.window_key);
+    control->StopWatching(session.space_id);
+    session.window_key = nullptr;
+    session.space_id.clear();
+    return false;
   }
-  Changed(*session);
-  UpdateSpaceName(*session);
+  if (record) {
+    record->watcher.reset();
+  } else {
+    auto made = std::make_unique<AgentSpace>();
+    made->space_id = session.space_id;
+    made->window = window;
+    made->name = session.name;
+    made->name_key = session.name_key;
+    made->shared_profile = session.shared_profile;
+    made->first_page = session.first_page;
+    made->known_pages = session.known_pages;
+    made->leaving = std::make_unique<TabsLeaving>(this, session.space_id,
+                                                  window->GetTabStripModel());
+    agent_spaces_[session.space_id] = std::move(made);
+    // The name is the Space's from here on; the person may change it.
+    Spaces()->window_switcher()->SetName(window, session.name);
+  }
+  Changed(session);
+  return true;
+}
 
-  // Shown this once. A full screen window is not swapped away; the Space then
-  // waits in the sidebar.
-  BrowserWindowInterface* anchor = AnchorWindow();
-  if (!anchor || !anchor->GetWindow() || !anchor->GetWindow()->IsFullscreen()) {
-    Spaces()->window_switcher()->SwitchTo(window);
+void LocalAgentService::SpaceOpened(Session& session) {
+  session.create_timer.Stop();
+  session.attempt = 0;
+  const int connection = std::exchange(session.create_connection, 0);
+  Respond(connection, 200, ToJson(SpaceInfo(session)));
+  if (session.needs != NeedsPerson::kNone) {
+    TellNeeds(session.space_id);
+  } else if (const std::optional<AgentSpaceState> state =
+                 GetAgentSpace(session.space_id)) {
+    Spaces()->agent_notices()->AgentStarted(
+        {.space_id = state->space_id,
+         .window = state->window,
+         .shared_profile = state->shared_profile,
+         .continued = session.continued});
   }
-  const int connection = std::exchange(session->create_connection, 0);
-  Respond(connection, 200, ToJson(SpaceInfo(*session)));
+  changed_callbacks_.Notify();
 }
 
 base::DictValue LocalAgentService::SpaceInfo(const Session& session) const {
+  base::DictValue profile;
+  profile.Set("kind", session.shared_profile.empty() ? "empty" : "shared");
+  base::ListValue available;
+  for (const AvailableProfile& offered : ListAvailableProfiles()) {
+    if (offered.path == session.shared_profile) {
+      profile.Set("id", offered.id);
+      profile.Set("name", base::UTF16ToUTF8(offered.name));
+    }
+    available.Append(base::DictValue()
+                         .Set("id", offered.id)
+                         .Set("name", base::UTF16ToUTF8(offered.name)));
+  }
   return base::DictValue()
       .Set("spaceId", session.space_id)
       .Set("runtimeState", "running")
@@ -857,10 +1497,131 @@ base::DictValue LocalAgentService::SpaceInfo(const Session& session) const {
                .Set("holder",
                     session.phase == Phase::kPerson ? "human" : "agent")
                .Set("epoch", static_cast<int>(session.epoch))
-               .Set("runtimeGeneration", 1));
+               .Set("runtimeGeneration", 1))
+      .Set("name", base::UTF16ToUTF8(session.name))
+      .Set("continued", session.continued)
+      .Set("waitingForPerson", session.needs == NeedsPerson::kContinue)
+      .Set("profile", std::move(profile))
+      .Set("profileChosenBy", session.chosen_by)
+      .Set("availableProfiles", std::move(available));
+}
+
+LocalAgentService::AgentSpace* LocalAgentService::FindAgentSpace(
+    const std::string& space_id) {
+  const auto it = agent_spaces_.find(space_id);
+  return it == agent_spaces_.end() ? nullptr : it->second.get();
+}
+
+const LocalAgentService::AgentSpace* LocalAgentService::FindAgentSpace(
+    const std::string& space_id) const {
+  const auto it = agent_spaces_.find(space_id);
+  return it == agent_spaces_.end() ? nullptr : it->second.get();
+}
+
+const LocalAgentService::Session* LocalAgentService::FindHolder(
+    const std::string& space_id) const {
+  for (const auto& [id, session] : sessions_) {
+    if (session->space_id == space_id) {
+      return session.get();
+    }
+  }
+  return nullptr;
+}
+
+LocalAgentService::Session* LocalAgentService::FindHolder(
+    const std::string& space_id) {
+  return const_cast<Session*>(std::as_const(*this).FindHolder(space_id));
+}
+
+AgentSpaceState LocalAgentService::StateOf(const AgentSpace& record) const {
+  AgentSpaceState state;
+  state.space_id = record.space_id;
+  state.window = record.window;
+  state.name = record.name;
+  state.shared_profile = record.shared_profile;
+  state.visited = record.visited;
+  if (const Session* holder = FindHolder(record.space_id)) {
+    state.connected = true;
+    state.agent_controlled = holder->AgentControlled();
+    state.needs = holder->needs;
+    state.reason = holder->reason;
+  }
+  return state;
+}
+
+std::optional<AgentSpaceState> LocalAgentService::GetAgentSpace(
+    const std::string& space_id) const {
+  const AgentSpace* record = FindAgentSpace(space_id);
+  return record ? std::optional<AgentSpaceState>(StateOf(*record))
+                : std::nullopt;
+}
+
+size_t LocalAgentService::AgentsInProfile(const base::FilePath& path) const {
+  return std::ranges::count_if(sessions_, [&](const auto& entry) {
+    return entry.second->shared_profile == path &&
+           !entry.second->space_id.empty();
+  });
+}
+
+void LocalAgentService::TellNeeds(const std::string& space_id,
+                                  bool handed_back) {
+  const std::optional<AgentSpaceState> state = GetAgentSpace(space_id);
+  if (!state || !Spaces()) {
+    return;
+  }
+  agent_control::AgentNotices* notices = Spaces()->agent_notices();
+  if (state->needs == NeedsPerson::kNone) {
+    notices->ClearNeedsPerson(space_id, handed_back);
+    return;
+  }
+  agent_control::PersonNeed need;
+  need.space_id = space_id;
+  need.window = state->window;
+  need.shared_profile = state->shared_profile;
+  need.reason = state->reason;
+  need.kind = state->needs == NeedsPerson::kAsked
+                  ? agent_control::PersonNeed::Kind::kAsked
+                  : agent_control::PersonNeed::Kind::kContinue;
+  notices->SetNeedsPerson(std::move(need));
+}
+
+void LocalAgentService::SetNeeds(Session& session,
+                                 NeedsPerson needs,
+                                 std::u16string reason) {
+  if (session.needs == needs && session.reason == reason) {
+    return;
+  }
+  session.needs = needs;
+  session.reason = std::move(reason);
+  // Only Hand back ends a need while its session lives.
+  TellNeeds(session.space_id, needs == NeedsPerson::kNone);
+}
+
+void LocalAgentService::RequireHandBack(AgentSpace& record) {
+  record.needs_hand_back = true;
+  record.watcher.reset();
+}
+
+void LocalAgentService::OnBrowserCreated(BrowserWindowInterface* browser) {
+  // Later: whoever made the window has set up Spaces for it by then.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&LocalAgentService::WatchSpaces, GetWeakPtr()));
 }
 
 void LocalAgentService::OnBrowserClosed(BrowserWindowInterface* browser) {
+  std::vector<std::string> closed;
+  for (const auto& [space_id, record] : agent_spaces_) {
+    if (record->window == browser) {
+      closed.push_back(space_id);
+    }
+  }
+  for (const std::string& space_id : closed) {
+    agent_spaces_.erase(space_id);
+    if (Spaces()) {
+      Spaces()->agent_notices()->SpaceClosed(space_id);
+    }
+  }
   for (const auto& [id, session] : sessions_) {
     if (session->window != browser) {
       continue;
@@ -881,15 +1642,7 @@ void LocalAgentService::OnBrowserClosed(BrowserWindowInterface* browser) {
 }
 
 void LocalAgentService::CheckLastWindow() {
-  std::vector<std::string> ids;
-  std::vector<std::string> space_ids;
-  for (const auto& [id, session] : sessions_) {
-    if (session->AgentControlled() && session->window) {
-      ids.push_back(id);
-      space_ids.push_back(session->space_id);
-    }
-  }
-  if (ids.empty()) {
+  if (agent_spaces_.empty()) {
     return;
   }
   bool user_window_left = false;
@@ -899,20 +1652,24 @@ void LocalAgentService::CheckLastWindow() {
         if (window->IsDeleteScheduled()) {
           return true;
         }
-        const std::optional<std::string> space =
-            Spaces()->GetSpaceForWindow(window);
-        if (space && std::ranges::contains(space_ids, *space)) {
+        if (IsAgentOnly(window)) {
           agent_windows.push_back(window);
         } else {
           user_window_left = true;
         }
         return true;
       });
-  if (user_window_left) {
+  if (user_window_left || agent_windows.empty()) {
     return;
   }
   // Only agents' Spaces are left: they go too, and the browser quits as it
   // does when the last window of the user's closes.
+  std::vector<std::string> ids;
+  for (const auto& [id, session] : sessions_) {
+    if (std::ranges::contains(agent_windows, session->window.get())) {
+      ids.push_back(id);
+    }
+  }
   for (const std::string& id : ids) {
 #if BUILDFLAG(IS_MAC)
     End(id, EndReason::kSpaceClosed);
@@ -967,6 +1724,18 @@ void LocalAgentService::Changed(Session& session) {
       view.task_name = task->name;
     }
     view.snapshot_required = session.phase == Phase::kHandedBack;
+    view.profile = ProfileName(session.shared_profile);
+    if (session.needs == NeedsPerson::kContinue) {
+      view.person_note =
+          u"An agent wants to continue here. Press Hand back to allow it.";
+    } else if (session.needs == NeedsPerson::kAsked) {
+      // Quoted and after fixed words: the reason is the agent's, not ours.
+      view.person_note =
+          session.reason.empty()
+              ? std::u16string(u"The agent asked you to take over")
+              : base::StrCat(
+                    {u"The agent says: \"\u2068", session.reason, u"\u2069\""});
+    }
     bar->ReceiveView(std::move(view), agent_control::ViewSource::kRequest);
   }
   std::vector<Session::HeldView> held;
@@ -1003,6 +1772,10 @@ base::DictValue LocalAgentService::ControlViewBody(
   view.Set("clickWasInFlight", false);
   view.Set("snapshotRequired", session.phase == Phase::kHandedBack);
   view.Set("pausedTaskIds", std::move(paused));
+  if (session.needs != NeedsPerson::kNone) {
+    view.Set("waitingForPerson",
+             session.needs == NeedsPerson::kAsked ? "asked" : "continue");
+  }
   view.Set(
       "updatedAtMs",
       static_cast<double>(session.updated_at.InMillisecondsSinceUnixEpoch()));
@@ -1049,14 +1822,46 @@ void LocalAgentService::AnswerHeldView(const std::string& session_id,
   });
 }
 
-void LocalAgentService::UpdateSpaceName(Session& session) {
-  if (!session.window) {
-    return;
+std::u16string LocalAgentService::ProfileName(
+    const base::FilePath& shared_profile) const {
+  if (shared_profile.empty()) {
+    return u"Empty profile";
   }
-  const Session::Task* task = session.CurrentTask();
-  const std::u16string& name =
-      task && !task->name.empty() ? task->name : session.client_name;
-  Spaces()->window_switcher()->SetName(session.window, u"Agent: " + name);
+  const ProfileAttributesEntry* entry =
+      g_browser_process->profile_manager()
+          ->GetProfileAttributesStorage()
+          .GetProfileAttributesWithPath(shared_profile);
+  return entry ? agent_control::SanitizeDisplayText(
+                     base::UTF16ToUTF8(entry->GetName()), kMaxNameCharacters)
+               : std::u16string();
+}
+
+void LocalAgentService::Know(Session& session, content::WebContents* contents) {
+  const std::string page_id =
+      NativePageRuntime::PageIdFor(session.space_id, contents);
+  session.known_pages.insert(page_id);
+  if (!session.open_watchers.contains(page_id)) {
+    session.open_watchers[page_id] = std::make_unique<PageOpenWatcher>(
+        contents, base::BindRepeating(&LocalAgentService::OnPageOpened,
+                                      GetWeakPtr(), session.id));
+  }
+}
+
+void LocalAgentService::OnPageOpened(const std::string& session_id,
+                                     content::WebContents* contents) {
+  Session* session = Find(session_id);
+  if (session && !session->space_id.empty()) {
+    Know(*session, contents);
+  }
+}
+
+bool LocalAgentService::HasReadablePage(const Session& session) const {
+  return std::ranges::any_of(
+      ContentsOf(session.window), [&](content::WebContents* contents) {
+        return IsListed(
+            session,
+            NativePageRuntime::PageIdFor(session.space_id, contents), contents);
+      });
 }
 
 void LocalAgentService::TakeOver(const std::string& session_id) {
@@ -1092,17 +1897,26 @@ void LocalAgentService::HandBack(const std::string& session_id) {
     return;
   }
   if (session->phase == Phase::kPerson) {
+    // Whatever is in the Space now is what the person gives the agent.
+    for (content::WebContents* contents : ContentsOf(session->window)) {
+      Know(*session, contents);
+      // A first tab the person has used is theirs to keep: the agent's next
+      // page opens beside it.
+      const GURL url = contents->GetLastCommittedURL();
+      if (NativePageRuntime::PageIdFor(session->space_id, contents) ==
+              session->first_page &&
+          IsAllowedAgentUrl(url) && url.spec() != "about:blank") {
+        session->first_page.clear();
+      }
+    }
+    if (AgentSpace* record = FindAgentSpace(session->space_id)) {
+      record->needs_hand_back = false;
+    }
+    SetNeeds(*session, NeedsPerson::kNone, std::u16string());
     // The agent has to look before it acts, unless there is nothing it could
     // look at: then it goes on at once, or it could never go on.
-    const std::vector<content::WebContents*> tabs = ContentsOf(session->window);
-    const bool readable =
-        std::ranges::any_of(tabs, [&](content::WebContents* contents) {
-          return IsListed(
-              *session,
-              NativePageRuntime::PageIdFor(session->space_id, contents),
-              contents);
-        });
-    SetPhase(*session, readable ? Phase::kHandedBack : Phase::kAgent);
+    SetPhase(*session,
+             HasReadablePage(*session) ? Phase::kHandedBack : Phase::kAgent);
   }
   if (agent_control::AgentControlSession* bar =
           Spaces()->agent_control()->GetSession(session->space_id)) {
@@ -1243,6 +2057,13 @@ void LocalAgentService::RunTaskCommand(const std::string& session_id,
     return;
   }
   if (method == "task.create") {
+    // The task and its Space have one name.
+    const std::string* given = command.params.FindString("name");
+    const auto parsed = ParseName(given ? std::string_view(*given) : "");
+    if (!parsed.has_value() || parsed->key != session->name_key) {
+      fail("INVALID_ARGUMENT");
+      return;
+    }
     if (session->ActiveTasks() >= kMaxActiveTasks) {
       // Not run, so it is not remembered either.
       const auto [first, last] = session->waiting.equal_range(id);
@@ -1258,12 +2079,8 @@ void LocalAgentService::RunTaskCommand(const std::string& session_id,
     // name.
     task.id = base::StrCat({"task-", std::string_view(session->id).substr(2),
                             "-", base::NumberToString(session->next_task++)});
-    if (const std::string* name = command.params.FindString("name")) {
-      task.name =
-          agent_control::SanitizeDisplayText(*name, kMaxTaskNameCharacters);
-    }
+    task.name = parsed->shown;
     session->tasks.push_back(task);
-    UpdateSpaceName(*session);
     Changed(*session);
     Reply(*session, id,
           AppliedReceipt(
@@ -1278,8 +2095,21 @@ void LocalAgentService::RunTaskCommand(const std::string& session_id,
   }
   const std::string task_id = task->id;
   if (method == "task.interrupt") {
+    const base::Value* reason = command.params.Find("reason");
+    if (reason && (!reason->is_string() ||
+                   reason->GetString().size() > kMaxReasonBytes)) {
+      fail("INVALID_ARGUMENT");
+      return;
+    }
+    // Set before the takeover, so that the bar and the held views say why.
+    session->needs = NeedsPerson::kAsked;
+    session->reason =
+        reason ? agent_control::SanitizeDisplayText(reason->GetString(),
+                                                    kMaxReasonCharacters)
+               : std::u16string();
     TakeOver(session_id);
     session = Find(session_id);
+    TellNeeds(session->space_id);
     task = session->FindTask(task_id);
   } else if (method != "task.get" && task->state == "active") {
     task->state = method == "task.finish" ? "finished" : "cancelled";
@@ -1293,7 +2123,8 @@ void LocalAgentService::RunTaskCommand(const std::string& session_id,
     for (content::WebContents* contents : ContentsOf(session->window)) {
       const std::string page_id =
           NativePageRuntime::PageIdFor(session->space_id, contents);
-      if (page_id != session->first_page) {
+      if (page_id != session->first_page &&
+          session->known_pages.contains(page_id)) {
         retained.Append(page_id);
       }
     }
@@ -1640,7 +2471,11 @@ void LocalAgentService::LoadBlankIfNothingOpened(const std::string& session_id,
 content::WebContents* LocalAgentService::FindPageContents(
     const Session& session,
     const std::string& page_id) const {
-  // Only tabs of the agent's own window, whatever else the profile has open.
+  // Only tabs of the agent's own window, whatever else the profile has open,
+  // and there not one the person moved in since the last Hand back.
+  if (!session.known_pages.contains(page_id)) {
+    return nullptr;
+  }
   for (content::WebContents* contents : ContentsOf(session.window)) {
     if (NativePageRuntime::PageIdFor(session.space_id, contents) == page_id) {
       return contents;
@@ -1652,6 +2487,9 @@ content::WebContents* LocalAgentService::FindPageContents(
 bool LocalAgentService::IsListed(const Session& session,
                                  const std::string& page_id,
                                  content::WebContents* contents) const {
+  if (!session.known_pages.contains(page_id)) {
+    return false;
+  }
   const GURL url = contents->GetLastCommittedURL();
   if (page_id == session.first_page &&
       (!IsAllowedAgentUrl(url) || url.spec() == "about:blank")) {
@@ -1717,6 +2555,7 @@ void LocalAgentService::CreatePage(Session& session, const Command& command) {
     Reply(session, id, FailedReceipt(id, "OUTCOME_UNKNOWN"));
     return;
   }
+  Know(session, contents);
   const std::string page_id =
       NativePageRuntime::PageIdFor(session.space_id, contents);
   auto load = std::make_unique<AgentLoad>(
@@ -1764,6 +2603,7 @@ void LocalAgentService::ClosePage(Session& session, const Command& command) {
     tabs::TabInterface* blank = tabs->OpenTab(
         GURL("about:blank"), tab_list::kNoTabIndex, /*foreground=*/true);
     if (blank && blank->GetContents()) {
+      Know(session, blank->GetContents());
       session.first_page =
           NativePageRuntime::PageIdFor(session.space_id, blank->GetContents());
     }

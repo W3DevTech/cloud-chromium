@@ -35,6 +35,7 @@ class WebContents;
 
 namespace cloud_chrome::agent_control {
 class AgentControlService;
+class AgentNotices;
 }  // namespace cloud_chrome::agent_control
 
 namespace cloud_chrome::spaces {
@@ -66,6 +67,9 @@ class SpaceBrowserService {
   // The agent control sessions of this process (the glow, the agent cursor and
   // the control bar of the windows an agent works in). Created on first use.
   agent_control::AgentControlService* agent_control();
+
+  // What the person is told about local agents' Spaces. Created on first use.
+  agent_control::AgentNotices* agent_notices();
 
   // Space layout (Labs -> Cloud browsing): one visible window per Space and
   // frame-matched swaps between Spaces of any profile. Created on first use.
@@ -111,6 +115,28 @@ class SpaceBrowserService {
   // Removes that binding and the Space's lease.
   void UnbindLocalAgentSpace(const std::string& local_space_id);
   bool IsLocalAgentSpace(const std::string& local_space_id) const;
+
+  // Whether `window` belongs to an agent rather than the person: a Space a
+  // local agent made that it controls now, or that the person has never had on
+  // screen. Such a window is not shown by itself, is not where a link or a new
+  // window of its profile goes, and is not published. Said by the local agent
+  // service; without it no window is.
+  using AgentOnlyCallback =
+      base::RepeatingCallback<bool(BrowserWindowInterface*)>;
+  void SetAgentOnlyCallback(AgentOnlyCallback callback);
+  bool IsAgentOnly(BrowserWindowInterface* window) const;
+  // Whether `contents` is a local agent's: in a Space whose lease an agent
+  // holds, or in an agent's window the person has never had on screen
+  // (IsAgentOnly()), whatever the lease says by now.
+  bool IsHeldByLocalAgent(content::WebContents* contents) const;
+  // The same two, for code outside Cloud Chromium. False without the service.
+  static bool IsAgentOnlyWindow(BrowserWindowInterface* window);
+  static bool IsAgentHeldContents(content::WebContents* contents);
+  // Whether the tab is in an agent's window (IsAgentOnly()) that is not on
+  // screen.
+  static bool IsInUnseenAgentWindow(content::WebContents* contents);
+  // SpaceWindowSwitcher::WasOpenedHidden(), likewise.
+  static bool WasOpenedHiddenWindow(BrowserWindowInterface* window);
 
   // Pairs the browser window's already-registered local Space with an
   // account-authorized product Space. The local Space identity comes from the
@@ -180,11 +206,14 @@ class SpaceBrowserService {
   std::unique_ptr<SpaceProfileManager> profile_manager_;
   std::unique_ptr<SpaceWindowSwitcher> window_switcher_;
   std::unique_ptr<agent_control::AgentControlService> agent_control_;
+  std::unique_ptr<agent_control::AgentNotices> agent_notices_;
+  base::CallbackListSubscription notices_subscription_;
   std::map<std::string, std::string, std::less<>> native_command_consumers_;
   std::map<std::string, std::unique_ptr<ScopedProfileKeepAlive>, std::less<>>
       local_space_keep_alives_;
   std::vector<std::pair<std::string, std::string>> local_spaces_;
   std::map<std::string, NativeSpaceBinding, std::less<>> native_bindings_;
+  AgentOnlyCallback agent_only_;
   // Channel tokens are stored OSCrypt-encrypted in Local State. Entries read
   // before OSCrypt was ready wait here.
   scoped_refptr<os_crypt_async::Encryptor> encryptor_;

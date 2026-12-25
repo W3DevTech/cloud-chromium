@@ -86,6 +86,10 @@ struct ControlView {
   int in_flight = 0;
   bool click_was_in_flight = false;
   bool snapshot_required = false;
+  // Set only by the local agent connection, never read from the wire. What the
+  // bar says while the person is in control, and the profile the Space is in.
+  std::u16string person_note;
+  std::u16string profile;
 };
 
 // True while the agent holds, or is about to give up, control: the glow and the

@@ -50,7 +50,13 @@ export type McpErrorCode =
   | "SPACES_OFF"
   | "ONBOARDING_OPEN"
   | "NO_WINDOW"
-  | "SHARED_PROFILE_MISSING"
+  | "INVALID_NAME"
+  | "NAME_IN_USE"
+  | "TOO_MANY_SPACES"
+  | "NAME_IN_OTHER_PROFILE"
+  | "NAME_NOT_AVAILABLE"
+  | "PROFILE_AMBIGUOUS"
+  | "PROFILE_NOT_AVAILABLE"
   | "SPACE_EXISTS"
   | "TOO_LARGE"
   | "TOO_MANY"
@@ -124,7 +130,7 @@ export function refusalError(refusal: ControlRefusal, what: string): McpToolErro
   switch (refusal.reason) {
     case "person_in_control":
       error = new McpToolError("PERSON_IN_CONTROL",
-        what + " was refused: a person is in control of this browser (they pressed Take over), so no agent action is accepted.",
+        what + " was refused: a person is in control of this browser, so no agent action is accepted.",
         "Do not act and do not retry in a loop. Tell the user you are waiting. When they have pressed Hand back in the browser, call page_snapshot (control_status shows the phase).");
       break;
     case "takeover_pending":
@@ -209,6 +215,7 @@ const LOCAL_RECOVERY: Partial<Record<McpErrorCode, string>> = {
   NOT_AUTHORIZED: "Call task_create to start a new task.",
   INVALID_ARGUMENT: "Check the arguments. This connection opens and reads only http and https pages and about:blank; page_list shows where the tabs are.",
   DEADLINE_EXCEEDED: LOCAL_STUCK_PAGE,
+  NO_PAGE: "Call page_open with a URL, or page_list and then page_snapshot with pageId and adopt true to read a tab that is already there.",
   REF_STALE: "Call page_snapshot again, or page_list to see what is open.",
   ENDPOINT_REJECTED: "Call task_list, or task_create to start again.",
   ENDPOINT_UNREACHABLE: "Check with page_list that the browser still answers."

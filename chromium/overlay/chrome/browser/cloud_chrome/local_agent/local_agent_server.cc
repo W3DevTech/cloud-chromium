@@ -266,6 +266,7 @@ void LocalAgentServer::OnHttpRequest(int connection_id,
   static constexpr RouteInfo kRoutes[] = {
       {kInfoPath, "GET", std::nullopt},
       {"/local/v1/session", "POST", Route::kSession},
+      {"/local/v1/profiles", "GET", Route::kProfiles},
       {"/product/spaces", "GET", Route::kSpaces},
       {"/product/spaces/create", "POST", Route::kCreateSpace},
       {"/product/runtime", "POST", Route::kRuntime},
@@ -310,7 +311,7 @@ void LocalAgentServer::OnHttpRequest(int connection_id,
   request.connection_id = connection_id;
   request.route = *found->route;
   request.body = info.data;
-  if (request.route != Route::kSession) {
+  if (request.route != Route::kSession && request.route != Route::kProfiles) {
     const std::string authorization = info.GetHeaderValue("authorization");
     constexpr std::string_view kBearer = "Bearer ";
     if (!base::StartsWith(authorization, kBearer) ||

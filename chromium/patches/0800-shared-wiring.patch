@@ -901,6 +901,32 @@ index a2c0889f7003c1f1b70c76beb1e6b481d8ac649e..946d1d212a7223114452371705569fea
 +  command_bar_service_.reset();
 +  browser_ = nullptr;
  }
+diff --git a/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc b/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc
+index 1859358eac925a0fb19ae2fd1629a649864a8ae6..ba448fb96ea7b6c9e8fc382aed76e2c9639c49a6 100644
+--- a/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc
++++ b/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc
+@@ -10,6 +10,10 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ 
++#if !BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"  // nogncheck
++#endif
++
+ #if BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/android/android_profile_browser_collection_service.h"
+ #include "chrome/browser/ui/android/android_profile_browser_collection_service_factory.h"
+@@ -40,6 +44,10 @@ BrowserWindowInterface* ProfileBrowserCollection::FindTabbedBrowser(
+     }
+ 
+ #if !BUILDFLAG(IS_ANDROID)
++    // An agent's window: a link or a command of the person's does not go there.
++    if (cloud_chrome::spaces::SpaceBrowserService::IsAgentOnlyWindow(browser)) {
++      return true;
++    }
+     BrowserWindow* browser_window = BrowserWindow::FromBrowser(browser);
+     if (!browser_window || !browser_window->IsOnCurrentWorkspace()) {
+       return true;
 diff --git a/chrome/browser/ui/browser_window/public/embedder_browser_window_features.h b/chrome/browser/ui/browser_window/public/embedder_browser_window_features.h
 index 67af5a42c04eec3fec5364b13d7715fac7bf5e68..660204597c7859b9721888a3bb65f204da23207d 100644
 --- a/chrome/browser/ui/browser_window/public/embedder_browser_window_features.h

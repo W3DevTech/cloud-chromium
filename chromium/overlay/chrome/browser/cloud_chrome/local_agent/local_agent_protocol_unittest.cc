@@ -20,21 +20,64 @@ using agent_control::Phase;
 
 TEST(LocalAgentProtocolTest, SessionRequest) {
   auto parsed = ParseSessionRequest(
-      R"({"protocolVersion":1,"clientName":"Claude","clientPid":7})");
+      R"({"protocolVersion":2,"clientName":"Claude","clientPid":7})");
   ASSERT_TRUE(parsed.has_value());
   EXPECT_EQ("Claude", parsed->client_name);
   EXPECT_EQ(7, parsed->client_pid);
 
   EXPECT_EQ(426, ParseSessionRequest(
-                     R"({"protocolVersion":2,"clientName":"a","clientPid":1})")
+                     R"({"protocolVersion":1,"clientName":"a","clientPid":1})")
                      .error()
                      .status);
   for (const char* body :
-       {"", "[]", "{}", R"({"protocolVersion":1,"clientPid":1})",
-        R"({"protocolVersion":1,"clientName":"","clientPid":1})",
-        R"({"protocolVersion":1,"clientName":"a","clientPid":-1})"}) {
+       {"", "[]", "{}", R"({"protocolVersion":2,"clientPid":1})",
+        R"({"protocolVersion":2,"clientName":"","clientPid":1})",
+        R"({"protocolVersion":2,"clientName":"a","clientPid":-1})"}) {
     EXPECT_EQ(400, ParseSessionRequest(body).error().status) << body;
   }
+}
+
+TEST(LocalAgentProtocolTest, Names) {
+  const auto name = ParseName("  Plan   the TRIP ");
+  ASSERT_TRUE(name.has_value());
+  EXPECT_EQ(name->key, ParseName("plan the trip")->key);
+  EXPECT_TRUE(ParseName(std::string(kMaxNameCharacters, 'a')).has_value());
+  for (const std::string& bad :
+       {std::string(), std::string("   "),
+        std::string(kMaxNameCharacters + 1, 'a')}) {
+    EXPECT_EQ("INVALID_NAME", ParseName(bad).error().code) << bad;
+  }
+}
+
+TEST(LocalAgentProtocolTest, CreateRequestBody) {
+  auto parsed = ParseCreateRequest(R"({"name":"a","profile":"Work"})");
+  ASSERT_TRUE(parsed.has_value());
+  EXPECT_EQ(u"a", parsed->name.shown);
+  EXPECT_EQ("Work", parsed->profile);
+  EXPECT_FALSE(parsed->empty_profile);
+  EXPECT_TRUE(
+      ParseCreateRequest(R"({"name":"a","emptyProfile":true})")->empty_profile);
+  for (const char* body : {"", "[]", R"({"name":"a","other":1})",
+                           R"({"name":"a","profile":1})",
+                           R"({"name":"a","emptyProfile":false})",
+                           R"({"name":"a","profile":"b","emptyProfile":true})"}) {
+    EXPECT_EQ("INVALID_ARGUMENT", ParseCreateRequest(body).error().code)
+        << body;
+  }
+  EXPECT_EQ("INVALID_ARGUMENT",
+            ParseCreateRequest(R"({"name":1})").error().code);
+  for (const char* body : {"{}", R"({"name":""})"}) {
+    EXPECT_EQ("INVALID_NAME", ParseCreateRequest(body).error().code) << body;
+  }
+}
+
+TEST(LocalAgentProtocolTest, ProfileIds) {
+  const std::string dir = "/data";
+  const std::string id = ProfileId(dir, "Profile 1");
+  EXPECT_EQ(10u, id.size());
+  EXPECT_TRUE(id.starts_with("p-"));
+  EXPECT_EQ(id, ProfileId(dir, "Profile 1"));
+  EXPECT_NE(id, ProfileId(dir, "Profile 2"));
 }
 
 TEST(LocalAgentProtocolTest, Command) {
@@ -66,8 +109,11 @@ TEST(LocalAgentProtocolTest, Admission) {
             Admit("page.snapshot", Phase::kHandedBack, 3, 3));
   EXPECT_EQ(Admission::kAllow,
             Admit("task.interrupt", Phase::kHandedBack, 3, 3));
-  EXPECT_EQ(Admission::kSnapshotRequired,
-            Admit("task.create", Phase::kHandedBack, 3, 3));
+  // A task is made before the agent may look, to say it is waiting.
+  EXPECT_EQ(Admission::kAllow, Admit("task.create", Phase::kHandedBack, 1, 3));
+  EXPECT_EQ(Admission::kAllow, Admit("task.create", Phase::kPerson, 1, 3));
+  EXPECT_EQ(Admission::kStaleEpoch,
+            Admit("task.create", Phase::kAgent, 1, 3));
   EXPECT_EQ(Admission::kPersonInControl,
             Admit("task.interrupt", Phase::kPerson, 3, 3));
 }

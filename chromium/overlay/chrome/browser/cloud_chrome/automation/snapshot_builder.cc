@@ -112,16 +112,28 @@ SnapshotBuilder::Result SnapshotBuilder::BuildForTesting(
       kept_ids.insert(update.nodes[i].id);
     }
   }
+  // What is in a password field, given as dots by the renderer, would still say
+  // how long the password is. Parents come before their children.
+  std::set<int32_t> in_protected;
   for (size_t i = 0; i < kept; ++i) {
     const ui::AXNodeData& node_data = update.nodes[i];
+    const bool inside = in_protected.contains(node_data.id);
+    const bool is_protected =
+        inside || node_data.HasState(ax::mojom::State::kProtected);
+    if (is_protected) {
+      in_protected.insert(node_data.child_ids.begin(),
+                          node_data.child_ids.end());
+    }
     Node node;
     node.ref = {.snapshot_generation = generation, .node_id = node_data.id};
     node.role = node_data.role;
-    if (node_data.HasStringAttribute(ax::mojom::StringAttribute::kName)) {
+    if (!inside &&
+        node_data.HasStringAttribute(ax::mojom::StringAttribute::kName)) {
       node.name =
           node_data.GetStringAttribute(ax::mojom::StringAttribute::kName);
     }
-    if (node_data.HasStringAttribute(ax::mojom::StringAttribute::kValue)) {
+    if (!is_protected &&
+        node_data.HasStringAttribute(ax::mojom::StringAttribute::kValue)) {
       node.value =
           node_data.GetStringAttribute(ax::mojom::StringAttribute::kValue);
     }

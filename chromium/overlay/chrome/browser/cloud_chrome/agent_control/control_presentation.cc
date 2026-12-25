@@ -45,6 +45,7 @@ Presentation Present(const ControlView& view,
   result.glow_visible = AgentIsActive(view.phase);
   result.cursor_allowed = result.glow_visible;
   result.detail = view.task_name;
+  result.profile = view.profile;
   result.stop_enabled = pending != PendingRequest::kStop;
 
   // A request on its way comes first: the view has not caught up yet.
@@ -117,6 +118,10 @@ Presentation Present(const ControlView& view,
       result.announcement =
           u"The agent has control again and will look at the page first";
       break;
+  }
+  // Why the person has the Space, when the local agent connection says.
+  if (view.phase == Phase::kPerson && !view.person_note.empty()) {
+    result.detail = view.person_note;
   }
   if (!request_error.empty()) {
     result.detail = request_error;

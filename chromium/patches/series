@@ -11,3 +11,5 @@
 0760-x11-hidden-window-activation.patch
 0800-shared-wiring.patch
 0850-cloud-tabs.patch
+0860-agent-spaces.patch
+0870-wayland-hidden-window-frames.patch
