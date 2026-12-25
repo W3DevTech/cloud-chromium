@@ -33,10 +33,10 @@ You can run tabs on any Linux computer you own. You pair it once with a link, as
 
    > **Is this your computer?**
    > **Studio Linux** · 100.101.102.103
-   > This browser will be able to open pages there, including sites only that computer can reach. Your sign-ins are not copied.
+   > This browser will be able to open pages there, including sites only that computer can reach. Profiles you use there are copied with their sign-ins.
    > [x] Let agents use this computer too
    > [ Not mine ] [ Pair ]
-4. **Right-click a tab > Move Tab to > Studio Linux.** It stays the same tab in your sidebar, as cloud tabs do today.
+4. **Right-click a tab > Move Tab to > Studio Linux.** It stays the same tab in your sidebar, in the same profile, and you are still signed in.
 
 **The Machines page**
 
@@ -57,17 +57,27 @@ You can run tabs on any Linux computer you own. You pair it once with a link, as
 **What to know before saying yes**
 
 - **A paired browser has your full trust.** It can use every page and sign-in on that computer's Cloud Chromium, and reach other devices on that computer's network. Pair only your own browsers.
-- **All browsers paired with one computer share its tabs and sign-ins.** They are not separate users.
+- **All browsers paired with one computer can open its profiles.** They are not separate users.
 - **Removing a browser ends its access at once**, but cannot undo what it already did. If your laptop is stolen, run `cloudchromium remove` on each paired computer.
 - **If you sign in to CloudChromium and turn on "Sync open tabs"**, the titles and addresses of these tabs sync like your other tabs. Without that, we receive nothing about them.
-- **Pages run in the background there**, without a window, with their own sign-ins. They do not use the profiles of a CloudChromium window that is open on that computer.
-- **Sign-ins are not copied.** You sign in again on that computer, as with cloud tabs today.
+- **Pages run in the background there**, without a window. They do not use the profiles of a CloudChromium window that is open on that computer.
+- **Your sign-ins are stored on that computer too**, for each profile you use there. Someone who can open your account on it can use them.
+
+**Your profile comes with the tab**
+
+- A tab from **Work** opens in **Work** on the other computer, and a tab from **Personal** in **Personal**. The matching profile is made the first time you move a tab, with the same name and color. Profiles never mix.
+- **You are signed in there as you are here.** Sign in to a site on either side, and the other side has it too. Signing out works the same way.
+- It goes straight from this browser to that computer, encrypted. Nothing passes through our servers.
+- **With a second browser**, such as another laptop, you are asked once: "Is this the same as **Work** on Studio Linux?" If yes, both laptops and that computer share the sign-ins of that profile.
+- **Saved passwords stay in this browser.** It fills them in on the other computer when needed. Bookmarks and history are already here, because the tab is.
+- **What cannot come along:** sites that tie a sign-in to one device ask you to sign in there once. Some sites also ask again because they see another computer or network. Extensions do not come along in this version. Incognito tabs stay here.
+- **Removing a computer** offers to delete the profile copies on it.
 
 **Agents on your other computers**
 
 - You can say "do this on Studio Linux". The agent works in its own named Space **in your browser**, with the same quiet notice, Take over and Stop. Only the pages run on the other computer.
 - It has the same full autonomy as on this computer, with no approval questions.
-- It works from profiles where you switched agents on. Each computer also has its own switch, on when you pair and easy to turn off.
+- It works only in profiles where you switched agents on, and has only that profile's sign-ins, also on the other computer. Each computer also has its own switch, on when you pair and easy to turn off.
 - Agents can then also reach what that computer can reach, such as a development server or devices at home.
 
 **Decided by the owner on 2026-12-25**
@@ -75,13 +85,15 @@ You can run tabs on any Linux computer you own. You pair it once with a link, as
 1. The other computer runs Linux. Today that means x64, the only Linux build we make. You can connect from a Mac.
 2. It runs CloudChromium itself, not Google Chrome.
 3. A browser that has not been used for 30 days must pair again. Each use starts the 30 days anew.
-4. All paired browsers have full access and share that computer's tabs and sign-ins.
+4. All paired browsers have full access to that computer.
 5. Tailscale's IP addresses instead of its HTTPS names. This works, and is better: nothing about the computer becomes public, there is no HTTPS to turn on in Tailscale, and fewer steps can fail. The connection is still encrypted and tied to that one computer.
 6. Agents can use these computers.
 
+7. A tab opens in the same profile on the other computer, and the profile stays in sync.
+
 **Still open**
 
-- Should pages use the sign-ins of the CloudChromium **window** on that computer, when it has one? **Recommended: not in the first version.** The background way works on servers, and when the window is closed or nobody is signed in. Your pages there also cannot disturb someone who is using the window.
+- **Our hosted cloud computer.** The same matching profiles fit there, but it is not your computer: while a profile is in use there, its sign-ins can be read on a machine we rent. **Recommended:** ask once for each profile before its sign-ins go there. On your own computers there is no question beyond pairing.
 
 **Not in this version:** Mac, Windows or ARM as the other computer, SSH setup, scanning a QR code, phones, a list that follows your account, use without Tailscale.
 
@@ -103,7 +115,9 @@ Paths: `cc/` = `chrome/browser/cloud_chrome/`, kept in `chromium/overlay/`; `cp/
 | Chrome is started with a DevTools port on `127.0.0.1` that has no password (`cp/chromium-runtime.ts:2809`) | Fine in a sandbox with one user. On a shared computer, any other account could take over the browser (3.7) |
 | Local addresses are refused for cloud tabs, also when typed (`CanMove`, `TakeNavigation` in `cc/cloud_tabs/cloud_tab_helper.cc`) | "May be moved" and "may be opened there" must be split (4.3) |
 | Chromium treats Tailscale addresses as local network, and blocks `chrome-untrusted://` pages from opening sockets to them without a permission | The browser process opens the viewer socket (4.4) |
-| `CloudSession` is one browser-wide object that always starts at the launcher (`cc/cloud_tabs/cloud_session.cc:122`) | One per machine (4.2) |
+| `CloudSession` is one browser-wide object that always starts at the launcher (`cc/cloud_tabs/cloud_session.cc:122`) | One per machine and profile (4.2) |
+| All local profiles use the worker's one default Space (`cloud_session.cc:171`), so their sign-ins mix there | One Space per profile (4.6). The worker already gives each Space its own profile folder and browser process |
+| Copying sign-ins is designed in `../../2026-12-19/07-login-sync/DESIGN.md` ("07") but not built | Build the part that is needed here first (4.6) |
 | Saved bindings hold Space, page and address, no machine (`cc/cloud_tabs/cloud_tab_service.h`) | Add the machine (4.3) |
 | Only `https://*.on.boat.dev` is accepted (`cc/launcher/cloud_launcher_client.cc:153`) | Paired origins have their own check (4.1). The hosted one stays |
 
@@ -132,7 +146,7 @@ Tried on 2026-12-25: `bun build --compile` of `cp/serve-entry.ts` gives one 84 M
 - **Address:** it listens on this computer's Tailscale IPv4 address (100.64.0.0/10) only, port 7843 or the next free one, never on `0.0.0.0` or the home network. The address may appear late after a restart, so it waits and follows changes. The port is kept.
 - **Encryption:** TLS with a certificate the machine makes itself from its own key. The browser checks that key and no authority (3.4). Tailscale already encrypts between the computers; this adds that only the paired computer can answer.
 - **Caller:** for each connection it asks the local Tailscale service who has that address, as `tailscale whois` does. Unknown callers are refused. The answer gives the login or tag for the device list and the limits. It is **not** proof of who may enter. Tagged computers work too.
-- An allowlist decides **before** anything else is routed: `GET /machine`, `POST /pair/redeem`, `POST /pair/challenge`, `POST /pair/session`, `POST /pair/leave`, `POST /viewer/session`, `POST /viewer/command`, `GET /viewer/ws`, and from `/product/*` only `spaces`, `runtime`, `control`, `control/view`, `commands`. All else is 404, the operator API included. The operator token is random, kept in memory and never printed.
+- An allowlist decides **before** anything else is routed: `GET /machine`, `POST /pair/redeem`, `POST /pair/challenge`, `POST /pair/session`, `POST /pair/leave`, `POST /viewer/session`, `POST /viewer/command`, `GET /viewer/ws`, and from `/product/*` only `profiles`, `spaces`, `runtime`, `control`, `control/view`, `commands`. All else is 404, the operator API included. The operator token is random, kept in memory and never printed.
 - Requests carrying an `Origin` are refused, except `/viewer/ws` from `chrome-untrusted://cloud-tab`. `Host` must be the served address.
 
 Checked on 2026-12-25 on this machine: `whois` answers a user without rights, so no `sudo` is needed. **VERIFY (M1):** a firewall such as `ufw` on the machine lets the port through on the Tailscale interface.
@@ -237,7 +251,7 @@ If a machine's Tailscale address changes, the person pastes a new link; the brow
 ### 4.2 One session per machine
 
 - `CloudSession` takes a `CredentialSource` with one call, "give me origin and bearer, or an error text". `LauncherCredentials` wraps today's launcher path unchanged; `PairedCredentials` is the new one.
-- `CloudSession::Get()` becomes `CloudSessions::Get(machine_id)`; the hosted computer has the id `hosted`. Every caller names a machine. There is no default, so a missed caller fails to compile.
+- `CloudSession::Get()` becomes `CloudSessions::Get(machine_id, profile)`; the hosted computer has the id `hosted`. Pairing and the bearer are shared by the machine's sessions; Space and lease are not. Every caller names both. There is no default, so a missed caller fails to compile.
 - Texts such as "Could not reach your cloud browser." take the machine's name.
 - **Own machines never touch our service.** Code in this path may not call `CloudLauncherClient`. A test runs the whole flow, signed out, and fails on any request from the browser to an address that is not the machine or the test site. Tab sync stays as the person set it: it uploads these tabs only with an account and "Sync open tabs" on.
 
@@ -267,11 +281,37 @@ For own machines the **browser process** opens `/viewer/ws` and passes frames an
 - **Passwords:** as in the click-and-type design, from this browser's password manager first, else a field the agent never sees. The secret goes to the machine in a separate command, only for the site it belongs to, and is left out of results, logs and pictures given to the agent. The worker must check the site itself at the moment of filling.
 - **Handing over:** a person can also give an agent a tab that already runs on a machine. Today such a tab would half work: `page.goto` reaches the machine while clicks would land on our own page. Until this part is built, agent commands on such tabs are refused.
 - **Switches:** the profile's agent switch and the machine's switch must both be on. Turning either off stops the running tasks there.
-- **Sign-ins:** all of the machine's tabs share one set, so an agent there can use every sign-in made on that computer. The switch's text says so.
+- **Sign-ins:** a task runs in the machine's copy of its own profile (4.6), so an agent has the same sign-ins there as here, and no other profile's.
 
 This follows the click-and-type build and its final rules. The current text of `../01-agent-actions/DESIGN.md` still asks for approvals, which the owner has since rejected.
 
-### 4.6 Settings page
+### 4.6 The same profile on both sides
+
+**Matching.** Each local profile gets a random `profileId`, kept in its preferences, the first time it uses a machine. `POST /product/profiles {profileId, name, color}` returns its Space, making it on the first call; asking again gives the same one. Each Space has its own folder and its own browser process, so profiles are separated as strongly as on one computer. A process without tabs stops after 30 minutes. When a second browser uses a machine that already has profiles, the person links or keeps apart, once per profile. Links are never guessed from a name. Incognito and Guest get no Space.
+
+**What is copied:** cookies, `localStorage` and IndexedDB, as 07 section 8.1 lists; `sessionStorage` of the moved tab only; language and light or dark mode. **Not copied:** saved passwords and passkeys, extensions, caches, permissions, open tabs.
+
+**When**
+
+1. **Moving or opening a site there:** this browser first sends all cookies of the profile that changed since last time, and the storage of that site. Then the page opens. Cookies go for all sites, because signing in often passes through another one, such as a company login. Storage goes site by site, because it can be large.
+2. **While connected:** changes travel both ways within seconds.
+3. **After being apart:** both sides exchange what changed before the first page opens.
+
+If copying takes longer than 5 seconds the page waits with "Bringing your Work profile"; if it fails, the person can open the page without it.
+
+**When both sides changed the same site,** the newer sign-in wins as a whole, never a mix of two, and the other is kept 30 days with Undo (07 section 9). A sign-out counts as a change. An expired or emptied sign-in never replaces a working one by itself.
+
+**The real risk is sites that renew a sign-in and refuse the old one.** Two live copies can then sign each other out. Therefore the side where the site's tab was last active owns the renewals; the other side takes them before its next request where possible. 07 section 9.4 has the cases. **VERIFY (P), as a trial before the rest of P:** Google, GitHub, Microsoft and three sites the owner names, for a day, in use on both sides.
+
+**How it is built.** The capture and apply code of 07 sections 8.2 to 8.4 is used on both sides: here in the browser process, there in the same CloudChromium build. 07 assumed Google Chrome in the cloud and had to go through DevTools; with our own browser on own computers that detour is not needed. The data travels in the paired connection (3.4). 07's own pairing, keys, server copies and relay are **not** needed for this, and stay for laptop-to-laptop sharing without a machine between them.
+
+**Changes to 07 that the owner's answer implies:** 07 shares only sites that are ticked one by one, with everything off at first. For own computers, pairing and moving a tab is the choice, and the whole profile goes. For the hosted computer see "Still open".
+
+**Protection:** the copies lie in the machine's state folder (0700), readable by that account and by root there. Nothing about them is logged. The machine takes sign-ins only from a paired browser and gives a profile's sign-ins only to browsers that linked it. Sites with a device-bound sign-in are left out (07 section 14).
+
+**Removing:** "Also delete Work and Personal on Studio Linux" is ticked if no other paired browser linked them. If the machine is offline, the text says that the copies remain and how to delete them there.
+
+### 4.7 Settings page
 
 `chrome://settings/machines`, top level, in every normal profile; not in Incognito or Guest. New `cloud_machines_handler.{h,cc}` and `machines_page/`, built like the Labs page. It has two parts: computers this browser uses, and, on Linux, **Let my other browsers use this computer** with the link, the paired browsers and Remove. Pages held by an agent get no answer, as in the local agent handler. The input is `type=text`, not saved by autofill. The code is dropped from memory after use and never logged.
 
@@ -288,6 +328,7 @@ Labs keeps its Cloud browsing switch for the hosted computer; "Set up" links to 
 - **Exposure:** walk **every** path the server knows, with and without the operator token and the Tailscale header; only the allowlist answers.
 - **Removal:** with a live picture and a running command; socket closed and next command refused within a second.
 - **Browser:** link parsing, wrong key, wrong version, expired, offline, two machines at once, old bindings, account change leaving own tabs alone, Cloud browsing off, a typed `localhost` opening there, no request to us, Tailscale off with another server at the same address. Two flows run **without** `--disable-features=LocalNetworkAccessChecks`, which the Sway test script sets and which would hide a blocked socket.
+- **Profiles:** two profiles signed in to the same site as different people never mix; sign in and out on each side; both sides changed while apart; a renewed sign-in; a lost connection halfway leaves the old state whole; a second browser linking and not linking; removal deletes the copies.
 - **Agents:** a whole task on a machine, Take over, Stop during a command, both switches, a secret that appears in no result or log, two tasks on two computers.
 - **Setup:** in throwaway containers with a fake `tailscale` for each failing check and an occupied port; run twice; uninstall.
 - **End to end on this Linux machine:** real Tailscale and a throwaway user or state folder; the real browser in a private Sway; pair, move a tab, type, restart the service, remove. The machine refuses calls from its own address, so this run needs a second Tailscale address: a container with its own Tailscale sign-in, or a second computer. The owner must provide either. Tailscale's settings here must be identical before and after.
@@ -304,7 +345,8 @@ Run as Claude workflows on `main`: Sonnet builds, Opus reviews and checks fixes.
 | B1 | Registry, pairing, credentials, `CloudSessions`, viewer socket | `cc/machines`, `cc/cloud_tabs/cloud_session*` | M1 wire format |
 | B2 | Bindings, menu, chip, switch, local addresses, refusing agents until A | `cc/cloud_tabs`, patches | B1 |
 | B3 | Machines page, status, texts | settings, `cc/status` | B1 |
-| A | Agents on a machine (4.5) | `cc/local_agent`, `apps/cli/src/mcp` | B2, M1, click-and-type build |
+| P | The same profile on both sides (4.6) | new `cc/profile_copy`, `cp/profiles`, `packages/contracts` | B2, M2 |
+| A | Agents on a machine (4.5) | `cc/local_agent`, `apps/cli/src/mcp` | P, click-and-type build |
 | V | Security review, then the real run of section 6 | | all |
 
 - M1 fixes the wire format first, with test vectors in `packages/contracts` that both the TypeScript and the C++ tests read.
@@ -316,4 +358,4 @@ Run as Claude workflows on `main`: Sonnet builds, Opus reviews and checks fixes.
 
 T3 Code: DeepWiki on `pingdotgg/t3code`, an AI-written summary, not checked against its source. Tailscale: its pages on Serve and HTTPS, read 2026-12-25, and `tailscale whois` run on this machine.
 
-Reviewed on 2026-12-25 by a separate agent against the code; its 12 findings are worked in. The change to IP addresses, CloudChromium on both sides and agents came after that review and **has not been reviewed yet**.
+Reviewed on 2026-12-25 by a separate agent against the code; its 12 findings are worked in. The change to IP addresses, CloudChromium on both sides, agents and matching profiles came after that review and **has not been reviewed yet**.
