@@ -1,12 +1,11 @@
 ---
-// Silent film. Nothing but the poster loads until someone presses play. WebM comes first:
+// Nothing but the poster loads until someone presses play. WebM comes first:
 // it is smaller, and it plays in Chromium builds made without H.264.
 ---
 
 <div class="film" data-film>
   <video
     controls
-    muted
     playsinline
     preload="none"
     width="1920"
@@ -15,7 +14,7 @@
     aria-label="CloudChromium launch video"
     aria-describedby="film-caption"
   >
-    <source src="/video/launch.webm" type='video/webm; codecs="av01.0.09M.08"' />
+    <source src="/video/launch.webm" type='video/webm; codecs="av01.0.09M.08, opus"' />
     <source src="/video/launch.mp4" type="video/mp4" />
   </video>
   <button type="button" class="film-play" hidden>
