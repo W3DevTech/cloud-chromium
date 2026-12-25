@@ -1,0 +1,80 @@
+---
+// The three moments of an agent task. All are rendered and stacked, so switching
+// never moves the page; "Open Space" and "Hand back" are drawings, not controls.
+import SpacesIcon from "./SpacesIcon.astro";
+
+const INITIAL = 1;
+const lobby = {
+  url: "docs.example/lobby-notes",
+  title: "Lobby notes",
+  body: "The oak panels arrive on Tuesday. Noor wants the desk moved closer to the window, so the plan needs one more look.",
+  tint: "#ffd3bd",
+};
+const steps = [
+  { name: "It starts quietly", text: "One small line tells you. It fades after a few seconds.", ...lobby },
+  { name: "It asks when it’s stuck", text: "A card appears by the Spaces button. Dismiss it and a dot stays.", ...lobby },
+  {
+    name: "You help, then hand back", text: "Open its Space, do that one step, and it carries on.",
+    url: "trains.example/sign-in", title: "Sign in to see your fares",
+    body: "You are in the agent’s Space now. It can’t do anything here until you press Hand back.", tint: "#bfe6dd",
+  },
+];
+---
+
+<div class="agents-grid" data-switch="agent">
+  <div>
+    <h2>Your agent works beside you, not on top of you.</h2>
+    <p class="agents-lede">It gets a Space of its own in the browser you already have open. Your window stays put while you type.</p>
+    <div role="group" aria-label="Agent steps" class="steps">
+      {
+        steps.map((step, i) => (
+          <button type="button" class="step" aria-pressed={i === INITIAL ? "true" : "false"}>
+            <strong>{step.name}</strong>
+            {step.text}
+          </button>
+        ))
+      }
+    </div>
+    <p class="agents-note">
+      Works with agents that speak MCP. You choose which profiles they may use, and all are off at first. Agents can
+      open and read pages for now, not click or type. Coming in the next release.
+    </p>
+  </div>
+  <div class="stacked">
+    {
+      steps.map((step, i) => (
+        <div class:list={["agent-frame", { "is-off": i !== INITIAL }]} style={`--tint: ${step.tint}`} data-panel>
+          <div class="agent-page">
+            <div class="win-bar">
+              <div class="win-url">{step.url}</div>
+              <span class="agent-spaces">
+                <SpacesIcon />
+                {i === 1 && <span class="agent-dot" aria-hidden="true" />}
+              </span>
+            </div>
+            <div class="agent-notice">
+              {i === 0 && <div class="agent-line">Agent started “Compare train times” · Work</div>}
+              {i === 1 && (
+                <div class="agent-card">
+                  <strong>Agent needs you</strong>
+                  <span class="agent-task">Compare train times</span>
+                  <span class="agent-says">The agent says: “Please sign in to the train site, then press Hand back.”</span>
+                  <span class="agent-open">Open Space</span>
+                </div>
+              )}
+            </div>
+            <div class="agent-content">
+              <div class="win-title">{step.title}</div>
+              <p>{step.body}</p>
+            </div>
+            {i === 2 && (
+              <div class="agent-control">
+                You have control<span>Hand back</span>
+              </div>
+            )}
+          </div>
+        </div>
+      ))
+    }
+  </div>
+</div>

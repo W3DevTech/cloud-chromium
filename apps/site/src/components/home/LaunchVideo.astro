@@ -1,0 +1,43 @@
+---
+// Silent film. Nothing but the poster loads until someone presses play. WebM comes first:
+// it is smaller, and it plays in Chromium builds made without H.264.
+---
+
+<div class="film" data-film>
+  <video
+    controls
+    muted
+    playsinline
+    preload="none"
+    width="1920"
+    height="1080"
+    poster="/video/poster.jpg"
+    aria-label="CloudChromium launch video"
+    aria-describedby="film-caption"
+  >
+    <source src="/video/launch.webm" type='video/webm; codecs="av01.0.09M.08"' />
+    <source src="/video/launch.mp4" type="video/mp4" />
+  </video>
+  <button type="button" class="film-play" hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26"><path d="M7 4.500v15l13-7.500z" fill="currentColor"></path></svg>
+    Play the video
+  </button>
+</div>
+
+<script>
+  // One large play button first; the browser's own controls take over once it plays.
+  for (const film of document.querySelectorAll<HTMLElement>("[data-film]")) {
+    const video = film.querySelector("video")!;
+    const play = film.querySelector("button")!;
+    video.controls = false;
+    play.hidden = false;
+    play.addEventListener("click", () => {
+      play.hidden = true;
+      video.controls = true;
+      video.focus();
+      video.play().catch(() => {
+        /* the browser's controls are showing, so it can still be started there */
+      });
+    });
+  }
+</script>

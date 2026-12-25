@@ -1,118 +1,214 @@
 ---
-import Base from "../layouts/Base.astro";
-import CapCard from "../components/CapCard.astro";
-import DownloadCards from "../components/DownloadCards.astro";
-import { capabilities, STATUS_MD_URL, RELEASE_TAG } from "../data/capabilities";
+import Home from "../layouts/Home.astro";
+import AgentDemo from "../components/home/AgentDemo.astro";
+import BrandMark from "../components/home/BrandMark.astro";
+import CloudArt from "../components/home/CloudArt.astro";
+import DownloadSwitch from "../components/home/DownloadSwitch.astro";
+import LaunchVideo from "../components/home/LaunchVideo.astro";
+import Sky from "../components/home/Sky.astro";
+import SpaceDemo from "../components/home/SpaceDemo.astro";
+import SunsetArt from "../components/home/SunsetArt.astro";
+import TabMoveArt from "../components/home/TabMoveArt.astro";
+import { RELEASE_TAG, REPO_URL } from "../data/capabilities";
+import { footerStatisticsText } from "../data/analytics-status";
 
-const works = capabilities.filter((c) => c.status === "works");
-const experimental = capabilities.filter((c) => c.status === "experimental").map((c) => c.name);
-const planned = capabilities.filter((c) => c.status === "planned").map((c) => c.name);
+const status = [
+  {
+    tone: "works", name: "Works", summary: "Passed our test runs.",
+    items: ["Separate Spaces", "Taking a Space back from an agent", "Moving a tab to another Space", "Cloud Spaces and cloud tabs", "Scripts through the SDK and CLI"],
+  },
+  {
+    tone: "experimental", name: "Experimental", summary: "Usable, with rough edges.",
+    items: ["Spaces sidebar and overview", "Command bar", "Cloud browsing switch in Labs", "CloudChromium account sign-in"],
+  },
+  {
+    tone: "not-yet", name: "Not yet", summary: "Don’t count on these.",
+    items: ["Signed or notarized builds", "Windows", "Permanent cloud storage", "Agents clicking in your local browser"],
+  },
+];
+
+const questions = [
+  {
+    q: "Can an agent see my accounts?",
+    a: "Only in profiles you switch on for agents, and all are off at first. Otherwise it gets an empty profile with no sign-ins. While a profile is on, any program running under your computer account can read pages as you in it.",
+  },
+  {
+    q: "How do I stop an agent?",
+    a: "Press Stop or Take over in its Space. Its access ends at once, and it only gets the Space back when you press Hand back.",
+  },
+  { q: "Do I need an account?", a: "Not for Spaces on your own computer." },
+  { q: "Is it safe to make this my main browser?", a: "Not yet. These are unsigned development builds and they will change." },
+  {
+    q: "Who makes it?",
+    a: "An independent open-source project under the BSD-3-Clause license. It is built on Chromium and is not affiliated with Google.",
+  },
+];
 ---
 
-<Base
-  title="A browser of isolated Spaces"
-  description="CloudChromium is an open-source Chromium fork with isolated Spaces, per-Space human/agent takeover, cloud Spaces and cloud tabs, and an SDK for agents. Development builds for macOS arm64 and Linux x86_64."
+<Home
+  title="One browser, separate lives"
+  description="An open-source Chromium fork where every Space has its own sign-ins and tabs. You keep yours, your agent gets another. Early, unsigned builds for macOS and Linux."
 >
-  <section class="hero">
-    <div class="wrap">
-      <div class="hero-copy">
-        <p class="eyebrow">Open-source prototype &middot; a Chromium fork</p>
-        <h1>One browser. <em>Many isolated Spaces.</em></h1>
-        <p class="lede">
-          CloudChromium gives people and agents who share a machine a cleaner deal: every
-          Space keeps its own profile, sign-ins and tabs. Take a Space back from an agent
-          mid-task, run Spaces on a cloud worker you can watch, and move tabs between
-          Spaces &mdash; without one Space ever seeing another.
-        </p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="/get-started/">Get started</a>
-          <a class="btn btn-ghost" href="/features/">See what works</a>
+  <header class="site-nav" slot="header">
+    <nav aria-label="Main" class="inner">
+      <a class="brand" href="/"><BrandMark />CloudChromium</a>
+      <span class="nav-links">
+        <a class="nav-link" href="#spaces">Spaces</a>
+        <a class="nav-link" href="#agents">Agents</a>
+        <a class="nav-link" href="#cloud">Cloud</a>
+        <a class="nav-link" href="#status">What works</a>
+        <a class="nav-link" href={REPO_URL}>GitHub</a>
+      </span>
+    </nav>
+  </header>
+
+  <div class="hero band">
+    <Sky />
+    <div class="inner hero-copy">
+      <h1>One browser.<br />Separate lives.</h1>
+      <p class="hero-lede">Every Space has its own sign-ins and tabs. You keep yours. Your agent gets another.</p>
+      <DownloadSwitch />
+      <p class="hero-note">Free and open source. An early, unsigned build.</p>
+    </div>
+    <div class="inner">
+      <SpaceDemo />
+    </div>
+  </div>
+
+  <section id="film" class="band">
+    <div class="inner">
+      <h2>See it in 42 seconds.</h2>
+      <LaunchVideo />
+      <p class="film-caption" id="film-caption">
+        No sound. Illustrated, with sample content: one mail site open as two people, a tab moving between Spaces, an agent asking for help, and a tab running in the cloud.
+      </p>
+    </div>
+  </section>
+
+  <section id="spaces" class="band">
+    <div class="inner">
+      <h2 class="spaces-title">Two accounts on one site, both signed in.</h2>
+      <p class="spaces-lede">No signing out and back in, and no second browser. What happens in one Space stays there, even after a restart.</p>
+      <div class="features">
+        <div class="feature feature-keys">
+          <div class="shortcuts" role="group" aria-label="Keyboard shortcuts">
+            <div><kbd>Alt</kbd><kbd>S</kbd></div>
+            <div><kbd>Ctrl</kbd><kbd>T</kbd></div>
+          </div>
+          <div>
+            <h3>Get anywhere from the keyboard</h3>
+            <p>Alt+S switches Space. Ctrl+T finds any open tab or opens a new one. On a Mac, use Option and Command.</p>
+          </div>
         </div>
-        <p class="release-strip">
-          <span>release {RELEASE_TAG}</span><i class="dot"></i>
-          <span>macOS arm64 &middot; Linux x86_64</span><i class="dot"></i>
-          <span>unsigned development build</span>
-        </p>
-      </div>
-      <div class="stack" role="img" aria-label="Three stacked browser windows representing isolated Spaces, with the front window tagged as Space B under human control">
-        <div class="stack-window w1">
-          <div class="bar"><i></i><i></i><i></i><span>Space A &mdash; work</span></div>
-          <div class="body"><i></i><i class="mid"></i><i></i><i class="short"></i></div>
+        <div class="feature feature-move">
+          <TabMoveArt />
+          <div>
+            <h3>Move a tab to another Space</h3>
+            <p>The page opens again under that Space’s own account. Your first tab closes only once you confirm. Logins never move with it.</p>
+          </div>
         </div>
-        <div class="stack-window w3">
-          <div class="bar"><i></i><i></i><i></i><span>Space C &mdash; cloud tab</span></div>
-          <div class="body"><i class="mid"></i><i></i><i class="short"></i></div>
-        </div>
-        <div class="stack-window w2">
-          <div class="bar"><i></i><i></i><i></i><span>Space B &mdash; agent</span></div>
-          <div class="body"><i></i><i class="short"></i><i class="mid"></i></div>
-        </div>
-        <div class="stack-tag"><span class="pulse"></span><span><b>Space B</b> taken over by you</span></div>
       </div>
     </div>
   </section>
 
-  <section class="section">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">Download</p>
-        <h2>Grab the latest build</h2>
-        <p class="lede">
-          Releases are built and published by continuous integration to GitHub. These are
-          development builds: unsigned, not notarized, and expected to change.
-        </p>
-      </div>
-      <DownloadCards />
+  <section id="agents" class="band">
+    <div class="inner">
+      <AgentDemo />
     </div>
   </section>
 
-  <section class="section">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow">What you get</p>
-        <h2>Verified in hosted test runs</h2>
-        <p class="lede">
-          Every capability below passed its prototype acceptance run. Each claim maps to a
-          line in the project's status file &mdash; the reference is on each card.
-        </p>
-      </div>
-      <div class="card-grid">
-        {works.map((capability) => <CapCard capability={capability} />)}
-      </div>
-      <div class="honesty" style="margin-top: 1.4rem;">
-        <p class="eyebrow" style="margin: 0;">Also here, honestly</p>
-        <p>
-          Experimental today: {experimental.join(", ")}. Planned: {planned.join(", ")}.
-          See the <a href="/features/">full feature list with status badges</a>.
-        </p>
+  <section id="cloud" class="band">
+    <div class="inner">
+      <h2>Some tabs can live in the cloud.</h2>
+      <p class="cloud-lede">A cloud tab runs on another machine and sits in the same sidebar as the rest. You see it, click it and type in it from yours.</p>
+      <p class="cloud-note">Experimental, and off until you turn on Cloud browsing in Settings, under Labs.</p>
+      <CloudArt />
+    </div>
+  </section>
+
+  <section id="status" class="band">
+    <div class="inner">
+      <h2>What works, and what doesn’t yet.</h2>
+      <p class="status-lede">CloudChromium is a prototype. We’d rather you knew before you downloaded it.</p>
+      <div class="status-grid">
+        {
+          status.map((group) => (
+            <div class={`status-card status-${group.tone}`}>
+              <h3>{group.name}</h3>
+              <p>{group.summary}</p>
+              <ul>
+                {group.items.map((item) => <li>{item}</li>)}
+              </ul>
+            </div>
+          ))
+        }
       </div>
     </div>
   </section>
 
-  <section class="section">
-    <div class="wrap">
-      <div class="split">
-        <div class="section-head" style="margin-bottom: 0;">
-          <p class="eyebrow">The short version</p>
-          <h2>What that means in practice</h2>
-          <ul class="checklist">
-            <li><span><b>Two accounts, one browser.</b> Space A and Space B sign in to the same site as different people, and stay signed in across restarts.</span></li>
-            <li><span><b>Agents on a leash.</b> A script drives its own Space through the SDK; taking over fences its queued commands and revokes its access.</span></li>
-            <li><span><b>Cloud when you want it.</b> A Space can run on a private cloud worker; you watch and control it from your own machine.</span></li>
-            <li><span><b>Move, not migrate.</b> Moving a tab reopens its URL in the destination Space under that Space's account &mdash; it does not carry page state or logins.</span></li>
-          </ul>
-        </div>
-        <div class="honesty" style="align-self: start;">
-          <p class="eyebrow" style="margin: 0;">How this page stays honest</p>
-          <p>
-            This site is generated from a fixed list of claims. Each claim is either
-            recorded as verified in the prototype's <a href={STATUS_MD_URL} rel="noopener">status file</a>
-            or carries an experimental / planned badge. Nothing here promises live page-state
-            migration, universal login transfer, or signed and notarized builds &mdash; none of
-            those exist.
-          </p>
-        </div>
+  <section id="download" class="band">
+    <SunsetArt />
+    <div class="inner">
+      <h2>Try it on your own machine.</h2>
+      <p class="os-note stacked">
+        <span class="on-mac">For Macs with Apple silicon. Unzip it and move CloudChromium to Applications. macOS will ask you to approve it the first time.</span>
+        <span class="on-linux">For 64-bit Linux, tested on Ubuntu 24.04. Extract the archive and run ./CloudChromium.</span>
+      </p>
+      <DownloadSwitch />
+      <p class="release-note">Current release: {RELEASE_TAG}. Checksums are on the release page.</p>
+    </div>
+  </section>
+
+  <section id="questions" class="band">
+    <div class="inner questions">
+      <h2>Before you ask</h2>
+      <div>
+        {
+          questions.map((item) => (
+            <details>
+              <summary>
+                {item.q}
+                <span aria-hidden="true" class="plus">+</span>
+              </summary>
+              <p>{item.a}</p>
+            </details>
+          ))
+        }
       </div>
     </div>
   </section>
-</Base>
+
+  <footer class="site-end band" slot="footer">
+    <div class="inner">
+      <span class="brand"><BrandMark />CloudChromium</span>
+      <a class="nav-link" href="/features/">Features</a>
+      <a class="nav-link" href="/get-started/">Get started</a>
+      <a class="nav-link" href="/faq/">FAQ</a>
+      <a class="nav-link" href="/privacy/">Privacy</a>
+      <a class="nav-link" href={REPO_URL}>GitHub</a>
+      <p class="legal">{footerStatisticsText()} · Not affiliated with Google.</p>
+    </div>
+  </footer>
+</Home>
+
+<script>
+  // Buttons only change which already-rendered panel shows.
+  for (const group of document.querySelectorAll("[data-switch]")) {
+    const buttons = group.querySelectorAll("[role=group] button");
+    const panels = group.querySelectorAll("[data-panel]");
+    buttons.forEach((button, index) => {
+      button.addEventListener("click", () => {
+        buttons.forEach((other, i) => other.setAttribute("aria-pressed", String(i === index)));
+        panels.forEach((panel, i) => panel.classList.toggle("is-off", i !== index));
+      });
+    });
+  }
+
+  const picks = document.querySelectorAll<HTMLButtonElement>("[data-os-pick]");
+  for (const pick of picks) {
+    pick.addEventListener("click", () => {
+      document.body.dataset.os = pick.dataset.osPick;
+      for (const other of picks) other.setAttribute("aria-pressed", String(other.dataset.osPick === pick.dataset.osPick));
+    });
+  }
+</script>
