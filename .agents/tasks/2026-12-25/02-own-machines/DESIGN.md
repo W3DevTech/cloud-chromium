@@ -1,35 +1,40 @@
 # Use your own computers with a pairing link
 
-Status: design for the owner's review, 2026-12-25. Nothing is built. Clickable preview: https://claude.ai/artifact/Wv47sdHaY87EGcE8FQebBs
+Status: design for the owner's review, 2026-12-25. Revised the same day after the owner's first answers. Nothing is built, and the build waits for the owner's word. Clickable preview: https://claude.ai/artifact/Wv47sdHaY87EGcE8FQebBs
 
 ## For you to review
 
 You can run tabs on any Linux computer you own. You pair it once with a link, as in T3 Code. No account is needed, and your pages never pass through our servers. You decided both on 2026-12-25: own computers first with our cloud and sign-in optional, and Tailscale only for now.
 
+**CloudChromium runs on both computers.** The other computer needs nothing else except Tailscale.
+
 **What you do**
 
-1. **On the other computer**, once:
+1. **On the other computer**, one of:
+   - It has a screen: install CloudChromium as usual, then Settings > Machines > **Let my other browsers use this computer**. It shows a pairing link.
+   - It has no screen, such as a server:
 
-   ```
-   $ curl -fsSL https://cloudchromium.w3dev.app/install.sh | sh
-   ```
+     ```
+     $ curl -fsSL https://cloudchromium.w3dev.app/install.sh | sh
+     ```
 
-   It installs one program, starts it, keeps it running after restarts and ends with a pairing link:
+     This installs CloudChromium, keeps it available after restarts and prints the link:
 
-   ```
-   Pairing with Studio Linux
-   Link   https://studio-linux.example.ts.net:8443/pair#K7QM4XPD.9f3c…
-   Code   K7QM-4XPD
-   Works once. Expires in 5 minutes.
-   ```
+     ```
+     Pairing with Studio Linux
+     Link   cloudchromium-pair:100.101.102.103:7843#K7QM4XPD.9f3c…
+     Code   K7QM-4XPD
+     Works once. Expires in 5 minutes.
+     ```
 
-   For a second browser later: `cloudchromium pair`.
+     For a second browser later: `cloudchromium pair`.
 2. **In your browser**: Settings > Machines > **Add a machine**, paste the link.
 3. **Check the name** and press **Pair**:
 
    > **Is this your computer?**
-   > **Studio Linux** · studio-linux.example.ts.net
+   > **Studio Linux** · 100.101.102.103
    > This browser will be able to open pages there, including sites only that computer can reach. Your sign-ins are not copied.
+   > [x] Let agents use this computer too
    > [ Not mine ] [ Pair ]
 4. **Right-click a tab > Move Tab to > Studio Linux.** It stays the same tab in your sidebar, as cloud tabs do today.
 
@@ -37,7 +42,7 @@ You can run tabs on any Linux computer you own. You pair it once with a link, as
 
 | Row | Shows | Buttons |
 | --- | --- | --- |
-| Each of your computers | Connected, Connecting, Asleep or offline, Needs an update, Removed there | Rename, Remove |
+| Each of your computers | Connected, Connecting, Asleep or offline, Needs an update, Removed there | Rename, Remove, switch "Let agents use this computer" |
 | Cloud computer | "Optional. Hosted by us, needs approval", or its state once set up | Set up |
 
 **When something is wrong**, it says what to do:
@@ -54,20 +59,31 @@ You can run tabs on any Linux computer you own. You pair it once with a link, as
 - **A paired browser has your full trust.** It can use every page and sign-in on that computer's Cloud Chromium, and reach other devices on that computer's network. Pair only your own browsers.
 - **All browsers paired with one computer share its tabs and sign-ins.** They are not separate users.
 - **Removing a browser ends its access at once**, but cannot undo what it already did. If your laptop is stolen, run `cloudchromium remove` on each paired computer.
-- **The computer's name becomes public.** Tailscale's HTTPS records it in a public certificate log. The setup says so and asks before turning it on.
 - **If you sign in to CloudChromium and turn on "Sync open tabs"**, the titles and addresses of these tabs sync like your other tabs. Without that, we receive nothing about them.
+- **Pages run in the background there**, without a window, with their own sign-ins. They do not use the profiles of a CloudChromium window that is open on that computer.
 - **Sign-ins are not copied.** You sign in again on that computer, as with cloud tabs today.
 
-**My choices; change any of them**
+**Agents on your other computers**
 
-1. **Linux first** (x64 and ARM). A Mac can use machines from day one, but cannot be one yet.
-2. **Google Chrome or Chromium must already be installed there**, and the setup tells you the command if not. A downloaded browser may lose its security sandbox on recent Ubuntu, and we never run without one.
-3. **Pairing lasts until you remove it**, or until a browser has not been used for 90 days. T3 Code uses 30.
-4. **HTTPS only.** T3 Code also allows plain HTTP on a home network. We do not.
-5. **Machines is its own page, not in Labs**, and works without turning on Cloud browsing.
-6. **Agents cannot use your machines in this version**, and the browser enforces that. It fits better after agents can click and type, and will follow your "full autonomy" rule.
+- You can say "do this on Studio Linux". The agent works in its own named Space **in your browser**, with the same quiet notice, Take over and Stop. Only the pages run on the other computer.
+- It has the same full autonomy as on this computer, with no approval questions.
+- It works from profiles where you switched agents on. Each computer also has its own switch, on when you pair and easy to turn off.
+- Agents can then also reach what that computer can reach, such as a development server or devices at home.
 
-**Not in this version:** Mac or Windows as a machine, SSH setup, scanning a QR code, phones, a list that follows your account, use without Tailscale.
+**Decided by the owner on 2026-12-25**
+
+1. The other computer runs Linux. Today that means x64, the only Linux build we make. You can connect from a Mac.
+2. It runs CloudChromium itself, not Google Chrome.
+3. A browser that has not been used for 30 days must pair again. Each use starts the 30 days anew.
+4. All paired browsers have full access and share that computer's tabs and sign-ins.
+5. Tailscale's IP addresses instead of its HTTPS names. This works, and is better: nothing about the computer becomes public, there is no HTTPS to turn on in Tailscale, and fewer steps can fail. The connection is still encrypted and tied to that one computer.
+6. Agents can use these computers.
+
+**Still open**
+
+- Should pages use the sign-ins of the CloudChromium **window** on that computer, when it has one? **Recommended: not in the first version.** The background way works on servers, and when the window is closed or nobody is signed in. Your pages there also cannot disturb someone who is using the window.
+
+**Not in this version:** Mac, Windows or ARM as the other computer, SSH setup, scanning a QR code, phones, a list that follows your account, use without Tailscale.
 
 ---
 
@@ -79,7 +95,8 @@ Paths: `cc/` = `chrome/browser/cloud_chrome/`, kept in `chromium/overlay/`; `cp/
 
 | Today | Consequence |
 | --- | --- |
-| The worker serves product requests on `127.0.0.1` behind a TLS gateway (`cp/serve.ts`, `cp/standalone-server.ts:277`) | Tailscale Serve is exactly such a gateway |
+| The worker serves product requests on `127.0.0.1` behind a TLS gateway (`cp/serve.ts`, `cp/standalone-server.ts:277`) | Paired mode listens on the Tailscale address with its own TLS (3.1) |
+| The hosted worker runs Google Chrome (`infra/boat/build-golden.ts:62`) | Paired mode runs the installed CloudChromium, without a window (3.6) |
 | Identity is a `LoginProvider` with `getSession` and `revokeSession`; the hosted one asks our launcher (`cp/auth/launcher-session-provider.ts`) | Add a provider that answers locally. The gateway, Spaces, leases and viewer stay |
 | The same listener serves the operator API (`/commands`, `/spaces`, `/stream`, `/recording`, `/artifacts`) with one fixed token | Must not be reachable through Tailscale (3.1) |
 | A viewer socket is checked about every 250 ms against its grant, lease and session (`cp/http-command-endpoint.ts:281`), but a removal made elsewhere never reaches that check | Removal must mark the session revoked there (3.5), and renewing must not end the session (3.4) |
@@ -99,11 +116,11 @@ Tried on 2026-12-25: `bun build --compile` of `cp/serve-entry.ts` gives one 84 M
 | Another device in the tailnet | Reach the address | Code and session needed; attempts limited (3.3) |
 | Someone with an old or leaked link | Open it | One use, 5 minutes |
 | Someone who gets a fresh link first | Pair as you | **Not prevented.** The terminal names each new browser, your own attempt then fails, and `remove` ends it |
-| The public internet, if Funnel is turned on for the port | Reach the address | Requests without Tailscale's identity header are refused (3.1) |
-| Another machine that later gets the same name | Answer in its place | The machine's key is checked before every session and every renewal (3.4). **What remains:** if the name changes hands during a session, up to 10 minutes of requests could reach the wrong machine |
-| Another user of the host computer | Reach the loopback port and forge the header | Still needs a code or session. Codes are made only through a private socket (3.2). Chrome has no open DevTools port (3.7) |
+| The home network or the public internet | Nothing | The service listens on the Tailscale address only, and Tailscale must know the caller (3.1) |
+| Another machine that gets the same address, or any network when Tailscale is off (100.x addresses are also used by some internet providers) | Answer in its place | Every connection is checked against the machine's own key before anything is sent (3.4) |
+| Another user of the host computer | Reach the port from the computer itself | Calls from the computer's own address are refused, except the self-test. Everything still needs a code or session. Codes are made only through a private socket (3.2). Chrome has no open DevTools port (3.7) |
 | A tailnet device that floods the machine | Send wrong codes or ask for challenges | Limits are per Tailscale login, so one login cannot block another (3.3). The same login still can block itself |
-| A web page running on the machine | Send requests to the loopback port | No cookies are used, no CORS is allowed, and a session is needed |
+| A web page running on the machine | Send requests to the port | Same refusal; no cookies are used, no CORS is allowed, and a session is needed |
 | Someone who copies the browser's data folder | Take the device key | Encrypted by the OS key store. On Linux without a keyring this is weak, as for passwords. `remove` ends it |
 | Root, or the same user, on either computer | Everything | Not defended |
 
@@ -111,51 +128,60 @@ Tried on 2026-12-25: `bun build --compile` of `cp/serve-entry.ts` gives one 84 M
 
 ### 3.1 What it serves
 
-- New mode `CLOUD_CHROME_IDENTITY=paired`. It refuses to start with launcher, account or OIDC settings, or when not on `127.0.0.1`.
-- An allowlist decides **before** anything else is routed: `GET /machine`, `GET /pair`, `POST /pair/redeem`, `POST /pair/challenge`, `POST /pair/session`, `POST /pair/leave`, `POST /viewer/session`, `POST /viewer/command`, `GET /viewer/ws`, and from `/product/*` only `spaces`, `runtime`, `control`, `control/view`, `commands`. All else is 404, the operator API included. The operator token is random, kept in memory and never printed.
-- **Every request needs `Tailscale-User-Login`.** Serve adds it and removes any the client sends. It is absent for Funnel traffic and for tagged client devices, so a tagged device cannot use a machine in this version; the refusal says that. The header is a check on the route, **not** proof of who may enter.
-- Requests carrying an `Origin` are refused, except `/viewer/ws` from `chrome-untrusted://cloud-tab`. `Host` must be the served name.
-- `/pair` is a small static page for people who open the link in another browser: "Paste this link in CloudChromium, Settings > Machines". It has no scripts and sets `Referrer-Policy: no-referrer`. The part after `#` never reaches the server.
+- New mode `CLOUD_CHROME_IDENTITY=paired`. It refuses to start with launcher, account or OIDC settings.
+- **Address:** it listens on this computer's Tailscale IPv4 address (100.64.0.0/10) only, port 7843 or the next free one, never on `0.0.0.0` or the home network. The address may appear late after a restart, so it waits and follows changes. The port is kept.
+- **Encryption:** TLS with a certificate the machine makes itself from its own key. The browser checks that key and no authority (3.4). Tailscale already encrypts between the computers; this adds that only the paired computer can answer.
+- **Caller:** for each connection it asks the local Tailscale service who has that address, as `tailscale whois` does. Unknown callers are refused. The answer gives the login or tag for the device list and the limits. It is **not** proof of who may enter. Tagged computers work too.
+- An allowlist decides **before** anything else is routed: `GET /machine`, `POST /pair/redeem`, `POST /pair/challenge`, `POST /pair/session`, `POST /pair/leave`, `POST /viewer/session`, `POST /viewer/command`, `GET /viewer/ws`, and from `/product/*` only `spaces`, `runtime`, `control`, `control/view`, `commands`. All else is 404, the operator API included. The operator token is random, kept in memory and never printed.
+- Requests carrying an `Origin` are refused, except `/viewer/ws` from `chrome-untrusted://cloud-tab`. `Host` must be the served address.
+
+Checked on 2026-12-25 on this machine: `whois` answers a user without rights, so no `sudo` is needed. **VERIFY (M1):** a firewall such as `ufw` on the machine lets the port through on the Tailscale interface.
+
+**Why not the alternatives:** Tailscale Serve needs HTTPS turned on for the tailnet, puts the computer's name in a public log, and may need `sudo`. Plain HTTP on the IP would do while Tailscale is on, but would send the session key to whoever answers when it is off.
 
 ### 3.2 The `cloudchromium` program
 
-One file from `bun build --compile`, for `linux-x64` and `linux-arm64`. The worker is a mode of it; the guardian script becomes a hidden subcommand and `SKILL.md` is embedded.
+One file from `bun build --compile` for `linux-x64`, **shipped inside the CloudChromium package**, so browser and helper always match. The worker is a mode of it; the guardian script becomes a hidden subcommand and `SKILL.md` is embedded. The switch in Settings > Machines runs the same commands and shows their result.
 
 | Command | Does |
 | --- | --- |
-| `setup` | Checks (3.6), installs the service, sets up Serve, then `pair` |
+| `setup` | Checks (3.6), installs the service, then `pair` |
 | `pair` | Makes a code, prints the link, waits and says which browser paired. Ctrl+C cancels the code |
 | `devices`, `remove <n>` | Lists browsers with name, Tailscale login, paired and last used; removes one, or `--all` |
-| `status` | Service, address, Chrome, version, and what to fix |
+| `status` | Service, address, version, and what to fix |
 | `serve` | Runs in the foreground, for systems without systemd |
 | `update`, `stop`, `uninstall` | `uninstall` keeps profiles unless `--delete-data`, which asks first |
 
 Commands talk to the service over `$XDG_RUNTIME_DIR/cloudchromium-machine/admin.sock` (directory 0700, socket 0600). No HTTP address can make a code or list devices.
 
-State is in `~/.local/state/cloudchromium-machine/` (0700): `machine.json` (id, key pair, name), `devices.json`, `state.json`, `profiles/`, `log`. Files are written to a temporary name and renamed. The service user must not be root, as today.
+State is in `~/.local/state/cloudchromium-machine/` (0700): `machine.json` (id, P-256 key, certificate, name, port), `devices.json`, `state.json`, `profiles/`, `log`. Files are written to a temporary name and renamed. The service user must not be root, as today.
 
 ### 3.3 The code
 
 - 8 characters from `ABCDEFGHJKMNPQRSTVWXYZ23456789`, about 39 bits, from the system random source. Shown as `XXXX-XXXX`; case and dashes are ignored on input.
 - Kept in memory only, as a hash. At most 3 open codes. A service restart drops them.
 - Redeemed once, atomically. Compared in constant time.
-- **Limits:** 10 wrong codes a minute per `Tailscale-User-Login`, and 100 a minute in total; then 429 until the minute ends. At most 500 guesses fit in a code's life, about 1 chance in a billion. Wrong tries do not burn a code. `/machine` and `/pair/challenge` allow 60 a minute per login, and at most 100 challenges are open at once.
-- The link is `https://<name>.<tailnet>.ts.net:<port>/pair#<code>.<machineId>`. With a typed address and code there is no `machineId`; the browser then shows the first 8 characters of the id and the terminal prints the same, to compare if wanted.
+- **Limits:** 10 wrong codes a minute per Tailscale login or tag, and 100 a minute in total; then 429 until the minute ends. At most 500 guesses fit in a code's life, about 1 chance in a billion. Wrong tries do not burn a code. `/machine` and `/pair/challenge` allow 60 a minute per login, and at most 100 challenges are open at once.
+- The link is `cloudchromium-pair:<ip>:<port>#<code>.<machineId>`. It is text to paste, not a web address: a normal browser would only show a certificate warning. With a typed address and code there is no `machineId`; the browser then shows the first 8 characters of the id and the terminal prints the same, to compare if wanted.
 
 ### 3.4 Pairing and sessions
 
-`machineId` is the base64url SHA-256 of the machine's public key. Both sides use Ed25519 (`crypto/keypair.h` in Chromium, WebCrypto in Bun). The machine reads its `origin` from Tailscale at start and every minute, never from a saved file, and signs nothing for another one. Otherwise whoever takes over an old name could relay the handshake. Signed text starts with a fixed label and holds every field below with its length, so no message can stand in for another.
+The machine has one P-256 key. Its TLS certificate is made from it, and `machineId` is the base64url SHA-256 of its public key. **The browser compares that key on every connection, before it sends a request.** A self-made certificate always raises a certificate error; the browser accepts exactly the one with the remembered key and refuses all others. So codes, sessions and pages never reach a different machine, and a relay in between cannot work.
 
-1. `GET /machine?nonce=N` → name, public key, protocol version, program version, and a signature over `machine-v1 | origin | N`. The browser checks the signature, that the id matches the link, and the version. **Only then** does it show the name, and only after **Pair** does it send the code.
-2. `POST /pair/redeem {code, devicePublicKey, deviceName, signature}`, signed over `redeem-v1 | origin | machineId | hash(code) | devicePublicKey | deviceName`. → `{deviceId}`. If the reply is lost, the same key and code within the code's life give the same `deviceId`.
-3. `POST /pair/challenge {deviceId, nonce}` → `{challenge}`, one use, 30 seconds, with the machine's signature over `challenge-v1 | origin | nonce | challenge`. The browser checks it against the remembered key; a mismatch stops here with the "not the computer" text.
-4. `POST /pair/session {deviceId, challenge, signature}`, signed over `session-v1 | origin | machineId | challenge`. → a random 256-bit bearer, valid for 10 minutes.
+The browser has its own Ed25519 key per machine. What it signs starts with a fixed label and holds every field with its length.
 
-The bearer lives in memory on both sides, hashed on the machine, and is what `getSession` checks. **Renewing extends the same session:** every 5 minutes the browser runs steps 3 and 4 again, sending its current bearer, and the machine moves the end time forward. The bearer stays the same, so open pictures and the records that prevent a command from running twice carry on. **VERIFY (M1):** the gateway and the live dispatch must use the new end time, not one saved at the start.
+1. `GET /machine` → name, protocol version, program version. The key must match the link. **Only then** does the browser show the name, and only after **Pair** does it send the code. With a typed address and code, this first key is shown as described in 3.3 and then remembered.
+2. `POST /pair/redeem {code, devicePublicKey, deviceName, signature}`, signed over `redeem-v1 | machineId | hash(code) | devicePublicKey | deviceName`. → `{deviceId}`. If the reply is lost, the same key and code within the code's life give the same `deviceId`.
+3. `POST /pair/challenge {deviceId}` → `{challenge}`, one use, 30 seconds.
+4. `POST /pair/session {deviceId, challenge, signature}`, signed over `session-v1 | machineId | challenge`. → a random 256-bit bearer, valid for 1 hour.
+
+The bearer lives in memory on both sides, hashed on the machine, and is what `getSession` checks. **Renewing extends the same session:** before the hour ends the browser runs steps 3 and 4 again, sending its current bearer, and the machine moves the end time forward. The bearer stays the same, so open pictures and the records that prevent a command from running twice carry on. **VERIFY (M1):** the gateway and the live dispatch must use the new end time, not one saved at the start.
 
 After sleep or a service restart the bearer is unknown. The worker answers that with 403 `NOT_AUTHORIZED`, not 401 (`cp/auth/product-gateway.ts:499`). On that answer from `/product/spaces` the browser drops the bearer and signs in again, once. A command whose answer was lost is not repeated under a new session, or a page could open twice.
 
-An unknown and a removed device get the same `DEVICE_REMOVED` answer, signed over the challenge nonce. The browser shows "Removed there" only for a valid signature, and keeps the machine and its key until the person removes it.
+An unknown, removed or expired device gets `DEVICE_REMOVED`. The browser keeps the machine in its list until the person removes it. A device expires 30 days after its last session, and every new session starts the 30 days again.
+
+**VERIFY (M1):** making the certificate in the compiled program without `openssl`. **VERIFY (B1):** the key check for requests and for the viewer socket. Chromium passes certificate errors for both to an observer in the browser process (`services/network/public/mojom/url_loader_network_service_observer.mojom:119`, `services/network/websocket.cc:523`).
 
 `subjectId` is `own:<machineId>` for every device, and paired mode sets the worker's own principal to the same value; with today's default the list of Spaces would be empty. If `machine.json` is missing while `state.json` exists, the service refuses to start and says how to restore or reset, because a new key would lock out the saved state. With one shared subject, ownership and leases work as they do for several browsers of one hosted account. **VERIFY (M1):** two browsers using different tabs of the same Space at once.
 
@@ -169,22 +195,22 @@ If the machine is offline when removed in the browser, the browser forgets the k
 
 ### 3.6 Setup
 
-`install.sh` picks the file for the processor, downloads it and its checksum from the GitHub release over HTTPS, compares them, puts it in `~/.local/bin` and runs `setup`. It never asks for root itself. The checksum catches a broken download, not a compromised release; say so in the docs. Signing is a separate decision.
+`install.sh` is for computers without a screen. It downloads the CloudChromium Linux package and its checksum from the GitHub release, compares them, unpacks into `~/.local/share/cloudchromium`, links `~/.local/bin/cloudchromium` and runs `setup`. The package was 292 MB in v2026-12-17. The checksum catches a broken download, not a compromised release; say so in the docs. Signing is a separate decision.
 
 `setup` checks in this order, fixes nothing silently, and can be run again safely:
 
-1. Linux with systemd, `flock`, not root.
-2. Chrome or Chromium that starts headless **with its sandbox**. Snap builds are refused, as they cannot use our profile folder. Otherwise it prints the install command.
-3. Tailscale installed and signed in. Otherwise prints the command.
-4. MagicDNS and HTTPS on. Otherwise explains the public log, asks, and shows Tailscale's own consent link.
-5. A free port: 8443, then 8444 to 8450. It reads `tailscale serve status --json` and **never replaces an existing entry**, ours by exact target excepted.
-6. `tailscale serve --bg --https=<port> http://127.0.0.1:<local port>`. If refused for lack of rights, it prints the one `sudo` command and waits. **VERIFY (M3):** which rights Linux needs; the docs say forwarding a port needs none.
-7. A systemd user service with restart on failure, and `loginctl enable-linger` so that it runs before anyone signs in. If linger is refused, it prints the command.
-8. A test through the real `https://` address, not loopback, before showing any link. On a tagged computer the test itself carries no Tailscale login, so there the "tagged device" refusal counts as success.
+1. Linux x64 with systemd, `flock`, not root.
+2. CloudChromium starts without a window **with its sandbox on**. Missing system libraries are named with the install command. Recent Ubuntu blocks the sandbox of browsers it does not know. There, setup shows one `sudo` command that installs a small AppArmor profile for our path, as our build machines already do (`infra/ci/hosted-worker.apparmor`). We never run without the sandbox.
+3. Tailscale installed, signed in and on. Otherwise prints the command.
+4. A free port, from 7843 up.
+5. A systemd user service with restart on failure, and `loginctl enable-linger` so that it runs before anyone signs in. If linger is refused, it prints the command.
+6. A test through the real Tailscale address, limited to `GET /machine`, before showing any link.
 
-`status` runs the same checks. It also warns when Funnel is on for the port.
+**VERIFY (M2), before the rest of M:** the worker has so far run Google Chrome in production. Run its test suite and a live picture with the packaged CloudChromium without a window. The background copy uses its own profiles, starts with cloud browsing, sync and local agent access off, and must not show or join a window that is open on that computer.
 
-`update` downloads the newest release, checks it, swaps the file by rename, restarts, and puts the old file back if the health check fails. Nothing updates by itself in this version.
+`status` runs the same checks.
+
+`update` downloads the newest package, checks it, swaps the folder by rename, restarts, and puts the old file back if the health check fails. Nothing updates by itself in this version.
 
 ### 3.7 Chrome on a shared computer
 
@@ -202,9 +228,11 @@ New `cc/machines/`:
 | `MachinePairing` | Parses a link, runs section 3.4 steps 1 and 2. Cancellable |
 | `PairedCredentials` | Steps 3 and 4; hands out origin and bearer |
 
-Accepted origins: `https`, host ending in `.ts.net`, any port, no credentials or path. Pasted links with anything else are refused with "This is not a pairing link". Redirects are refused.
+Accepted addresses: an IPv4 address in 100.64.0.0/10 with a port. Anything else is refused with "This is not a pairing link". If Tailscale is off on this computer, the browser says so instead of trying.
 
-Requests use the system network context with `disable_secure_dns`, since a chosen DNS provider does not know `.ts.net` names. The viewer socket goes the same way (4.4).
+Requests use a separate network context for machines: no cookies, no disk cache, no proxy, no redirects, and the key check from 3.4 on every connection. The viewer socket goes the same way (4.4). An IP address needs no name lookup, so secure DNS plays no part.
+
+If a machine's Tailscale address changes, the person pastes a new link; the browser recognizes the key and updates the entry instead of adding a second one.
 
 ### 4.2 One session per machine
 
@@ -220,20 +248,32 @@ Requests use the system network context with `disable_secure_dns`, since a chose
 - Closing leftover pages compares machine **and** Space, since every worker uses the same Space name.
 - **Menu:** with exactly one target, one item: "Move Tab to Studio Linux", or today's "Move tab to Cloud". With more, "Move Tab to" with a submenu; offline machines are greyed with the reason. Shown when a machine is paired or Cloud browsing is on.
 - **The Cloud browsing switch** also gates the tab page (`cloud_tab_ui.cc:28`), `CanMove`, `Continue` and `Restore` (`cloud_tab_helper.cc:282, 1061, 1185`), pages opened by a page (`cloud_tab_service.cc:207`), the status page and the sidebar button. Each becomes "Cloud browsing is on, or this tab's machine is paired".
-- **Agents:** no machine items in agent windows, and agent commands on a tab that shows a machine are refused with "This tab runs on another computer". Without this, an agent handed such a tab could steer it through `page.goto`.
 - Tab chip and bubble name the machine: "This page is running on Studio Linux".
 - Moving a `localhost` or private address stays disabled, because it means something else over there. Typing one in a tab that already runs on your own machine must open it **there**, which is useful for a development server. Today it silently opens here. Split `CanMove` into "may be moved" and "may be opened on this machine", and use the second in `TakeNavigation` and `CreateAgain`. The hosted computer keeps today's rule.
 - Removing a machine turns its tabs into the existing card, with only "Open on this computer".
 
 ### 4.4 The live picture
 
-For own machines the **browser process** opens `/viewer/ws` and passes frames and input between it and the page over Mojo. It sends `Origin: chrome-untrusted://cloud-tab` and turns secure DNS off, as in 4.1. The page's CSP and permissions stay as they are, and the page never learns the machine's address or ticket. Queues are bounded: when the page falls behind, old frames are dropped, never input. The hosted computer keeps its socket in the page.
+For own machines the **browser process** opens `/viewer/ws` and passes frames and input between it and the page over Mojo. It sends `Origin: chrome-untrusted://cloud-tab` and checks the machine's key, as in 4.1. The page's CSP and permissions stay as they are, and the page never learns the machine's address or ticket. Queues are bounded: when the page falls behind, old frames are dropped, never input. The hosted computer keeps its socket in the page.
 
 **VERIFY (B1), first:** a socket from the browser process passes the local network check, and speed is close to the direct one (compare time from input to picture over the same link).
 
-### 4.5 Settings page
+### 4.5 Agents on a machine
 
-`chrome://settings/machines`, top level, in every normal profile; not in Incognito or Guest. New `cloud_machines_handler.{h,cc}` and `machines_page/`, built like the Labs page. Pages held by an agent get no answer, as in the local agent handler. The input is `type=text`, not saved by autofill. The code is dropped from memory after use and never logged.
+- **Path:** agent program → this browser → machine, never directly. The agent gets no address, code or session. The machine sees only the paired browser.
+- **Choosing:** a new tool lists the computers an agent may use, by name and state. `task.create` takes an optional `computer`. The task's Space is made in this browser as today, and its tabs are tabs on that machine. One Space uses one computer.
+- **Commands:** the worker already knows `page.goto`, `snapshot`, `click`, `fill`, `evaluate`, `screenshot` and more (`packages/contracts`). The local agent service sends the task's commands through that machine's `CloudSession` instead of the page runtime, and gives results in the same form. **VERIFY (A):** a table of every local agent command against the worker's, with differences in element references and errors.
+- **Rules:** the same as on this computer, decided in this browser before anything is sent: full autonomy, only the task's own tabs, Take over, Stop, quiet notices. Stop also cancels commands waiting on the machine. What this browser's own code checks in a local page must be checked on the result from the machine; where that is not possible, the build says so before it ships.
+- **Passwords:** as in the click-and-type design, from this browser's password manager first, else a field the agent never sees. The secret goes to the machine in a separate command, only for the site it belongs to, and is left out of results, logs and pictures given to the agent. The worker must check the site itself at the moment of filling.
+- **Handing over:** a person can also give an agent a tab that already runs on a machine. Today such a tab would half work: `page.goto` reaches the machine while clicks would land on our own page. Until this part is built, agent commands on such tabs are refused.
+- **Switches:** the profile's agent switch and the machine's switch must both be on. Turning either off stops the running tasks there.
+- **Sign-ins:** all of the machine's tabs share one set, so an agent there can use every sign-in made on that computer. The switch's text says so.
+
+This follows the click-and-type build and its final rules. The current text of `../01-agent-actions/DESIGN.md` still asks for approvals, which the owner has since rejected.
+
+### 4.6 Settings page
+
+`chrome://settings/machines`, top level, in every normal profile; not in Incognito or Guest. New `cloud_machines_handler.{h,cc}` and `machines_page/`, built like the Labs page. It has two parts: computers this browser uses, and, on Linux, **Let my other browsers use this computer** with the link, the paired browsers and Remove. Pages held by an agent get no answer, as in the local agent handler. The input is `type=text`, not saved by autofill. The code is dropped from memory after use and never logged.
 
 Labs keeps its Cloud browsing switch for the hosted computer; "Set up" links to it. The status page lists each machine's state with addresses shortened as today.
 
@@ -243,13 +283,14 @@ Labs keeps its Cloud browsing switch for the hosted computer; "Set up" links to 
 
 ## 6. Tests
 
-- **Machine, unit:** code life, single use under 50 parallel tries, limits, lost reply, every signature with one field changed, replayed challenge, restart, 90 days, damaged `devices.json` (refuses to start, does not start empty).
+- **Machine, unit:** code life, single use under 50 parallel tries, limits, lost reply, every signature with one field changed, replayed challenge, restart, 30 days, damaged `devices.json` (refuses to start, does not start empty).
 - **Shared computer:** as a second user, no listening port of the service or Chrome gives anything without a session.
 - **Exposure:** walk **every** path the server knows, with and without the operator token and the Tailscale header; only the allowlist answers.
 - **Removal:** with a live picture and a running command; socket closed and next command refused within a second.
-- **Browser:** link parsing, wrong key, wrong version, expired, offline, two machines at once, old bindings, account change leaving own tabs alone, Cloud browsing off, a typed `localhost` opening there, agent refused, no request to us. Two flows run **without** `--disable-features=LocalNetworkAccessChecks`, which the Sway test script sets and which would hide a blocked socket.
+- **Browser:** link parsing, wrong key, wrong version, expired, offline, two machines at once, old bindings, account change leaving own tabs alone, Cloud browsing off, a typed `localhost` opening there, no request to us, Tailscale off with another server at the same address. Two flows run **without** `--disable-features=LocalNetworkAccessChecks`, which the Sway test script sets and which would hide a blocked socket.
+- **Agents:** a whole task on a machine, Take over, Stop during a command, both switches, a secret that appears in no result or log, two tasks on two computers.
 - **Setup:** in throwaway containers with a fake `tailscale` for each failing check and an occupied port; run twice; uninstall.
-- **End to end on this Linux machine:** real Tailscale and a throwaway user or state folder; the real browser in a private Sway; pair, move a tab, type, restart the service, remove. Existing Serve entries must be identical before and after (port 7443 is in use here). Then a second computer, if the owner offers one.
+- **End to end on this Linux machine:** real Tailscale and a throwaway user or state folder; the real browser in a private Sway; pair, move a tab, type, restart the service, remove. The machine refuses calls from its own address, so this run needs a second Tailscale address: a container with its own Tailscale sign-in, or a second computer. The owner must provide either. Tailscale's settings here must be identical before and after.
 
 ## 7. Work packages
 
@@ -258,11 +299,12 @@ Run as Claude workflows on `main`: Sonnet builds, Opus reviews and checks fixes.
 | | Package | Owns | After |
 |---|---|---|---|
 | M1 | Pairing store, provider, allowlist, removal, DevTools pipe | `services/control-plane` | |
-| M2 | The `cloudchromium` program, one-file build, admin socket | new `apps/machine`, `infra/machine` | M1 |
-| M3 | `install.sh`, `setup`, `update`, release files | `apps/machine`, `apps/site`, `release.yml` | M2 |
+| M2 | CloudChromium as the worker's browser, the `cloudchromium` program, admin socket | new `apps/machine`, `infra/machine` | M1 |
+| M3 | `install.sh`, `setup`, `update`, program inside the Linux package | `apps/machine`, `apps/site`, `release.yml` | M2 |
 | B1 | Registry, pairing, credentials, `CloudSessions`, viewer socket | `cc/machines`, `cc/cloud_tabs/cloud_session*` | M1 wire format |
-| B2 | Bindings, menu, chip, switch, local addresses, agent refusal | `cc/cloud_tabs`, patches | B1 |
+| B2 | Bindings, menu, chip, switch, local addresses, refusing agents until A | `cc/cloud_tabs`, patches | B1 |
 | B3 | Machines page, status, texts | settings, `cc/status` | B1 |
+| A | Agents on a machine (4.5) | `cc/local_agent`, `apps/cli/src/mcp` | B2, M1, click-and-type build |
 | V | Security review, then the real run of section 6 | | all |
 
 - M1 fixes the wire format first, with test vectors in `packages/contracts` that both the TypeScript and the C++ tests read.
@@ -272,6 +314,6 @@ Run as Claude workflows on `main`: Sonnet builds, Opus reviews and checks fixes.
 
 ## 8. Sources
 
-T3 Code: DeepWiki on `pingdotgg/t3code`, an AI-written summary, not checked against its source. Tailscale: the pages on Serve and enabling HTTPS, read 2026-12-25. Tailscale's pages do not mention WebSockets; **VERIFY (M1)**, before other work depends on them: the viewer socket through Serve, and that Serve sets the login header and removes a forged one.
+T3 Code: DeepWiki on `pingdotgg/t3code`, an AI-written summary, not checked against its source. Tailscale: its pages on Serve and HTTPS, read 2026-12-25, and `tailscale whois` run on this machine.
 
-Reviewed on 2026-12-25 by a separate agent against the code; its 12 findings are worked in.
+Reviewed on 2026-12-25 by a separate agent against the code; its 12 findings are worked in. The change to IP addresses, CloudChromium on both sides and agents came after that review and **has not been reviewed yet**.
