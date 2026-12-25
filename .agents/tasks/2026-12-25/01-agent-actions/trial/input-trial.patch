@@ -1,0 +1,863 @@
+Throwaway try-out for step 0 of ../DESIGN.md (2026-12-25): real input in a
+Space window that is not on screen. Never ship it.
+
+Apply in the Chromium checkout:  git apply -p1 <this file>
+Build:  autoninja -C out/Release browser_tests
+Run, with --ozone-platform=x11 under "xvfb-run" plus openbox, or
+--ozone-platform=wayland under a private headless sway (own XDG_RUNTIME_DIR,
+WAYLAND_DISPLAY given as an absolute path, because the test replaces
+XDG_RUNTIME_DIR):
+  out/Release/browser_tests --no-sandbox --gtest_filter='InputTrial*' \
+    --test-launcher-jobs=1 --test-launcher-retry-limit=0 \
+    --test-launcher-timeout=600000 --ui-test-action-max-timeout=60000 \
+    --ui-test-action-timeout=45000 --test-launcher-print-test-stdio=always
+TRIAL_TYPER=xdotool|wtype  for InputTrialPerson.*
+TRIAL_IDLE=1               control run of InputTrialPerson without the agent
+TRIAL_SHOTS=<dir>          window list (X11) or grim picture (Wayland) at popups
+Results are the "TRIAL|window|route|mode|case|value" lines. Route B = events
+sent by the browser process, R = upstream's actor ToolExecutor in the renderer.
+
+--- a/chrome/browser/cloud_chrome/BUILD.gn
++++ b/chrome/browser/cloud_chrome/BUILD.gn
+@@ -988,6 +988,7 @@
+         "update/cloud_update_browsertest.cc",
+         "local_agent/local_agent_browsertest.cc",
+         "local_agent/local_agent_browsertest_base.h",
++        "local_agent/input_trial_browsertest.cc",
+         "//chrome/browser/ui/views/cloud_chrome/agent_notice_browsertest.cc",
+       ]
+     }
+@@ -1010,6 +1011,9 @@
+       "//chrome/browser/ui:accelerator_utils_headers",
+       "//components/safe_browsing/core/browser/sync:sync",
+       "//chrome/test/base:profile_lifecycle_test_utils",
++      "//chrome/common:mojo_bindings",
++      "//components/actor/core:task_id",
++      "//third_party/blink/public:blink_headers",
+       ":account",
+       ":agent_control",
+       ":analytics",
+--- /dev/null
++++ b/chrome/browser/cloud_chrome/local_agent/input_trial_browsertest.cc
+@@ -0,0 +1,821 @@
++// Throwaway try-out: does real input work in a Space window that is not on
++// screen? Not for release. Prints "TRIAL|..." lines; it asserts almost nothing.
++
++#include <cstdio>
++
++#include "base/environment.h"
++#include "base/process/launch.h"
++#include "base/process/process.h"
++#include "base/test/scoped_feature_list.h"
++#include "chrome/browser/cloud_chrome/local_agent/local_agent_browsertest_base.h"
++#include "chrome/common/actor.mojom.h"
++#include "chrome/common/chrome_features.h"
++#include "chrome/common/chrome_render_frame.mojom.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "components/actor/core/task_id.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/render_widget_host.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/test/scoped_page_focus_override.h"
++#include "content/public/test/test_navigation_observer.h"
++#include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
++#include "third_party/blink/public/common/input/web_input_event.h"
++#include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
++#include "ui/compositor/compositor.h"
++#include "ui/compositor/layer.h"
++#include "ui/events/keycodes/dom/dom_key.h"
++#include "ui/views/widget/widget.h"
++
++namespace cloud_chrome::local_agent {
++namespace {
++
++constexpr char kHead[] = R"(<!doctype html><meta charset=utf-8><style>
++body{margin:0;font:13px sans-serif;width:900px;height:3200px}
++.a{position:absolute;margin:0;width:180px;height:24px;box-sizing:border-box}
++#ta,#ce{height:40px;border:1px solid #888}
++#hmi,#jmi,#fl{display:none;position:absolute;top:24px;left:0;width:180px;height:24px;background:#ddd}
++#hm:hover #hmi{display:block}
++#hm,#jm{background:#eee}
++#sc{overflow:auto;height:80px;border:1px solid #888}
++iframe{position:absolute;width:300px;height:60px;border:0}
++</style>)";
++
++constexpr char kBody[] = R"(
++<button id=btn class=a style="left:10px;top:10px">Button</button>
++<input id=in class=a style="left:10px;top:44px">
++<textarea id=ta class=a style="left:10px;top:78px"></textarea>
++<div id=ce contenteditable class=a style="left:10px;top:128px"></div>
++<form id=fo><input id=f1 class=a style="left:10px;top:178px"></form>
++<input id=t1 class=a style="left:10px;top:212px"><input id=t2 class=a style="left:10px;top:246px">
++<select id=sel class=a style="left:10px;top:280px"><option value=a>Apple<option value=b>Banana<option value=c>Cherry</select>
++<input id=date type=date class=a style="left:10px;top:314px">
++<input id=v class=a style="left:10px;top:348px">
++<input id=r class=a style="left:10px;top:382px">
++<div id=hm class=a style="left:220px;top:10px">CSS menu<div id=hmi>Item</div></div>
++<div id=jm class=a style="left:220px;top:80px">JS menu<div id=jmi>Item</div></div>
++<div class=a style="left:220px;top:150px"><input id=fm class=a style="position:static"><div id=fl>Choice</div></div>
++<div id=sc class=a style="left:220px;top:220px"><div style="height:900px">scroller</div></div>
++<button id=low class=a style="left:10px;top:1500px">Low</button>
++<iframe id=fsame style="left:420px;top:10px"></iframe>
++<iframe id=fcross style="left:420px;top:90px"></iframe>
++<script>
++window.L = [];
++const log = s => L.push(s);
++const ua = () => navigator.userActivation.isActive ? 'act' : 'noact';
++for (const t of ['mousedown','mouseup','click','keydown','input','change'])
++  addEventListener(t, e => log(`${t}:${e.target.id}:${e.isTrusted?'T':'U'}:${ua()}`), true);
++for (const t of ['focus','blur'])
++  addEventListener(t, e => log(`${t}:${e.target.id || (e.target === window ? 'window' : '?')}`), true);
++fo.onsubmit = e => { e.preventDefault(); log('submit'); };
++v.onblur = () => { window.validated = v.value === '' ? 'empty' : 'ok'; };
++jm.onmouseenter = () => jmi.style.display = 'block';
++jm.onmouseleave = () => jmi.style.display = 'none';
++fm.onfocus = () => fl.style.display = 'block';
++fm.onblur = () => setTimeout(() => fl.style.display = 'none', 200);
++fl.onmousedown = e => { log('picked'); };
++// As React does: the instance remembers what script last set, and only a value
++// that differs from it at an input event counts as typed by the person.
++const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
++let tracked = '';
++window.state = '';
++Object.defineProperty(r, 'value', {configurable: true,
++  get() { return desc.get.call(this); },
++  set(x) { tracked = '' + x; desc.set.call(this, x); }});
++r.addEventListener('input', () => {
++  if (r.value !== tracked) { tracked = r.value; state = r.value; }
++  r.value = state;
++});
++fsame.src = '/frame';
++fcross.src = `http://b.test:${location.port}/frame`;
++window.raf = 0;
++(function f() { ++raf; requestAnimationFrame(f); })();
++</script>)";
++
++constexpr char kFrame[] = R"(<!doctype html><style>body{margin:0}
++input{position:absolute;left:10px;top:10px;width:200px;height:24px}</style>
++<input id=fin><script>window.L=[];for(const t of ['click','input','focus'])
++addEventListener(t,e=>L.push(`${t}:${e.isTrusted?'T':'U'}`),true);</script>)";
++
++constexpr char kPerson[] = R"(<!doctype html><textarea id=p autofocus
++style="width:600px;height:200px"></textarea><script>window.B=0;
++addEventListener('blur',e=>++B,true);p.focus();</script>)";
++
++std::unique_ptr<net::test_server::HttpResponse> ServeTrial(
++    const net::test_server::HttpRequest& request) {
++  auto response = std::make_unique<net::test_server::BasicHttpResponse>();
++  response->set_content_type("text/html");
++  if (request.relative_url == "/trial") {
++    response->set_content(std::string(kHead) + kBody);
++  } else if (request.relative_url == "/frame") {
++    response->set_content(kFrame);
++  } else if (request.relative_url == "/person") {
++    response->set_content(kPerson);
++  } else {
++    return nullptr;
++  }
++  return response;
++}
++
++void Pause(int ms) {
++  base::RunLoop loop(base::RunLoop::Type::kNestableTasksAllowed);
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE, loop.QuitClosure(), base::Milliseconds(ms));
++  loop.Run();
++}
++
++enum class Route { kBrowser, kRenderer };
++
++class InputTrial : public LocalAgentBrowserTest {
++ public:
++  void SetUpOnMainThread() override {
++    LocalAgentBrowserTest::SetUpOnMainThread();
++    pages_.RegisterRequestHandler(base::BindRepeating(&ServeTrial));
++    ASSERT_TRUE(pages_.Start());
++  }
++
++ protected:
++  enum class Window { kFront, kNeverShown, kShownThenHidden };
++
++  void Say(const std::string& what, const std::string& value) {
++    printf("TRIAL|%s|%s|%s\n", tag_.c_str(), what.c_str(), value.c_str());
++    fflush(stdout);
++  }
++
++  content::WebContents* page() { return contents_; }
++  content::RenderFrameHost* Main() { return page()->GetPrimaryMainFrame(); }
++  content::RenderFrameHost* Frame(const std::string& which) {
++    content::RenderFrameHost* found = nullptr;
++    Main()->ForEachRenderFrameHost([&](content::RenderFrameHost* rfh) {
++      if (rfh == Main()) return;
++      const bool cross = rfh->GetLastCommittedURL().host() == "b.test";
++      if (cross == (which == "cross")) found = rfh;
++    });
++    return found;
++  }
++
++  std::string Eval(const std::string& js,
++                   content::RenderFrameHost* rfh = nullptr) {
++    auto result = content::EvalJs(rfh ? rfh : Main(),
++                                  "String((() => { return " + js + " })())",
++                                  content::EXECUTE_SCRIPT_NO_USER_GESTURE);
++    return result.is_ok() ? result.ExtractString() : std::string("<err>");
++  }
++  int Count(const std::string& prefix) {
++    int n = 0;
++    base::StringToInt(
++        Eval("L.filter(x => x.startsWith('" + prefix + "')).length"), &n);
++    return n;
++  }
++  std::string First(const std::string& prefix) {
++    return Eval("L.find(x => x.startsWith('" + prefix + "')) || 'NONE'");
++  }
++
++  gfx::Point Center(const std::string& selector,
++                    content::RenderFrameHost* rfh = nullptr) {
++    int x = 0, y = 0;
++    const std::string rect =
++        "document.querySelector('" + selector + "').getBoundingClientRect()";
++    base::StringToInt(
++        Eval("Math.round(" + rect + ".x + " + rect + ".width/2)", rfh), &x);
++    base::StringToInt(
++        Eval("Math.round(" + rect + ".y + " + rect + ".height/2)", rfh), &y);
++    return gfx::Point(x, y);
++  }
++  gfx::Point FrameOrigin(const std::string& id) {
++    int x = 0, y = 0;
++    base::StringToInt(Eval(id + ".getBoundingClientRect().x"), &x);
++    base::StringToInt(Eval(id + ".getBoundingClientRect().y"), &y);
++    return gfx::Point(x, y);
++  }
++
++  // Renderer route: upstream's tool executor, which sends real events through
++  // WebWidget::HandleInputEvent.
++  std::string Invoke(content::RenderFrameHost* rfh,
++                     actor::mojom::ToolActionPtr action,
++                     actor::mojom::ToolTargetPtr target) {
++    mojo::AssociatedRemote<chrome::mojom::ChromeRenderFrame> remote;
++    rfh->GetRemoteAssociatedInterfaces()->GetInterface(&remote);
++    auto request = actor::mojom::ToolInvocation::New();
++    request->task_id = actor::TaskId(1);
++    request->action = std::move(action);
++    request->target = std::move(target);
++    base::test::TestFuture<actor::mojom::ActionResultPtr> done;
++    remote->InvokeTool(std::move(request), done.GetCallback());
++    const base::TimeTicks end = base::TimeTicks::Now() + base::Seconds(8);
++    while (!done.IsReady() && base::TimeTicks::Now() < end) Pause(10);
++    if (!done.IsReady()) return "NO-ANSWER";
++    auto result = done.Take();
++    if (result->code == actor::mojom::ActionResultCode::kOk) return "ok";
++    return "code" + base::NumberToString(static_cast<int>(result->code)) + " " +
++           result->message.substr(0, 90);
++  }
++  static actor::mojom::ToolTargetPtr At(const gfx::Point& p) {
++    return actor::mojom::ToolTarget::NewCoordinateDip(p);
++  }
++  static actor::mojom::ToolActionPtr ClickAction() {
++    auto a = actor::mojom::ClickAction::New();
++    a->type = actor::mojom::ClickType::kLeft;
++    a->count = actor::mojom::ClickCount::kSingle;
++    return actor::mojom::ToolAction::NewClick(std::move(a));
++  }
++  static actor::mojom::ToolActionPtr TypeAction(const std::string& text,
++                                                bool enter) {
++    auto a = actor::mojom::TypeAction::New();
++    a->mode = actor::mojom::TypeAction::Mode::kDeleteExisting;
++    a->text = text;
++    a->follow_by_enter = enter;
++    return actor::mojom::ToolAction::NewType(std::move(a));
++  }
++
++  // `frame` is "", "same" or "cross". Coordinates are those of that frame.
++  void Click(const std::string& selector, const std::string& frame = "") {
++    if (awake_) Wake(true);
++    content::RenderFrameHost* rfh = frame.empty() ? Main() : Frame(frame);
++    if (!rfh) {
++      Say("note", "no frame " + frame);
++      return;
++    }
++    gfx::Point p = Center(selector, rfh);
++    // Main-widget coordinates, which the browser route and same-process
++    // frames use.
++    gfx::Point in_main = p;
++    if (!frame.empty()) {
++      in_main += FrameOrigin("f" + frame).OffsetFromOrigin();
++    }
++    if (route_ == Route::kBrowser) {
++      content::SimulateMouseEvent(
++          page(), blink::WebInputEvent::Type::kMouseMove, in_main);
++      Pause(20);
++      content::SimulateMouseClickAt(page(), 0,
++                                    blink::WebMouseEvent::Button::kLeft,
++                                    in_main);
++    } else {
++      const std::string r = Invoke(frame == "cross" ? rfh : Main(),
++                                   ClickAction(),
++                                   At(frame == "cross" ? p : in_main));
++      if (r != "ok") Say("tool click " + selector, r);
++    }
++    Pause(120);
++  }
++
++  void Hover(const std::string& selector) {
++    if (awake_) Wake(true);
++    const gfx::Point p = Center(selector);
++    if (route_ == Route::kBrowser) {
++      content::SimulateMouseEvent(page(),
++                                  blink::WebInputEvent::Type::kMouseMove, p);
++    } else {
++      const std::string r = Invoke(
++          Main(),
++          actor::mojom::ToolAction::NewMouseMove(
++              actor::mojom::MouseMoveAction::New()),
++          At(p));
++      if (r != "ok") Say("tool move " + selector, r);
++    }
++    Pause(200);
++  }
++
++  // Types into what `selector` names, clicking it first.
++  void Type(const std::string& selector,
++            const std::string& text,
++            const std::string& frame = "",
++            bool enter = false) {
++    if (route_ == Route::kBrowser) {
++      Click(selector, frame);
++      for (char c : text) {
++        content::SimulateCharTyped(page(), c);
++      }
++      if (enter) Key(ui::DomKey::ENTER, ui::DomCode::ENTER, ui::VKEY_RETURN);
++    } else {
++      content::RenderFrameHost* rfh = frame.empty() ? Main() : Frame(frame);
++      if (!rfh) return;
++      gfx::Point p = Center(selector, rfh);
++      if (frame == "same") p += FrameOrigin("fsame").OffsetFromOrigin();
++      const std::string r = Invoke(frame == "cross" ? rfh : Main(),
++                                   TypeAction(text, enter), At(p));
++      if (r != "ok") Say("tool type " + selector, r);
++    }
++    Pause(200);
++  }
++
++  // Keys have no upstream tool; always the browser route.
++  void Key(ui::DomKey key, ui::DomCode code, ui::KeyboardCode vkey) {
++    if (awake_) Wake(true);
++    content::SimulateKeyPress(page(), key, code, vkey, false, false, false,
++                              false);
++    Pause(80);
++  }
++
++  bool Load() {
++    content::TestNavigationObserver observer(page());
++    page()->GetController().LoadURL(pages_.GetURL("a.test", "/trial"),
++                                    content::Referrer(),
++                                    ui::PAGE_TRANSITION_TYPED, std::string());
++    observer.Wait();
++    const base::TimeTicks end = base::TimeTicks::Now() + base::Seconds(8);
++    while (base::TimeTicks::Now() < end &&
++           !(Frame("same") && Frame("cross") &&
++             Eval("document.readyState", Frame("cross")) == "complete")) {
++      Pause(100);
++    }
++    Pause(800);
++    return true;
++  }
++
++  void Suite() {
++    ASSERT_TRUE(Load());
++    Say("env", "vis=" + Eval("document.visibilityState") + " hasFocus=" +
++                   Eval("document.hasFocus()") + " size=" +
++                   Eval("innerWidth + 'x' + innerHeight + '@' + "
++                        "devicePixelRatio") +
++                   " frames=" + (Frame("same") ? "same," : "") +
++                   (Frame("cross") ? "cross" : "") + " oopif=" +
++                   (Frame("cross") && Frame("cross")->GetProcess() !=
++                                          Main()->GetProcess()
++                        ? "yes"
++                        : "no"));
++    if (awake_) Wake(true);
++    const std::string raf0 = Eval("raf");
++    Pause(1000);
++    Say("rAF in 1s", raf0 + " -> " + Eval("raf"));
++
++    // 1. click
++    Click("#btn");
++    Say("click", First("click:btn") + " down=" +
++                     base::NumberToString(Count("mousedown:btn")) + " up=" +
++                     base::NumberToString(Count("mouseup:btn")) +
++                     " browserActivation=" +
++                     (Main()->HasTransientUserActivation() ? "yes" : "no") +
++                     " hasFocusAfter=" + Eval("document.hasFocus()"));
++    // 2. typing
++    Type("#in", "Hello 42");
++    Say("type input", "'" + Eval("document.querySelector('#in').value") +
++                          "' " + First("input:in") + " focusEv=" +
++                          base::NumberToString(Count("focus:in")));
++    Type("#ta", "line one");
++    Say("type textarea", "'" + Eval("ta.value") + "'");
++    Type("#ce", "rich text");
++    Say("type contenteditable", "'" + Eval("ce.textContent") + "'");
++    // blur
++    Click("#v");
++    Click("#btn");
++    Say("blur validation", "validated=" + Eval("window.validated") +
++                               " blurEv=" +
++                               base::NumberToString(Count("blur:v")) +
++                               " active=" +
++                               Eval("document.activeElement.id"));
++    // 9. controlled input
++    Type("#r", "react ok");
++    Say("react-like input", "state='" + Eval("state") + "' value='" +
++                                Eval("r.value") + "'");
++    // 3. Tab and Enter
++    Click("#t1");
++    Key(ui::DomKey::TAB, ui::DomCode::TAB, ui::VKEY_TAB);
++    Say("Tab (browser key)", "active=" + Eval("document.activeElement.id"));
++    if (route_ == Route::kBrowser) {
++      Click("#f1");
++      Key(ui::DomKey::ENTER, ui::DomCode::ENTER, ui::VKEY_RETURN);
++    } else {
++      Type("#f1", "q", "", /*enter=*/true);
++    }
++    Say("Enter submits", "submits=" + base::NumberToString(Count("submit")));
++    // 4. select and date
++    if (route_ == Route::kBrowser) {
++      Eval("document.querySelector('#t2').focus()");
++      Key(ui::DomKey::TAB, ui::DomCode::TAB, ui::VKEY_TAB);
++      const std::string at = Eval("document.activeElement.id");
++      content::SimulateCharTyped(page(), 'c');
++      Pause(200);
++      Say("select by typeahead key", "focused=" + at + " value=" +
++                                         Eval("sel.value") + " change=" +
++                                         First("change:sel") + " open=" +
++                                         Eval("sel.matches(':open')"));
++    } else {
++      auto a = actor::mojom::SelectAction::New();
++      a->match_text = "b";
++      a->match_mode = actor::mojom::SelectAction::OptionMatchMode::kValue;
++      auto id = content::GetDOMNodeId(*Main(), "#sel");
++      const std::string r =
++          id ? Invoke(Main(),
++                      actor::mojom::ToolAction::NewSelect(std::move(a)),
++                      actor::mojom::ToolTarget::NewDomNodeId(*id))
++             : "no node id";
++      Pause(200);
++      Say("select tool", r + " value=" + Eval("sel.value") + " change=" +
++                             First("change:sel"));
++    }
++    if (route_ == Route::kBrowser) {
++      gfx::Point p = Center("#date");
++      p.Offset(-80, 0);
++      content::SimulateMouseClickAt(page(), 0,
++                                    blink::WebMouseEvent::Button::kLeft, p);
++      Pause(200);
++      for (char c : std::string("12252026")) {
++        content::SimulateCharTyped(page(), c);
++        Pause(20);
++      }
++      Pause(200);
++    } else {
++      // Left edge, so the picker icon is not hit.
++      gfx::Point p = Center("#date");
++      p.Offset(-80, 0);
++      const std::string r =
++          Invoke(Main(), TypeAction("12252026", false), At(p));
++      if (r != "ok") Say("tool type date", r);
++      Pause(200);
++    }
++    Say("date typed", "'" + Eval("document.querySelector('#date').value") +
++                          "' " + First("change:date") + " keydowns=" +
++                          base::NumberToString(Count("keydown:date")) +
++                          " active=" + Eval("document.activeElement.id"));
++    // 5. menus
++    Hover("#hm");
++    const std::string css = Eval("getComputedStyle(hmi).display");
++    Click("#hmi");
++    Say("CSS hover menu",
++        "shown=" + css + " item " + First("click:hmi"));
++    Hover("#jm");
++    const std::string js = Eval("getComputedStyle(jmi).display");
++    Click("#jmi");
++    Say("JS mouseenter menu", "shown=" + js + " item " + First("click:jmi"));
++    Click("#fm");
++    Pause(300);
++    const std::string open = Eval("getComputedStyle(fl).display");
++    Click("#fl");
++    Say("focus list", "shown=" + open + " focusEv=" +
++                          base::NumberToString(Count("focus:fm")) +
++                          " picked=" + base::NumberToString(Count("picked")));
++    // 6. scrolling
++    const gfx::Point sc = Center("#sc");
++    if (route_ == Route::kBrowser) {
++      content::SimulateMouseWheelEvent(
++          page(), sc, gfx::Vector2d(0, -200),
++          blink::WebMouseWheelEvent::kPhaseBegan);
++      content::SimulateMouseWheelEvent(
++          page(), sc, gfx::Vector2d(0, 0),
++          blink::WebMouseWheelEvent::kPhaseEnded);
++      Pause(800);
++      Say("wheel on scroller", "scrollTop=" +
++                                   Eval("document.querySelector('#sc')."
++                                        "scrollTop"));
++      content::SimulateMouseWheelEvent(
++          page(), gfx::Point(350, 700), gfx::Vector2d(0, -1100),
++          blink::WebMouseWheelEvent::kPhaseBegan);
++      content::SimulateMouseWheelEvent(
++          page(), gfx::Point(350, 700), gfx::Vector2d(0, 0),
++          blink::WebMouseWheelEvent::kPhaseEnded);
++      Pause(1500);
++    } else {
++      auto scroll = [&](const gfx::Point& p, float distance) {
++        auto a = actor::mojom::ScrollAction::New();
++        a->direction = blink::mojom::ScrollDirectionPhysical::kDown;
++        a->amount = actor::mojom::ScrollAmount::NewDistance(distance);
++        const std::string r = Invoke(
++            Main(), actor::mojom::ToolAction::NewScroll(std::move(a)), At(p));
++        if (r != "ok") Say("tool scroll", r);
++        Pause(500);
++      };
++      scroll(sc, 200);
++      Say("scroll tool on scroller",
++          "scrollTop=" + Eval("document.querySelector('#sc').scrollTop"));
++      scroll(gfx::Point(350, 700), 1100);
++    }
++    const std::string y = Eval("scrollY");
++    if (y == "0") Eval("window.scrollTo(0, 1100)");
++    Pause(500);
++    Click("#low");
++    Say("scroll page then click",
++        "scrollY=" + y + (y == "0" ? " (then script scroll)" : "") + " " +
++            First("click:low"));
++    Eval("window.scrollTo(0, 0)");
++    Pause(500);
++    // 7. frames
++    Type("#fin", "same", "same");
++    Say("same-origin frame",
++        "'" + Eval("fin.value", Frame("same")) + "' " +
++            Eval("L.join()", Frame("same")));
++    Type("#fin", "cross", "cross");
++    Say("cross-origin frame",
++        "'" + Eval("fin.value", Frame("cross")) + "' " +
++            Eval("L.join()", Frame("cross")));
++    Say("end", "hasFocus=" + Eval("document.hasFocus()") + " windowFocusEv=" +
++                   base::NumberToString(Count("focus:window")) +
++                   " windowBlurEv=" +
++                   base::NumberToString(Count("blur:window")));
++  }
++
++  // The popup of a <select> in a window that is not on screen.
++  void SelectPopup(const std::string& how, bool emulate, Route route) {
++    ASSERT_TRUE(Load());
++    route_ = route;
++    std::unique_ptr<content::ScopedPageFocusOverride> focus;
++    if (emulate) {
++      focus = std::make_unique<content::ScopedPageFocusOverride>(page());
++    }
++    const std::string shot = tag_.substr(0, tag_.find('|')) + "-" + how;
++    Shot(shot + "-before");
++    Click("#sel");
++    Pause(800);
++    Shot(shot + "-popup");
++    Say("select popup by click " + how, "open=" + Eval("sel.matches(':open')") +
++                                     " agentWindowVisible=" + Visible());
++    Key(ui::DomKey::ARROW_DOWN, ui::DomCode::ARROW_DOWN, ui::VKEY_DOWN);
++    Key(ui::DomKey::ENTER, ui::DomCode::ENTER, ui::VKEY_RETURN);
++    Pause(500);
++    Say("select popup keys " + how, "value=" + Eval("sel.value") + " open=" +
++                                 Eval("sel.matches(':open')"));
++  }
++
++  std::string Visible() {
++    return AgentWindow()->GetWindow()->IsVisible() ? "yes" : "no";
++  }
++
++  // What the thumbnail refresh does for a hidden Space: the compositor runs,
++  // the window stays unmapped.
++  void Wake(bool on) {
++    if (AgentWindow()->GetWindow()->IsVisible()) return;
++    BrowserView::GetBrowserViewForBrowser(AgentWindow())
++        ->GetWidget()
++        ->GetLayer()
++        ->GetCompositor()
++        ->SetVisible(on);
++  }
++
++  void Shot(const std::string& name) {
++    const std::string dir =
++        base::Environment::Create()->GetVar("TRIAL_SHOTS").value_or("");
++    if (dir.empty()) return;
++    const bool wayland =
++        base::Environment::Create()->GetVar("TRIAL_TYPER") == "wtype";
++    const std::string file = dir + "/" + name + (wayland ? ".png" : ".xwd");
++    std::vector<std::string> argv =
++        wayland ? std::vector<std::string>{"grim", file}
++                : std::vector<std::string>{
++                      "sh", "-c",
++                      "for w in $(xdotool search --onlyvisible --name '.*'); "
++                      "do xdotool getwindowname $w; xdotool getwindowgeometry "
++                      "$w; done > " + file};
++    base::Process p = base::LaunchProcess(argv, base::LaunchOptions());
++    int code = -1;
++    if (p.IsValid()) p.WaitForExitWithTimeout(base::Seconds(10), &code);
++    Say("shot", file + " exit=" + base::NumberToString(code));
++  }
++
++  void Prepare(Window window) {
++    TurnOn();
++    client_ = Connect();
++    ASSERT_TRUE(CreateSpace(*client_));
++    Open(*client_, pages_.GetURL("a.test", "/frame").spec());
++    contents_ = AgentContents();
++    content::WaitForLoadStop(contents_);
++    if (window != Window::kNeverShown) {
++      BrowserWindowInterface* agent = AgentWindow();
++      switcher()->SwitchTo(agent);
++      ASSERT_TRUE(base::test::RunUntil(
++          [&] { return switcher()->visible_space() == agent; }));
++      Pause(1500);
++      if (window == Window::kShownThenHidden) {
++        switcher()->SwitchTo(browser());
++        ASSERT_TRUE(base::test::RunUntil(
++            [&] { return switcher()->visible_space() == browser(); }));
++        Pause(1500);
++      }
++    }
++    Say("window", "agentVisible=" + Visible() + " personActive=" +
++                      (browser()->GetWindow()->IsActive() ? "yes" : "no"));
++  }
++
++  void All(Window window, const std::string& name) {
++    tag_ = name;
++    Prepare(window);
++    for (bool wake : {false, true}) {
++    if (wake && window == Window::kFront) break;
++    Wake(wake);
++    awake_ = wake;
++    for (bool emulate : {false, true}) {
++      for (Route route : {Route::kBrowser, Route::kRenderer}) {
++        route_ = route;
++        tag_ = name + "|" + (route == Route::kBrowser ? "B" : "R") + "|" +
++               (emulate ? "emu" : "plain") + (wake ? "+awake" : "");
++        std::unique_ptr<content::ScopedPageFocusOverride> focus;
++        if (emulate) {
++          focus = std::make_unique<content::ScopedPageFocusOverride>(page());
++        }
++        Suite();
++        Say("window after", "agentVisible=" + Visible() + " personActive=" +
++                                (browser()->GetWindow()->IsActive() ? "yes"
++                                                                    : "no"));
++      }
++    }
++    }
++    awake_ = false;
++    Wake(false);
++    tag_ = name + "|B|popup";
++    SelectPopup("plain", false, Route::kBrowser);
++    tag_ = name + "|B|popup";
++    SelectPopup("emu-browser", true, Route::kBrowser);
++    tag_ = name + "|B|popup";
++    SelectPopup("emu-tool", true, Route::kRenderer);
++    Say("done", "alive");
++  }
++
++  net::EmbeddedTestServer pages_;
++  std::unique_ptr<Client> client_;
++  raw_ptr<content::WebContents, DisableDanglingPtrDetection> contents_ = nullptr;
++  Route route_ = Route::kBrowser;
++  bool awake_ = false;
++  std::string tag_;
++};
++
++IN_PROC_BROWSER_TEST_F(InputTrial, Front) {
++  All(Window::kFront, "front");
++}
++IN_PROC_BROWSER_TEST_F(InputTrial, NeverShown) {
++  All(Window::kNeverShown, "never");
++}
++IN_PROC_BROWSER_TEST_F(InputTrial, ShownThenHidden) {
++  All(Window::kShownThenHidden, "hidden");
++}
++
++// The person types in their own window with a real keyboard tool of the display
++// server while the agent acts in its Space.
++class InputTrialPopup : public InputTrial {
++ protected:
++  // The same click when the hidden page's WebContents has had Focus().
++  void Run(Window window, const std::string& name) {
++    tag_ = name + "|B|popup";
++    Prepare(window);
++    ASSERT_TRUE(Load());
++    page()->Focus();
++    route_ = Route::kBrowser;
++    Click("#sel");
++    Pause(1000);
++    Shot(name + "-focused-popup");
++    Say("focused: select popup by click",
++        "open=" + Eval("sel.matches(':open')") + " agentWindowVisible=" +
++            Visible() + " personActive=" +
++            (browser()->GetWindow()->IsActive() ? "yes" : "no"));
++  }
++};
++
++IN_PROC_BROWSER_TEST_F(InputTrialPopup, NeverShown) {
++  Run(Window::kNeverShown, "never");
++}
++IN_PROC_BROWSER_TEST_F(InputTrialPopup, ShownThenHidden) {
++  Run(Window::kShownThenHidden, "hidden");
++}
++
++class InputTrialPerson : public InputTrial {
++ protected:
++  void Run(Window window, const std::string& name) {
++    tag_ = name + "|person";
++    Prepare(window);
++    ASSERT_TRUE(Load());
++    ASSERT_TRUE(ui_test_utils::NavigateToURL(
++        browser(), pages_.GetURL("a.test", "/person")));
++    content::WebContents* mine =
++        browser()->GetTabStripModel()->GetActiveWebContents();
++    browser()->GetWindow()->Activate();
++    mine->Focus();
++    Pause(1500);
++    const std::string typer =
++        base::Environment::Create()->GetVar("TRIAL_TYPER").value_or("");
++    ASSERT_FALSE(typer.empty());
++    std::string sent;
++    for (int i = 0; i < 10; ++i) sent += "thequickbrownfoxjumpsoverthelazydog";
++    std::vector<std::string> argv =
++        typer == "wtype"
++            ? std::vector<std::string>{"wtype", "-d", "30", sent}
++            : std::vector<std::string>{"xdotool", "type", "--delay", "30",
++                                       sent};
++    const bool idle = base::Environment::Create()->HasVar("TRIAL_IDLE");
++    Say("before typing",
++        "blurs=" + content::EvalJs(mine, "String(B)").ExtractString() +
++            " active=" + (browser()->GetWindow()->IsActive() ? "yes" : "no"));
++    base::Process keys = base::LaunchProcess(argv, base::LaunchOptions());
++    ASSERT_TRUE(keys.IsValid());
++    int rounds = 0;
++    std::unique_ptr<content::ScopedPageFocusOverride> focus =
++        std::make_unique<content::ScopedPageFocusOverride>(page());
++    int code = -1;
++    while (!keys.WaitForExitWithTimeout(base::TimeDelta(), &code)) {
++      if (idle) {
++        Pause(200);
++        continue;
++      }
++      route_ = rounds % 2 ? Route::kRenderer : Route::kBrowser;
++      Eval("(document.querySelector('#in').value = '')");
++      Click("#btn");
++      Type("#in", "agent");
++      ++rounds;
++      Say("round", std::string(rounds % 2 ? "B" : "R") + " agent field='" +
++                       Eval("document.querySelector('#in').value") + "'");
++    }
++    Pause(800);
++    const std::string got =
++        content::EvalJs(mine, "p.value").ExtractString();
++    size_t first = 0;
++    while (first < got.size() && first < sent.size() &&
++           got[first] == sent[first]) {
++      ++first;
++    }
++    Say("person", "idle=" + std::string(idle ? "yes" : "no") + " firstDiffAt=" +
++                      base::NumberToString(first) + " typerExit="+ base::NumberToString(code) + " sent=" +
++                      base::NumberToString(sent.size()) + " got=" +
++                      base::NumberToString(got.size()) + " exact=" +
++                      (got == sent ? "yes" : "no") + " blurs=" +
++                      content::EvalJs(mine, "String(B)").ExtractString() +
++                      " active=" +
++                      (browser()->GetWindow()->IsActive() ? "yes" : "no") +
++                      " rounds=" + base::NumberToString(rounds) +
++                      " agentClicks=" +
++                      base::NumberToString(Count("click:btn")) +
++                      " agentVisible=" + Visible());
++  }
++};
++
++IN_PROC_BROWSER_TEST_F(InputTrialPerson, NeverShown) {
++  Run(Window::kNeverShown, "never");
++}
++IN_PROC_BROWSER_TEST_F(InputTrialPerson, ShownThenHidden) {
++  Run(Window::kShownThenHidden, "hidden");
++}
++
++// Take over while an action runs.
++class InputTrialStop : public InputTrial {
++ public:
++  InputTrialStop() {
++    features_.InitAndEnableFeature(features::kGlicActorIncrementalTyping);
++  }
++
++ protected:
++  void Run(Window window, const std::string& name) {
++    tag_ = name + "|stop";
++    Prepare(window);
++    for (bool cancel : {false, true}) {
++      ASSERT_TRUE(Load());
++      mojo::AssociatedRemote<chrome::mojom::ChromeRenderFrame> remote;
++      Main()->GetRemoteAssociatedInterfaces()->GetInterface(&remote);
++      auto request = actor::mojom::ToolInvocation::New();
++      request->task_id = actor::TaskId(2);
++      request->action =
++          TypeAction("abcdefghijabcdefghijabcdefghijabcdefghij", false);
++      request->target = At(Center("#in"));
++      base::test::TestFuture<actor::mojom::ActionResultPtr> done;
++      remote->InvokeTool(std::move(request), done.GetCallback());
++      Pause(600);
++      const std::string before =
++          Eval("document.querySelector('#in').value.length");
++      const base::TimeTicks stop = base::TimeTicks::Now();
++      Bar(*client_)->Takeover();
++      if (cancel) remote->CancelTool(actor::TaskId(2));
++      const std::string at =
++          Eval("document.querySelector('#in').value.length");
++      const base::TimeDelta took = base::TimeTicks::Now() - stop;
++      Pause(3000);
++      Say(cancel ? "takeover+CancelTool (renderer)" : "takeover alone",
++          "before=" + before + " atStop=" + at + " (read " +
++              base::NumberToString(took.InMilliseconds()) + "ms later) after3s=" +
++              Eval("document.querySelector('#in').value.length") + " answer=" +
++              (done.IsReady()
++                   ? base::NumberToString(static_cast<int>(done.Get()->code))
++                   : std::string("none")));
++      Bar(*client_)->HandBack();
++      Pause(500);
++    }
++    // Browser route: the sender looks at the phase before every key.
++    ASSERT_TRUE(Load());
++    Bar(*client_)->HandBack();
++    Pause(500);
++    route_ = Route::kBrowser;
++    Click("#in");
++    int sent = 0;
++    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE, base::BindLambdaForTesting([&] {
++          Bar(*client_)->Takeover();
++        }),
++        base::Milliseconds(400));
++    for (int i = 0; i < 40; ++i) {
++      if (Bar(*client_)->phase() == agent_control::Phase::kPerson) break;
++      content::SimulateCharTyped(page(), 'k');
++      ++sent;
++      Pause(30);
++    }
++    Pause(1000);
++    Say("takeover, browser sends key by key",
++        "sent=" + base::NumberToString(sent) + " inField=" +
++            Eval("document.querySelector('#in').value.length"));
++  }
++
++  base::test::ScopedFeatureList features_;
++};
++
++IN_PROC_BROWSER_TEST_F(InputTrialStop, NeverShown) {
++  Run(Window::kNeverShown, "never");
++}
++IN_PROC_BROWSER_TEST_F(InputTrialStop, ShownThenHidden) {
++  Run(Window::kShownThenHidden, "hidden");
++}
++
++}  // namespace
++}  // namespace cloud_chrome::local_agent
