@@ -1,0 +1,81 @@
+---
+// A pretend browser window with one panel per Space. All four are rendered and
+// stacked, so switching never moves the page; index.astro's script picks one.
+import SpacesIcon from "./SpacesIcon.astro";
+
+const spaces = [
+  {
+    name: "Personal", initial: "M", color: "#1a62d8", tint: "#c3dcfc",
+    url: "mail.example", title: "Inbox", who: "maya@home.example", bar: "Signed in as Maya, at home",
+    tabs: ["Inbox", "Sourdough, day three", "Flights to Lisbon"],
+    rows: [["Dad", "Call me when you land"], ["Lisbon Rail", "Your seats for Saturday"], ["Priya", "The photos from the lake"], ["Library", "Two books are due on Friday"]],
+  },
+  {
+    name: "Work", initial: "M", color: "#b53722", tint: "#ffd3bd",
+    url: "mail.example", title: "Inbox", who: "maya@studio.example", bar: "Signed in as Maya, at the studio",
+    tabs: ["Inbox", "Spring roadmap", "Team calendar"],
+    rows: [["Leo", "Notes from this morning’s review"], ["Finance", "Invoice 2041 is approved"], ["Noor", "New drawings for the lobby"], ["Calendar", "Planning moved to 3 pm"]],
+  },
+  {
+    name: "Agent", initial: "A", color: "#0b686b", tint: "#bfe6dd",
+    url: "trains.example/lisbon-porto", title: "Lisbon to Porto", who: "Empty profile, no sign-ins", bar: "Agent is working: Compare train times",
+    tabs: ["Lisbon to Porto", "Seat types"],
+    rows: [["07:00", "Arrives 10:10, direct"], ["08:30", "Arrives 11:44, direct"], ["09:39", "Arrives 12:52, one change"], ["11:00", "Arrives 14:08, direct"]],
+  },
+  {
+    name: "Cloud", initial: "C", color: "#1d2a66", tint: "#c9d2f6",
+    url: "reports.example/december", title: "December report", who: "Running on another machine", bar: "Cloud tab, connected",
+    tabs: ["December report", "Export queue"],
+    rows: [["Orders", "Table finished"], ["Returns", "Table finished"], ["Regions", "Chart is being drawn"], ["Summary", "Waiting for the chart"]],
+  },
+];
+---
+
+<div data-switch="space">
+  <div role="group" aria-label="Choose a Space" class="space-tabs">
+    {
+      spaces.map((space, i) => (
+        <button type="button" class="space-tab" style={`--space: ${space.color}`} aria-pressed={i === 0 ? "true" : "false"}>
+          {space.name}
+        </button>
+      ))
+    }
+  </div>
+  <div class="stacked">
+    {
+      spaces.map((space, i) => (
+        <div class:list={["win", { "is-off": i !== 0 }]} style={`--space: ${space.color}; --tint: ${space.tint}`} data-panel>
+          <div class="win-side">
+            <div class="win-who">
+              <span class="avatar" aria-hidden="true">{space.initial}</span>
+              {space.name}
+            </div>
+            {space.tabs.map((tab) => <div class="win-tab">{tab}</div>)}
+          </div>
+          <div class="win-page">
+            <div class="win-bar">
+              <div class="win-url">{space.url}</div>
+              <SpacesIcon />
+            </div>
+            <div class="win-body">
+              <div class="win-head">
+                <div class="win-title">{space.title}</div>
+                <div class="win-account">{space.who}</div>
+              </div>
+              <div class="win-rows">
+                {space.rows.map(([name, text]) => (
+                  <div class="win-row">
+                    <strong>{name}</strong>
+                    <span>{text}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div class="win-status">{space.bar}</div>
+          </div>
+        </div>
+      ))
+    }
+  </div>
+  <p class="win-caption">Pick a Space. Personal and Work open the same mail site, signed in as two people. Sample content.</p>
+</div>

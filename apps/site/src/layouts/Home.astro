@@ -1,0 +1,29 @@
+---
+// The home page's own shell: one fixed light-on-colour design, so no theme
+// script, and neither global.css nor the other pages' fonts.
+import "@fontsource-variable/red-hat-display";
+import "@fontsource-variable/red-hat-text";
+import "../styles/home.css";
+import PageHead from "../components/PageHead.astro";
+
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <PageHead title={title} description={description} />
+    <meta name="theme-color" content="#1a62d8" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <slot name="header" />
+    <main id="main"><slot /></main>
+    <slot name="footer" />
+  </body>
+</html>

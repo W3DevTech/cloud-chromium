@@ -1,0 +1,106 @@
+---
+// Four skies behind the hero, one per Space: morning, sunset, sea and night.
+---
+
+<svg aria-hidden="true" viewBox="0 0 1440 1200" preserveAspectRatio="xMidYMid slice" class="sky">
+  <defs>
+    <g id="sky-ca">
+      <circle cx="60" cy="810" r="90" />
+      <circle cx="190" cy="760" r="120" />
+      <circle cx="340" cy="810" r="100" />
+      <circle cx="470" cy="750" r="130" />
+      <circle cx="630" cy="800" r="110" />
+      <circle cx="790" cy="760" r="120" />
+      <circle cx="930" cy="810" r="100" />
+      <circle cx="1080" cy="750" r="130" />
+      <circle cx="1240" cy="800" r="110" />
+      <circle cx="1390" cy="760" r="110" />
+      <rect x="-20" y="810" width="1480" height="400" />
+    </g>
+    <g id="sky-cb">
+      <circle cx="20" cy="860" r="110" />
+      <circle cx="170" cy="820" r="120" />
+      <circle cx="320" cy="870" r="105" />
+      <circle cx="470" cy="830" r="135" />
+      <circle cx="650" cy="870" r="110" />
+      <circle cx="800" cy="825" r="130" />
+      <circle cx="960" cy="870" r="110" />
+      <circle cx="1120" cy="830" r="130" />
+      <circle cx="1290" cy="860" r="110" />
+      <circle cx="1420" cy="820" r="100" />
+      <rect x="-20" y="870" width="1480" height="340" />
+    </g>
+    <g id="sky-cc">
+      <circle cx="-10" cy="960" r="110" />
+      <circle cx="130" cy="930" r="115" />
+      <circle cx="290" cy="965" r="110" />
+      <circle cx="450" cy="925" r="125" />
+      <circle cx="620" cy="960" r="110" />
+      <circle cx="780" cy="930" r="120" />
+      <circle cx="940" cy="965" r="110" />
+      <circle cx="1100" cy="925" r="125" />
+      <circle cx="1270" cy="960" r="110" />
+      <circle cx="1410" cy="930" r="115" />
+      <rect x="-20" y="960" width="1480" height="250" />
+    </g>
+    <clipPath id="sky-p0">
+      <rect x="0" y="0" width="361" height="1200" />
+    </clipPath>
+    <clipPath id="sky-p1">
+      <rect x="360" y="0" width="361" height="1200" />
+    </clipPath>
+    <clipPath id="sky-p2">
+      <rect x="720" y="0" width="361" height="1200" />
+    </clipPath>
+    <clipPath id="sky-p3">
+      <rect x="1080" y="0" width="361" height="1200" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#sky-p0)">
+    <rect x="0" y="0" width="361" height="1200" fill="#1a62d8" />
+    <circle cx="38" cy="455" r="66" fill="#ffe27a" />
+    <use href="#sky-ca" fill="#3f86ee" />
+    <use href="#sky-cb" fill="#a9cdfb" />
+    <use href="#sky-cc" fill="#dbeafe" />
+  </g>
+  <g clip-path="url(#sky-p1)">
+    <rect x="360" y="0" width="361" height="1200" fill="#c8412a" />
+    <g class="sky-sun">
+      <circle cx="720" cy="600" r="150" fill="#ffc56b" />
+    </g>
+    <use href="#sky-ca" fill="#e8694a" />
+    <use href="#sky-cb" fill="#ffb48f" />
+    <use href="#sky-cc" fill="#ffe0cd" />
+  </g>
+  <g clip-path="url(#sky-p2)">
+    <rect x="720" y="0" width="361" height="1200" fill="#0b686b" />
+    <g class="sky-sun">
+      <circle cx="720" cy="600" r="150" fill="#e9f6f1" />
+      <circle cx="775" cy="560" r="17" fill="#c6e4dc" />
+      <circle cx="800" cy="640" r="26" fill="#c6e4dc" />
+      <circle cx="745" cy="665" r="10" fill="#c6e4dc" />
+    </g>
+    <use href="#sky-ca" fill="#1f8a8a" />
+    <use href="#sky-cb" fill="#8fd2c8" />
+    <use href="#sky-cc" fill="#d3efe9" />
+  </g>
+  <g clip-path="url(#sky-p3)">
+    <rect x="1080" y="0" width="361" height="1200" fill="#0c1238" />
+    <circle cx="1120" cy="150" r="2" fill="#fff" />
+    <circle cx="1165" cy="330" r="3" fill="#fff" />
+    <circle cx="1210" cy="220" r="2" fill="#fff" />
+    <circle cx="1250" cy="430" r="2.5" fill="#fff" />
+    <circle cx="1290" cy="130" r="3" fill="#fff" />
+    <circle cx="1335" cy="300" r="2" fill="#fff" />
+    <circle cx="1385" cy="200" r="2.5" fill="#fff" />
+    <circle cx="1400" cy="470" r="2" fill="#fff" />
+    <circle cx="1140" cy="520" r="2.5" fill="#fff" />
+    <circle cx="1320" cy="560" r="2" fill="#fff" />
+    <circle cx="1230" cy="560" r="1.8" fill="#fff" />
+    <circle cx="1360" cy="90" r="1.8" fill="#fff" />
+    <path d="M1300 330a70 70 0 1 0 62 104a56 56 0 0 1-62-104z" fill="#fff3c9" />
+    <use href="#sky-ca" fill="#1d2a66" />
+    <use href="#sky-cb" fill="#4a5cab" />
+    <use href="#sky-cc" fill="#b9c4f0" />
+  </g>
+</svg>

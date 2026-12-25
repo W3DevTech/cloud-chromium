@@ -1,0 +1,14 @@
+---
+// macOS / Linux choice plus the download button. Used twice; index.astro's
+// script keeps the two in step.
+import { RELEASES_URL } from "../../data/capabilities";
+---
+
+<div class="download-switch">
+  <button type="button" data-os-pick="mac" aria-pressed="true">macOS</button>
+  <button type="button" data-os-pick="linux" aria-pressed="false">Linux</button>
+  <a class="download-button stacked" href={RELEASES_URL}>
+    <span class="on-mac">Download for macOS</span>
+    <span class="on-linux">Download for Linux</span>
+  </a>
+</div>
