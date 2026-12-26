@@ -419,8 +419,8 @@ class Window : public onboarding::OnboardingHost,
 
 // The sidebar's older hint about Spaces does not come up next to the
 // onboarding, which explains them.
-void DismissSpacesHint() {
-  g_browser_process->local_state()->SetBoolean(
+void DismissSpacesHint(Profile* profile) {
+  profile->GetPrefs()->SetBoolean(
       prefs::kCloudChromeStatusHintDismissed, true);
 }
 
@@ -450,7 +450,7 @@ bool MaybeHoldBrowserLaunch(const base::CommandLine& command_line,
     return false;
   }
   MarkOnboardingPending();
-  DismissSpacesHint();
+  DismissSpacesHint(profile);
   Window* window = new Window(profile, /*first_run=*/true,
                               /*session_deferred=*/!is_first_run, nullptr);
   window->AddLaunch(profile, std::move(launch));
@@ -471,7 +471,7 @@ void Show(Profile* profile) {
                  opener->GetType() != BrowserWindowInterface::TYPE_NORMAL)) {
     opener = nullptr;
   }
-  DismissSpacesHint();
+  DismissSpacesHint(profile);
   new Window(profile, /*first_run=*/false, /*session_deferred=*/false, opener);
 }
 

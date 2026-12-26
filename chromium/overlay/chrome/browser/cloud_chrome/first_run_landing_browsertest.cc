@@ -12,6 +12,7 @@
 #include "base/test/run_until.h"
 #include "base/threading/thread_restrictions.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/cloud_chrome/first_run_landing.h"
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/ui/browser.h"
@@ -189,7 +190,7 @@ IN_PROC_BROWSER_TEST_F(FirstRunLandingTest, FirstRunShowsOnlyTheWindow) {
                 ? Host()->contents()->GetVisibleURL()
                 : Host()->contents()->GetLastCommittedURL());
   // The sidebar's own introduction to Spaces stays out of its way.
-  EXPECT_TRUE(g_browser_process->local_state()->GetBoolean(
+  EXPECT_TRUE(browser()->GetProfile()->GetPrefs()->GetBoolean(
       prefs::kCloudChromeStatusHintDismissed));
   EXPECT_TRUE(IsOnboardingPending());
   WaitForPage();

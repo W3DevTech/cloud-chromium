@@ -302,7 +302,7 @@ IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest,
   ::views::View* hint = region->cloud_status_hint_for_testing();
   ASSERT_TRUE(hint);
   EXPECT_TRUE(hint->GetVisible());
-  // Title, three steps and the dismiss button.
+  // Title, summary, two shortcuts and the dismiss button.
   EXPECT_EQ(5u, hint->children().size());
   ::views::View* dismiss = region->cloud_status_hint_dismiss_for_testing();
   ASSERT_TRUE(dismiss);
@@ -311,10 +311,10 @@ IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest,
       ->button_controller()
       ->NotifyClick();
   EXPECT_FALSE(hint->GetVisible());
-  EXPECT_TRUE(g_browser_process->local_state()->GetBoolean(
+  EXPECT_TRUE(browser()->GetProfile()->GetPrefs()->GetBoolean(
       prefs::kCloudChromeStatusHintDismissed));
 
-  // A newly created Space window reads the same pref, so the hint stays gone.
+  // A new local Space has its own profile and independent guide.
   spaces::SpaceBrowserService* service =
       g_browser_process->GetFeatures()->space_browser_service();
   service->CreateLocalSpace();
@@ -328,8 +328,21 @@ IN_PROC_BROWSER_TEST_F(CloudStatusBrowserTest,
           ->vertical_tab_strip_region_view_for_testing();
   ASSERT_TRUE(new_region);
   ASSERT_TRUE(new_region->cloud_status_hint_for_testing());
+  ASSERT_NE(browser()->GetProfile(), space->GetProfile());
+  EXPECT_TRUE(new_region->cloud_status_hint_for_testing()->GetVisible());
+  EXPECT_FALSE(hint->GetVisible());
+  ::views::AsViewClass<::views::LabelButton>(
+      new_region->cloud_status_hint_dismiss_for_testing())
+      ->button_controller()
+      ->NotifyClick();
   EXPECT_FALSE(new_region->cloud_status_hint_for_testing()->GetVisible());
   EXPECT_TRUE(new_region->cloud_status_button_for_testing());
+
+  // Reopening the guide from the sidebar updates existing windows too.
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
+      prefs::kCloudChromeStatusHintDismissed, false);
+  EXPECT_TRUE(hint->GetVisible());
+  EXPECT_FALSE(new_region->cloud_status_hint_for_testing()->GetVisible());
 }
 
 // A forced failure (the command bar feature turned off) is reflected on the

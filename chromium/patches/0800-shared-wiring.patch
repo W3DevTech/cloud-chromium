@@ -467,7 +467,7 @@ index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..1c8aa45ec0aa4b3018c669a73ab18f01
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 9a3e612b5203b112d7aa874489940a4b32c2bce7..738f1dd06f71e88552e7a4279625a650fc31467c 100644
+index 9a3e612b5203b112d7aa874489940a4b32c2bce7..b88507d6529b7f4ce2b83f10eb2cdc7d4511e062 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -26,6 +26,22 @@
@@ -519,7 +519,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..738f1dd06f71e88552e7a4279625a650
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -2150,7 +2185,24 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -2150,7 +2185,25 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  // Register prefs applicable to all profiles.
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
@@ -531,6 +531,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..738f1dd06f71e88552e7a4279625a650
 +  // Cloud Chromium: Spaces are on by default; the experimental cloud browsing
 +  // features stay off until enabled in Labs.
 +  registry->RegisterBooleanPref(prefs::kCloudChromeSpacesEnabled, true);
++  registry->RegisterBooleanPref(prefs::kCloudChromeStatusHintDismissed, false);
 +  registry->RegisterBooleanPref(prefs::kCloudChromeBrowsingEnabled, false);
 +  // Open tabs sync to the CloudChromium account once signed in (default on).
 +  registry->RegisterBooleanPref(prefs::kCloudChromeTabSyncEnabled, true);
