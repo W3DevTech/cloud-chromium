@@ -498,6 +498,14 @@ void CloudAccountService::SignIn(OpenUrlCallback open_url,
   open_url_ = std::move(open_url);
   ++sign_in_id_;
   callback_cancelled_ = std::make_shared<std::atomic_bool>(false);
+  // While a canceled sign-in's waiter still holds the port, its reply
+  // (OnCallback) continues this one.
+  if (!callback_waiter_running_) {
+    ListenForCallback();
+  }
+}
+
+void CloudAccountService::ListenForCallback() {
   base::ScopedFD listener = CreateCallbackSocket();
   if (!listener.is_valid()) {
     FailSignIn("Could not start the secure loopback callback.");
@@ -534,6 +542,7 @@ void CloudAccountService::OnLoginStart(std::optional<std::string> body,
   state_ = *state;
   base::ScopedFD server = std::move(*callback_listener_);
   callback_listener_.reset();
+  callback_waiter_running_ = true;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
       base::BindOnce(&WaitForCallback, std::move(server), state_,
@@ -548,8 +557,14 @@ void CloudAccountService::OnLoginStart(std::optional<std::string> body,
 void CloudAccountService::OnCallback(
     uint64_t sign_in_id,
     std::optional<identity::LoginCallback> callback) {
+  callback_waiter_running_ = false;
   if (sign_in_id != sign_in_id_ || !sign_in_callback_) {
-    return;  // Canceled or replaced.
+    // Canceled or replaced, and the port is free again. A sign-in started
+    // since then has been waiting for it.
+    if (sign_in_callback_) {
+      ListenForCallback();
+    }
+    return;
   }
   if (!callback || callback->state != state_) {
     FailSignIn("Sign-in was canceled or timed out.");

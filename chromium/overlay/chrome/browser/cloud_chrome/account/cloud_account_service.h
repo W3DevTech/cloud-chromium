@@ -147,6 +147,9 @@ class CloudAccountService {
                       std::optional<std::string> body);
   std::string LoginPath(const std::string& step) const;
 
+  // Opens the loopback listener for the current sign-in and asks the service to
+  // start it.
+  void ListenForCallback();
   void OnLoginStart(std::optional<std::string> body, int status);
   void OnCallback(uint64_t sign_in_id,
                   std::optional<identity::LoginCallback> callback);
@@ -205,6 +208,9 @@ class CloudAccountService {
   OpenUrlCallback open_url_;
   std::shared_ptr<std::atomic_bool> callback_cancelled_;
   std::unique_ptr<base::ScopedFD> callback_listener_;
+  // A WaitForCallback task owns the listener and its port until it replies,
+  // which after a cancel is up to half a second later.
+  bool callback_waiter_running_ = false;
   std::string flow_id_;
   std::string state_;
   uint64_t sign_in_id_ = 0;

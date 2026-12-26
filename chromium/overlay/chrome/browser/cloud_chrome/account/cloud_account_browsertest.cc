@@ -7,6 +7,9 @@
 // survives a restart (the PRE_ test), linking this install to the account,
 // sign-out and the account rows of chrome://cloud-chrome-status.
 
+#include <arpa/inet.h>
+#include <sys/socket.h>
+
 #include <atomic>
 #include <memory>
 #include <string>
@@ -14,12 +17,15 @@
 
 #include "base/base64.h"
 #include "base/command_line.h"
+#include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/synchronization/lock.h"
+#include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
@@ -251,6 +257,31 @@ class CloudAccountBrowserTest : public InProcessBrowserTest {
       }
     }
     return nullptr;
+  }
+
+  // Starts a sign-in the user never approves, and returns once the loopback
+  // listener is waiting for the browser.
+  void StartUnapprovedSignIn(
+      base::test::TestFuture<bool, const std::string&>& result) {
+    bool opened = false;
+    service()->SignIn(
+        base::BindLambdaForTesting([&](const GURL&) { opened = true; }),
+        result.GetCallback());
+    ASSERT_TRUE(base::test::RunUntil([&] { return opened; }));
+  }
+
+  // A plain connection to the loopback listener, as any local program can make.
+  static base::ScopedFD ConnectToListener() {
+    base::ScopedFD fd(socket(AF_INET, SOCK_STREAM, 0));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(49152);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd.get(), reinterpret_cast<sockaddr*>(&address),
+                sizeof(address)) != 0) {
+      return {};
+    }
+    return fd;
   }
 
   net::EmbeddedTestServer launcher_;
@@ -663,6 +694,69 @@ IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, CancelSignInReportsFailure) {
 
   // The loopback port is free again for the next sign-in.
   EXPECT_TRUE(SignIn());
+}
+
+// Starting again at once works, although the canceled sign-in's listener is
+// still waiting for the browser and holds the port for a moment.
+IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest, SignInAgainRightAfterCancel) {
+  base::test::TestFuture<bool, const std::string&> first;
+  StartUnapprovedSignIn(first);
+  // An answered request shows that the listener is waiting for the next one.
+  {
+    base::ScopedFD client = ConnectToListener();
+    ASSERT_TRUE(client.is_valid());
+    constexpr std::string_view kRequest =
+        "GET /nothing HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n";
+    ASSERT_EQ(static_cast<ssize_t>(kRequest.size()),
+              send(client.get(), kRequest.data(), kRequest.size(), 0));
+    char buffer[1024];
+    std::string answer;
+    ssize_t count = 0;
+    while ((count = recv(client.get(), buffer, sizeof(buffer), 0)) > 0) {
+      answer.append(buffer, static_cast<size_t>(count));
+    }
+    ASSERT_TRUE(answer.starts_with("HTTP/1.1 400 ")) << answer;
+  }
+  service()->CancelSignIn();
+  EXPECT_FALSE(first.Get<0>());
+
+  // One canceled while it still waits for the port never reaches the service.
+  base::test::TestFuture<bool, const std::string&> second;
+  service()->SignIn(base::BindOnce([](const GURL&) { ADD_FAILURE(); }),
+                    second.GetCallback());
+  EXPECT_TRUE(service()->sign_in_in_progress());
+  service()->CancelSignIn();
+  EXPECT_FALSE(second.Get<0>());
+  EXPECT_EQ("Sign-in canceled.", second.Get<1>());
+
+  std::string message;
+  EXPECT_TRUE(SignIn(&message)) << message;
+  EXPECT_EQ(2, login_starts_.load());
+}
+
+// A local program that keeps sending to a canceled listener cannot hold up the
+// next sign-in.
+IN_PROC_BROWSER_TEST_F(CloudAccountBrowserTest,
+                       SlowLocalClientDoesNotHoldUpTheNextSignIn) {
+  base::test::TestFuture<bool, const std::string&> first;
+  StartUnapprovedSignIn(first);
+  base::ScopedFD client = ConnectToListener();
+  ASSERT_TRUE(client.is_valid());
+  // A request that never ends, one byte at a time.
+  int sent = 0;
+  base::RepeatingTimer trickle;
+  trickle.Start(FROM_HERE, base::Milliseconds(100),
+                base::BindLambdaForTesting([&] {
+                  send(client.get(), "a", 1, 0);
+                  ++sent;
+                }));
+  // Long enough for the listener to have taken the connection.
+  ASSERT_TRUE(base::test::RunUntil([&] { return sent >= 10; }));
+  service()->CancelSignIn();
+  EXPECT_FALSE(first.Get<0>());
+
+  std::string message;
+  EXPECT_TRUE(SignIn(&message)) << message;
 }
 
 // The cloud page says who is signed in.

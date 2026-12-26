@@ -112,7 +112,9 @@ std::optional<identity::LoginCallback> WaitForCallback(
                sizeof(timeout));
     std::string request;
     std::array<char, 2048> buffer{};
-    while (request.size() < kMaxCallbackBytes &&
+    // Checking `cancelled` here too keeps a client that sends slowly from
+    // holding the port after a cancel.
+    while (!cancelled->load() && request.size() < kMaxCallbackBytes &&
            request.find("\r\n\r\n") == std::string::npos) {
       const ssize_t count = recv(client.get(), buffer.data(), buffer.size(), 0);
       if (count <= 0) {
