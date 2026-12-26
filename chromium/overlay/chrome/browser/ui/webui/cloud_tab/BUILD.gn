@@ -32,5 +32,6 @@ source_set("cloud_tab") {
 
 mojom("mojo_bindings") {
   sources = [ "cloud_tab.mojom" ]
+  public_deps = [ "//mojo/public/mojom/base" ]
   webui_module_path = "/"
 }

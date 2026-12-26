@@ -74,8 +74,9 @@ class CloudTabService : public KeyedService,
   // Closes the pages of bindings no tab has had for a day.
   void Sweep();
 
-  // A tab for a page the cloud page of `opener` opened.
+  // A tab for a page the cloud page of `opener` opened, on that computer.
   void OpenChild(base::WeakPtr<content::WebContents> opener,
+                 const std::string& machine_id,
                  const std::string& page_id,
                  const GURL& url,
                  bool foreground);

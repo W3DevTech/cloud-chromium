@@ -1,6 +1,6 @@
 # Your own computers: the part that runs on them
 
-Status 2026-12-26: work packages M1 and M2 are built and checked. The other computer can run the service, make pairing links, open pages for a paired browser and remove it. **You cannot use it from CloudChromium yet:** the browser side (B1 to B3) is not built. The installer, `setup`, `update` and `uninstall` (M3) are built and checked, and not committed yet. Only test clients have paired so far. M1 and M2 are on `main`; nothing of this is released.
+Status 2026-12-26: work packages M1, M2, M3 and B1 are built, checked and on `main`. The other computer can be set up and run, and CloudChromium has the code to pair with it and show its pages ([B1.md](B1.md)). **You cannot use it from CloudChromium yet:** there is no menu item or settings page (B2, B3). Releases do not carry the program until the security review (V).
 
 The design is in [DESIGN.md](DESIGN.md). How to build and test the program is in `infra/machine/README.md`.
 

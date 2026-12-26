@@ -22,6 +22,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_sessions.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
@@ -33,6 +34,7 @@
 #include "content/public/browser/reload_type.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "mojo/public/cpp/base/big_buffer.h"
 #include "net/base/ip_address.h"
 #include "net/base/url_util.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
@@ -79,6 +81,10 @@ constexpr base::TimeDelta kStateWait = base::Seconds(20);
 constexpr base::TimeDelta kHoldLimit = base::Seconds(5);
 // A state that came back at once with nothing new is not asked again at once.
 constexpr base::TimeDelta kMinPollInterval = base::Milliseconds(200);
+// Between state requests that an own computer does not hold open.
+constexpr base::TimeDelta kShortPoll = base::Seconds(1);
+constexpr char kRemovedText[] =
+    "That computer was removed from this browser.";
 
 std::vector<CloudEntry> ReadHistory(const base::DictValue& history) {
   std::vector<CloudEntry> result;
@@ -134,8 +140,11 @@ CurrentEntry ReadCurrentEntry(const base::DictValue& state) {
 }
 
 // For a page no tab refers to any more.
-void CloseCloudPage(const std::string& page_id) {
-  if (CloudSession* session = CloudSession::Get()) {
+void CloseCloudPage(const std::string& machine_id,
+                    base::WeakPtr<Profile> profile,
+                    const std::string& page_id) {
+  if (CloudSession* session =
+          CloudSessions::Get(machine_id, profile.get())) {
     session->ClosePage(page_id);
   }
 }
@@ -316,7 +325,7 @@ void CloudTabHelper::Move(MoveCallback callback) {
     std::move(callback).Run("This tab is already moving or in the cloud.");
     return;
   }
-  if (!CloudSession::Get()) {
+  if (!Session()) {
     std::move(callback).Run("Cloud browsing is not available.");
     return;
   }
@@ -365,8 +374,13 @@ void CloudTabHelper::Move(MoveCallback callback) {
 void CloudTabHelper::Start() {
   state_ = State::kStarting;
   Changed();
-  CloudSession::Get()->EnsureReady(base::BindOnce(
-      &CloudTabHelper::OnReady, weak_factory_.GetWeakPtr(), attempt_));
+  CloudSession* session = Session();
+  if (!session) {
+    FailMove("Cloud browsing is not available.");
+    return;
+  }
+  session->EnsureReady(base::BindOnce(&CloudTabHelper::OnReady,
+                                      weak_factory_.GetWeakPtr(), attempt_));
 }
 
 void CloudTabHelper::ConfirmMove() {
@@ -416,7 +430,8 @@ void CloudTabHelper::ClosePage() {
   if (page_id_.empty()) {
     return;
   }
-  CloseCloudPage(std::exchange(page_id_, std::string()));
+  CloseCloudPage(machine_id_, profile_->GetWeakPtr(),
+                 std::exchange(page_id_, std::string()));
 }
 
 CloudTabService* CloudTabHelper::Service() const {
@@ -425,7 +440,7 @@ CloudTabService* CloudTabHelper::Service() const {
 
 void CloudTabHelper::Remember() {
   CloudTabService* service = Service();
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   const CloudEntry* entry = history_.Get(history_.current());
   if (service && session && entry && !page_id_.empty()) {
     service->Remember(cloud_tab_id_, this,
@@ -463,8 +478,24 @@ void CloudTabHelper::SendCommand(const std::string& route,
                                  base::DictValue params,
                                  base::TimeDelta timeout,
                                  StateCallback callback) {
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   if (!session) {
+    // A removed computer answers nothing; the caller must hear that.
+    if (machine_id_ != kHostedMachineId) {
+      CloudSession::Reply reply;
+      reply.session_error = kRemovedText;
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](base::WeakPtr<CloudTabHelper> self, int attempt,
+                 StateCallback done, CloudSession::Reply reply) {
+                if (self) {
+                  std::move(done).Run(attempt, std::move(reply));
+                }
+              },
+              weak_factory_.GetWeakPtr(), attempt_, std::move(callback),
+              std::move(reply)));
+    }
     return;
   }
   CloudSession::Command command;
@@ -488,7 +519,7 @@ void CloudTabHelper::SendOnce(const std::string& method,
                               base::DictValue params,
                               std::optional<int> generation,
                               StateCallback callback) {
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   if (!session) {
     return;
   }
@@ -525,7 +556,7 @@ void CloudTabHelper::OnReady(int attempt, const std::string& error) {
     CancelMove();
     return;
   }
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   if (!session) {
     FailMove("Cloud browsing is not available.");
     return;
@@ -541,6 +572,7 @@ void CloudTabHelper::OnReady(int attempt, const std::string& error) {
       std::move(command),
       base::BindOnce(
           [](base::WeakPtr<CloudTabHelper> self, int attempt,
+             const std::string& machine_id, base::WeakPtr<Profile> profile,
              CloudSession::Reply reply) {
             if (self && attempt == self->attempt_) {
               self->OnPageCreated(std::move(reply));
@@ -551,10 +583,11 @@ void CloudTabHelper::OnReady(int attempt, const std::string& error) {
             if (const std::string* id =
                     result ? result->FindStringByDottedPath("page.pageId")
                            : nullptr) {
-              CloseCloudPage(*id);
+              CloseCloudPage(machine_id, profile, *id);
             }
           },
-          weak_factory_.GetWeakPtr(), attempt_));
+          weak_factory_.GetWeakPtr(), attempt_, machine_id_,
+          profile_->GetWeakPtr()));
 }
 
 void CloudTabHelper::OnPageCreated(CloudSession::Reply reply) {
@@ -784,10 +817,21 @@ void CloudTabHelper::HideCard() {
   ShowCard(notice_.empty() ? CardKind::kNone : CardKind::kNote, notice_);
 }
 
+CloudSession* CloudTabHelper::Session() const {
+  return CloudSessions::Get(machine_id_, profile_);
+}
+
+bool CloudTabHelper::Live() const {
+  return state_ == State::kCloud && !paused_ && !lost_ && !connecting_ &&
+         !bringing_back_;
+}
+
 void CloudTabHelper::SetLive() {
+  if (!Live()) {
+    viewer_.reset();
+  }
   if (page_) {
-    page_->SetLive(state_ == State::kCloud && !paused_ && !lost_ &&
-                   !connecting_ && !bringing_back_);
+    page_->SetLive(Live());
   }
 }
 
@@ -964,6 +1008,9 @@ void CloudTabHelper::OnVisibilityChanged(content::Visibility visibility) {
   hidden_timer_.Stop();
   if (paused_) {
     Unpause();
+  } else if (machine_id_ != kHostedMachineId && !poll_failures_ &&
+             timer_.IsRunning()) {
+    timer_.FireNow();  // Hidden, it asked less often.
   }
 }
 
@@ -1045,8 +1092,13 @@ void CloudTabHelper::Resume() {
 }
 
 void CloudTabHelper::Continue() {
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   const CloudEntry* entry = history_.Get(history_.current());
+  if (!session && machine_id_ != kHostedMachineId && entry && !connecting_) {
+    state_ = State::kCloud;
+    Lose(kRemovedText);
+    return;
+  }
   if (!session || !entry || connecting_) {
     return;
   }
@@ -1078,7 +1130,7 @@ void CloudTabHelper::OnContinueReady(int attempt, const std::string& error) {
   CloudTabService* service = Service();
   const std::optional<CloudTabBinding> binding =
       service ? service->GetBinding(cloud_tab_id_) : std::nullopt;
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   if (binding && session && binding->space_id == session->space_id()) {
     page_id_ = binding->page_id;
     SendCommand(kViewerCommands, "page.viewer_state", base::DictValue(),
@@ -1118,10 +1170,16 @@ void CloudTabHelper::CreateAgain() {
   command.method = "pages.create";
   command.params.Set("url", entry->url.spec());
   command.timeout = base::Seconds(30);
-  CloudSession::Get()->Send(
+  CloudSession* session = Session();
+  if (!session) {
+    Lose("Cloud browsing is not available.");
+    return;
+  }
+  session->Send(
       std::move(command),
       base::BindOnce(
           [](base::WeakPtr<CloudTabHelper> self, int attempt,
+             const std::string& machine_id, base::WeakPtr<Profile> profile,
              CloudSession::Reply reply) {
             if (self && attempt == self->attempt_) {
               self->OnCreatedAgain(attempt, std::move(reply));
@@ -1131,10 +1189,11 @@ void CloudTabHelper::CreateAgain() {
             if (const std::string* id =
                     result ? result->FindStringByDottedPath("page.pageId")
                            : nullptr) {
-              CloseCloudPage(*id);
+              CloseCloudPage(machine_id, profile, *id);
             }
           },
-          weak_factory_.GetWeakPtr(), attempt_));
+          weak_factory_.GetWeakPtr(), attempt_, machine_id_,
+          profile_->GetWeakPtr()));
 }
 
 void CloudTabHelper::OnCreatedAgain(int attempt, CloudSession::Reply reply) {
@@ -1323,6 +1382,7 @@ void CloudTabHelper::Suspend() {
   DropInput();
   receiver_.reset();
   page_.reset();
+  viewer_.reset();
   poll_failures_ = 0;
   paused_ = lost_ = connecting_ = false;
   stream_wanted_ = false;
@@ -1407,7 +1467,11 @@ void CloudTabHelper::Poll() {
   }
   if (revision_) {
     params.Set("sinceRevision", revision_);
-    params.Set("waitMs", static_cast<int>(kStateWait.InMilliseconds()));
+    // An own computer has few connections: a hidden tab does not keep one.
+    if (machine_id_ == kHostedMachineId ||
+        web_contents()->GetVisibility() != content::Visibility::HIDDEN) {
+      params.Set("waitMs", static_cast<int>(kStateWait.InMilliseconds()));
+    }
   }
   polled_at_ = base::TimeTicks::Now();
   SendCommand(kViewerCommands, "page.viewer_state", std::move(params),
@@ -1418,7 +1482,7 @@ void CloudTabHelper::Poll() {
 }
 
 void CloudTabHelper::CheckConnection() {
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   if (state_ != State::kCloud || !showing_ || paused_ || lost_ ||
       connecting_ || bringing_back_ || !session) {
     reconnect_timer_.Stop();
@@ -1438,6 +1502,10 @@ void CloudTabHelper::OnState(int attempt, CloudSession::Reply reply) {
   }
   reconnect_timer_.Stop();
   const base::DictValue* state = Result(reply);
+  if (!state && machine_id_ != kHostedMachineId && !Session()) {
+    Lose(kRemovedText);
+    return;
+  }
   base::TimeDelta wait;
   if (!state) {
     revision_ = 0;
@@ -1459,7 +1527,7 @@ void CloudTabHelper::OnState(int attempt, CloudSession::Reply reply) {
              FailureText(reply, "Reconnecting to the cloud…"));
   } else {
     bool reconnected = false;
-    if (CloudSession* session = CloudSession::Get()) {
+    if (CloudSession* session = Session()) {
       const int before =
           std::exchange(seen_connection_, session->connection());
       reconnected = before && before != seen_connection_;
@@ -1476,7 +1544,12 @@ void CloudTabHelper::OnState(int attempt, CloudSession::Reply reply) {
     const int revision = state->FindInt("stateRevision").value_or(0);
     if (revision == revision_ &&
         base::TimeTicks::Now() - polled_at_ < kMinPollInterval) {
-      wait = kMinPollInterval;
+      // Not held open by an own computer, so it answered at once.
+      wait = machine_id_ != kHostedMachineId &&
+                     (reply.not_held || web_contents()->GetVisibility() ==
+                                            content::Visibility::HIDDEN)
+                 ? kShortPoll
+                 : kMinPollInterval;
     }
     revision_ = revision;
     open_acks_.clear();
@@ -1607,7 +1680,7 @@ void CloudTabHelper::ApplyDownloads(const base::DictValue& state) {
 }
 
 void CloudTabHelper::OnPageGone() {
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   if (child_ && session && session->connection() == seen_connection_) {
     // Such as a sign-in window that is done. Later, as this ends the tab.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -1660,10 +1733,10 @@ void CloudTabHelper::ApplyOpened(const base::DictValue& state) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE,
           base::BindOnce(&CloudTabService::OpenChild, service->AsWeakPtr(),
-                         web_contents()->GetWeakPtr(), *page_id, GURL(*url),
+                         web_contents()->GetWeakPtr(), machine_id_, *page_id, GURL(*url),
                          open->FindBool("foreground").value_or(true)));
     } else {
-      CloseCloudPage(*page_id);
+      CloseCloudPage(machine_id_, profile_->GetWeakPtr(), *page_id);
     }
   }
 }
@@ -1695,6 +1768,7 @@ void CloudTabHelper::BindPage(
   }
   receiver_.reset();
   page_.reset();
+  viewer_.reset();
   receiver_.Bind(std::move(handler));
   page_.Bind(std::move(page));
   cursor_.clear();
@@ -1739,7 +1813,7 @@ void CloudTabHelper::RequestStream() {
     stream_wanted_ = true;
     return;
   }
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   if (!session || std::exchange(stream_requested_, true)) {
     return;
   }
@@ -1756,7 +1830,7 @@ void CloudTabHelper::RequestStream() {
 void CloudTabHelper::OnStream(const std::string& page_id,
                               CloudSession::Reply reply) {
   stream_requested_ = false;
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Session();
   if (!page_ || !session) {
     return;
   }
@@ -1770,14 +1844,43 @@ void CloudTabHelper::OnStream(const std::string& page_id,
     stream_wanted_ = true;
     return;
   }
+  // An own computer's socket is this process's: the page has no way there.
+  if (machine_id_ != kHostedMachineId) {
+    if (!Live()) {
+      return;
+    }
+    if (!viewer_) {
+      viewer_ = std::make_unique<machines::MachineViewer>(this);
+    }
+    if (ticket) {
+      viewer_->Connect(session->network_context(), session->viewer_socket_url(),
+                       *ticket);
+    } else {
+      viewer_->RetryLater();
+    }
+    return;
+  }
   // An empty ticket makes the page ask again shortly.
   page_->SetStream(session->viewer_socket_url().possibly_invalid_spec(),
                    ticket ? *ticket : std::string());
 }
 
+void CloudTabHelper::RequestViewerTicket() {
+  RequestStream();
+}
+
+void CloudTabHelper::ShowViewerFrame(std::vector<uint8_t> frame,
+                                     base::OnceClosure shown) {
+  if (!page_) {
+    std::move(shown).Run();
+    return;
+  }
+  page_->ShowFrame(mojo_base::BigBuffer(frame), std::move(shown));
+}
+
 bool CloudTabHelper::Interactive() const {
   // Without a connection a click would wait, and land minutes later.
-  const CloudSession* session = CloudSession::Get();
+  const CloudSession* session = Session();
   return session && session->ready() && state_ == State::kCloud && showing_ &&
          !paused_ && !lost_ && !connecting_ && !bringing_back_ &&
          !poll_failures_ && document_generation_ != kNoDocument &&
@@ -1865,7 +1968,7 @@ void CloudTabHelper::SendEvents(base::ListValue events) {
 void CloudTabHelper::OnInputSent(int attempt, CloudSession::Reply reply) {
   // Never sent again: a lost or refused batch is simply gone.
   input_in_flight_ = false;
-  if (CloudSession* session = CloudSession::Get();
+  if (CloudSession* session = Session();
       session && !session->ready()) {
     // The state request may not notice for a while.
     session->EnsureReady(base::DoNothing());

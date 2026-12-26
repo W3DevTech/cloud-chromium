@@ -27,7 +27,7 @@
 #include "base/threading/thread_restrictions.h"
 #include "base/test/test_future.h"
 #include "build/build_config.h"
-#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_session.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_sessions.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/views/cloud_chrome/cloud_tab_chip.h"
@@ -1016,7 +1016,7 @@ IN_PROC_BROWSER_TEST_F(CloudTabJourneyTest, TheChipCancelsAndRetries) {
     holder_ = "agent";
   }
   // The session is made ready by the next command after a refusal.
-  CloudSession::Get()->Reset();
+  CloudSessions::Get(kHostedMachineId, browser()->GetProfile())->Reset();
   EXPECT_NE("", Move());
   EXPECT_EQ(u"Try again", Chip());
   EXPECT_TRUE(chip()->bubble_for_testing());
@@ -1088,7 +1088,7 @@ IN_PROC_BROWSER_TEST_F(CloudTabJourneyTest, ALostConnectionOffersBothWays) {
     ++revision_;
   }
   // The launcher wakes the sandbox, but an agent holds it now.
-  CloudSession::Get()->Reset();
+  CloudSessions::Get(kHostedMachineId, browser()->GetProfile())->Reset();
   ASSERT_TRUE(base::test::RunUntil([&] { return helper()->lost(); }));
   EXPECT_NE("", WaitForCard(contents()));
   {

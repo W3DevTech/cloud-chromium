@@ -667,12 +667,76 @@ source_set("launcher") {
   ]
 }
 
+# The person's own computers: the wire format, the list, pairing, signing in
+# and the picture socket. Never depends on :launcher: nothing on this path may
+# call our service.
+source_set("machines") {
+  sources = [
+    "machines/credential_source.cc",
+    "machines/credential_source.h",
+    "machines/machine_key_verifier.cc",
+    "machines/machine_key_verifier.h",
+    "machines/machine_network.cc",
+    "machines/machine_network.h",
+    "machines/machine_pairing.cc",
+    "machines/machine_pairing.h",
+    "machines/machine_registry.cc",
+    "machines/machine_registry.h",
+    "machines/machine_viewer_socket.cc",
+    "machines/machine_viewer_socket.h",
+    "machines/machine_wire.cc",
+    "machines/machine_wire.h",
+    "machines/paired_credentials.cc",
+    "machines/paired_credentials.h",
+  ]
+  public_deps = [
+    "//base",
+    "//crypto",
+    "//mojo/public/cpp/bindings",
+    "//mojo/public/cpp/system",
+    "//services/network/public/mojom",
+    "//url",
+  ]
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
+    "//components/network_session_configurator/common",
+    "//components/os_crypt/async/browser",
+    "//components/os_crypt/async/common",
+    "//components/prefs",
+    "//content/public/browser",
+    "//net",
+    "//services/network/public/cpp",
+    "//third_party/re2",
+  ]
+}
+
+# Only test code can make 127.0.0.1 an address a machine may have.
+source_set("machines_test_support") {
+  testonly = true
+  sources = [
+    "machines/fake_machine_transport_for_testing.cc",
+    "machines/fake_machine_transport_for_testing.h",
+    "machines/scoped_loopback_machines_for_testing.cc",
+    "machines/scoped_loopback_machines_for_testing.h",
+  ]
+  public_deps = [ ":machines" ]
+  deps = [
+    "//base",
+    "//services/network/public/cpp",
+  ]
+}
+
 # A tab moved to the cloud: the browser-wide session with the worker, the
 # per-profile moves and the per-tab presentation.
 source_set("cloud_tabs") {
   sources = [
     "cloud_tabs/cloud_session.cc",
     "cloud_tabs/cloud_session.h",
+    "cloud_tabs/cloud_sessions.cc",
+    "cloud_tabs/cloud_sessions.h",
+    "cloud_tabs/launcher_credentials.cc",
+    "cloud_tabs/launcher_credentials.h",
     "cloud_tabs/cloud_tab_helper.cc",
     "cloud_tabs/cloud_tab_helper.h",
     "cloud_tabs/cloud_tab_navigation_throttle.cc",
@@ -686,6 +750,7 @@ source_set("cloud_tabs") {
     ":account",
     ":cloud_tab_history",
     ":cloud_tab_input_queue",
+    ":machines",
     "//base",
     "//chrome/browser/ui/webui/cloud_tab:mojo_bindings",
     "//components/keyed_service/core",
@@ -703,9 +768,12 @@ source_set("cloud_tabs") {
     "//components/performance_manager",
     "//components/prefs",
     "//third_party/blink/public/mojom:mojom_platform",
+    "//skia",
     "//ui/base",
     "//ui/base/clipboard",
     "//chrome/browser/profiles",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/ui/profiles",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
@@ -823,8 +891,21 @@ if (!is_android) {
       "agent_control/control_presentation_unittest.cc",
       "agent_control/control_view_tracker_unittest.cc",
       "agent_control/control_view_unittest.cc",
+      "machines/machine_registry_unittest.cc",
+      "machines/machine_viewer_socket_unittest.cc",
+      "machines/machine_wire_unittest.cc",
+      "machines/paired_credentials_unittest.cc",
     ]
+    data = [ "machines/test_data/machine-v1.json" ]
     deps = [
+      ":machines",
+      ":machines_test_support",
+      "//components/os_crypt/async/browser",
+      "//components/os_crypt/async/browser:test_support",
+      "//components/os_crypt/async/common",
+      "//crypto",
+      "//net",
+      "//services/network/public/cpp",
       ":agent_control",
       ":automation",
       ":command_bar",
@@ -1032,6 +1113,7 @@ if (!is_android) {
         "account/cloud_account_settings_browsertest.cc",
         "cloud_tabs/cloud_tab_browsertest.cc",
         "launcher/cloud_launcher_browsertest.cc",
+        "machines/machine_browsertest.cc",
         "onboarding/fake_onboarding_actions.cc",
         "onboarding/fake_onboarding_actions.h",
         "onboarding/onboarding_actions_browsertest.cc",
@@ -1078,12 +1160,20 @@ if (!is_android) {
       ":command_bar",
       ":first_run_landing",
       ":launcher",
+      ":machines",
+      ":machines_test_support",
       ":onboarding_actions",
       ":onboarding_host",
       ":spaces",
       ":tab_sync",
       ":update",
       "//base/test:test_support",
+      "//components/network_session_configurator/common",
+      "//components/network_time",
+      "//components/omnibox/browser",
+      "//components/os_crypt/async/browser",
+      "//third_party/re2",
+      "//chrome/browser/spellchecker",
       "//chrome/app:branded_strings",
       "//chrome/app:command_ids",
       "//chrome/browser/ui/toolbar",

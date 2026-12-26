@@ -5,6 +5,8 @@
 // Draws the cloud page. The browser decides which document may be drawn, so
 // the picture never belongs to another address than the one shown.
 
+import type {BigBuffer} from '//resources/mojo/mojo/public/mojom/base/big_buffer.mojom-webui.js';
+
 import {CardKind, PageCallbackRouter, PageHandlerFactory, PageHandlerRemote} from './cloud_tab.mojom-webui.js';
 import {listenForInput} from './input.js';
 import {DOCUMENT_JPEG_PROTOCOL, readViewerFrame} from './viewer_protocol.js';
@@ -118,6 +120,33 @@ router.setStream.addListener((url: string, ticket: string) => {
     }
   });
   renewTimer = setTimeout(() => handler.requestStream(), RENEW_MS);
+});
+
+function frameBytes(frame: BigBuffer): ArrayBuffer|null {
+  if (frame.bytes) {
+    return new Uint8Array(frame.bytes).buffer;
+  }
+  if (!frame.sharedMemory) {
+    return null;
+  }
+  const {bufferHandle, size} = frame.sharedMemory;
+  const mapped = bufferHandle.mapBuffer(0, size);
+  const copy = mapped.result === Mojo.RESULT_OK ? mapped.buffer.slice(0, size) :
+                                                  null;
+  bufferHandle.close();
+  return copy;
+}
+
+// An own computer's picture comes through the browser, which sends the next
+// frame only after this answers.
+router.showFrame.addListener(async (data: BigBuffer) => {
+  const frame = readViewerFrame(frameBytes(data), DOCUMENT_JPEG_PROTOCOL);
+  if (!frame || !live) {
+    return;
+  }
+  latest = frame;
+  // A picture that cannot be decoded is dropped like any other.
+  await draw().catch(() => {});
 });
 
 router.setDocument.addListener((generation: number) => {

@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_CLOUD_CHROME_CLOUD_TABS_CLOUD_TAB_HELPER_H_
 #define CHROME_BROWSER_CLOUD_CHROME_CLOUD_TABS_CLOUD_TAB_HELPER_H_
 
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -19,6 +21,7 @@
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_session.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_history.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_input_queue.h"
+#include "chrome/browser/cloud_chrome/machines/machine_viewer_socket.h"
 #include "chrome/browser/ui/webui/cloud_tab/cloud_tab.mojom.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -43,7 +46,8 @@ class CloudTabService;
 // The address bar is written here only, from the worker's answers.
 class CloudTabHelper : public content::WebContentsObserver,
                        public content::WebContentsUserData<CloudTabHelper>,
-                       public cloud_tab::mojom::PageHandler {
+                       public cloud_tab::mojom::PageHandler,
+                       public machines::MachineViewer::Delegate {
  public:
   // `error` is empty when the tab is now in the cloud.
   using MoveCallback = base::OnceCallback<void(const std::string& error)>;
@@ -102,10 +106,19 @@ class CloudTabHelper : public content::WebContentsObserver,
   bool paused() const { return paused_; }
   bool lost() const { return lost_; }
   State state() const { return state_; }
+  // The computer this tab runs on: the hosted cloud or an own one.
+  const std::string& machine_id() const { return machine_id_; }
+  // Before the first move or Adopt(). Only tests and pages that a page of an
+  // own computer opened set another than the hosted one.
+  void set_machine_id(const std::string& id) { machine_id_ = id; }
   const std::string& error() const { return error_; }
   // Empty until the first move.
   const std::string& cloud_tab_id() const { return cloud_tab_id_; }
   const std::string& page_id() const { return page_id_; }
+  // The picture socket of a tab on an own computer, or null.
+  const machines::MachineViewer* viewer_for_testing() const {
+    return viewer_.get();
+  }
 
   base::WeakPtr<CloudTabHelper> weak_ptr() {
     return weak_factory_.GetWeakPtr();
@@ -138,6 +151,14 @@ class CloudTabHelper : public content::WebContentsObserver,
       base::OnceCallback<void(int attempt, CloudSession::Reply reply)>;
 
   explicit CloudTabHelper(content::WebContents* contents);
+
+  // machines::MachineViewer::Delegate:
+  void RequestViewerTicket() override;
+  void ShowViewerFrame(std::vector<uint8_t> frame,
+                       base::OnceClosure shown) override;
+
+  // The session with this tab's computer, or null.
+  CloudSession* Session() const;
 
   // content::WebContentsObserver:
   void DidFinishNavigation(content::NavigationHandle* handle) override;
@@ -246,10 +267,15 @@ class CloudTabHelper : public content::WebContentsObserver,
   void ShowCard(cloud_tab::mojom::CardKind kind, const std::string& text);
   // Also what removes a notice whose time is over.
   void HideCard();
+  // The picture is wanted.
+  bool Live() const;
   void SetLive();
   void Changed();
 
   const raw_ptr<Profile> profile_;
+  std::string machine_id_ = "hosted";
+  // The picture from an own computer, while there is one.
+  std::unique_ptr<machines::MachineViewer> viewer_;
   State state_ = State::kLocal;
   // Raised by each move, cancel, suspension and history move; late answers
   // carry an older one and are dropped.

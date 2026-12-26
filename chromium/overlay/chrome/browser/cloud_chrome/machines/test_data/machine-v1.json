@@ -1,0 +1,334 @@
+{
+  "about": "Wire format between a browser and a paired machine. Read by the TypeScript tests and by the browser's C++ tests. Keys here are test keys only.",
+  "protocol": 1,
+  "viewerProtocol": 1,
+  "signedMessage": "Each field as a 4-byte big-endian length and its bytes, the label first. redeem-v1: machineId (text), SHA-256 of the normalized code (32 bytes), device public key (32 bytes), device name (UTF-8, as sent). session-v1: machineId (text), challenge (text).",
+  "codeAlphabet": "ABCDEFGHJKMNPQRSTVWXYZ23456789",
+  "codeLength": 8,
+  "codes": [
+    {
+      "input": "K7QM-4XPD",
+      "normalized": "K7QM4XPD",
+      "sha256Hex": "8c902e9548f56e7237a6f93b1214cde6eba4e9a11678ea3191fcb2d65e18bb7a"
+    },
+    {
+      "input": "K7QM4XPD",
+      "normalized": "K7QM4XPD",
+      "sha256Hex": "8c902e9548f56e7237a6f93b1214cde6eba4e9a11678ea3191fcb2d65e18bb7a"
+    },
+    {
+      "input": "k7qm-4xpd",
+      "normalized": "K7QM4XPD",
+      "sha256Hex": "8c902e9548f56e7237a6f93b1214cde6eba4e9a11678ea3191fcb2d65e18bb7a"
+    },
+    {
+      "input": "-K7Q-M4X-PD-",
+      "normalized": "K7QM4XPD",
+      "sha256Hex": "8c902e9548f56e7237a6f93b1214cde6eba4e9a11678ea3191fcb2d65e18bb7a"
+    },
+    {
+      "input": "K7QM-4XP",
+      "normalized": null
+    },
+    {
+      "input": "K7QM-4XPD2",
+      "normalized": null
+    },
+    {
+      "input": "K7QM 4XPD",
+      "normalized": null
+    },
+    {
+      "input": " K7QM4XPD",
+      "normalized": null
+    },
+    {
+      "input": "K7QM-4XPI",
+      "normalized": null
+    },
+    {
+      "input": "K7QM-4XP1",
+      "normalized": null
+    },
+    {
+      "input": "K7QM-4XPO",
+      "normalized": null
+    },
+    {
+      "input": "K7QM-4XPſ",
+      "normalized": null
+    },
+    {
+      "input": "",
+      "normalized": null
+    }
+  ],
+  "forbiddenNameCodePoints": [
+    "0000-001F",
+    "007F-009F",
+    "061C",
+    "200E-200F",
+    "2028-202E",
+    "2066-2069",
+    "D800-DFFF"
+  ],
+  "names": [
+    {
+      "input": "Studio Linux",
+      "sanitized": "Studio Linux"
+    },
+    {
+      "input": "  padded  ",
+      "sanitized": "padded"
+    },
+    {
+      "input": "tab\there",
+      "sanitized": "tabhere"
+    },
+    {
+      "input": "new\nline",
+      "sanitized": "newline"
+    },
+    {
+      "input": "\u001b[31mred\u007f",
+      "sanitized": "[31mred"
+    },
+    {
+      "input": "right\u202eto left",
+      "sanitized": "rightto left"
+    },
+    {
+      "input": "isolate\u2066d\u2069",
+      "sanitized": "isolated"
+    },
+    {
+      "input": "mark\u200e\u200f\u061c",
+      "sanitized": "mark"
+    },
+    {
+      "input": "line\u2028para\u2029",
+      "sanitized": "linepara"
+    },
+    {
+      "input": "next\u0085line",
+      "sanitized": "nextline"
+    },
+    {
+      "input": "Zürich — 東京 🖥",
+      "sanitized": "Zürich — 東京 🖥"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sanitized": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa tail",
+      "sanitized": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥",
+      "sanitized": "🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥🖥"
+    },
+    {
+      "input": "\u0000\u0001",
+      "sanitized": ""
+    },
+    {
+      "input": "",
+      "sanitized": ""
+    }
+  ],
+  "links": [
+    {
+      "link": "cloudchromium-pair:100.101.102.103:7843#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": {
+        "host": "100.101.102.103",
+        "port": 7843,
+        "code": "K7QM4XPD",
+        "machineId": "Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8"
+      }
+    },
+    {
+      "link": "  cloudchromium-pair:100.64.0.1:7844#k7qm-4xpd.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8\n",
+      "parsed": {
+        "host": "100.64.0.1",
+        "port": 7844,
+        "code": "K7QM4XPD",
+        "machineId": "Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8"
+      }
+    },
+    {
+      "link": "cloudchromium-pair:100.127.255.255:65535#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": {
+        "host": "100.127.255.255",
+        "port": 65535,
+        "code": "K7QM4XPD",
+        "machineId": "Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8"
+      }
+    },
+    {
+      "link": "cloudchromium-pair:100.63.0.1:7843#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:100.128.0.1:7843#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:192.168.1.5:7843#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:127.0.0.1:7843#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:100.101.102.103#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:100.101.102.103:0#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:100.101.102.103:65536#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:100.101.102.0103:7843#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:studio.tail.ts.net:7843#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:100.101.102.103:7843#K7QM4XP.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:100.101.102.103:7843#K7QM4XPD.d035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    },
+    {
+      "link": "cloudchromium-pair:100.101.102.103:7843#K7QM4XPD",
+      "parsed": null
+    },
+    {
+      "link": "https://100.101.102.103:7843#K7QM4XPD.Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+      "parsed": null
+    }
+  ],
+  "machine": {
+    "certificateDerBase64": "MIIBeDCCAR6gAwIBAgIQQfG0Fm1aDeEhdypJO4bnPzAKBggqhkjOPQQDAjAgMR4wHAYDVQQDDBVDbG91ZENocm9taXVtIG1hY2hpbmUwIBcNMDAwMTAxMDAwMDAwWhgPOTk5OTEyMzEyMzU5NTlaMCAxHjAcBgNVBAMMFUNsb3VkQ2hyb21pdW0gbWFjaGluZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABG3LbtUKhFAYupFGxcUgyrLYFSk91SsfQMND2i3JNlmOdePSklYQzJNonK/acYPKHyw5hHH678up5ADbFPMgGoejODA2MAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBYGA1UdJQEB/wQMMAoGCCsGAQUFBwMBMAoGCCqGSM49BAMCA0gAMEUCIAeGvwc3j0k4XP+WKN3PJNSwJJxH2dtU/0VTCTsvwG7WAiEA9cJA5HXaDQj7kgFH5AlgwxHEUyn7G0T5O1JJP099VuA=",
+    "spkiDerBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEbctu1QqEUBi6kUbFxSDKstgVKT3VKx9Aw0PaLck2WY5149KSVhDMk2icr9pxg8ofLDmEcfrvy6nkANsU8yAahw==",
+    "machineId": "Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8"
+  },
+  "device": {
+    "privateSeedHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "publicKey": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+  },
+  "redeem": {
+    "code": "K7QM4XPD",
+    "codeHashHex": "8c902e9548f56e7237a6f93b1214cde6eba4e9a11678ea3191fcb2d65e18bb7a",
+    "deviceName": "Work laptop – Zürich",
+    "messageHex": "0000000972656465656d2d76310000002b43643033357364545055455a30584e58666b53384d757378505f553178327956617944355f5032314a4238000000208c902e9548f56e7237a6f93b1214cde6eba4e9a11678ea3191fcb2d65e18bb7a0000002003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b800000017576f726b206c6170746f7020e28093205ac3bc72696368",
+    "signature": "pea-hIBvEwA3_fqhGIHRUBhxGz4ysnLbMDP5lITP7Tj1poDFKBotzAFiQUHA-M3NBBEabAqv4DuxaXiR3EG7Bw"
+  },
+  "session": {
+    "challenge": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+    "messageHex": "0000000a73657373696f6e2d76310000002b43643033357364545055455a30584e58666b53384d757378505f553178327956617944355f5032314a42380000002b5f5f37395f5076362d666a3339765830385f4c78384f5f7537657a7236756e6f352d626c354f5069346541",
+    "signature": "eijUxlG6yxD30XhqvlE-iU1SB4AfvQm1WFqB3O_1w5ivKBEBPxoPQtMMHoKdoWwoidTGwxmT-x7AyxZxNEWUDQ"
+  },
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/machine",
+      "bearer": false,
+      "response": {
+        "machineId": "Cd035sdTPUEZ0XNXfkS8MusxP_U1x2yVayD5_P21JB8",
+        "name": "Studio Linux",
+        "version": "1.2.3",
+        "protocol": 1,
+        "viewerProtocol": 1,
+        "timeMs": 1798675200000
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/pair/redeem",
+      "bearer": false,
+      "request": {
+        "code": "K7QM-4XPD",
+        "devicePublicKey": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+        "deviceName": "Work laptop – Zürich",
+        "signature": "pea-hIBvEwA3_fqhGIHRUBhxGz4ysnLbMDP5lITP7Tj1poDFKBotzAFiQUHA-M3NBBEabAqv4DuxaXiR3EG7Bw"
+      },
+      "response": {
+        "deviceId": "3f0f2a3e-7f0e-4c6b-9a53-0c6b1d9e2a11"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/pair/challenge",
+      "bearer": false,
+      "request": {
+        "deviceId": "3f0f2a3e-7f0e-4c6b-9a53-0c6b1d9e2a11"
+      },
+      "response": {
+        "challenge": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+        "expiresInMs": 30000
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/pair/session",
+      "bearer": "only to renew",
+      "request": {
+        "deviceId": "3f0f2a3e-7f0e-4c6b-9a53-0c6b1d9e2a11",
+        "challenge": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+        "signature": "eijUxlG6yxD30XhqvlE-iU1SB4AfvQm1WFqB3O_1w5ivKBEBPxoPQtMMHoKdoWwoidTGwxmT-x7AyxZxNEWUDQ"
+      },
+      "response": {
+        "token": "AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tk",
+        "expiresInMs": 3600000,
+        "renewed": false,
+        "timeMs": 1798675200000
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/pair/leave",
+      "bearer": true,
+      "request": {},
+      "response": {
+        "removed": true,
+        "persisted": true
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/product/profiles",
+      "bearer": true,
+      "request": {
+        "profileId": "8c1d4a52-2b9e-4f7a-8d3c-5e6f7a8b9c0d",
+        "name": "Work",
+        "color": "#3367D6"
+      },
+      "response": {
+        "spaceId": "space-0b9a2c14-6d5e-4f3a-9b8c-7d6e5f4a3b2c"
+      }
+    }
+  ],
+  "errors": {
+    "INVALID_ARGUMENT": 400,
+    "CALLER_REFUSED": 403,
+    "NOT_AUTHORIZED": 403,
+    "PAIRING_CODE_INVALID": 403,
+    "SIGNATURE_INVALID": 403,
+    "CHALLENGE_INVALID": 403,
+    "DEVICE_REMOVED": 403,
+    "RATE_LIMITED": 429,
+    "RUNTIME_UNAVAILABLE": 503
+  }
+}

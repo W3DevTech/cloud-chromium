@@ -12,6 +12,7 @@
 #include "base/values.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_session.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_sessions.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -28,8 +29,14 @@ namespace {
 // An unseen binding's page is closed after this long.
 constexpr base::TimeDelta kForgottenAfter = base::Hours(24);
 
-void ClosePage(const std::string& page_id) {
-  if (CloudSession* session = CloudSession::Get()) {
+CloudSession* Hosted(Profile* profile) {
+  return CloudSessions::Get(kHostedMachineId, profile);
+}
+
+void ClosePage(Profile* profile,
+               const std::string& machine_id,
+               const std::string& page_id) {
+  if (CloudSession* session = CloudSessions::Get(machine_id, profile)) {
     session->ClosePage(page_id);
   }
 }
@@ -159,7 +166,7 @@ bool CloudTabService::TakeReleased(const std::string& id) {
 
 void CloudTabService::CloseReleased(const std::string& id) {
   if (std::optional<CloudTabBinding> binding = GetBinding(id)) {
-    ClosePage(binding->page_id);
+    ClosePage(profile_, kHostedMachineId, binding->page_id);
   }
   Forget(id);
 }
@@ -190,22 +197,23 @@ void CloudTabService::Sweep() {
     }
   }
   std::erase_if(owners_, [](const auto& owner) { return !owner.second; });
-  CloudSession* session = CloudSession::Get();
+  CloudSession* session = Hosted(profile_);
   for (const std::string& id : stale) {
     std::optional<CloudTabBinding> binding = GetBinding(id);
     if (binding && session && binding->space_id == session->space_id()) {
-      ClosePage(binding->page_id);
+      ClosePage(profile_, kHostedMachineId, binding->page_id);
     }
     Forget(id);
   }
 }
 
 void CloudTabService::OpenChild(base::WeakPtr<content::WebContents> opener,
+                                const std::string& machine_id,
                                 const std::string& page_id,
                                 const GURL& url,
                                 bool foreground) {
   if (!opener || !opener->GetDelegate() || !IsCloudBrowsingEnabled(profile_)) {
-    ClosePage(page_id);
+    ClosePage(profile_, machine_id, page_id);
     return;
   }
   std::unique_ptr<content::WebContents> contents =
@@ -221,9 +229,11 @@ void CloudTabService::OpenChild(base::WeakPtr<content::WebContents> opener,
       blink::mojom::WindowFeatures(), /*user_gesture=*/true,
       /*was_blocked=*/nullptr);
   if (!added) {
-    ClosePage(page_id);
+    ClosePage(profile_, machine_id, page_id);
     return;
   }
+  // On the same computer as the page that opened it.
+  CloudTabHelper::FromWebContents(child)->set_machine_id(machine_id);
   CloudTabHelper::FromWebContents(child)->Adopt(page_id, url);
 }
 
@@ -236,7 +246,7 @@ void CloudTabService::OnCloudAccountChanged() {
     return;
   }
   // The other account has its own sandbox.
-  if (CloudSession* session = CloudSession::Get()) {
+  if (CloudSession* session = Hosted(profile_)) {
     session->Reset();
   }
   released_.clear();

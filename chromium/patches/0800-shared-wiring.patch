@@ -95,7 +95,7 @@ index abee8d241a993c49deb55c27054ccdf465261a44..aa432776dd68f5d9f8738b374de7772c
            {NUM_TABS, plural,
            =1 {Move Tab to Another Window}
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 24b6bb06717957bece5a2cb75d2d82106de43b9f..e50ee8fe9adf362df1e95170193dd610c916568e 100644
+index 24b6bb06717957bece5a2cb75d2d82106de43b9f..f08a937274bcc67f6ee182e1ee098c1d4964c496 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
 @@ -510,6 +510,10 @@ if (!is_android) {
@@ -130,7 +130,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..e50ee8fe9adf362df1e95170193dd610
      ":active_use_util",
      ":after_startup_task_utils",
      ":bad_message",
-@@ -1108,6 +1119,14 @@ source_set("core") {
+@@ -1108,6 +1119,15 @@ source_set("core") {
      "//chrome/browser/browsing_data:constants",
      "//chrome/browser/btm",
      "//chrome/browser/component_updater",
@@ -140,12 +140,13 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..e50ee8fe9adf362df1e95170193dd610
 +    "//chrome/browser/cloud_chrome:spaces",
 +    "//chrome/browser/cloud_chrome:launcher",
 +    "//chrome/browser/cloud_chrome:local_agent",
++    "//chrome/browser/cloud_chrome:machines",
 +    "//chrome/browser/cloud_chrome:tab_sync",
 +    "//chrome/browser/cloud_chrome:update",
      "//chrome/browser/content_settings",
      "//chrome/browser/content_settings:content_settings_factory",
      "//chrome/browser/context_hub",
-@@ -1478,6 +1497,13 @@ source_set("core") {
+@@ -1478,6 +1498,13 @@ source_set("core") {
      ]
    }
  
@@ -159,7 +160,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..e50ee8fe9adf362df1e95170193dd610
    if (is_android) {
      sources += [
        "after_startup_task_utils_android.cc",
-@@ -2349,6 +2375,7 @@ source_set("browser") {
+@@ -2349,6 +2376,7 @@ source_set("browser") {
      "//chrome/browser/btm",
      "//chrome/browser/btm:impl",
      "//chrome/browser/client_hints",
@@ -167,7 +168,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..e50ee8fe9adf362df1e95170193dd610
      "//chrome/browser/collaboration:impl",
      "//chrome/browser/collaboration/comments:impl",
      "//chrome/browser/collaboration/messaging:impl",
-@@ -3181,6 +3208,7 @@ source_set("browser") {
+@@ -3181,6 +3209,7 @@ source_set("browser") {
        "//chrome/browser/ui/views:tab_modal_confirm_dialog_views",
        "//chrome/browser/ui/views/app_menu",
        "//chrome/browser/ui/views/app_menu:impl",
@@ -175,7 +176,7 @@ index 24b6bb06717957bece5a2cb75d2d82106de43b9f..e50ee8fe9adf362df1e95170193dd610
        "//chrome/browser/ui/views/contextual_tasks",
        "//chrome/browser/ui/views/contextual_tasks:impl",
        "//chrome/browser/ui/views/data_sharing",
-@@ -3251,6 +3279,7 @@ source_set("browser") {
+@@ -3251,6 +3280,7 @@ source_set("browser") {
        "//chrome/browser/ui/webui/downloads",
        "//chrome/browser/ui/webui/drive_picker_host",
        "//chrome/browser/ui/webui/drive_picker_host/untrusted",
@@ -208,10 +209,10 @@ index 728f1ed50165c4ef399ac0ff1ffbc46c13ecdf68..0fd7d7bc86a2e9b71d772d090f6ce097
        settings_api::PrefType::kNumber;
    (*s_allowlist)[::prefs::kShowForwardButton] =
 diff --git a/chrome/browser/global_features.cc b/chrome/browser/global_features.cc
-index aad03374f70a72672bcc39762a919c305c78acc5..200bf15e14984bb95c936a795cfeab2a62defc97 100644
+index aad03374f70a72672bcc39762a919c305c78acc5..19379253eb3ec00c69f303e34b38887ea9da88bc 100644
 --- a/chrome/browser/global_features.cc
 +++ b/chrome/browser/global_features.cc
-@@ -14,6 +14,19 @@
+@@ -14,6 +14,20 @@
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
  #include "chrome/browser/browser_process.h"
@@ -219,8 +220,9 @@ index aad03374f70a72672bcc39762a919c305c78acc5..200bf15e14984bb95c936a795cfeab2a
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
 +#include "chrome/browser/cloud_chrome/analytics/analytics_service.h"
-+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_session.h"
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_sessions.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "chrome/browser/cloud_chrome/machines/machine_registry.h"
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
 +#include "chrome/browser/cloud_chrome/local_agent/local_agent_service.h"  // nogncheck
 +#endif
@@ -231,7 +233,7 @@ index aad03374f70a72672bcc39762a919c305c78acc5..200bf15e14984bb95c936a795cfeab2a
  #include "chrome/browser/enterprise/reporting/browser_histogram/browser_histogram_reporting_coordinator.h"
  #include "chrome/browser/glic/glic_profile_manager.h"
  #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"
-@@ -280,10 +293,38 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
+@@ -280,10 +294,41 @@ void GlobalFeatures::PostBrowserProcessInitCore() {
  
  void GlobalFeatures::Init() {
    global_browser_collection_ = CreateGlobalBrowserCollection();
@@ -242,7 +244,10 @@ index aad03374f70a72672bcc39762a919c305c78acc5..200bf15e14984bb95c936a795cfeab2a
 +      std::make_unique<cloud_chrome::update::CloudUpdateService>();
 +  cloud_launcher_client_ =
 +      std::make_unique<cloud_chrome::launcher::CloudLauncherClient>();
-+  cloud_session_ = std::make_unique<cloud_chrome::cloud_tabs::CloudSession>();
++  cloud_machine_registry_ =
++      std::make_unique<cloud_chrome::machines::MachineRegistry>();
++  cloud_sessions_ = std::make_unique<cloud_chrome::cloud_tabs::CloudSessions>(
++      cloud_machine_registry_.get());
 +  cloud_analytics_service_ =
 +      std::make_unique<cloud_chrome::analytics::AnalyticsService>();
 +  cloud_account_service_ =
@@ -270,7 +275,7 @@ index aad03374f70a72672bcc39762a919c305c78acc5..200bf15e14984bb95c936a795cfeab2a
    // Custom form control scripts are only supported on desktop. Component
    // Updater populates the index once ready;
    // `--autofill-custom-form-control-scripts-dir` can also initialize it from a
-@@ -307,7 +348,6 @@ void GlobalFeatures::PreMainMessageLoopRun() {
+@@ -307,7 +352,6 @@ void GlobalFeatures::PreMainMessageLoopRun() {
          *g_browser_process->local_state());
    }
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -278,7 +283,7 @@ index aad03374f70a72672bcc39762a919c305c78acc5..200bf15e14984bb95c936a795cfeab2a
  #if BUILDFLAG(IS_MAC)
    if (features::IsGlassFrameEnabled()) {
      glass_frame_service_ =
-@@ -328,6 +368,21 @@ void GlobalFeatures::PreMainMessageLoopRun() {
+@@ -328,6 +372,22 @@ void GlobalFeatures::PreMainMessageLoopRun() {
  void GlobalFeatures::PostMainMessageLoopRun() {
    browser_histogram_reporting_coordinator_.reset();
  
@@ -294,17 +299,18 @@ index aad03374f70a72672bcc39762a919c305c78acc5..200bf15e14984bb95c936a795cfeab2a
 +  space_browser_service_.reset();
 +  // Its prompt observes the browser collection; both go before the profiles.
 +  cloud_analytics_service_.reset();
-+  // Its requests end while the network is still there.
-+  cloud_session_.reset();
++  // Their requests end while the network is still there.
++  cloud_sessions_.reset();
++  cloud_machine_registry_.reset();
 +#endif
  #if !BUILDFLAG(IS_ANDROID)
    smart_restart_manager_.reset();
    smart_restart_metrics_observer_.reset();
 diff --git a/chrome/browser/global_features.h b/chrome/browser/global_features.h
-index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..441d65ff840538d884e2bae490674b1a75bccf84 100644
+index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..0162fdd0ef8bb8ebcfb1bc14a55cdacb0d23671f 100644
 --- a/chrome/browser/global_features.h
 +++ b/chrome/browser/global_features.h
-@@ -49,6 +49,37 @@ class GlicProfileManager;
+@@ -49,6 +49,41 @@ class GlicProfileManager;
  class GlicSyntheticTrialManager;
  }  // namespace glic
  
@@ -318,8 +324,12 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..441d65ff840538d884e2bae490674b1a
 +}  // namespace cloud_chrome::analytics
 +
 +namespace cloud_chrome::cloud_tabs {
-+class CloudSession;
++class CloudSessions;
 +}  // namespace cloud_chrome::cloud_tabs
++
++namespace cloud_chrome::machines {
++class MachineRegistry;
++}  // namespace cloud_chrome::machines
 +
 +namespace cloud_chrome::local_agent {
 +class LocalAgentService;
@@ -342,7 +352,7 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..441d65ff840538d884e2bae490674b1a
  namespace omnibox_everywhere {
  class OmniboxEverywhereController;
  }
-@@ -240,6 +271,32 @@ class GlobalFeatures {
+@@ -240,6 +275,35 @@ class GlobalFeatures {
    }
  
  #if !BUILDFLAG(IS_ANDROID)
@@ -366,8 +376,11 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..441d65ff840538d884e2bae490674b1a
 +  cloud_chrome::launcher::CloudLauncherClient* cloud_launcher_client() {
 +    return cloud_launcher_client_.get();
 +  }
-+  cloud_chrome::cloud_tabs::CloudSession* cloud_session() {
-+    return cloud_session_.get();
++  cloud_chrome::machines::MachineRegistry* machine_registry() {
++    return cloud_machine_registry_.get();
++  }
++  cloud_chrome::cloud_tabs::CloudSessions* cloud_sessions() {
++    return cloud_sessions_.get();
 +  }
 +  cloud_chrome::analytics::AnalyticsService* cloud_analytics_service() {
 +    return cloud_analytics_service_.get();
@@ -375,7 +388,7 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..441d65ff840538d884e2bae490674b1a
    // Null unless `autofill::features::kAutofillCustomFormControlScripts` is
    // enabled. Desktop only.
    autofill::CustomFormControlScriptIndex* custom_form_control_script_index() {
-@@ -330,6 +387,26 @@ class GlobalFeatures {
+@@ -330,6 +394,29 @@ class GlobalFeatures {
    std::unique_ptr<GlobalBrowserCollection> global_browser_collection_;
  
  #if !BUILDFLAG(IS_ANDROID)
@@ -385,8 +398,11 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..441d65ff840538d884e2bae490674b1a
 +      cloud_update_service_;
 +  std::unique_ptr<cloud_chrome::launcher::CloudLauncherClient>
 +      cloud_launcher_client_;
-+  // After the launcher client, which it asks for the sandbox.
-+  std::unique_ptr<cloud_chrome::cloud_tabs::CloudSession> cloud_session_;
++  // The person's own computers, and the sessions with them and with the hosted
++  // cloud, which asks the launcher client for the sandbox.
++  std::unique_ptr<cloud_chrome::machines::MachineRegistry>
++      cloud_machine_registry_;
++  std::unique_ptr<cloud_chrome::cloud_tabs::CloudSessions> cloud_sessions_;
 +  // Opt-in usage statistics. After the launcher client, whose origin it uses.
 +  std::unique_ptr<cloud_chrome::analytics::AnalyticsService>
 +      cloud_analytics_service_;
@@ -403,10 +419,10 @@ index d4b279cd0bcc1cc1ea983692f770355d82f5c0ae..441d65ff840538d884e2bae490674b1a
        custom_form_control_script_index_;
  #endif  // !BUILDFLAG(IS_ANDROID)
 diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
-index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..ff148a167fbdc93b14ac984a04719713933ae621 100644
+index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..1c8aa45ec0aa4b3018c669a73ab18f017d43264d 100644
 --- a/chrome/browser/prefs/BUILD.gn
 +++ b/chrome/browser/prefs/BUILD.gn
-@@ -57,10 +57,17 @@ source_set("impl") {
+@@ -57,10 +57,19 @@ source_set("impl") {
    ]
  
    deps = [
@@ -418,26 +434,30 @@ index 69141d4c13d14f5ce400cf6de4956f7d1eae1c5d..ff148a167fbdc93b14ac984a04719713
      "//chrome/browser:browser_process_impl",
 +    "//chrome/browser/cloud_chrome:account",
 +    "//chrome/browser/cloud_chrome:analytics",
++    "//chrome/browser/cloud_chrome:cloud_tabs",
 +    "//chrome/browser/cloud_chrome:first_run_landing",
++    "//chrome/browser/cloud_chrome:machines",
 +    "//chrome/browser/cloud_chrome:onboarding_actions",
 +    "//chrome/browser/cloud_chrome:spaces",
      "//chrome/browser:chrome_content_browser_client",
      "//chrome/browser:defaults",
      "//chrome/browser:flags",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 9a3e612b5203b112d7aa874489940a4b32c2bce7..982b07f4d7e702f1aae5f909d0de7f1c7fdb54ea 100644
+index 9a3e612b5203b112d7aa874489940a4b32c2bce7..738f1dd06f71e88552e7a4279625a650fc31467c 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -26,6 +26,20 @@
+@@ -26,6 +26,22 @@
  #include "chrome/browser/accessibility/page_colors_controller.h"
  #include "chrome/browser/accessibility/prefers_default_scrollbar_styles_prefs.h"
  #include "chrome/browser/browser_process_impl.h"
 +#if !BUILDFLAG(IS_ANDROID)
 +#include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 +#include "chrome/browser/cloud_chrome/analytics/analytics_browser.h"
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_sessions.h"
 +#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
 +#include "chrome/browser/cloud_chrome/first_run_landing.h"
 +#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
++#include "chrome/browser/cloud_chrome/machines/machine_registry.h"
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
 +#include "chrome/browser/cloud_chrome/local_agent/local_agent_service.h"  // nogncheck
 +#endif
@@ -449,7 +469,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..982b07f4d7e702f1aae5f909d0de7f1c
  #include "chrome/browser/chrome_content_browser_client.h"
  #include "chrome/browser/component_updater/component_updater_prefs.h"
  #include "chrome/browser/context_hub/prefs.h"
-@@ -1835,6 +1849,24 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1835,6 +1851,25 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    autofill::prefs::RegisterLocalStatePrefs(registry);
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
@@ -461,6 +481,7 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..982b07f4d7e702f1aae5f909d0de7f1c
 +  // Usage statistics: off, unanswered, no id, until the person says yes.
 +  cloud_chrome::analytics::RegisterLocalStatePrefs(registry);
 +  cloud_chrome::launcher::CloudLauncherClient::RegisterLocalStatePrefs(registry);
++  cloud_chrome::machines::MachineRegistry::RegisterLocalStatePrefs(registry);
 +  cloud_chrome::account::CloudAccountService::RegisterLocalStatePrefs(registry);
 +  cloud_chrome::tab_sync::CloudTabSyncService::RegisterLocalStatePrefs(registry);
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
@@ -474,12 +495,13 @@ index 9a3e612b5203b112d7aa874489940a4b32c2bce7..982b07f4d7e702f1aae5f909d0de7f1c
    BrowserProcessImpl::RegisterPrefs(registry);
    ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
  #if BUILDFLAG(CHROME_FOR_TESTING)
-@@ -2150,7 +2182,23 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -2150,7 +2185,24 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  // Register prefs applicable to all profiles.
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
 +#if !BUILDFLAG(IS_ANDROID)
 +  cloud_chrome::cloud_tabs::CloudTabService::RegisterProfilePrefs(registry);
++  cloud_chrome::cloud_tabs::CloudSessions::RegisterProfilePrefs(registry);
 +#endif
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
 +  // Cloud Chromium: Spaces are on by default; the experimental cloud browsing

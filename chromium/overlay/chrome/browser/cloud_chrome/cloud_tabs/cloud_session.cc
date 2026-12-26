@@ -4,16 +4,15 @@
 
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_session.h"
 
+#include <cmath>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/uuid.h"
-#include "chrome/browser/browser_process.h"
-#include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
-#include "chrome/browser/global_features.h"
 #include "net/base/load_flags.h"
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
@@ -31,19 +30,24 @@ namespace {
 constexpr size_t kMaxBodyBytes = 1024 * 1024;
 // Added to a command's time limit for the answer to travel back.
 constexpr base::TimeDelta kTransportMargin = base::Seconds(2);
+// An own computer whose browser is being started again is asked again.
+constexpr base::TimeDelta kReplacedRetry = base::Milliseconds(500);
+constexpr base::TimeDelta kReplacedFor = base::Seconds(5);
 
 constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
     net::DefineNetworkTrafficAnnotation("cloudchromium_cloud_tab", R"(
         semantics {
           sender: "CloudChromium cloud tabs"
           description:
-            "Opens and follows a tab in this installation's cloud browser."
+            "Opens and follows a tab in this installation's cloud browser, or "
+            "on a computer the user paired."
           trigger: "The user moves a tab to the cloud or views a cloud tab."
           data:
             "The install token, the address of the moved tab and the size of "
             "the tab."
           destination: OTHER
-          destination_other: "This installation's cloud sandbox."
+          destination_other:
+            "This installation's cloud sandbox, or the user's own computer."
         }
         policy {
           cookies_allowed: NO
@@ -83,20 +87,33 @@ struct CloudSession::Pending {
   ReplyCallback callback;
   std::string request_id;
   std::string body;  // The envelope, once built.
+  std::string bearer;  // What it was last built with.
   bool resent = false;
   bool refreshed = false;
+  // It went unanswered once, so it may have been done.
+  bool lost = false;
   int connection = 0;  // The connection it was last sent on.
+  base::TimeTicks replaced_until;
+  // For a state request that an own computer may hold open.
+  std::optional<base::ScopedClosureRunner> hold;
+  bool not_held = false;
 };
 
-CloudSession::CloudSession() = default;
+struct CloudSession::Loader {
+  scoped_refptr<network::SharedURLLoaderFactory> factory;
+  std::unique_ptr<network::SimpleURLLoader> loader;
+  HttpCallback callback;
+};
+
+CloudSession::CloudSession(
+    std::unique_ptr<machines::CredentialSource> credentials,
+    std::optional<MachineProfile> profile)
+    : credentials_(std::move(credentials)), profile_(std::move(profile)) {}
+
 CloudSession::~CloudSession() = default;
 
-// static
-CloudSession* CloudSession::Get() {
-  if (!g_browser_process || !g_browser_process->GetFeatures()) {
-    return nullptr;
-  }
-  return g_browser_process->GetFeatures()->cloud_session();
+network::mojom::NetworkContext* CloudSession::network_context() {
+  return credentials_->network_context();
 }
 
 GURL CloudSession::viewer_socket_url() const {
@@ -116,11 +133,46 @@ void CloudSession::Reset() {
   abandoned_ = connecting_;
   ++connection_;
   token_.clear();
-  space_id_.clear();
+  // An own computer that is paired again has the same key, so the same Spaces:
+  // the pages still to close are still this browser's.
+  if (!own_computer()) {
+    space_id_.clear();
+    closing_.clear();
+  }
+}
+
+void CloudSession::Close(const std::string& reason) {
+  closed_ = true;
+  closed_reason_ = reason;
+  ready_ = false;
+  retry_timer_.Stop();
   closing_.clear();
+  std::map<int, std::unique_ptr<Loader>> loaders;
+  loaders.swap(loaders_);
+  base::WeakPtr<CloudSession> self = weak_factory_.GetWeakPtr();
+  for (auto& [id, loader] : loaders) {
+    if (self) {
+      std::move(loader->callback).Run(-1, std::string());
+    }
+  }
+  if (self) {
+    replaced_timer_.Stop();
+    RetryReplaced();  // Each gets the reason.
+  }
+  if (self) {
+    FinishReady(reason);
+  }
 }
 
 void CloudSession::EnsureReady(ReadyCallback callback) {
+  if (closed_) {
+    std::move(callback).Run(closed_reason_);
+    return;
+  }
+  // An own computer's bearer ends, also while this computer sleeps.
+  if (ready_ && !credentials_->IsCurrent(token_)) {
+    ready_ = false;
+  }
   if (ready_) {
     std::move(callback).Run(std::string());
     return;
@@ -130,27 +182,104 @@ void CloudSession::EnsureReady(ReadyCallback callback) {
     return;
   }
   connecting_ = true;
-  launcher::CloudLauncherClient* client = launcher::CloudLauncherClient::Get();
-  if (!client) {
-    FinishReady("Cloud browsing is not available.");
-    return;
-  }
-  client->EnsureSandbox(
-      base::BindOnce(&CloudSession::OnSandbox, weak_factory_.GetWeakPtr()));
+  reauthorized_ = false;
+  replaced_until_ = base::TimeTicks::Now() + kReplacedFor;
+  Connect();
 }
 
-void CloudSession::OnSandbox(const launcher::SandboxStatus& status) {
+void CloudSession::Connect() {
+  credentials_->Get(base::BindOnce(&CloudSession::OnCredentials,
+                                   weak_factory_.GetWeakPtr()));
+}
+
+void CloudSession::OnCredentials(machines::Credentials credentials) {
+  if (closed_) {
+    return;
+  }
   if (abandoned_) {
     FinishReady(std::string());
     return;
   }
-  if (status.kind != launcher::SandboxStatus::Kind::kRunning) {
-    FinishReady(status.message);
+  if (!credentials.error.empty()) {
+    FinishReady(credentials.error);
     return;
   }
-  worker_origin_ = status.worker_origin;
-  token_ = status.session_token;
-  RequestSpaces(/*opened=*/false, /*took_over=*/false);
+  worker_origin_ = credentials.origin;
+  token_ = credentials.bearer;
+  if (!own_computer()) {
+    RequestSpaces(/*opened=*/false, /*took_over=*/false);
+    return;
+  }
+  // The computer keeps one Space, with its own sign-ins, for each profile.
+  base::DictValue request;
+  request.Set("profileId", profile_->id);
+  request.Set("name", profile_->name);
+  request.Set("color", profile_->color);
+  Fetch("/product/profiles", base::WriteJson(request).value_or("{}"),
+        base::Seconds(30),
+        base::BindOnce(&CloudSession::OnProfile, weak_factory_.GetWeakPtr()));
+}
+
+void CloudSession::OnProfile(int status, std::string body) {
+  if (abandoned_) {
+    FinishReady(std::string());
+    return;
+  }
+  if (status != 200 && ConnectRefused(status, body)) {
+    return;
+  }
+  const std::optional<base::Value> parsed = Parse(body);
+  const std::string* id = parsed && parsed->is_dict()
+                              ? parsed->GetDict().FindString("spaceId")
+                              : nullptr;
+  if (status != 200 || !id) {
+    FinishReady(base::StrCat({"Could not reach ", credentials_->name(), "."}));
+    return;
+  }
+  space_id_ = *id;
+  base::DictValue request;
+  request.Set("spaceId", space_id_);
+  request.Set("action", "open");
+  Fetch("/product/runtime", base::WriteJson(request).value_or("{}"),
+        base::Seconds(60),
+        base::BindOnce(&CloudSession::OnRuntimeOpened,
+                       weak_factory_.GetWeakPtr()));
+}
+
+bool CloudSession::ConnectRefused(int status, const std::string& body) {
+  if (!own_computer() || closed_) {
+    return false;
+  }
+  const std::optional<base::Value> parsed = Parse(body);
+  const std::string* code = parsed && parsed->is_dict()
+                                ? parsed->GetDict().FindString("errorCode")
+                                : nullptr;
+  if (code && *code == "NOT_AUTHORIZED" &&
+      !std::exchange(reauthorized_, true)) {
+    // It restarted or forgot the session: sign in once more.
+    credentials_->Refused(token_);
+    Connect();
+    return true;
+  }
+  if (code && *code == "RUNTIME_REPLACED" &&
+      base::TimeTicks::Now() < replaced_until_) {
+    retry_timer_.Start(FROM_HERE, kReplacedRetry,
+                       base::BindOnce(&CloudSession::Connect,
+                                      base::Unretained(this)));
+    return true;
+  }
+  if (code && *code == "CALLER_REFUSED") {
+    FinishReady(base::StrCat(
+        {credentials_->name(),
+         " does not accept this computer. Check that both are in the same "
+         "Tailscale network."}));
+    return true;
+  }
+  if (status == -1) {
+    FinishReady(credentials_->NoAnswerText());
+    return true;
+  }
+  return false;
 }
 
 void CloudSession::RequestSpaces(bool opened, bool took_over) {
@@ -167,18 +296,32 @@ void CloudSession::OnSpaces(bool opened,
     FinishReady(std::string());
     return;
   }
-  std::optional<base::Value> spaces = Parse(body);
-  if (status != 200 || !spaces || !spaces->is_list()) {
-    FinishReady("Could not reach your cloud browser.");
+  if (status != 200 && ConnectRefused(status, body)) {
     return;
   }
-  // The worker's own Space; else the only cloud Space not hosted by a client.
+  const std::string name = credentials_->name();
+  std::optional<base::Value> spaces = Parse(body);
+  if (status != 200 || !spaces || !spaces->is_list()) {
+    FinishReady(own_computer()
+                    ? base::StrCat({"Could not reach ", name, "."})
+                    : "Could not reach your cloud browser.");
+    return;
+  }
+  // The profile's Space on an own computer. In the cloud the worker's own
+  // Space; else the only cloud Space not hosted by a client.
   const base::DictValue* selected = nullptr;
   const base::DictValue* only_cloud = nullptr;
   int cloud_spaces = 0;
   for (const base::Value& value : spaces->GetList()) {
     const base::DictValue* space = value.GetIfDict();
     if (!space) {
+      continue;
+    }
+    if (own_computer()) {
+      const std::string* id = space->FindString("id");
+      if (id && *id == space_id_) {
+        selected = space;
+      }
       continue;
     }
     if (space->FindBool("isDefault").value_or(false)) {
@@ -195,7 +338,9 @@ void CloudSession::OnSpaces(bool opened,
   }
   const std::string* id = selected ? selected->FindString("id") : nullptr;
   if (!id) {
-    FinishReady("Your cloud browser has no Space for this tab.");
+    FinishReady(own_computer()
+                    ? base::StrCat({name, " has no Space for this tab."})
+                    : "Your cloud browser has no Space for this tab.");
     return;
   }
   space_id_ = *id;
@@ -214,7 +359,7 @@ void CloudSession::OnSpaces(bool opened,
   const std::string* holder = lease ? lease->FindString("holder") : nullptr;
   const bool live =
       lease && lease->FindDouble("expiresAtMs").value_or(0) >
-                   base::Time::Now().InMillisecondsFSinceUnixEpoch();
+                   credentials_->NowMs();
   const bool mine = lease && lease->FindBool("heldByYou").value_or(false);
   const bool agent = holder && *holder == "agent";
   if (holder && !agent && mine && live) {
@@ -223,15 +368,15 @@ void CloudSession::OnSpaces(bool opened,
     FinishReady(std::string());
     return;
   }
+  const std::string computer = own_computer() ? name : "your cloud browser";
   if (live && (agent || !mine)) {
-    FinishReady(agent
-                    ? "An agent is using your cloud browser. Try again when it "
-                      "finishes."
-                    : "Someone else is using your cloud browser.");
+    FinishReady(agent ? base::StrCat({"An agent is using ", computer,
+                                      ". Try again when it finishes."})
+                      : base::StrCat({"Someone else is using ", computer, "."}));
     return;
   }
   if (took_over) {
-    FinishReady("Could not take control of your cloud browser.");
+    FinishReady(base::StrCat({"Could not take control of ", computer, "."}));
     return;
   }
   base::DictValue request;
@@ -244,8 +389,10 @@ void CloudSession::OnSpaces(bool opened,
   Fetch("/product/control", base::WriteJson(request).value_or("{}"),
         base::Seconds(30),
         base::BindOnce(
-            [](base::WeakPtr<CloudSession> self, int, std::string) {
-              if (self) {
+            [](base::WeakPtr<CloudSession> self, int status,
+               std::string body) {
+              if (self && (status == 200 ||
+                           !self->ConnectRefused(status, body))) {
                 self->RequestSpaces(/*opened=*/true, /*took_over=*/true);
               }
             },
@@ -257,17 +404,29 @@ void CloudSession::OnRuntimeOpened(int status, std::string body) {
     FinishReady(std::string());
     return;
   }
+  if (status != 200 && ConnectRefused(status, body)) {
+    return;
+  }
   if (status != 200) {
-    FinishReady("Could not start your cloud browser.");
+    FinishReady(own_computer()
+                    ? base::StrCat({"Could not start the browser on ",
+                                    credentials_->name(), "."})
+                    : "Could not start your cloud browser.");
     return;
   }
   RequestSpaces(/*opened=*/true, /*took_over=*/false);
 }
 
 void CloudSession::FinishReady(const std::string& result) {
-  const std::string error = std::exchange(abandoned_, false)
-                                ? "The CloudChromium account changed."
-                                : result;
+  const bool abandoned = std::exchange(abandoned_, false);
+  const std::string error =
+      closed_ ? closed_reason_
+      : !abandoned ? result
+      : own_computer()
+          ? base::StrCat({credentials_->name(),
+                          " was paired again. Try once more."})
+          : "The CloudChromium account changed.";
+  retry_timer_.Stop();
   connecting_ = false;
   ready_ = error.empty();
   connection_ += ready_ ? 1 : 0;
@@ -332,6 +491,7 @@ void CloudSession::SendReady(std::unique_ptr<Pending> pending,
     std::move(pending->callback).Run(std::move(reply));
     return;
   }
+  pending->bearer = token_;
   const Command& command = pending->command;
   base::DictValue envelope;
   envelope.Set("protocolVersion", "v1");
@@ -344,15 +504,23 @@ void CloudSession::SendReady(std::unique_ptr<Pending> pending,
     envelope.Set("pageId", command.page_id);
   }
   envelope.Set("method", command.method);
-  envelope.Set("params", command.params.Clone());
+  base::DictValue params = command.params.Clone();
+  if (own_computer() && params.contains("waitMs") && !pending->hold) {
+    pending->hold = credentials_->HoldLongPoll();
+    pending->not_held = !pending->hold;
+    if (pending->not_held) {
+      params.Remove("waitMs");
+    }
+  }
+  envelope.Set("params", std::move(params));
   if (command.document_generation) {
     envelope.Set("expectedDocumentGeneration", *command.document_generation);
   }
   envelope.Set("expectedEpoch", epoch_);
   envelope.Set("expectedRuntimeGeneration", runtime_generation_);
-  envelope.Set("deadlineMs",
-               static_cast<double>((base::Time::Now() + command.timeout)
-                                       .InMillisecondsSinceUnixEpoch()));
+  // By the clock of the computer that checks it.
+  envelope.Set("deadlineMs", std::floor(credentials_->NowMs() +
+                                        command.timeout.InMillisecondsF()));
   pending->body = base::WriteJson(envelope).value_or("{}");
   pending->connection = connection_;
   Transmit(std::move(pending));
@@ -360,9 +528,10 @@ void CloudSession::SendReady(std::unique_ptr<Pending> pending,
 
 void CloudSession::Transmit(std::unique_ptr<Pending> pending) {
   const std::string route = pending->command.route;
+  const std::string bearer = pending->bearer;
   const std::string body = pending->body;
   const base::TimeDelta timeout = pending->command.timeout + kTransportMargin;
-  Fetch(route, body, timeout,
+  Fetch(route, bearer, body, timeout,
         base::BindOnce(&CloudSession::OnSent, weak_factory_.GetWeakPtr(),
                        std::move(pending)));
 }
@@ -370,13 +539,26 @@ void CloudSession::Transmit(std::unique_ptr<Pending> pending) {
 void CloudSession::OnSent(std::unique_ptr<Pending> pending,
                           int status,
                           std::string body) {
-  if (status == -1 && !pending->resent && !pending->command.once) {
-    pending->resent = true;
-    Transmit(std::move(pending));
+  Reply reply;
+  if (closed_) {
+    reply.session_error = closed_reason_;
+    std::move(pending->callback).Run(std::move(reply));
     return;
   }
-  Reply reply;
+  const bool own = own_computer();
+  if (status == -1) {
+    pending->lost = own;
+    // The same body, which the computer does not run a second time. An own
+    // computer remembers that only for the bearer that sent it.
+    if (!pending->resent && !pending->command.once &&
+        (!own || credentials_->IsCurrent(pending->bearer))) {
+      pending->resent = true;
+      Transmit(std::move(pending));
+      return;
+    }
+  }
   reply.status = status;
+  reply.not_held = pending->not_held;
   std::optional<base::Value> parsed = Parse(body);
   // Anything else is no answer, or a proxy's for a sandbox asleep or gone.
   const bool from_worker = parsed && parsed->is_dict();
@@ -388,10 +570,33 @@ void CloudSession::OnSent(std::unique_ptr<Pending> pending,
   // password field; when it is the session, the next state request finds out.
   const bool not_authorized =
       code == "NOT_AUTHORIZED" && !pending->command.once;
+  if (own && code == "DEADLINE_EXCEEDED") {
+    credentials_->RefreshClock();
+  }
+  // An own computer that is starting the Space's browser again says so for a
+  // moment.
+  if (own && !pending->lost && !pending->command.once &&
+      code == "RUNTIME_REPLACED") {
+    if (pending->replaced_until.is_null()) {
+      pending->replaced_until = base::TimeTicks::Now() + kReplacedFor;
+    }
+    if (base::TimeTicks::Now() < pending->replaced_until) {
+      Invalidate(pending->connection);
+      pending->request_id.clear();
+      pending->resent = false;
+      replaced_.push_back(std::move(pending));
+      if (!replaced_timer_.IsRunning()) {
+        replaced_timer_.Start(FROM_HERE, kReplacedRetry,
+                              base::BindOnce(&CloudSession::RetryReplaced,
+                                             base::Unretained(this)));
+      }
+      return;
+    }
+  }
   if (!from_worker || status == 401 || code == "LEASE_STALE" ||
       code == "RUNTIME_REPLACED" || not_authorized) {
     Invalidate(pending->connection);
-    if (!pending->refreshed && !pending->command.once) {
+    if (!pending->refreshed && !pending->command.once && !pending->lost) {
       pending->refreshed = true;
       pending->resent = false;
       if (from_worker) {
@@ -399,19 +604,51 @@ void CloudSession::OnSent(std::unique_ptr<Pending> pending,
         // the ID stays, so a command it did apply is not applied again.
         pending->request_id.clear();
       }
-      EnsureReady(base::BindOnce(&CloudSession::SendReady,
-                                 weak_factory_.GetWeakPtr(),
-                                 std::move(pending)));
+      Retry(std::move(pending));
       return;
     }
   }
+  if (own && status == -1) {
+    reply.session_error = credentials_->NoAnswerText();
+  }
   std::move(pending->callback).Run(std::move(reply));
+}
+
+void CloudSession::RetryReplaced() {
+  std::vector<std::unique_ptr<Pending>> replaced;
+  replaced.swap(replaced_);
+  base::WeakPtr<CloudSession> self = weak_factory_.GetWeakPtr();
+  for (std::unique_ptr<Pending>& pending : replaced) {
+    if (self) {
+      Retry(std::move(pending));
+    }
+  }
+}
+
+void CloudSession::Retry(std::unique_ptr<Pending> pending) {
+  EnsureReady(base::BindOnce(&CloudSession::SendReady,
+                             weak_factory_.GetWeakPtr(), std::move(pending)));
 }
 
 void CloudSession::Fetch(const std::string& path,
                          std::optional<std::string> body,
                          base::TimeDelta timeout,
                          HttpCallback callback) {
+  Fetch(path, token_, std::move(body), timeout, std::move(callback));
+}
+
+void CloudSession::Fetch(const std::string& path,
+                         const std::string& bearer,
+                         std::optional<std::string> body,
+                         base::TimeDelta timeout,
+                         HttpCallback callback) {
+  auto entry = std::make_unique<Loader>();
+  entry->factory = credentials_->loader_factory();
+  if (!entry->factory) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(callback), -1, std::string()));
+    return;
+  }
   auto request = std::make_unique<network::ResourceRequest>();
   request->url = worker_origin_.Resolve(path);
   request->method = body ? "POST" : "GET";
@@ -419,7 +656,7 @@ void CloudSession::Fetch(const std::string& path,
   request->redirect_mode = network::mojom::RedirectMode::kError;
   request->load_flags = net::LOAD_DISABLE_CACHE;
   request->headers.SetHeader(net::HttpRequestHeaders::kAuthorization,
-                             base::StrCat({"Bearer ", token_}));
+                             base::StrCat({"Bearer ", bearer}));
   auto loader =
       network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
   loader->SetAllowHttpErrorResults(true);
@@ -428,24 +665,30 @@ void CloudSession::Fetch(const std::string& path,
     loader->AttachStringForUpload(std::move(*body), "application/json");
   }
   network::SimpleURLLoader* raw = loader.get();
+  network::SharedURLLoaderFactory* factory = entry->factory.get();
+  entry->loader = std::move(loader);
+  entry->callback = std::move(callback);
   const int id = ++next_id_;
-  loaders_[id] = std::move(loader);
+  loaders_[id] = std::move(entry);
   raw->DownloadToString(
-      g_browser_process->shared_url_loader_factory().get(),
-      base::BindOnce(&CloudSession::OnFetched, weak_factory_.GetWeakPtr(), id,
-                     std::move(callback)),
+      factory,
+      base::BindOnce(&CloudSession::OnFetched, weak_factory_.GetWeakPtr(), id),
       kMaxBodyBytes);
 }
 
-void CloudSession::OnFetched(int id,
-                             HttpCallback callback,
-                             std::optional<std::string> body) {
+void CloudSession::OnFetched(int id, std::optional<std::string> body) {
+  auto it = loaders_.find(id);
+  if (it == loaders_.end()) {
+    return;
+  }
   int status = -1;
-  const auto* head = loaders_[id]->ResponseInfo();
+  const auto* head = it->second->loader->ResponseInfo();
   if (body && head && head->headers) {
     status = head->headers->response_code();
   }
-  loaders_.erase(id);
+  credentials_->Completed(it->second->loader->NetError());
+  HttpCallback callback = std::move(it->second->callback);
+  loaders_.erase(it);
   std::move(callback).Run(status, std::move(body).value_or(std::string()));
 }
 
