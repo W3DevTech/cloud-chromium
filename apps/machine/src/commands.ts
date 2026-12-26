@@ -3,10 +3,17 @@ import process from "node:process";
 import { join } from "node:path";
 import { stateFileHolder, withStoppedMachine, type PairedDevice } from "@cloud-chrome/control-plane";
 import { askService, type AdminClient, type AdminReply, type AdminRequest } from "./admin";
+import { usualUnitPath } from "./host";
 import { privateSocket, socketDirectories } from "./locations";
 import { unreachable, type ProgramContext } from "./program";
+import { textOf } from "./release";
+import { startCommand } from "./status";
 
-const NOT_RUNNING = "The service is not running. Start it with `cloudchromium serve`.";
+/** `setup` installs a systemd service; without one, `serve` is how it runs. */
+async function notRunning(context: ProgramContext): Promise<string> {
+  const installed = await textOf(usualUnitPath(context.environment)) !== undefined;
+  return "The service is not running. Start it with " + startCommand(installed) + ".";
+}
 
 /**
  * The running service, found where this or another login would have put its
@@ -54,7 +61,7 @@ export async function pair(context: ProgramContext): Promise<number> {
   const { write, writeError } = context;
   const client = await connect(context, { op: "pair" });
   if (client === undefined) {
-    writeError(NOT_RUNNING);
+    writeError(await notRunning(context));
     return 1;
   }
   let cancel!: () => void;

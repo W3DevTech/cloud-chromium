@@ -1,6 +1,6 @@
 # Use your own computers with a pairing link
 
-Status: approved by the owner. Written 2026-12-25; the engineering part was checked against the code again on 2026-12-26 (section 8). M1 and M2 are built. Clickable preview: https://claude.ai/artifact/Wv47sdHaY87EGcE8FQebBs
+Status: approved by the owner. Written 2026-12-25; the engineering part was checked against the code again on 2026-12-26 (section 8). M1, M2 and M3 are built. Clickable preview: https://claude.ai/artifact/Wv47sdHaY87EGcE8FQebBs
 
 ## For you to review
 
@@ -17,6 +17,8 @@ You can run tabs on any Linux computer you own. You pair it once with a link, as
      ```
      $ curl -fsSL https://cloudchromium.w3dev.app/install.sh | sh
      ```
+
+     **This address does not serve the script yet.** It is `infra/machine/install.sh` in the repository, and nothing publishes or links it before the security review (V).
 
      This installs CloudChromium, keeps it available after restarts and prints the link:
 
@@ -167,7 +169,7 @@ Checked on 2026-12-25 on this machine: `whois` answers a user without rights, so
 
 ### 3.2 The `cloudchromium` program
 
-One file from `bun build --compile` for `linux-x64`, **shipped inside the CloudChromium package**, so browser and helper always match. The worker is a mode of it; the guardian script becomes a hidden subcommand. Nothing else is read from disk: the paired mode serves no `SKILL.md`, so none is embedded (corrected in M2). It is compiled with `.env` and `bunfig.toml` loading off (`infra/machine/build.sh`), or a file in the folder it is started in could change its settings. The switch in Settings > Machines runs the same commands and shows their result.
+One file from `bun build --compile` for `linux-x64`, **shipped inside the CloudChromium package**, so browser and helper always match. `release.yml` builds it in a job of its own and `infra/ci/publish-release-platform.sh` puts it into the package and its `SHA256SUMS`, replacing any copy that is there, so a browser package that is used again never carries an old program. The release's manifest then says `"machineProgram": true`. **This is switched off until the security review (V):** `infra/machine/release-switch.txt` says `off`, so no release holds the program or offers it, and turning it on is a commit of its own. The worker is a mode of it; the guardian script becomes a hidden subcommand. Nothing else is read from disk: the paired mode serves no `SKILL.md`, so none is embedded (corrected in M2). It is compiled with `.env` and `bunfig.toml` loading off (`infra/machine/build.sh`), or a file in the folder it is started in could change its settings. The switch in Settings > Machines runs the same commands and shows their result.
 
 | Command | Does |
 | --- | --- |
@@ -177,9 +179,12 @@ One file from `bun build --compile` for `linux-x64`, **shipped inside the CloudC
 | `status` | Service, address, version, and what to fix |
 | `serve` | Runs in the foreground, for systems without systemd |
 | `stop` | Stops the service |
-| `update`, `uninstall` | `uninstall` keeps profiles unless `--delete-data`, which asks first |
+| `update` | Installs the latest release, or `--tag <release>`, and goes back if it does not work (3.6) |
+| `uninstall` | Removes the service, the command and the files; keeps profiles unless `--delete-data`, which asks first |
+| `version` | The release the program belongs to |
+| `system-install`, `system-uninstall` | With `sudo`, for Ubuntu's sandbox rule: put a copy in `/opt/cloudchromium` with its AppArmor profile, or remove it |
 
-M2 builds `pair`, `devices`, `remove`, `status`, `serve` and `stop`; M3 builds `setup`, `update` and `uninstall`.
+M2 built `pair`, `devices`, `remove`, `status`, `serve` and `stop`; M3 built the others. The program refuses root except for `system-install`, `system-uninstall` and the `update` of the `/opt` copy.
 
 Commands talk to the service over `$XDG_RUNTIME_DIR/cloudchromium-machine/admin.sock` (directory 0700, socket 0600). If that variable is not set, as after `su`, both sides use `/run/user/<uid>` when it exists and belongs to the user, else the state folder. The directory is checked for owner and mode and is never a link. The service also listens on a second socket, `admin.sock` in the state folder: without lingering the runtime folder is deleted at logout while the service runs on, and a browser must still be removable. When no socket answers but the state lock is held, every command says so and gives the process id. No HTTP address can make a code or list devices. While the service is stopped, `devices` and `remove` work on the files directly, under the state folder's lock, so a lost laptop can be removed at any time.
 
@@ -199,22 +204,26 @@ The machine has one P-256 key. Its TLS certificate is made from it, and `machine
 
 The browser has its own Ed25519 key per machine. What it signs starts with a fixed label and holds every field with its length. `hash(code)` is SHA-256 of the code in capitals without dashes.
 
-1. `GET /machine` → name, protocol version, program version. The key must match the link. **Only then** does the browser show the name, and only after **Pair** does it send the code. With a typed address and code, this first key is shown as described in 3.3 and then remembered.
+1. `GET /machine` → name, protocol version, program version. The key must match the link. **Only then** does the browser show the name, and only after **Pair** does it send the code. With a typed address and code, this first key is shown as described in 3.3 and then remembered. For this the verifier starts without a key, keeps the first one it sees, and from then on accepts only that one, also for the redeem.
 2. `POST /pair/redeem {code, devicePublicKey, deviceName, signature}`, signed over `redeem-v1 | machineId | hash(code) | devicePublicKey | deviceName`. → `{deviceId}`. If the reply is lost, the same key and code within the code's life give the same `deviceId`; for that the used code's hash is kept until it expires. A key that is already paired keeps its `deviceId` with a new code. A wrong signature does not use up the code.
 3. `POST /pair/challenge {deviceId}` → `{challenge}`, one use, 30 seconds, valid for this `deviceId` only.
 4. `POST /pair/session {deviceId, challenge, signature}`, signed over `session-v1 | machineId | challenge`. → a random 256-bit bearer, valid for 1 hour. A device has one session: signing in without a current bearer ends the one before.
 
-**Clocks:** `/machine` and `/pair/session` also return the machine's time, and lifetimes are sent as durations. Every command carries an absolute deadline, often a few seconds ahead, which the worker compares with its own clock (`packages/contracts/src/command.ts:59`). On two personal computers whose clocks differ by some seconds, commands would fail. The browser therefore corrects deadlines and lease times by the difference (B1).
+**Clocks:** `/machine` and `/pair/session` also return the machine's time, and lifetimes are sent as durations. Every command carries an absolute deadline, often a few seconds ahead, which the worker compares with its own clock (`packages/contracts/src/command.ts:59`). On two personal computers whose clocks differ by some seconds, commands would fail. The browser therefore corrects deadlines and lease times by the difference (B1). It keeps the machine's time together with `base::LiveTicks`, which go on during sleep and do not follow changes of the clock; `base::TimeTicks` stop during sleep. The bearer's end is kept the same way and checked at each use, since a timer runs late after sleep. After `DEADLINE_EXCEEDED` the time is read again.
 
 The bearer lives in memory on both sides, hashed on the machine, and is what `getSession` checks. **Renewing extends the same session:** before the hour ends the browser runs steps 3 and 4 again, sending its current bearer, and the machine moves the end time forward. The bearer must belong to the same device and still be valid; otherwise this is a new session. The bearer stays the same, so open pictures and the records that prevent a command from running twice carry on. **Settled by reading, and it needs a change:** the gateway keeps the session as first seen, removes it at the old end time, and running pictures check that old time (`cp/auth/product-gateway.ts:1101, 1220`). An extended session would lose its pictures and its records after the first hour. The renewal must therefore set the new end time in the gateway's own entry, through a new method that only the paired provider calls. Setting it at the next request is not enough: a running picture makes none.
 
 **Memory:** in paired mode the gateway's transports do not keep copies of commands (`appliedCommands`, which only tests read), and drop a stored answer once the deadline of its command has passed. That is safe: the same command sent again later is refused for its deadline. A deadline is at most 60 seconds ahead.
 
-After sleep or a service restart the bearer is unknown. The worker answers that with 403 `NOT_AUTHORIZED`, not 401 (`cp/auth/product-gateway.ts:499`). On that answer from `/product/spaces` the browser drops the bearer and signs in again, once. A command whose answer was lost is not repeated under a new session, or a page could open twice.
+After sleep or a service restart the bearer is unknown. The worker answers that with 403 `NOT_AUTHORIZED`, not 401 (`cp/auth/product-gateway.ts:499`). On that answer from `/product/profiles`, `/product/runtime` or `/product/spaces` the browser drops the bearer and signs in again, once. The first of these is `/product/profiles`, since a session starts there. Only the code `NOT_AUTHORIZED` counts: `CALLER_REFUSED`, also 403, means that Tailscale there does not know this computer, and a new sign-in would not help. The bearer is dropped only if it is still the current one, because the sessions of several profiles share it. A command whose answer was lost is not repeated under a new session, or a page could open twice. **Nor in a new envelope under the same session:** the machine forgets an answer once the command's deadline has passed, so the same request id with a later deadline runs again. Today's `CloudSession` does exactly that after a second lost answer (`cloud_session.cc`, `OnSent`). For own machines only the identical body may be sent again.
 
 An unknown, removed or expired device gets `DEVICE_REMOVED`. The browser keeps the machine in its list until the person removes it. A device expires 30 days after it was last used. Every new session and every renewal counts as use. A last use that lies in the future, written by a clock that ran ahead, is set back to now.
 
-**Settled on 2026-12-26:** the certificate can be made without `openssl`. A small compiled Bun program wrote a self-signed P-256 certificate with `node:crypto` alone, served TLS 1.3 with it, and a client read back the same key. Only the key matters to the browser; the certificate gets a long life so that a wrong clock does no harm. **VERIFY (B1):** the verifier covers requests and the viewer socket.
+**Settled on 2026-12-26:** the certificate can be made without `openssl`. A small compiled Bun program wrote a self-signed P-256 certificate with `node:crypto` alone, served TLS 1.3 with it, and a client read back the same key. Only the key matters to the browser; the certificate gets a long life so that a wrong clock does no harm.
+
+**Settled in B1's check on 2026-12-26: the verifier covers both.** A trial inside the real browser made one network context with our own `CertVerifierService` in the browser process. A `GET`, a `POST` and a `wss` socket worked, and the verifier was asked for each new connection, also when the socket came first. With another key at the address, a `POST` and a socket both failed and that server received **no** request. The real program's `/machine` was read the same way, so its certificate, the `Host` header and the socket's `Origin` are as the machine expects.
+
+**One hole, seen in the trial:** with `--ignore-certificate-errors` the network service overrules the verifier's refusal, and the other computer did receive the request. `--ignore-certificate-errors-spki-list` skips our verifier for the keys it lists (read in the code, not tried). A browser started with either switch therefore refuses to use own computers and says why.
 
 `subjectId` is `own:<machineId>` for every device, and paired mode sets the worker's own principal to the same value; with today's default the list of Spaces would be empty. Paired mode makes no default Space; Spaces come only from profiles (4.6). So **M1 also builds `POST /product/profiles`** in its simple form: `{profileId, name, color}` gives `{spaceId}`, made on the first call. The Space's `profileRef` is `profile-<profileId>`, with `profileId` a random UUID, so the saved state needs no new field. Without this, no page could be opened before package P. Its Spaces have the location `cloud`, as on the hosted worker. If `machine.json` is missing while `state.json` exists, the service refuses to start and says how to restore or reset, because a new key would lock out the saved state. With one shared subject, ownership and leases work as they do for several browsers of one hosted account. **Settled by reading:** two browsers can use different tabs of one Space at once. Both are the same subject, so they share the lease and its number, and neither takes it from the other; the order of input is kept per page. When the number changes, after a restart or after 24 hours, each fetches it again (`cloud_session.cc`, `OnSent`). M1 tests this.
 
@@ -228,16 +237,18 @@ If the machine is offline when removed in the browser, the browser forgets the k
 
 ### 3.6 Setup
 
-`install.sh` is for computers without a screen. It downloads the CloudChromium Linux package and its checksum from the GitHub release, compares them, unpacks into `~/.local/share/cloudchromium`, links `~/.local/bin/cloudchromium` and runs `setup`. The package was 292 MB in v2026-12-17. The checksum catches a broken download, not a compromised release; say so in the docs. Signing is a separate decision.
+`install.sh` is for computers without a screen. It lives at `infra/machine/install.sh`, not under `apps/site`, on purpose: a push deploys the site, and nothing may be published for this before the security review (V). It reads the release's signed update manifest, the one the browser's updater reads, and verifies its Ed25519 signature with the release key before it trusts any field; then the package must have the size and SHA-256 it names, and every file the sum in `SHA256SUMS`. So a changed release is refused, not only a broken download. What nothing checks is the script itself: it is as trustworthy as the place it was read from. It unpacks into `~/.local/share/cloudchromium/releases/<tag>`, points `current` there, links `~/.local/bin/cloudchromium` and runs `setup`. Run again, it keeps the installed copy and only sets it up. The package was 292 MB in v2026-12-17. A release from before the program was added, as the latest one is today, is refused with words that say so; `--tag` names another one.
 
 `setup` checks in this order, fixes nothing silently, and can be run again safely:
 
 1. Linux x64 with systemd, `flock`, not root.
-2. CloudChromium starts without a window **with its sandbox on**. Missing system libraries (GTK 3, NSS) or a too old glibc are named, with the install command where there is one. Recent Ubuntu blocks the sandbox of browsers it does not know. There, setup shows one `sudo` command that puts the program in `/opt/cloudchromium`, owned by root, with a small AppArmor profile for that path (compare `infra/ci/hosted-worker.apparmor`). In the home folder any program could replace the file and gain the right Ubuntu withholds. Updates then need `sudo` too, and say so. We never run without the sandbox.
-3. Tailscale installed, signed in and on. Otherwise prints the command.
-4. A free port, from 7843 up.
+2. CloudChromium starts without a window **with its sandbox on**. Missing system libraries (GTK 3, NSS) or a too old glibc are named, with the install command where there is one. Recent Ubuntu blocks the sandbox of browsers it does not know. There, setup shows one `sudo` command (`system-install`, which downloads the release again and verifies it, since the files in the home folder could have been changed) that puts the program in `/opt/cloudchromium`, owned by root, with a small AppArmor profile for that path (compare `infra/ci/hosted-worker.apparmor`). In the home folder any program could replace the file and gain the right Ubuntu withholds. Updates then need `sudo` too, and say so. We never run without the sandbox.
+3. Tailscale installed, signed in and on. Otherwise prints the command. "Block incoming connections" stops setup; switched-off firewall handling only warns, since a computer without a firewall of its own still works.
+4. A free port, from 7843 up. A port the computer already used is kept, since paired browsers call it; if another program took it, setup says so.
 5. A systemd user service with restart on failure and `KillMode=mixed`, so that a stop signals only the service and it can save the tabs before its browsers go, and `loginctl enable-linger` so that it runs before anyone signs in. If linger is refused, it prints the command.
 6. A test through the real Tailscale address, limited to `GET /machine`, before showing any link. It proves the service runs, not that other computers get through (3.1).
+
+**Tried in M3 on 2026-12-26** in throwaway Ubuntu 24.04 containers with real systemd, a fake `tailscale` and a package made by the release script: the install, the named missing libraries (the printed `apt-get` command was enough), the refused linger, a restart of the container, a taken port, both ways of `uninstall`, and the updates, rollbacks, interrupted updates and the `/opt` copy with real `sudo` and `runuser`. The final check used full-size packages for all of it. Real Tailscale, a real computer's reboot, Ubuntu's AppArmor block and other distributions were not tried.
 
 **Tried in M2 on 2026-12-26: it works.** The worker's tests and the integration tests pass with the packaged files of CloudChromium 160.0.8195.45. As a user without rights, sandbox on, the compiled program ran CloudChromium with `--headless=new`: tabs, the live picture, a click through the viewer's input, and the same profile's Space again after a restart. The package was copied from the local build's runtime files, not downloaded from a release.
 
@@ -249,9 +260,9 @@ It always starts with `--password-store=basic`, from the first profile on (4.6).
 
 **What sites see, compared in M2.** Without a window the browser calls itself `HeadlessChrome`; the worker passes the normal name with `--user-agent`, taken from the browser's version. That has one cost: with this switch Chromium leaves the detailed client hints empty (architecture, bitness, full version list), which a browser with a window fills. The brands, platform and languages are the same. `navigator.webdriver` is true both with and without a window, because of the DevTools pipe, so it is true here and on the hosted worker. `--disable-blink-features=AutomationControlled` makes it false; it is not set, and the trial in 4.6 shows whether sites need it or the hints.
 
-`status` checks `flock`, that the browser starts with its sandbox on, Tailscale (on, incoming connections, firewall handling) and that the service answers at its address. The checks of systemd, lingering and missing libraries by name come with `setup` in M3.
+`status` checks `flock`, that the browser starts with its sandbox on, Tailscale (on, incoming connections, firewall handling) and that the service answers at its address. Missing libraries are named there too, and once `setup` has installed the service, whether it starts after a restart.
 
-`update` downloads the newest package, checks it, swaps the folder by rename, restarts, and puts the old file back if the health check fails. Nothing updates by itself in this version.
+`update` verifies the manifest and the package as `install.sh` does, unpacks beside the release in use and checks that the new program and browser start. Only then it points `current` to the new release and restarts the service, so the unit never changes. If the service does not run with the new release, answer at its address and stay up for a moment, `current` goes back, the service starts again and the new release is deleted. Ctrl+C or a dropped connection does not stop it during that check, and an update that is killed there is finished or undone by the next one. It keeps the release before, and any that a process still runs. It never goes to an older release unless `--tag` names one. The `/opt` copy needs `sudo`; root only changes the files, and the person's service and browser are started as that person. Only `update` changes the release there: run again, `system-install` renews the AppArmor profile and nothing else. Nothing updates by itself in this version.
 
 ### 3.7 Chrome on a shared computer
 
@@ -271,16 +282,19 @@ New `cc/machines/`:
 | `MachinePairing` | Parses a link, runs section 3.4 steps 1 and 2. Cancellable |
 | `PairedCredentials` | Steps 3 and 4; hands out origin and bearer |
 
+The private key is written only encrypted; if the OS key store gives no key, pairing fails. If a saved key can no longer be read, the machine asks to be paired again.
+
 Accepted addresses: an IPv4 address in 100.64.0.0/10 with a port. Anything else is refused with "This is not a pairing link". If Tailscale is off on this computer, the browser says so instead of trying.
 
-Requests use the machine's own network context, thrown away when its key or address changes: no cookies, no disk cache, no proxy, no redirects, and the key check from 3.4 on every connection. The viewer socket goes the same way (4.4). An IP address needs no name lookup, so secure DNS plays no part.
+Requests use the machine's own network context, thrown away when its key or address changes: no cookies, no disk cache, no proxy, no redirects, and the key check from 3.4 on every connection. The context is created again after a crash of the network service. The viewer socket goes the same way (4.4). An IP address needs no name lookup, so secure DNS plays no part.
 
 If a machine's Tailscale address changes, the person pastes a new link; the browser recognizes the key and updates the entry instead of adding a second one.
 
 ### 4.2 One session per machine
 
-- `CloudSession` takes a `CredentialSource` with one call, "give me origin and bearer, or an error text". `LauncherCredentials` wraps today's launcher path unchanged; `PairedCredentials` is the new one.
-- `CloudSession::Get()` becomes `CloudSessions::Get(machine_id, profile)`; the hosted computer has the id `hosted`. Pairing and the bearer are shared by the machine's sessions; Space and lease are not. Every caller names both. There is no default, so a missed caller fails to compile.
+- `CloudSession` takes a `CredentialSource`. It gives the origin, the bearer, the URL loader factory to use and the machine's clock, or an error text; a second call reports a refused bearer. The factory is part of it because own machines must not use the browser's shared one. `LauncherCredentials` wraps today's launcher path unchanged; `PairedCredentials` is the new one.
+- `CloudSession::Get()` becomes `CloudSessions::Get(machine_id, profile)`; the hosted computer has the id `hosted`. **Until package H, `hosted` gives the same one session for every profile**, as today: they share one Space, one lease and one list of pages to close. Pairing and the bearer are shared by the machine's sessions; Space and lease are not. Every caller names both. There is no default, so a missed caller fails to compile. It gives null for an unknown machine, and for own machines in Incognito and Guest. An own machine's session never looks for a default Space: it asks `/product/profiles` for its own and picks that id. After `RUNTIME_REPLACED` it tries again for up to 5 seconds, because a crashed browser there needs about half a second; the hosted session keeps its single try.
+- The build itself keeps the paths apart: `cc/machines` does not depend on the launcher's target.
 - Texts such as "Could not reach your cloud browser." take the machine's name.
 - **Own machines never touch our service.** Code in this path may not call `CloudLauncherClient`. A test runs the whole flow, signed out, and fails on any request from the browser to an address that is not the machine or the test site. The usage event `tab_moved_to_cloud` is not sent for own machines. Tab sync stays as the person set it: it uploads these tabs only with an account and "Sync open tabs" on.
 
@@ -297,9 +311,21 @@ If a machine's Tailscale address changes, the person pastes a new link; the brow
 
 ### 4.4 The live picture
 
-For own machines the **browser process** opens `/viewer/ws` and passes frames to the page over Mojo. Input does not use this socket: it already goes from the browser process as requests (`cloud_tab_helper.cc:1852`). It sends `Origin: chrome-untrusted://cloud-tab` and checks the machine's key, as in 4.1. The page's CSP and permissions stay as they are, and the page never learns the machine's address or ticket. Queues are bounded: when the page falls behind, old frames are dropped. The hosted computer keeps its socket in the page.
+For own machines the **browser process** opens `/viewer/ws` and passes frames to the page over Mojo. Input does not use this socket: it already goes from the browser process as requests (`cloud_tab_helper.cc:1852`). It sends `Origin: chrome-untrusted://cloud-tab` and checks the machine's key, as in 4.1. The page's CSP and permissions stay as they are, and the page never learns the machine's address or ticket. Queues are bounded: one frame is on its way to the page, at most one newer one waits, and older ones are dropped. The page confirms each frame. The browser process always reads the socket to its end, so the delay does not grow in the network. It also renews the ticket, and keeps the old socket until the new one brings a picture, as the page does today. The hosted computer keeps its socket in the page.
 
-**VERIFY (B1), first:** a socket from the browser process passes the local network check, and speed is close to the direct one (compare time from input to picture over the same link).
+**Settled in B1's check on 2026-12-26: the socket passes.** Chromium counts 100.64.0.0/10 as "local" (`services/network/public/cpp/ip_address_space_util.cc:289`). The check looks at who asks: a request without a client security state is allowed, and the socket call, where one must be given, is allowed with the default one (`LocalNetworkAccessRequestPolicy::kAllow`). Tried with the check on, and the test server on 127.0.0.1 marked as "local": the browser's own socket opened, and the same socket with a public page's state was blocked. A connection to a real Tailscale address was not tried. On a Mac, macOS has its own local network permission; whether it counts Tailscale is not known, and needs a Mac.
+
+**Speed, settled in B1 (2026-12-26): the browser-process socket adds no delay that can be told from noise.** In the check, 80 pictures of 200 KB at 30 a second reached the browser process 1.5 ms after sending on average, 8 ms at worst. Built, all on one computer under Xvfb with software drawing, 802 × 825 pictures of about 200 KB, 80 clicks a run, timed from the pointer press in the tab's page to the drawn picture that shows its effect:
+
+| Server | Socket opened by | Median per run | 90th percentile per run |
+| --- | --- | --- | --- |
+| Local test cloud | the page (today) | 300, 296, 290 ms | 312, 311, 311 ms |
+| Local test cloud | the browser process (forced in a temporary build) | 293, 306, 306 ms | 314, 321, 321 ms |
+| Real machine program | the browser process | 205, 186 ms | 224, 221 ms |
+
+From a picture arriving in the browser process to the page confirming it was drawn: 52 ms at the median, 55 ms at the 90th percentile, including decoding, software drawing and the measurement's own read-back of the canvas. The absolute times are those of software drawing and say little about a real computer; the first two rows are the comparison. Not measured: over Tailscale, or with a graphics card.
+
+**For tests:** browser tests mark 127.0.0.1 as public by themselves (`content/public/test/browser_test_base.cc:360`), which hides a blocked socket. A test of this check must pass `--ip-address-space-overrides=127.0.0.1:<port>=local`.
 
 ### 4.5 Agents on a machine
 
@@ -373,7 +399,7 @@ Labs keeps its Cloud browsing switch for the hosted computer; "Set up" links to 
 - **Exposure:** walk **every** path the server knows, with and without the operator token and the Tailscale header; only the allowlist answers, and `/viewer/*` and `/product/*` only with a device's session. Listeners in tests bind to `127.0.0.1`, with the address and caller lookup passed in (3.1).
 - **Long sessions:** a picture and a repeated command across a renewal and past the first hour; memory does not grow with commands; a command of 30 seconds is not cut off; clocks 60 seconds apart.
 - **Removal:** with a live picture and a running command; socket closed and next command refused within a second.
-- **Browser:** link parsing, wrong key, wrong key with a certificate from a trusted authority, wrong version, expired, offline, two machines at once, old bindings, account change leaving own tabs alone, Cloud browsing off, a typed `localhost` opening there, no request to us, Tailscale off with another server at the same address. Two flows run **without** `--disable-features=LocalNetworkAccessChecks`, which the Sway test script sets and which would hide a blocked socket.
+- **Browser:** link parsing, wrong key, wrong key with each of the two switches of 3.4, wrong key with a certificate from a trusted authority, wrong version, expired, offline, two machines at once, old bindings, account change leaving own tabs alone, Cloud browsing off, a typed `localhost` opening there, no request to us, Tailscale off with another server at the same address. Two flows run **without** `--disable-features=LocalNetworkAccessChecks`, which the Sway test script sets and which would hide a blocked socket.
 - **Profiles:** two profiles signed in to the same site as different people never mix; sign in on each side; a sign-out stays on its side; an idle stop and a restart lose nothing; crossed links refused; both sides changed while apart; a renewed sign-in; a lost connection halfway leaves the old state whole; a second browser linking and not linking; removal deletes the copies.
 - **Agents:** a whole task on a machine, Take over, Stop during a command, both switches, a secret that appears in no result or log, two tasks on two computers.
 - **Setup:** in throwaway containers with a fake `tailscale` for each failing check and an occupied port; run twice; uninstall.
@@ -387,7 +413,7 @@ Run as Claude workflows on `main`: Sonnet builds, Opus reviews and checks fixes.
 |---|---|---|---|
 | M1 | Wire format and test vectors, pairing store, provider, own TLS listener, allowlist, renewal and removal in the gateway, start without a default Space, simple `/product/profiles`, bounded memory, DevTools pipe and a replaceable guardian command | `services/control-plane`, `packages/contracts` | |
 | M2 | CloudChromium as the worker's browser, the `cloudchromium` program without `setup`, `update` and `uninstall`, admin socket | new `apps/machine` (also in the root `package.json` workspaces and `bun.lock`), `infra/machine` | M1 |
-| M3 | `install.sh`, `setup`, `update`, program inside the Linux package | `apps/machine`, `apps/site`, `release.yml` | M2 |
+| M3 | `install.sh`, `setup`, `update`, `uninstall`, program inside the Linux package | `apps/machine`, `infra/machine` (not `apps/site` before V), `infra/ci`, `release.yml` | M2 |
 | B1 | Registry, pairing, credentials, `CloudSessions`, viewer socket | `cc/machines`, `cc/cloud_tabs/cloud_session*` | M1 wire format |
 | B2 | Bindings, menu, chip, switch, local addresses, refusing agents until A | `cc/cloud_tabs`, patches | B1 |
 | B3 | Machines page, status, texts | settings, `cc/status` | B1 |

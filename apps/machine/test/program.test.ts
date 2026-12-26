@@ -365,7 +365,7 @@ esac
     };
     const root = spyOn(process, "getuid").mockImplementation(() => 0);
     try {
-      for (const command of ["serve", "pair", "devices", "status", "stop"]) {
+      for (const command of ["serve", "pair", "devices", "status", "stop", "setup", "uninstall", "update"]) {
         expect(await main([command], options)).toBe(1);
       }
     } finally {
@@ -373,7 +373,7 @@ esac
     }
     expect(errors[0]).toContain("Do not run cloudchromium as root");
     expect(await main([], options)).toBe(2);
-    expect(await main(["setup"], options)).toBe(2);
+    expect(await main(["install"], options)).toBe(2);
     expect(await main(["pair", "extra"], options)).toBe(2);
     expect(await main(["remove"], options)).toBe(2);
 

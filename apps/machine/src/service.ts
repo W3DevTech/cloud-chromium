@@ -17,7 +17,7 @@ const LOG_LIMIT_BYTES = 1_048_576;
 
 export async function serve(context: ProgramContext): Promise<number> {
   const { environment, stateDirectory, uid } = context;
-  const browser = context.machine?.chromeBinary ?? browserPath(environment);
+  const browser = context.machine?.chromeBinary ?? browserPath(environment, context.programPath);
   // Refuses the settings of every other kind of worker.
   pairedConfigFromEnvironment({
     ...environment, CLOUD_CHROME_CHROME_BINARY: browser

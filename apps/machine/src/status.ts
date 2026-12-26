@@ -1,10 +1,14 @@
 /** `cloudchromium status`: the service, its address, the version and what to fix. */
+import { userInfo } from "node:os";
 import { connect as connectTls } from "node:tls";
 import { tailscaleAddress, type MachineAddressState, type TailscaleRunner } from "@cloud-chrome/control-plane";
 import type { ServiceStatus } from "./admin";
-import { browserPath, browserStartProblem, canRun, flockPath, programVersion } from "./browser";
+import { browserPath, canRun, flockPath, programVersion } from "./browser";
 import { ask } from "./commands";
+import { browserProblem } from "./computer";
+import { lingering, run, shellWord, usualUnitPath, withRuntimeDirectory } from "./host";
 import type { ProgramContext } from "./program";
+import { textOf } from "./release";
 
 interface Check {
   ok: boolean;
@@ -15,7 +19,7 @@ export async function status(context: ProgramContext): Promise<number> {
   const { write } = context;
   const running = (await ask(context, { op: "status" }))?.status;
   let browser = running?.browser ?? context.machine?.chromeBinary;
-  if (browser === undefined) browser = browserPath(context.environment);
+  if (browser === undefined) browser = browserPath(context.environment, context.programPath);
   const version = running?.version ?? (await canRun(browser) ? await programVersion(browser) : "unknown");
 
   write("Service   " + (running === undefined ? "not running" : "running (process " + running.pid + ")"));
@@ -35,11 +39,13 @@ export async function status(context: ProgramContext): Promise<number> {
     await flockPath() !== undefined
       ? { ok: true, text: "`flock` is installed" }
       : { ok: false, text: "`flock` is missing. Install the util-linux package." },
-    await browserCheck(browser, context.machine?.noSandbox),
+    await browserCheck(context, browser),
     ...tailscale.checks
   ];
+  const installed = await textOf(usualUnitPath(context.environment)) !== undefined;
+  if (installed) checks.push(await restartCheck(context));
   if (running === undefined) {
-    checks.push({ ok: false, text: "Start the service: `cloudchromium serve`" });
+    checks.push({ ok: false, text: "Start the service: " + startCommand(installed) });
   } else {
     checks.push(await listeningCheck(running, tailscale.address));
   }
@@ -47,12 +53,31 @@ export async function status(context: ProgramContext): Promise<number> {
   return checks.every((check) => check.ok) ? 0 : 1;
 }
 
-async function browserCheck(browser: string, noSandbox?: boolean): Promise<Check> {
-  if (!await canRun(browser)) return { ok: false, text: "There is no CloudChromium at " + browser };
-  const problem = await browserStartProblem(browser, noSandbox);
+async function browserCheck(context: ProgramContext, browser: string): Promise<Check> {
+  const problem = await browserProblem(context, browser);
   return problem === undefined
     ? { ok: true, text: "CloudChromium starts without a window, with its sandbox on" }
-    : { ok: false, text: "CloudChromium does not start without a window: " + problem };
+    : { ok: false, text: problem };
+}
+
+/** For the service `setup` installed: whether systemd brings it back after a restart. */
+async function restartCheck(context: ProgramContext): Promise<Check> {
+  const environment = withRuntimeDirectory(context.environment, context.uid);
+  const enabled = await run(["systemctl", "--user", "is-enabled", "cloudchromium.service"], environment);
+  if (enabled?.out.trim() === "disabled") {
+    return { ok: false, text: "The service does not start by itself. Run: systemctl --user enable cloudchromium" };
+  }
+  return await lingering(environment, context.uid) === false
+    ? {
+      ok: false,
+      text: "Lingering is off, so the service stops when you sign out. Run: sudo loginctl enable-linger " +
+        shellWord(context.environment.USER || userInfo().username)
+    }
+    : { ok: true, text: "The service starts after a restart" };
+}
+
+export function startCommand(installed: boolean): string {
+  return installed ? "`systemctl --user start cloudchromium`" : "`cloudchromium serve`";
 }
 
 /** What `serve` says about its address: what keeps browsers out, or that pairing can start. */
@@ -66,7 +91,7 @@ export async function addressSentence(context: ProgramContext, state: MachineAdd
 }
 
 /** Includes the two settings of Tailscale's firewall that would keep browsers out. */
-async function tailscaleChecks(
+export async function tailscaleChecks(
   run: TailscaleRunner, listenAddress?: () => string | undefined | Promise<string | undefined>
 ): Promise<{ address?: string; checks: Check[] }> {
   let state: { BackendState?: unknown; TUN?: unknown };
@@ -109,7 +134,7 @@ async function tailscaleChecks(
 }
 
 /** Asks `GET /machine` at the served address. Nothing secret is sent. */
-async function listeningCheck(running: ServiceStatus, tailscale: string | undefined): Promise<Check> {
+export async function listeningCheck(running: ServiceStatus, tailscale: string | undefined): Promise<Check> {
   const { address } = running;
   if (address === undefined) {
     return {
@@ -129,7 +154,7 @@ async function listeningCheck(running: ServiceStatus, tailscale: string | undefi
 }
 
 /** Over TLS by hand, so that no proxy setting of the shell takes part. */
-function answersAs(host: string, port: number, machineId: string): Promise<boolean> {
+export function answersAs(host: string, port: number, machineId: string): Promise<boolean> {
   return new Promise((resolve) => {
     let received = "";
     const socket = connectTls({ host, port, rejectUnauthorized: false }, () => {

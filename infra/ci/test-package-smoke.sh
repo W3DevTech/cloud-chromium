@@ -4,7 +4,8 @@
 #   bash infra/ci/test-package-smoke.sh            (from the repo root)
 #
 # Always runs: the launcher against a fake DevTools browser (good and bad
-# behaviours), the glibc checker against stub ELF files, and
+# behaviours), the glibc checker against stub ELF files, the Linux package's
+# check of the cloudchromium program, and
 # test-macos-package.sh against stubbed macOS tools (so the /Volumes switch and
 # the failure paths are exercised on Linux).
 #
@@ -387,12 +388,60 @@ CLOUDCHROMIUM_TEST_SCRIPT="$t/budget-check.sh" CLOUD_CHROME_JOB_START_EPOCH=$((n
 # no zip: nothing to check, no time spent
 run "macos/no-zip-skips" pass 'does not exist' bash "$ci/macos-package-check-informational.sh" "$t/missing.zip" "$t/info-reports-nozip" 1800
 
-# ---- 4. a real Linux package -------------------------------------------------
+# ---- 4. the cloudchromium program a Linux package ships ----------------------
+# A stand-in for the program: it says the tag of the release file beside it, as the real one does.
+# It fails where it can see the release secrets, which the program that is checked must not.
+echo on > "$t/machine-on"
+echo off > "$t/machine-off"
+export CLOUDCHROMIUM_MACHINE_SWITCH="$t/machine-on"
+fake_program() { # <file>
+  cat > "$1" <<'PROGRAM'
+#!/bin/sh
+[ -z "$CLOUDCHROMIUM_UPDATE_SIGNING_KEY$GH_TOKEN" ] || exit 9
+sed -n 's/.*"tag":"\([^"]*\)".*/\1/p' "$(dirname "$0")/cloudchromium-release.json"
+PROGRAM
+  chmod +x "$1"
+}
+linux_pkg() { # <name> : a stamped package without a browser; these cases fail before it would open
+  local dir="$t/lp-$1"
+  mkdir -p "$dir"
+  printf '#!/bin/sh\nexit 3\n' > "$dir/CloudChromium"; chmod +x "$dir/CloudChromium"
+  printf '{"tag":"v2026-12-18","commit":"0","platform":"linux-x86_64"}\n' > "$dir/cloudchromium-release.json"
+  fake_program "$dir/cloudchromium"
+}
+linux_check() { # <name> <expect> <pattern> [files listed in SHA256SUMS]
+  local dir="$t/lp-$1"
+  (cd "$dir" && sha256sum ${4:-CloudChromium cloudchromium} > SHA256SUMS)
+  tar -czf "$dir.tar.gz" -C "$dir" .
+  run "linux-program/$1" "$2" "$3" bash "$ci/check-linux-package.sh" "$dir.tar.gz" "$t/lp-reports-$1"
+}
+linux_pkg missing; rm "$t/lp-missing/cloudchromium"; linux_check missing fail 'no cloudchromium program' CloudChromium
+linux_pkg unlisted; linux_check unlisted fail 'cloudchromium is not listed in SHA256SUMS' CloudChromium
+linux_pkg broken; printf '#!/bin/sh\nexit 1\n' > "$t/lp-broken/cloudchromium"; linux_check broken fail 'cloudchromium does not run'
+linux_pkg other-release; printf '#!/bin/sh\necho v2026-12-17\n' > "$t/lp-other-release/cloudchromium"
+linux_check other-release fail 'says it is v2026-12-17, the package is v2026-12-18'
+# A good program gets past these checks, to the glibc scan (which finds no ELF file in this fake).
+linux_pkg accepted; linux_check accepted fail 'no ELF files found'
+linux_pkg secrets
+CLOUDCHROMIUM_UPDATE_SIGNING_KEY=a-key GH_TOKEN=a-token linux_check secrets fail 'no ELF files found'
+# Before the security review the switch is off: a package with a program is refused, one without passes on.
+export CLOUDCHROMIUM_MACHINE_SWITCH="$t/machine-off"
+linux_pkg unreleased; linux_check unreleased fail 'not released yet'
+linux_pkg without; rm "$t/lp-without/cloudchromium"; linux_check without fail 'no ELF files found' CloudChromium
+export CLOUDCHROMIUM_MACHINE_SWITCH="$t/machine-on"
+
+# ---- 5. a real Linux package -------------------------------------------------
 if [[ -n "${CLOUDCHROMIUM_TEST_PACKAGE:-}" ]]; then
   src="$t/real-src"
   mkdir "$src"
   tar -xzf "$CLOUDCHROMIUM_TEST_PACKAGE" -C "$src"
   printf '{"tag":"v2026-12-18","commit":"0","platform":"linux-x86_64"}\n' > "$src/cloudchromium-release.json"
+  # A package from before the program, or an artifact that never had it, gets a stand-in, as a release
+  # gets the built one (publish-release-platform.sh).
+  if [[ ! -e "$src/cloudchromium" ]]; then
+    fake_program "$src/cloudchromium"
+    (cd "$src" && sha256sum cloudchromium >> SHA256SUMS)
+  fi
   gz() { tar -cf - -C "$1" . | gzip -1 > "$2"; }
   variant() { # <name> : hard-link copy of the package, to be changed by the caller
     rm -rf "$t/v-$1"

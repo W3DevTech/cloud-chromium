@@ -18,9 +18,18 @@
 # and the browser run under xvfb with an empty profile, a page loaded and rendered
 # and every process confirmed gone (infra/ci/check-linux-package.sh).
 #
+# While infra/machine/release-switch.txt says `on`, the Linux package also gets
+# `cloudchromium`, the program of paired computers (infra/machine/build.sh), beside
+# the browser and in SHA256SUMS. It is built from the released commit by its own
+# job, never taken from the browser's package: that package may be reused from an
+# earlier build, and would bring an old program. While it says `off`, no release
+# holds the program and no manifest offers one (infra/ci/machine-program-switch.sh).
+#
 # Usage: publish-release-platform.sh <macos|linux> <artifact-dir>
 # Env:   RELEASE_TAG, GITHUB_SHA, GITHUB_REPOSITORY, GH_TOKEN, RUNNER_TEMP,
 #        CLOUDCHROMIUM_UPDATE_SIGNING_KEY (PEM),
+#        CLOUDCHROMIUM_MACHINE_PROGRAM (linux, switch on: the built `cloudchromium` file),
+#        CLOUDCHROMIUM_MACHINE_SWITCH (another switch file; tests only)
 #        CLOUDCHROMIUM_LINUX_PACKAGE_CHECK (a replacement for check-linux-package.sh; tests only)
 set -euo pipefail
 
@@ -33,6 +42,12 @@ linux_asset="cloud-chromium-$RELEASE_TAG-linux-x86_64.tar.gz"
 assets="$RUNNER_TEMP/release-assets-$platform"
 rm -rf "$assets"
 mkdir -p "$assets"
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=machine-program-switch.sh
+source "$here/machine-program-switch.sh"
+machine_switch="$(machine_program_switch "$here")"
+export MACHINE_SWITCH="$machine_switch"
 
 case "$platform" in
   macos)
@@ -52,7 +67,17 @@ case "$platform" in
     tar -xzf "$archive" -C "$bundle"
     (cd "$bundle" && sha256sum --strict --check SHA256SUMS)
     test -x "$bundle/CloudChromium"
-    "$bundle/CloudChromium" --version
+    # Without the release secrets of this step in its environment.
+    env -i HOME="$RUNNER_TEMP" PATH=/usr/bin:/bin "$bundle/CloudChromium" --version
+    # A program that came with the browser's package never ships.
+    rm -f "$bundle/cloudchromium"
+    sed -i -E '/^[0-9a-f]{64}  (\.\/)?cloudchromium$/d' "$bundle/SHA256SUMS"
+    if [[ "$machine_switch" == on ]]; then
+      program="${CLOUDCHROMIUM_MACHINE_PROGRAM:-}"
+      [[ -n "$program" && -s "$program" ]] || { echo "CLOUDCHROMIUM_MACHINE_PROGRAM does not name the built cloudchromium program" >&2; exit 1; }
+      install -m 755 "$program" "$bundle/cloudchromium"
+      (cd "$bundle" && sha256sum cloudchromium >> SHA256SUMS)
+    fi
     # The release identity the updater reads; a bundle without it never updates.
     printf '{"tag":"%s","commit":"%s","platform":"linux-x86_64"}\n' "$RELEASE_TAG" "$GITHUB_SHA" \
       > "$bundle/cloudchromium-release.json"
@@ -92,6 +117,9 @@ manifest = {
     "size": os.path.getsize(asset), "sha256": digest, "minimumTag": None,
     "notes": f"https://github.com/{repo}/releases/tag/{tag}",
 }
+# `install.sh` and `cloudchromium update` download a package only when it holds the program.
+if platform == "linux-x86_64" and os.environ["MACHINE_SWITCH"] == "on":
+    manifest["machineProgram"] = True
 open(out, "w").write(json.dumps(manifest, separators=(",", ":")) + "\n")
 PYTHON
 [[ -n "${CLOUDCHROMIUM_UPDATE_SIGNING_KEY:-}" ]] || { echo "CLOUDCHROMIUM_UPDATE_SIGNING_KEY is not set" >&2; exit 1; }

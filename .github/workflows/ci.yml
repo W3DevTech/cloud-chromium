@@ -59,6 +59,12 @@ jobs:
         run: bun test ./apps ./packages ./services ./tests
       - name: Typecheck
         run: bun run typecheck
+      # Releases ship it inside the Linux package (release.yml); this finds a build that fails,
+      # or one that needs a newer glibc than the package may, before a release does.
+      - name: Build the program of paired computers
+        run: |
+          bash infra/machine/build.sh "$RUNNER_TEMP/machine-program/cloudchromium"
+          python3 infra/ci/check-linux-glibc.py "$RUNNER_TEMP/machine-program"
   # Fast Linux-only checks of the CI scripts themselves. They need no browser,
   # no network, no Bun and no Postgres; only python3, bash, git, openssl, zip,
   # unzip and procps (pgrep), all present on ubuntu-24.04.

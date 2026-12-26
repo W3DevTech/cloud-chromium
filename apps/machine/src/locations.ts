@@ -62,7 +62,7 @@ export function privateSocket(directory: string, uid: number): string | undefine
   return path;
 }
 
-function ownFolder(path: string, uid: number): boolean {
+export function ownFolder(path: string, uid: number): boolean {
   try {
     const info = lstatSync(path);
     return info.isDirectory() && info.uid === uid;

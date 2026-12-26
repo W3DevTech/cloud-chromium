@@ -14,10 +14,10 @@ import { browserVersion } from "@cloud-chrome/control-plane";
 /** A compiled program has its sources in Bun's own file system. */
 export const compiled = Bun.main.startsWith("/$bunfs/");
 
-export function browserPath(environment: Record<string, string | undefined>): string {
+export function browserPath(environment: Record<string, string | undefined>, program?: string): string {
   const named = environment.CLOUD_CHROME_CHROME_BINARY;
   if (named) return resolve(named);
-  if (compiled) return join(dirname(process.execPath), "CloudChromium");
+  if (program !== undefined) return join(dirname(program), "CloudChromium");
   throw new Error("Set CLOUD_CHROME_CHROME_BINARY to the CloudChromium to use.");
 }
 

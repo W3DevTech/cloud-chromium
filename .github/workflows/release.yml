@@ -63,6 +63,35 @@ jobs:
       linux_build_only: true
       worker_network: runner-vm
 
+  # The program of paired computers is always built from the tagged commit. It is
+  # not part of the browser's package, which may be reused from an earlier build.
+  # A release carries it only while infra/machine/release-switch.txt says `on`;
+  # until then this job is a check of the build and its program is not published.
+  build-machine-program:
+    needs: validate-tag
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Build cloudchromium and hold it under the glibc limit
+        run: |
+          set -euo pipefail
+          bun install --ignore-scripts
+          bash infra/machine/build.sh "$RUNNER_TEMP/machine-program/cloudchromium"
+          python3 infra/ci/check-linux-glibc.py "$RUNNER_TEMP/machine-program"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-machine-program
+          path: ${{ runner.temp }}/machine-program/cloudchromium
+          if-no-files-found: error
+          retention-days: 7
+
   find-macos-package:
     needs: validate-tag
     runs-on: ubuntu-24.04
@@ -93,7 +122,7 @@ jobs:
       build_only: true
 
   publish-linux:
-    needs: [validate-tag, build-linux]
+    needs: [validate-tag, build-linux, build-machine-program]
     runs-on: ubuntu-24.04
     environment: release-signing
     permissions:
@@ -107,6 +136,10 @@ jobs:
         with:
           name: linux-fork-worker
           path: ${{ runner.temp }}/release-inputs/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-machine-program
+          path: ${{ runner.temp }}/release-inputs/machine-program
       - name: Install xvfb for the packaged-browser check
         run: |
           set -euo pipefail
@@ -123,6 +156,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
           CLOUDCHROMIUM_UPDATE_SIGNING_KEY: ${{ secrets.CLOUDCHROMIUM_UPDATE_SIGNING_KEY }}
+          CLOUDCHROMIUM_MACHINE_PROGRAM: ${{ runner.temp }}/release-inputs/machine-program/cloudchromium
         run: bash infra/ci/publish-release-platform.sh linux "$RUNNER_TEMP/release-inputs/linux"
       - name: Keep the packaged-browser reports
         if: ${{ always() }}
