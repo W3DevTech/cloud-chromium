@@ -1,0 +1,152 @@
+/** `cloudchromium status`: the service, its address, the version and what to fix. */
+import { connect as connectTls } from "node:tls";
+import { tailscaleAddress, type MachineAddressState, type TailscaleRunner } from "@cloud-chrome/control-plane";
+import type { ServiceStatus } from "./admin";
+import { browserPath, browserStartProblem, canRun, flockPath, programVersion } from "./browser";
+import { ask } from "./commands";
+import type { ProgramContext } from "./program";
+
+interface Check {
+  ok: boolean;
+  text: string;
+}
+
+export async function status(context: ProgramContext): Promise<number> {
+  const { write } = context;
+  const running = (await ask(context, { op: "status" }))?.status;
+  let browser = running?.browser ?? context.machine?.chromeBinary;
+  if (browser === undefined) browser = browserPath(context.environment);
+  const version = running?.version ?? (await canRun(browser) ? await programVersion(browser) : "unknown");
+
+  write("Service   " + (running === undefined ? "not running" : "running (process " + running.pid + ")"));
+  if (running !== undefined) {
+    write("Name      " + running.name);
+    write("Id        " + running.machineId.slice(0, 8));
+    write("Address   " + (running.address === undefined
+      ? "none yet" : running.address.host + ":" + running.address.port));
+    write("Paired    " + running.browsers + (running.browsers === 1 ? " browser" : " browsers"));
+  }
+  write("Version   " + version);
+  write("Browser   " + browser);
+  write("");
+
+  const tailscale = await tailscaleChecks(context.runTailscale, context.machine?.listenAddress);
+  const checks: Check[] = [
+    await flockPath() !== undefined
+      ? { ok: true, text: "`flock` is installed" }
+      : { ok: false, text: "`flock` is missing. Install the util-linux package." },
+    await browserCheck(browser, context.machine?.noSandbox),
+    ...tailscale.checks
+  ];
+  if (running === undefined) {
+    checks.push({ ok: false, text: "Start the service: `cloudchromium serve`" });
+  } else {
+    checks.push(await listeningCheck(running, tailscale.address));
+  }
+  for (const check of checks) write((check.ok ? "  ok    " : "  FIX   ") + check.text);
+  return checks.every((check) => check.ok) ? 0 : 1;
+}
+
+async function browserCheck(browser: string, noSandbox?: boolean): Promise<Check> {
+  if (!await canRun(browser)) return { ok: false, text: "There is no CloudChromium at " + browser };
+  const problem = await browserStartProblem(browser, noSandbox);
+  return problem === undefined
+    ? { ok: true, text: "CloudChromium starts without a window, with its sandbox on" }
+    : { ok: false, text: "CloudChromium does not start without a window: " + problem };
+}
+
+/** What `serve` says about its address: what keeps browsers out, or that pairing can start. */
+export async function addressSentence(context: ProgramContext, state: MachineAddressState): Promise<string> {
+  if (state.status === "port_in_use") {
+    return "Port " + state.port + " is used by another program. Stop that program.";
+  }
+  const { checks } = await tailscaleChecks(context.runTailscale, context.machine?.listenAddress);
+  return checks.find((check) => !check.ok)?.text ??
+    (state.status === "listening" ? "Ready. Run `cloudchromium pair`." : "Waiting for a Tailscale address.");
+}
+
+/** Includes the two settings of Tailscale's firewall that would keep browsers out. */
+async function tailscaleChecks(
+  run: TailscaleRunner, listenAddress?: () => string | undefined | Promise<string | undefined>
+): Promise<{ address?: string; checks: Check[] }> {
+  let state: { BackendState?: unknown; TUN?: unknown };
+  let address: string | undefined;
+  let preferences: { ShieldsUp?: unknown; NetfilterMode?: unknown } = {};
+  try {
+    state = JSON.parse(await run(["status", "--json"]) ?? "{}") as typeof state;
+    address = await (listenAddress ?? (() => tailscaleAddress(run)))();
+    // Only these two are read from the settings, and nothing of them is kept.
+    preferences = JSON.parse(await run(["debug", "prefs"]) ?? "{}") as typeof preferences;
+  } catch {
+    return {
+      checks: [{ ok: false, text: "Tailscale is not installed or not answering. Install it, then: sudo tailscale up" }]
+    };
+  }
+  if (address === undefined) {
+    return {
+      checks: [{
+        ok: false,
+        text: state.BackendState !== "Running" ? "Tailscale is off or signed out. Run: sudo tailscale up"
+          : state.TUN === false
+            ? "Tailscale runs in userspace mode, which has no address to listen on. Start it with its network interface."
+            : "Tailscale has no IPv4 address for this computer yet."
+      }]
+    };
+  }
+  const checks: Check[] = [{ ok: true, text: "Tailscale is on at " + address }];
+  if (preferences.ShieldsUp === true) {
+    checks.push({ ok: false, text: "Tailscale blocks incoming connections. Run: sudo tailscale set --shields-up=false" });
+  }
+  // 2 is "on": Tailscale then accepts its own traffic ahead of the computer's firewall.
+  if (typeof preferences.NetfilterMode === "number" && preferences.NetfilterMode !== 2) {
+    checks.push({
+      ok: false,
+      text: "Tailscale does not manage the firewall, so this computer's own may block browsers. " +
+        "Run: sudo tailscale set --netfilter-mode=on"
+    });
+  }
+  return { address, checks };
+}
+
+/** Asks `GET /machine` at the served address. Nothing secret is sent. */
+async function listeningCheck(running: ServiceStatus, tailscale: string | undefined): Promise<Check> {
+  const { address } = running;
+  if (address === undefined) {
+    return {
+      ok: false,
+      text: tailscale !== undefined && running.keptPort !== undefined
+        ? "Not listening. Port " + running.keptPort + " may be used by another program; stop that program."
+        : "Not listening yet. The service waits for a Tailscale address."
+    };
+  }
+  const where = address.host + ":" + address.port;
+  return await answersAs(address.host, address.port, running.machineId)
+    ? {
+      ok: true,
+      text: "Answers on " + where + " (asked from this computer; a firewall between the computers would not show)"
+    }
+    : { ok: false, text: "Does not answer on " + where + ". Run `cloudchromium stop`, then start it again." };
+}
+
+/** Over TLS by hand, so that no proxy setting of the shell takes part. */
+function answersAs(host: string, port: number, machineId: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let received = "";
+    const socket = connectTls({ host, port, rejectUnauthorized: false }, () => {
+      socket.write("GET /machine HTTP/1.1\r\nHost: " + host + ":" + port + "\r\nConnection: close\r\n\r\n");
+    });
+    const done = () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(received.startsWith("HTTP/1.1 200") && received.includes('"machineId":"' + machineId + '"'));
+    };
+    const timer = setTimeout(done, 5_000);
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => {
+      received += chunk;
+      if (received.length > 8_192 || received.includes('"timeMs"')) done();
+    });
+    socket.on("end", done);
+    socket.on("error", done);
+  });
+}

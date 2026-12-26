@@ -21,6 +21,7 @@ import { chmod, mkdir, mkdtemp, open, readFile, rmdir, unlink } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchGuardedChromium } from "./posix-chromium-launcher";
+import type { Readable, Writable } from "node:stream";
 import { framePhaseTimingEnabled, recordFramePhaseEvent } from "./frame-phase-timing";
 import {
   documentJpegSize, encodeDocumentJpeg, ViewerFrameSamplers, type ViewerCaptureScheduler,
@@ -40,6 +41,25 @@ export interface ChromiumRuntimeConfig {
   userDataDir: string;
   profileDirectory?: string;
   cdpPort: number;
+  /**
+   * Reach DevTools over two pipes instead of a port, so that no other account on
+   * a shared computer can take over the browser. `cdpPort` is then unused.
+   */
+  devToolsPipe?: boolean;
+  /** See `GuardedChromiumOptions.guardianCommand`. */
+  guardianCommand?: readonly string[];
+  /** See `GuardedChromiumOptions.clearProfileSingletons`. */
+  clearProfileSingletons?: boolean;
+  /** See `GuardedChromiumOptions.ownProcessGroup`. */
+  ownProcessGroup?: boolean;
+  /**
+   * Save no file that a page starts to download. Without this the browser writes
+   * them to the Downloads folder of whoever runs it. `page.file_download` and
+   * `page.viewer_file_download` read in the page and are not affected.
+   */
+  denyDownloads?: boolean;
+  /** More switches for the browser. */
+  extraArguments?: readonly string[];
   headless: boolean;
   noSandbox: boolean;
   viewportWidth: number;
@@ -74,6 +94,7 @@ export interface ChromiumRuntimeResult {
 }
 
 interface ChromiumProcess {
+  devToolsPipe?: { input: Writable; output: Readable };
   kill(signal?: string): void;
   stdin?: ChromiumProcessStdin;
   exited?: Promise<number>;
@@ -107,7 +128,7 @@ class CdpProtocolError extends Error {
   }
 }
 
-interface CdpSocket {
+export interface CdpSocket {
   addEventListener(
     type: string,
     listener: (event: { data?: unknown }) => void
@@ -246,8 +267,16 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     }
 
     const command = chromiumArguments({ ...config, userDataDir });
-    const browserProcess = guarded
-      ? await launchGuardedChromium(userDataDir, config.cdpPort === 0, command, config.startupTimeoutMs)
+    if (config.devToolsPipe && process.platform !== "linux") {
+      throw new Error("chromium_devtools_pipe_requires_linux");
+    }
+    const browserProcess: ChromiumProcess = guarded
+      ? await launchGuardedChromium(userDataDir, config.cdpPort === 0, command, config.startupTimeoutMs, {
+        devToolsPipe: config.devToolsPipe,
+        guardianCommand: config.guardianCommand,
+        clearProfileSingletons: config.clearProfileSingletons,
+        ownProcessGroup: config.ownProcessGroup
+      })
       : bunRuntime().spawn(command, {
         stdin: "ignore",
         stdout: "ignore",
@@ -255,23 +284,13 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       });
 
     try {
-      const endpoint = await waitForDevToolsEndpoint(
-        userDataDir, config.cdpPort, config.startupTimeoutMs, browserProcess.exited
-      );
-      const version = endpoint.version;
-      if (version.webSocketDebuggerUrl === undefined) {
-        throw new Error("chromium_devtools_websocket_url_missing");
+      const { connection, port } = config.devToolsPipe
+        ? { connection: await connectOverPipe(browserProcess, config.startupTimeoutMs), port: 0 }
+        : await connectOverPort(userDataDir, config, browserProcess);
+      if (config.denyDownloads) {
+        // Before any page is opened or restored. It holds as long as this connection.
+        await connection.send("Browser.setDownloadBehavior", { behavior: "deny" });
       }
-      const devToolsSocketUrl = new URL(version.webSocketDebuggerUrl);
-      if (
-        devToolsSocketUrl.protocol !== "ws:" ||
-        devToolsSocketUrl.hostname !== "127.0.0.1" ||
-        Number(devToolsSocketUrl.port) !== endpoint.port
-      ) {
-        throw new Error("chromium_devtools_websocket_url_invalid");
-      }
-
-      const connection = await CdpConnection.connect(devToolsSocketUrl.toString());
       const targets = await connection.send("Target.getTargets", {});
       const targetInfos = Array.isArray(targets.result?.targetInfos)
         ? (targets.result!.targetInfos as CdpTargetInfo[]).filter((value) =>
@@ -346,7 +365,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         screencastStarted: false
       };
       const runtime = new ChromiumRuntime(
-        { ...config, userDataDir, cdpPort: endpoint.port },
+        { ...config, userDataDir, cdpPort: port },
         browserProcess,
         connection,
         initialPage
@@ -378,8 +397,9 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     return this.config.userDataDir;
   }
 
-  get cdpPort(): number {
-    return this.config.cdpPort;
+  /** Undefined when DevTools runs over pipes: then there is no port at all. */
+  get cdpPort(): number | undefined {
+    return this.config.devToolsPipe ? undefined : this.config.cdpPort;
   }
 
   get exited(): Promise<number> | undefined {
@@ -2560,7 +2580,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   }
 }
 
-class CdpConnection {
+export class CdpConnection {
+  private isClosed = false;
   private readonly pending = new Map<number, CdpPendingReply>();
   private readonly observers = new Set<CdpEventObserver>();
   private nextId = 1;
@@ -2568,6 +2589,11 @@ class CdpConnection {
   private constructor(private readonly socket: CdpSocket) {
     socket.addEventListener("message", (event) => this.receive(event.data));
     socket.addEventListener("close", () => this.closed());
+  }
+
+  /** For a transport that is open already, such as the DevTools pipes. */
+  static over(socket: CdpSocket): CdpConnection {
+    return new CdpConnection(socket);
   }
 
   static async connect(url: string): Promise<CdpConnection> {
@@ -2596,6 +2622,8 @@ class CdpConnection {
     sessionId?: string,
     timeoutMs = 15_000
   ): Promise<CdpMessage> {
+    // A message to a browser that is gone is dropped, so no answer would ever come.
+    if (this.isClosed) throw new Error("chromium_devtools_connection_closed");
     const id = this.nextId++;
     const message: CdpMessage = { id, method, params };
     if (sessionId !== undefined) {
@@ -2655,6 +2683,7 @@ class CdpConnection {
   }
 
   private closed(): void {
+    this.isClosed = true;
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeout);
       pending.reject(new Error("chromium_devtools_connection_closed"));
@@ -2806,8 +2835,9 @@ function chromiumArguments(config: ChromiumRuntimeConfig): readonly string[] {
   const args = [
     config.executablePath,
     `--user-data-dir=${config.userDataDir}`,
-    `--remote-debugging-port=${config.cdpPort}`,
-    "--remote-debugging-address=127.0.0.1",
+    ...(config.devToolsPipe
+      ? ["--remote-debugging-pipe"]
+      : [`--remote-debugging-port=${config.cdpPort}`, "--remote-debugging-address=127.0.0.1"]),
     "--no-first-run",
     "--no-default-browser-check",
     `--window-size=${config.viewportWidth},${config.viewportHeight}`
@@ -2821,8 +2851,91 @@ function chromiumArguments(config: ChromiumRuntimeConfig): readonly string[] {
   if (config.noSandbox) {
     args.push("--no-sandbox");
   }
+  args.push(...config.extraArguments ?? []);
   args.push("about:blank");
   return args;
+}
+
+async function connectOverPort(
+  userDataDir: string,
+  config: ChromiumRuntimeConfig,
+  browserProcess: ChromiumProcess
+): Promise<{ connection: CdpConnection; port: number }> {
+  const endpoint = await waitForDevToolsEndpoint(
+    userDataDir, config.cdpPort, config.startupTimeoutMs, browserProcess.exited
+  );
+  const version = endpoint.version;
+  if (version.webSocketDebuggerUrl === undefined) {
+    throw new Error("chromium_devtools_websocket_url_missing");
+  }
+  const devToolsSocketUrl = new URL(version.webSocketDebuggerUrl);
+  if (
+    devToolsSocketUrl.protocol !== "ws:" ||
+    devToolsSocketUrl.hostname !== "127.0.0.1" ||
+    Number(devToolsSocketUrl.port) !== endpoint.port
+  ) {
+    throw new Error("chromium_devtools_websocket_url_invalid");
+  }
+  return { connection: await CdpConnection.connect(devToolsSocketUrl.toString()), port: endpoint.port };
+}
+
+/** With pipes there is no address to wait for: a first answer says the browser is ready. */
+async function connectOverPipe(browserProcess: ChromiumProcess, timeoutMs: number): Promise<CdpConnection> {
+  const pipe = browserProcess.devToolsPipe;
+  if (pipe === undefined || browserProcess.exited === undefined) {
+    throw new Error("chromium_devtools_pipe_missing");
+  }
+  const exited = browserProcess.exited;
+  const connection = CdpConnection.over(devToolsPipeSocket(pipe.input, pipe.output));
+  const gone = exited.then(() => { throw new Error("chromium_exited_before_devtools_ready"); });
+  await Promise.race([gone, connection.send("Browser.getVersion", {}, undefined, timeoutMs)]);
+  // `flock` holds the pipes open while it runs, so only the exit ends the connection.
+  void exited.then(() => connection.close(), () => connection.close());
+  return connection;
+}
+
+/** DevTools over pipes: every message ends with a zero byte and may arrive in pieces. */
+export function devToolsPipeSocket(input: Writable, output: Readable): CdpSocket {
+  const listeners = new Map<string, Array<(event: { data?: unknown }) => void>>();
+  const emit = (type: string, event: { data?: unknown }) => {
+    for (const listener of listeners.get(type) ?? []) listener(event);
+  };
+  let parts: Buffer[] = [];
+  let closed = false;
+  const closedOnce = () => {
+    if (closed) return;
+    closed = true;
+    parts = [];
+    emit("close", {});
+  };
+  output.on("data", (chunk: Buffer) => {
+    let start = 0;
+    for (let end = chunk.indexOf(0); end !== -1; end = chunk.indexOf(0, start)) {
+      parts.push(chunk.subarray(start, end));
+      // Joined before decoding, so a character split between two reads stays whole.
+      const message = Buffer.concat(parts).toString("utf8");
+      parts = [];
+      start = end + 1;
+      emit("message", { data: message });
+    }
+    if (start < chunk.length) parts.push(chunk.subarray(start));
+  });
+  for (const event of ["end", "close", "error"]) output.on(event, closedOnce);
+  input.on("error", closedOnce);
+  return {
+    addEventListener(type, listener) {
+      const list = listeners.get(type) ?? [];
+      list.push(listener);
+      listeners.set(type, list);
+    },
+    send(data) {
+      if (!closed) input.write(data + "\0");
+    },
+    close() {
+      input.destroy();
+      output.destroy();
+    }
+  };
 }
 
 async function waitForDevToolsEndpoint(

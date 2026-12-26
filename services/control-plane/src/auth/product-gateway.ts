@@ -38,6 +38,9 @@ export const PRODUCT_ROUTES = new Map<string, "GET" | "POST">([
   ["/product/native-spaces/commands/result", "POST"]
 ]);
 
+/** A paired machine makes its Spaces from the browser's profiles; no other mode serves this. */
+const PROFILES_ROUTE = "/product/profiles";
+
 const PRODUCT_PAGE_METHODS: ReadonlySet<string> = new Set([
   "pages.list", "pages.create", "page.goto", "page.activate", "page.close",
   "page.fill", "page.click", "page.key_press", "page.mouse_click", "page.snapshot", "page.wait_for",
@@ -109,10 +112,39 @@ export class ProductGateway {
       controlViews?: ControlViewService;
       /** How long a takeover waits for an agent action under way before answering "pending". */
       takeoverDrainWaitMs?: number;
+      /** A paired machine: the Space of a browser profile, made on the first call. */
+      profileSpace?: (profileId: string) => { spaceId: string };
+      /** Sessions that can last for weeks, so their transports must not grow with every command. */
+      boundedMemory?: boolean;
     }
   ) {
     this.controlViews = management?.controlViews ??
       new ControlViewService({ leases, tasks: management?.tasks, nowMs: now });
+  }
+
+  get routes(): ReadonlyMap<string, "GET" | "POST"> {
+    return this.management?.profileSpace === undefined
+      ? PRODUCT_ROUTES : new Map([...PRODUCT_ROUTES, [PROFILES_ROUTE, "POST" as const]]);
+  }
+
+  /** A renewed session keeps its transports and open pictures. Only the paired provider calls this. */
+  extendSession(sessionId: string, expiresAtMs: number): void {
+    const session = this.active.get(sessionId);
+    if (session !== undefined && !session.revoked) session.session.expiresAtMs = expiresAtMs;
+  }
+
+  /**
+   * Ends sessions from outside a request: open pictures, unused viewer tickets and
+   * queued commands check this flag. Leases stay, since other sessions of the same
+   * subject share them. Only the paired provider calls this.
+   */
+  revokeSessions(matches: (sessionId: string) => boolean): void {
+    for (const [sessionId, session] of this.active) {
+      if (!matches(sessionId)) continue;
+      session.revoked = true;
+      session.transports.clear();
+      this.active.delete(sessionId);
+    }
   }
 
   async handle(path: string, request: Request, input: unknown): Promise<Response> {
@@ -477,6 +509,22 @@ export class ProductGateway {
         this.assertNativeBridge(request);
         return await this.manageRuntime(path, session, object(input));
       }
+      if (path === PROFILES_ROUTE && this.management?.profileSpace !== undefined) {
+        const body = object(input);
+        const profileId = string(body, "profileId");
+        const name = body.name;
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(profileId) ||
+            typeof name !== "string" || name.length > 1024 ||
+            !/^#[0-9A-Fa-f]{6}$/.test(string(body, "color"))) {
+          throw new ContractErrorException("INVALID_ARGUMENT", "Invalid profile");
+        }
+        if (session.session.subjectId !== this.management.owner.subjectId) {
+          throw new ContractErrorException("NOT_AUTHORIZED", "Space creation requires the configured owner");
+        }
+        const space = this.management.profileSpace(profileId);
+        await this.management.persist?.();
+        return json(space);
+      }
       if (path === "/product/spaces/create" || path === "/product/runtime") {
         return await this.manageRuntime(path, session, object(input));
       }
@@ -490,7 +538,11 @@ export class ProductGateway {
         });
         const transport = this.transport(session, actor);
         const authority = transport.validateCurrentCommand(command);
-        return json(authority.status === "applied" ? await transport.send(command, { signal: request.signal }) : authority);
+        const receipt = authority.status === "applied"
+          ? await transport.send(command, { signal: request.signal }) : authority;
+        // A removed browser gets no page content, also from a command that was already under way.
+        if (this.management?.boundedMemory && session.revoked) this.assertActive(session);
+        return json(receipt);
       }
       if (path === "/product/worker-tokens") {
         return this.issueWorker(session, object(input));
@@ -886,6 +938,7 @@ export class ProductGateway {
     if (lease?.holder === "agent" && lease.principalId !== session.session.subjectId) {
       const actor = this.acl.requireOwningHumanObserver(session.session, spaceId, this.now());
       return new LocalCommandTransport(this.leases, actor, {
+        boundedMemory: this.management?.boundedMemory,
         nativeRuntime: this.runtime,
         nowMs: this.now,
         assertSessionActive: () => this.assertActive(session),
@@ -943,6 +996,7 @@ export class ProductGateway {
     let transport = session.transports.get(actor.teamId);
     if (transport === undefined) {
       transport = new LocalCommandTransport(this.leases, actor, {
+        boundedMemory: this.management?.boundedMemory,
         nativeRuntime: this.commandRuntimeForActor(session, actor),
         tasks: this.management?.tasks,
         onTaskChanged: this.management?.persist,

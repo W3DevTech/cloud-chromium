@@ -12,7 +12,7 @@ import {
   VIEWER_COMMAND_METHODS,
   type LocalCommandDispatchOptions
 } from "./local-command-transport";
-import { PRODUCT_ROUTES, type ProductGateway } from "./auth/product-gateway";
+import type { ProductGateway } from "./auth/product-gateway";
 import type { AuthorizationActor } from "./authorization";
 import { DOCUMENT_JPEG_PROTOCOL } from "./viewer-frame-scope";
 import { framePhaseTimingEnabled, recordFramePhaseEvent } from "./frame-phase-timing";
@@ -410,6 +410,16 @@ export interface BunCommandServerOptions {
   };
   spacesPath?: string;
   productGateway?: ProductGateway;
+  /** Serve over TLS. Only the paired mode listens off `127.0.0.1`, and only with this. */
+  tls?: { key: string; cert: string };
+  /**
+   * Decides before anything is routed: a response ends the request, undefined
+   * passes it on. `peerAddress` is the address the connection came from.
+   */
+  beforeRouting?: (request: Request, peerAddress: string | undefined) => Promise<Response | undefined>;
+  /** Seconds without a byte allowed on `/product/*` and `/viewer/command`; Bun's default is 10. */
+  longRequestTimeoutSeconds?: number;
+  maxRequestBodyBytes?: number;
   /** Product sign-in pages and account API, served under one path prefix. */
   productAuthRoutes?: {
     readonly prefix: string;
@@ -442,6 +452,7 @@ interface PendingViewerTicket {
 interface BunServer {
   url: URL;
   timeout(request: Request, seconds: number): void;
+  requestIP(request: Request): { address: string } | null;
   upgrade?(
     request: Request,
     options: { data: BunViewerSocketData; headers?: HeadersInit }
@@ -616,6 +627,9 @@ interface BunRuntime {
     };
     hostname?: string;
     port?: number;
+    tls?: { key: string; cert: string };
+    maxRequestBodySize?: number;
+    development?: boolean;
   }): BunServer;
 }
 
@@ -674,8 +688,9 @@ export class BunCommandServer {
       ...(spacesPath === undefined ? [] : [spacesPath]),
       ...(skillPath === undefined ? [] : [skillPath])
     ];
-    if (this.options.productGateway !== undefined) {
-      exactPaths.push(...PRODUCT_ROUTES.keys());
+    const productRoutes = this.options.productGateway?.routes;
+    if (productRoutes !== undefined) {
+      exactPaths.push(...productRoutes.keys());
     }
     if (new Set(exactPaths).size !== exactPaths.length) {
       throw new Error("command_server_paths_conflict");
@@ -693,10 +708,7 @@ export class BunCommandServer {
     if (token !== undefined && token.trim().length === 0) {
       throw new Error("command_server_authentication_token_invalid");
     }
-    this.server = bun.serve({
-      hostname: this.options.hostname,
-      port: this.options.port ?? 0,
-      fetch: this.touchingActivity(healthPath, async (request, websocketServer) => {
+    const route = this.touchingActivity(healthPath, async (request, websocketServer) => {
         const requestPath = new URL(request.url).pathname;
         if (authPrefix !== undefined &&
           (requestPath === authPrefix || requestPath.startsWith(authPrefix + "/"))) {
@@ -707,8 +719,7 @@ export class BunCommandServer {
           }
         }
         const nativeOrigin = request.headers.get("origin") === NATIVE_VIEWER_ORIGIN;
-        const productMethod = this.options.productGateway === undefined
-          ? undefined : PRODUCT_ROUTES.get(requestPath);
+        const productMethod = productRoutes?.get(requestPath);
         if (productMethod !== undefined) {
           const nativeSpaces = nativeOrigin && requestPath === "/product/spaces";
           if (nativeSpaces && request.method === "OPTIONS") {
@@ -716,6 +727,10 @@ export class BunCommandServer {
           }
           if (request.method !== productMethod) {
             return jsonResponse({ errorCode: "INVALID_ARGUMENT" }, 405, { allow: productMethod });
+          }
+          if (this.options.longRequestTimeoutSeconds !== undefined) {
+            // Opening a slow page or starting a browser outlasts Bun's default.
+            websocketServer.timeout(request, this.options.longRequestTimeoutSeconds);
           }
           const body = requestPath === "/product/commands" || requestPath === "/product/worker-command"
             ? await parseCommand(request)
@@ -911,7 +926,7 @@ export class BunCommandServer {
             return jsonResponse({ errorCode: "NOT_AUTHORIZED" }, 403);
           }
           // A viewer_state long poll outlasts Bun's default idle timeout.
-          websocketServer.timeout(request, 30);
+          websocketServer.timeout(request, this.options.longRequestTimeoutSeconds ?? 30);
           const response = await this.endpoint.handleViewerCommand(request, productViewer);
           return nativeViewerResponse(response, isNativeViewerSession);
         }
@@ -963,7 +978,23 @@ export class BunCommandServer {
           return this.endpoint.handleArtifact(request, artifactId);
         }
         return this.endpoint.handle(request);
-      }),
+      });
+    const beforeRouting = this.options.beforeRouting;
+    this.server = bun.serve({
+      hostname: this.options.hostname,
+      port: this.options.port ?? 0,
+      ...(this.options.tls === undefined ? {} : { tls: this.options.tls, development: false }),
+      ...(this.options.maxRequestBodyBytes === undefined
+        ? {} : { maxRequestBodySize: this.options.maxRequestBodyBytes }),
+      fetch: beforeRouting === undefined ? route : async (request: Request, server: BunServer) => {
+        try {
+          return await beforeRouting(request, server.requestIP(request)?.address) ??
+            await route(request, server);
+        } catch {
+          // Off the loopback address, nothing about a failure is sent back.
+          return jsonResponse({ errorCode: "RUNTIME_UNAVAILABLE" }, 503);
+        }
+      },
       websocket: {
         data: {} as BunViewerSocketData,
         maxPayloadLength: 1_024,

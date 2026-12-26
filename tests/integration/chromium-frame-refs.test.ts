@@ -106,8 +106,8 @@ window.addEventListener("message", (event) => {
       });
       expect(() => page.snapshotFrame("css:#a >>> #b >>> #c >>> #d"))
         .toThrow("Frame paths support at most three iframe selectors");
-      expect(await hasSeparateFrameTarget(server.runtime!.cdpPort, new URL(top.url).origin)).toBe(false);
-      expect(await hasSeparateFrameTarget(server.runtime!.cdpPort, nestedChildOrigin.origin)).toBe(true);
+      expect(await hasSeparateFrameTarget(server.runtime!.cdpPort!, new URL(top.url).origin)).toBe(false);
+      expect(await hasSeparateFrameTarget(server.runtime!.cdpPort!, nestedChildOrigin.origin)).toBe(true);
       const nested = await snapshot(page, "#outer >>> #inner", "Nested child input");
       const nestedText = find(nested, "Nested child input");
       expect((await page.fillFrameRef(nestedText, "nested-value")).status).toBe("applied");
@@ -130,7 +130,7 @@ window.addEventListener("message", (event) => {
         .toMatchObject({ status: "failed", errorCode: "REF_STALE" });
       const same = await snapshot(page, "#same", "Local input");
       const remote = await snapshot(page, "#remote", "Remote input");
-      expect(await hasSeparateFrameTarget(server.runtime!.cdpPort, crossOrigin.origin)).toBe(true);
+      expect(await hasSeparateFrameTarget(server.runtime!.cdpPort!, crossOrigin.origin)).toBe(true);
       const sameText = find(same, "Local input");
       const sameButton = find(same, "Local submit");
       const remoteText = find(remote, "Remote input");

@@ -1,0 +1,10 @@
+{
+  "name": "@cloud-chrome/machine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cloud-chrome/contracts": "workspace:*",
+    "@cloud-chrome/control-plane": "workspace:*"
+  }
+}

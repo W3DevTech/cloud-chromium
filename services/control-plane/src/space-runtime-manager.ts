@@ -19,7 +19,8 @@ import { sanitizeTabCheckpoint, type SpaceTabCheckpoint } from "./tab-checkpoint
 
 export interface ManagedChromiumRuntime extends NativeCommandRuntime {
   readonly userDataDir: string;
-  readonly cdpPort: number;
+  /** Absent when DevTools runs over pipes. */
+  readonly cdpPort?: number;
   readonly exited?: Promise<number>;
   captureTabCheckpoint?(
     spaceId: string, runtimeGeneration: number, profileRef: string
@@ -58,6 +59,10 @@ interface RuntimeEntry {
   profileRef: string;
   checkpointTimer?: ReturnType<typeof setTimeout>;
   checkpointedAt?: number;
+  /** The browser is gone by itself; there is nothing left to save. */
+  exited?: boolean;
+  /** The last save took too long: what it still reads comes from a closing browser. */
+  sealed?: boolean;
 }
 
 interface PendingRuntime {
@@ -75,6 +80,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
   private readonly stopOperations = new Map<string, Promise<void>>();
   private readonly tabCheckpoints = new Map<string, SpaceTabCheckpoint>();
   private closed = false;
+  private abandonSaveTimeoutMs: number | undefined;
   private shutdownPromise: Promise<void> | undefined;
   private unexpectedExitHandler:
     | ((spaceId: string, generation: number, exitCode: number) => void)
@@ -167,6 +173,15 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       promise: launch
     });
     return launch;
+  }
+
+  /**
+   * For a shutdown where nobody is left to hear an answer: from now on a stop
+   * does not wait for the commands under way, which end with the browser, and
+   * gives the save of the tabs this long.
+   */
+  abandonCommands(saveTimeoutMs: number): void {
+    this.abandonSaveTimeoutMs = saveTimeoutMs;
   }
 
   async stopSpace(spaceId: string): Promise<void> {
@@ -445,22 +460,41 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
     if (pending !== undefined) {
       await pending.promise.catch(() => undefined);
     }
-    await this.withSpaceOperation(spaceId, async () => {
+    const close = async () => {
       const entry = this.runtimes.get(spaceId);
       if (entry === undefined) {
         return;
       }
       clearTimeout(entry.checkpointTimer);
-      if (this.config.onTabCheckpointChanged !== undefined && entry.runtime.captureTabCheckpoint !== undefined) {
-        await this.persistTabCheckpoint(spaceId, entry, true).catch(() => {
-          console.error("standalone_tab_checkpoint_save_before_stop_failed");
-        });
+      if (!entry.exited && this.config.onTabCheckpointChanged !== undefined &&
+        entry.runtime.captureTabCheckpoint !== undefined) {
+        await this.saveBeforeStop(spaceId, entry);
       }
       await entry.runtime.stop?.();
       if (this.runtimes.get(spaceId) === entry) {
         this.runtimes.delete(spaceId);
       }
+    };
+    await (this.abandonSaveTimeoutMs === undefined ? this.withSpaceOperation(spaceId, close) : close());
+  }
+
+  private async saveBeforeStop(spaceId: string, entry: RuntimeEntry): Promise<void> {
+    const save = this.persistTabCheckpoint(spaceId, entry, true).catch(() => {
+      console.error("standalone_tab_checkpoint_save_before_stop_failed");
     });
+    const limitMs = this.abandonSaveTimeoutMs;
+    if (limitMs === undefined) {
+      return save;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([save, new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        entry.sealed = true;
+        console.error("standalone_tab_checkpoint_save_before_stop_timed_out");
+        resolve();
+      }, limitMs);
+    })]);
+    clearTimeout(timer);
   }
 
   private async withSpaceOperation<T>(spaceId: string, operation: () => Promise<T>): Promise<T> {
@@ -514,7 +548,8 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
     }
     const captured = await entry.runtime.captureTabCheckpoint!(spaceId, entry.generation, entry.profileRef);
     const checkpoint = sanitizeTabCheckpoint(captured);
-    if (this.runtimes.get(spaceId) !== entry || (!allowStopping && this.stoppingSpaces.has(spaceId))) {
+    if (entry.sealed || this.runtimes.get(spaceId) !== entry ||
+      (!allowStopping && this.stoppingSpaces.has(spaceId))) {
       throw new ContractErrorException("RUNTIME_REPLACED", "Tab checkpoint runtime was replaced");
     }
     this.tabCheckpoints.set(spaceId, checkpoint);
@@ -580,6 +615,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       return;
     }
     void entry.runtime.exited.then((exitCode) => {
+      entry.exited = true;
       if (
         this.runtimes.get(spaceId) !== entry ||
         this.stoppingSpaces.has(spaceId)
@@ -591,6 +627,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
         console.error("unexpected_chromium_runtime_cleanup_failed", error);
       });
     }, () => {
+      entry.exited = true;
       if (this.runtimes.get(spaceId) === entry && !this.stoppingSpaces.has(spaceId)) {
         this.notifyUnexpectedExit(spaceId, entry, -1);
         void this.stopSpace(spaceId).catch((error: unknown) => {

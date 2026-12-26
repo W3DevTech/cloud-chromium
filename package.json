@@ -5,6 +5,7 @@
     "packages/*",
     "services/*",
     "apps/cli",
+    "apps/machine",
     "apps/site"
   ],
   "scripts": {

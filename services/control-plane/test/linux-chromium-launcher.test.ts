@@ -144,7 +144,7 @@ test.skipIf(!guardedPlatform || executablePath === undefined)(
           throw error;
         }
       });
-      const after = await browserEndpoint(successor.cdpPort);
+      const after = await browserEndpoint(successor.cdpPort!);
       expect(after).toMatch(/^ws:\/\/127\.0\.0\.1:/);
       expect(after).not.toBe(before);
       if (successor.cdpPort !== port) {

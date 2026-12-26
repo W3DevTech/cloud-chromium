@@ -51,9 +51,12 @@ export class StandaloneSpaceControl {
       workerLocation?: SpaceLocation;
       onStateChanged?: () => void | Promise<void>;
       onRuntimeInterrupted?: (spaceId: string) => void;
+      /** A browser ended without being asked to. */
+      onRuntimeExited?: (spaceId: string, exitCode: number) => void;
     }
   ) {
-    this.runtimes.setUnexpectedExitHandler?.((spaceId, generation) => {
+    this.runtimes.setUnexpectedExitHandler?.((spaceId, generation, exitCode) => {
+      this.options.onRuntimeExited?.(spaceId, exitCode);
       this.handleUnexpectedRuntimeExit(spaceId, generation);
     });
   }
@@ -63,7 +66,8 @@ export class StandaloneSpaceControl {
       .map((space) => this.summarize(this.spaces.require(space.id)));
   }
 
-  create(runtimeHost?: "native-client"): StandaloneSpaceSummary {
+  /** `profileRef` names an existing profile; without it the Space gets its own. */
+  create(runtimeHost?: "native-client", profileRef?: string): StandaloneSpaceSummary {
     if (!runtimeHost && !this.options.allowSpaceCreation) {
       throw new ContractErrorException(
         "INVALID_ARGUMENT",
@@ -77,7 +81,7 @@ export class StandaloneSpaceControl {
       id: "space-" + suffix,
       teamId: this.principal.teamId,
       ownerId: this.principal.subjectId,
-      profileRef: "profile-" + suffix,
+      profileRef: profileRef ?? "profile-" + suffix,
       location: runtimeHost ? "local" : this.options.workerLocation ?? "local",
       runtimeHost
     });

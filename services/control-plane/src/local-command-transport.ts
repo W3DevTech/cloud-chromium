@@ -1,5 +1,6 @@
 import {
   ContractErrorException,
+  DEFAULT_MAX_COMMAND_DEADLINE_MS,
   sanitizeTaskName,
   validateCommandEnvelope,
   type ActionPosition,
@@ -43,6 +44,12 @@ export interface LocalCommandTransportOptions {
   onTaskChanged?: () => Promise<void>;
   /** Adds the person-in-control, takeover and snapshot-required refusals and tracks agent actions. */
   controlView?: ControlViewService;
+  /**
+   * For a transport that lives for weeks: keep no copies of commands, and drop
+   * each stored answer once its command's deadline has passed. The same command
+   * sent after that is refused for its deadline, so it cannot run twice.
+   */
+  boundedMemory?: boolean;
 }
 
 /**
@@ -199,6 +206,9 @@ export class LocalCommandTransport {
   }>();
   private readonly nowMs: () => number;
   private readonly downloadReceiptKeys = new Set<string>();
+  /** Command deadlines of stored answers, kept only with `boundedMemory`. */
+  private readonly receiptDeadlines = new Map<string, number>();
+  private receiptSweep: ReturnType<typeof setTimeout> | undefined;
   // Page IDs are stable only within one runtime generation. Entries missed
   // due to a restart or an unknown creation outcome are never auto-closed.
   private readonly taskPageOrigins = new Map<string, { generation: number; pageIds: Set<string> }>();
@@ -239,6 +249,7 @@ export class LocalCommandTransport {
 
     const fingerprint = fingerprintCommand(command);
     const receiptKey = commandReceiptKey(command);
+    this.dropExpiredAnswers();
     const cached = this.receipts.get(receiptKey);
     if (cached !== undefined) {
       if (cached.fingerprint !== fingerprint) {
@@ -255,6 +266,7 @@ export class LocalCommandTransport {
       return pending.promise;
     }
 
+    this.rememberDeadline(receiptKey, command.deadlineMs);
     const promise = this.applyAndRemember(command, fingerprint, receiptKey);
     this.pendingReceipts.set(receiptKey, { fingerprint, promise });
     try {
@@ -333,7 +345,7 @@ export class LocalCommandTransport {
         handle?.setTarget(fixtureResult.target);
       }
       handle?.finish("applied", fixtureResult.result);
-      this.appliedCommands.push(cloneCommand(command));
+      if (!this.options.boundedMemory) this.appliedCommands.push(cloneCommand(command));
       if (TASK_MUTATIONS.has(command.method)) {
         try {
           await this.options.onTaskChanged?.();
@@ -923,6 +935,37 @@ export class LocalCommandTransport {
       direction,
       nowMs
     });
+  }
+
+  private rememberDeadline(receiptKey: string, deadlineMs: number): void {
+    if (!this.options.boundedMemory) return;
+    const nowMs = this.nowMs();
+    // A deadline further ahead than the contract allows is refused, and must not pin the answer.
+    this.receiptDeadlines.set(receiptKey, Number.isFinite(deadlineMs)
+      ? Math.min(deadlineMs, nowMs + DEFAULT_MAX_COMMAND_DEADLINE_MS) : nowMs);
+    this.scheduleSweep();
+  }
+
+  private dropExpiredAnswers(): void {
+    const nowMs = this.nowMs();
+    for (const [receiptKey, deadlineMs] of this.receiptDeadlines) {
+      // A command still running keeps its entry; its answer goes at a later sweep.
+      if (deadlineMs > nowMs || this.pendingReceipts.has(receiptKey)) continue;
+      this.receipts.delete(receiptKey);
+      this.downloadReceiptKeys.delete(receiptKey);
+      this.receiptDeadlines.delete(receiptKey);
+    }
+  }
+
+  /** An idle transport lets its last answers go as well. */
+  private scheduleSweep(): void {
+    if (this.receiptSweep !== undefined || this.receiptDeadlines.size === 0) return;
+    this.receiptSweep = setTimeout(() => {
+      this.receiptSweep = undefined;
+      this.dropExpiredAnswers();
+      this.scheduleSweep();
+    }, DEFAULT_MAX_COMMAND_DEADLINE_MS);
+    (this.receiptSweep as { unref?: () => void }).unref?.();
   }
 
   private remember(

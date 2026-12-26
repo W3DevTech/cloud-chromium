@@ -556,37 +556,7 @@ async function prepareLocalState(
       throw new Error("standalone_state_identity_mismatch");
     }
 
-    const nowMs = services.nowMs();
-    for (const previousSpace of services.spaces.snapshot()) {
-      const nextGeneration = previousSpace.runtimeGeneration + 1;
-      const fencedSpace = services.spaces.advanceRuntimeGeneration(
-        previousSpace.id,
-        nextGeneration
-      );
-      // Fencing the product lease does not stop a separately hosted client window.
-      if (previousSpace.runtimeHost !== "native-client") {
-        services.spaces.transitionLifecycle(previousSpace.id, "stopped");
-      }
-      const previousLease = services.store.leases.get(previousSpace.id);
-      services.store.leases.set(previousSpace.id, {
-        spaceId: previousSpace.id,
-        principalId: previousSpace.ownerId,
-        holder: "human",
-        epoch: (previousLease?.epoch ?? 0) + 1,
-        expiresAtMs: nowMs + services.leaseTtlMs,
-        runtimeGeneration: fencedSpace.runtimeGeneration
-      });
-      services.tasks.interruptForRestart(previousSpace.id);
-    }
-
-    for (const [spaceId, runtime] of services.store.runtimes) {
-      const space = services.spaces.get(spaceId);
-      services.store.runtimes.set(spaceId, {
-        ...runtime,
-        state: "stopped",
-        generation: Math.max(runtime.generation + 1, space?.runtimeGeneration ?? 0)
-      });
-    }
+    fenceRestoredSpaces(services, services.leaseTtlMs, services.nowMs());
 
     services.space = services.spaces.require(services.spaceId);
     const lease = services.leases.get(services.spaceId);
@@ -599,6 +569,48 @@ async function prepareLocalState(
   } catch (error) {
     await file.close();
     throw error;
+  }
+}
+
+/**
+ * After a restart nothing from before may act: every restored Space gets a new
+ * runtime generation and lease, its runtime counts as stopped and its Tasks as
+ * interrupted.
+ */
+export function fenceRestoredSpaces(
+  services: { spaces: SpaceRegistry; store: InMemoryStore; tasks: TaskRegistry },
+  leaseTtlMs: number,
+  nowMs: number
+): void {
+  for (const previousSpace of services.spaces.snapshot()) {
+    const nextGeneration = previousSpace.runtimeGeneration + 1;
+    const fencedSpace = services.spaces.advanceRuntimeGeneration(
+      previousSpace.id,
+      nextGeneration
+    );
+    // Fencing the product lease does not stop a separately hosted client window.
+    if (previousSpace.runtimeHost !== "native-client") {
+      services.spaces.transitionLifecycle(previousSpace.id, "stopped");
+    }
+    const previousLease = services.store.leases.get(previousSpace.id);
+    services.store.leases.set(previousSpace.id, {
+      spaceId: previousSpace.id,
+      principalId: previousSpace.ownerId,
+      holder: "human",
+      epoch: (previousLease?.epoch ?? 0) + 1,
+      expiresAtMs: nowMs + leaseTtlMs,
+      runtimeGeneration: fencedSpace.runtimeGeneration
+    });
+    services.tasks.interruptForRestart(previousSpace.id);
+  }
+
+  for (const [spaceId, runtime] of services.store.runtimes) {
+    const space = services.spaces.get(spaceId);
+    services.store.runtimes.set(spaceId, {
+      ...runtime,
+      state: "stopped",
+      generation: Math.max(runtime.generation + 1, space?.runtimeGeneration ?? 0)
+    });
   }
 }
 

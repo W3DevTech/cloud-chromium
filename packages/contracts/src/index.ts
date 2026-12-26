@@ -7,6 +7,7 @@ export * from "./element";
 export * from "./events";
 export * from "./browser-events";
 export * from "./file";
+export * from "./machine";
 export * from "./page";
 export * from "./receipt";
 export * from "./schema";

@@ -271,7 +271,7 @@ function nativeViewerDriver(cdp: CdpConnection, workerObserver?: CdpConnection):
     ...(framePhaseProbeEnabled ? {
       traceWorkerFrames: (measure: () => Promise<NativeViewerLatencyReport>) =>
         withWorkerFrameTrace(measure, clientOnly ? { sshConfig: process.env.CLOUD_CHROME_TEST_SSH_CONFIG!,
-          sshTarget: process.env.CLOUD_CHROME_TEST_SSH_TARGET! } : { port: server!.runtime!.cdpPort }),
+          sshTarget: process.env.CLOUD_CHROME_TEST_SSH_TARGET! } : { port: server!.runtime!.cdpPort! }),
       installFramePhaseProbe: async () => {
         const installed = await evaluate<boolean>(cdp, "!!window.__cloudChromeFramePhaseProbe");
         assert(installed, "Frame timing probe was not installed before the viewer registered its WSS listener");

@@ -57,6 +57,19 @@ export class AtomicControlPlaneFileAdapter implements ControlPlaneFileAdapter {
 }
 
 /**
+ * The process that holds the Linux writer lock of this state file, as its marker
+ * says; undefined when nobody does.
+ */
+export async function stateFileHolder(path: string): Promise<number | undefined> {
+  const raw = await readFile(resolve(path) + ".lock", "utf8").catch(() => undefined);
+  const record = raw === undefined ? undefined : parseLockRecord(raw);
+  if (record?.linux === undefined) return undefined;
+  const bootId = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+  return record.linux.bootId === bootId && await linuxProcessStartTime(record.pid) === record.linux.startTime
+    ? record.pid : undefined;
+}
+
+/**
  * A single-writer lease for the local validated JSON snapshot. On Linux the
  * kernel lock dies with the process. A compatible marker keeps pre-upgrade
  * processes out while retaining their existing recovery policy.
