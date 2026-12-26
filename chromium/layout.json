@@ -50,14 +50,38 @@
   "patches": [
     {
       "name": "0010-branding-build.patch",
-      "description": "Product naming that does not follow a string rule: executable name, bundle icon keys, installer paths, app icon.\nThe product-name text changes themselves are generated from chromium/branding/rules.json.",
+      "description": "Product naming that does not follow a string rule: executable name, bundle icon keys, installer paths.\nThe product-name text changes themselves are generated from chromium/branding/rules.json.",
       "paths": [
         "chrome/BUILD.gn",
         "chrome/app/app-Info.plist",
         "chrome/app/helper-alerts-Info.plist",
-        "chrome/app/theme/chromium/mac/app.icns",
         "chrome/common/chrome_constants.cc",
         "chrome/installer/linux/BUILD.gn"
+      ]
+    },
+    {
+      "name": "0020-app-icon.patch",
+      "description": "The \"Sunrise bar\" app icon and product logos. Every file here is written by scripts/chromium/app-icon.py,\nexcept the expected pictures of IconBadgingTest: unit_tests --gtest_filter=IconBadgingTest.* --rebaseline-shortcuts-icon-testing writes those (32 and 128 px on Linux).",
+      "paths": [
+        "chrome/app/theme/chromium/*product_logo*",
+        "chrome/app/theme/chromium/mac/app.icns",
+        "chrome/app/theme/chromium/win/chromium.ico",
+        "chrome/app/theme/chromium/win/tiles/",
+        "chrome/app/theme/default_100_percent/chromium/",
+        "chrome/app/theme/default_200_percent/chromium/",
+        "chrome/app/theme/default_100_percent/common/favicon_ntp.png",
+        "chrome/app/theme/default_200_percent/common/favicon_ntp.png",
+        "components/resources/default_100_percent/chromium/",
+        "components/resources/default_200_percent/chromium/",
+        "components/vector_icons/chromium/",
+        "chrome/app/vector_icons/chrome_product.icon",
+        "components/omnibox/browser/vector_icons/chrome_product.icon",
+        "ui/message_center/vector_icons/chrome_product.icon",
+        "chrome/browser/resources/settings/icons.html.ts",
+        "ui/webui/resources/cr_elements/icons.html.ts",
+        "ui/webui/resources/cr_components/searchbox/icons/chrome_product_cr23.svg",
+        "ui/webui/resources/images/chrome_logo_dark.svg",
+        "chrome/test/data/shortcuts/badging_icons/chromium/"
       ]
     },
     {
