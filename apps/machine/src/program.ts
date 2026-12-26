@@ -10,15 +10,15 @@ import {
   pairedStateDirectory, runChromiumGuardian, runTailscale, type PairedControlPlaneConfig, type TailscaleRunner
 } from "@cloud-chrome/control-plane";
 import { browserPath, compiled } from "./browser";
-import { devices, pair, remove, stop } from "./commands";
+import { devices, devicesJson, pair, remove, removeById, stop } from "./commands";
 import { browserProblem } from "./computer";
 import { installationOf, PLACES, type Places } from "./host";
 import { readReleaseFile, RELEASES, type ReleaseSource } from "./release";
 import { serve } from "./service";
 import { setup } from "./setup";
-import { status } from "./status";
+import { status, statusJson } from "./status";
 import { systemInstall, systemUninstall } from "./system";
-import { uninstall } from "./uninstall";
+import { disable, uninstall } from "./uninstall";
 import { restartService, serviceState, update } from "./update";
 
 export const USAGE = `Usage: cloudchromium <command>
@@ -31,6 +31,7 @@ export const USAGE = `Usage: cloudchromium <command>
   status            Show the service, its address and what to fix
   serve             Run the service here, in the foreground
   stop              Stop the service
+  disable           Stop the service and no longer start it; nothing is deleted
   update            Install the newest release; \`--tag v2027-01-31\` names one
   uninstall         Remove it; profiles stay unless \`--delete-data\` is given
   version           Show the release this program is from`;
@@ -136,7 +137,7 @@ function commandFor(
 ): { command: Command; argument?: string } | undefined {
   const plain = new Map<string, Command>([
     ["pair", pair], ["devices", devices], ["list", devices], ["status", status], ["serve", serve],
-    ["stop", stop], ["setup", setup], ["update", update], ["uninstall", uninstall],
+    ["stop", stop], ["disable", disable], ["setup", setup], ["update", update], ["uninstall", uninstall],
     ["system-install", systemInstall], ["system-uninstall", systemUninstall],
     ["__browser-check", checkBrowser], ["__service-state", printServiceState]
   ]);
@@ -144,6 +145,10 @@ function commandFor(
   if (rest.length === 0) return found === undefined ? undefined : { command: found };
   const [first, second] = rest;
   if (command === "remove" && rest.length === 1) return { command: remove, argument: first };
+  // What the browser's Settings page uses.
+  if (command === "remove" && rest.length === 2 && first === "--id") return { command: removeById, argument: second };
+  if (command === "status" && rest.length === 1 && first === "--json") return { command: statusJson };
+  if (command === "devices" && rest.length === 1 && first === "--json") return { command: devicesJson };
   if (command === "uninstall" && rest.length === 1 && first === "--delete-data") {
     return { command: uninstall, argument: first };
   }

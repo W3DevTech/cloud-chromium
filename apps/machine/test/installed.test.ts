@@ -1,4 +1,4 @@
-// `setup`, `update`, `uninstall` and `system-install` on an installed copy, with
+// `setup`, `update`, `disable`, `uninstall` and `system-install` on an installed copy, with
 // a stand-in for systemd that really starts and stops the service (from source,
 // on 127.0.0.1), a releases page on 127.0.0.1 and small stand-in packages.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
@@ -642,6 +642,34 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("update"
     await rm(join(systemd, "no-bus"));
     await unchanged(pid);
   }, 30_000);
+});
+
+describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("disable", () => {
+  beforeEach(async () => { await installed("v2027-01-31"); });
+
+  test("removes the service and no file of CloudChromium, whichever copy runs it", async () => {
+    await setupAndPair();
+    const pid = await servicePid();
+    // A second copy, unpacked elsewhere, is what Settings may run; the home folder is reached through a link.
+    const other = join(at.root, "other");
+    await mkdir(other);
+    await writePackage(other, "v2027-02-28");
+    const linked = join(at.root, "home link");
+    await symlink(at.home, linked);
+    const result = await command(["disable"], { environment: { ...environment, HOME: linked } }, other).done();
+    expect(result).toEqual({ code: 0, text: "Stopped and removed the service." });
+    expect(alive(pid)).toBe(false);
+    expect(existsSync(unit())).toBe(false);
+    expect(await calls()).toContain("disable --now cloudchromium.service");
+    expect(await readlink(current())).toBe("releases/v2027-01-31");
+    expect(existsSync(join(root, "releases/v2027-01-31/cloudchromium"))).toBe(true);
+    expect(await readlink(join(at.home, ".local/bin/cloudchromium"))).toBe(join(current(), "cloudchromium"));
+    expect(existsSync(join(at.stateDirectory, "devices.json"))).toBe(true);
+
+    // And it can be turned on again.
+    await setupAndPair();
+    expect(existsSync(unit())).toBe(true);
+  }, 90_000);
 });
 
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("uninstall", () => {

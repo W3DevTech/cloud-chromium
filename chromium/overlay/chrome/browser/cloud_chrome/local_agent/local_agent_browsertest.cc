@@ -28,7 +28,18 @@
 #include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service_factory.h"
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/cloud_chrome/machines/machine_host.h"
+#endif
+#include "chrome/browser/cloud_chrome/machines/machine_pairing.h"
+#include "chrome/browser/cloud_chrome/machines/machine_program_for_testing.h"
+#include "chrome/browser/cloud_chrome/machines/machine_registry.h"
+#include "chrome/browser/cloud_chrome/machines/scoped_loopback_machines_for_testing.h"
 #include "chrome/browser/cloud_chrome/local_agent/local_agent_browsertest_base.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_service.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_session.h"
@@ -86,6 +97,7 @@
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/base_window.h"
 #include "ui/base/window_open_disposition.h"
@@ -1846,6 +1858,158 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, NothingOfASessionIsSaved) {
   EXPECT_EQ(std::string::npos, saved.find("Agent: "));
   EXPECT_EQ(std::string::npos, saved.find("local-agent:"));
 }
+
+// A tab the person moved to their own computer. Needs the real machine program,
+// as in machines/machine_browsertest.cc.
+class LocalAgentOwnMachineBrowserTest : public LocalAgentBrowserTest {
+ public:
+  void SetUp() override {
+    path_ = base::Environment::Create()
+                ->GetVar("CLOUD_CHROME_TEST_MACHINE")
+                .value_or("");
+    if (path_.empty()) {
+      GTEST_SKIP() << "No machine program.";
+    }
+    LocalAgentBrowserTest::SetUp();
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    LocalAgentBrowserTest::SetUpCommandLine(command_line);
+    // Lets the test page, which is on this computer, be moved. Our service is
+    // nowhere.
+    command_line->AppendSwitchASCII(
+        "cloudchromium-launcher-origin-for-testing", "http://127.0.0.1:1");
+  }
+
+ protected:
+  // Pairs with the program; its id.
+  std::string PairWithProgram() {
+    EXPECT_TRUE(machine_.Init(base::FilePath(path_)));
+    machine_.Start();
+    machines::MachinePairing pairing(machines::MachineRegistry::Get());
+    base::test::TestFuture<machines::MachinePairing::OfferResult> offer;
+    pairing.Start(machine_.Link(), offer.GetCallback());
+    EXPECT_TRUE(offer.Get().has_value());
+    base::test::TestFuture<machines::MachinePairing::Result> result;
+    pairing.Confirm("Test browser", result.GetCallback());
+    EXPECT_TRUE(result.Get().has_value());
+    const auto list = machines::MachineRegistry::Get()->List();
+    return list.empty() ? std::string() : list.front().id;
+  }
+
+  machines::ScopedLoopbackMachinesForTesting loopback_;
+  machines::MachineProgram machine_;
+  std::string path_;
+};
+
+IN_PROC_BROWSER_TEST_F(LocalAgentOwnMachineBrowserTest,
+                       AgentsCannotUseATabOnAnotherComputer) {
+  const std::string id = PairWithProgram();
+  ASSERT_FALSE(id.empty());
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  const std::string page = Open(*client, Url("/act"));
+  ASSERT_TRUE(Committed(Url("/act")));
+  content::WebContents* tab = AgentContents();
+  cloud_tabs::CloudTabHelper::CreateForWebContents(tab);
+  auto* helper = cloud_tabs::CloudTabHelper::FromWebContents(tab);
+  helper->set_machine_id(id);
+  base::test::TestFuture<const std::string&> moved;
+  cloud_tabs::CloudTabServiceFactory::GetForProfile(
+      AgentWindow()->GetProfile())
+      ->MoveTab(tab, moved.GetCallback());
+  ASSERT_EQ("", moved.Get());
+  ASSERT_TRUE(helper->showing_cloud());
+
+  const std::pair<const char*, const char*> commands[] = {
+      {"page.snapshot", nullptr},
+      {"page.goto", "/title1.html"},
+      {"page.close", nullptr}};
+  for (const auto& [method, path] : commands) {
+    base::DictValue params;
+    if (path) {
+      params.Set("url", Url(path));
+    }
+    const base::DictValue receipt =
+        Run(*client, method, std::move(params), page);
+    EXPECT_EQ("on_another_computer", Field(receipt, "failure.reason"))
+        << method << Text(receipt);
+  }
+  // It stays in the list, where it is and on that computer.
+  EXPECT_THAT(ListedPages(*client), testing::Contains(page));
+  EXPECT_TRUE(helper->showing_cloud());
+  EXPECT_FALSE(helper->lost());
+}
+
+#if BUILDFLAG(IS_LINUX)
+
+IN_PROC_BROWSER_TEST_F(LocalAgentOwnMachineBrowserTest,
+                       SettingsMachinesDoesNotAnswerAHeldPage) {
+  const std::string id = PairWithProgram();
+  ASSERT_FALSE(id.empty());
+  // Says that it was run, whatever it is asked.
+  base::ScopedTempDir directory;
+  base::FilePath program;
+  base::FilePath ran;
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    ASSERT_TRUE(directory.CreateUniqueTempDir());
+    program = directory.GetPath().AppendASCII("program");
+    ran = directory.GetPath().AppendASCII("ran");
+    ASSERT_TRUE(base::WriteFile(
+        program, base::StrCat({"#!/bin/sh\necho \"$*\" >> '", ran.value(),
+                               "'\n"})));
+    ASSERT_TRUE(base::SetPosixFilePermissions(program, 0700));
+  }
+  machines::MachineHost::SetProgramForTesting(program,
+                                              {{"PATH", "/usr/bin:/bin"}});
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      AgentWindow(), GURL("chrome://settings/machines")));
+  content::WebContents* held =
+      AgentWindow()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(spaces::SpaceBrowserService::IsAgentHeldContents(held));
+
+  // What the page asks when it opens, and what a click would send.
+  const std::string name =
+      machines::MachineRegistry::Get()->List().front().name;
+  ASSERT_TRUE(content::ExecJs(
+      held, base::StrCat({
+                "window.answered = 'no';"
+                "import('chrome://resources/js/cr.js').then(cr => "
+                "cr.sendWithPromise('cloudMachinesGetState')"
+                ".then(() => window.answered = 'yes'));"
+                "chrome.send('cloudMachinesRename', ['", id, "', 'Taken']);"
+                "chrome.send('cloudMachinesRemove', ['x', '", id, "']);"
+                "chrome.send('cloudMachinesPair', ['y', 'z']);"
+                "chrome.send('cloudMachinesHostTurnOn');"
+                "chrome.send('cloudMachinesHostTurnOff');"
+                "chrome.send('cloudMachinesHostAddBrowser');"
+                "chrome.send('cloudMachinesHostRefresh');"
+                "chrome.send('cloudMachinesHostRemoveBrowser', ['dev-1']);"})));
+  content::RunAllTasksUntilIdle();
+  EXPECT_EQ("no", content::EvalJs(held, "window.answered"));
+  ASSERT_EQ(1u, machines::MachineRegistry::Get()->List().size());
+  EXPECT_EQ(name, machines::MachineRegistry::Get()->List().front().name);
+  // Nothing of the computers is on the page.
+  EXPECT_EQ(0, content::EvalJs(held, R"(new Promise(resolve => {
+        const check = () => {
+          const root = document.querySelector('settings-ui')?.shadowRoot
+              .querySelector('settings-main')?.shadowRoot
+              .querySelector('settings-machines-page')?.shadowRoot;
+          root ? resolve(root.querySelectorAll('.computer').length)
+               : setTimeout(check, 50);
+        };
+        check();
+      }))"));
+  base::ScopedAllowBlockingForTesting allow;
+  EXPECT_FALSE(base::PathExists(ran));
+}
+
+#endif  // BUILDFLAG(IS_LINUX)
 
 }  // namespace
 }  // namespace cloud_chrome::local_agent

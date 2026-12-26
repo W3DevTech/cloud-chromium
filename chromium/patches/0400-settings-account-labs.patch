@@ -5,7 +5,7 @@
 # deps/chromium and export again instead of editing this patch by hand.
 
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index c8b580b62400227c47a3f36b1383708f6da183f5..234740fc1a8705fbef8c579b0b6f937e2261dcfe 100644
+index c8b580b62400227c47a3f36b1383708f6da183f5..e0d70b304325f8284125a113eb475b7f64d67234 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -211,6 +211,12 @@
@@ -21,10 +21,183 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..234740fc1a8705fbef8c579b0b6f937e
      <message name="IDS_SETTINGS_CTRL_TAB_MRU" desc="Label for the checkbox which enables or disables switching between the two most recently used tabs with Ctrl+Tab.">
        Switch between two most recently used tabs with Ctrl+Tab
      </message>
-@@ -952,6 +958,234 @@
+@@ -952,6 +958,407 @@
        Please enter a shorter URL
      </message>
  
++    <!-- Cloud Chromium: the Machines page. -->
++    <message name="IDS_SETTINGS_MACHINES_PAGE_TITLE" desc="Cloud Chromium: Name of the settings page about the person's own computers.">
++      Machines
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_DESCRIPTION" desc="Cloud Chromium: What the Machines settings page is for.">
++      Move a tab to another of your own computers and keep using it here. It works over Tailscale, between computers running CloudChromium, without an account.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_NONE" desc="Cloud Chromium: Shown when no computer was added.">
++      No computer added yet.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOW_TO" desc="Cloud Chromium: How to get a pairing link.">
++      On the other computer, open this page and choose "Let my other browsers use this computer", or run cloudchromium pair. Then add it here with the link it shows.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_ADD" desc="Cloud Chromium: Button that adds another computer.">
++      Add a machine
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_RENAME" desc="Cloud Chromium: Button that renames a computer.">
++      Rename
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_REMOVE" desc="Cloud Chromium: Button that removes a computer or a paired browser.">
++      Remove
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_ADDED" desc="Cloud Chromium: Shown after a computer was added.">
++      <ph name="VALUE">$1<ex>Studio Linux</ex></ph> is added. Right-click a tab to move it there.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_NOT_TOLD" desc="Cloud Chromium: Shown after removing a computer that did not answer. cloudchromium is a terminal command.">
++      <ph name="VALUE">$1<ex>Studio Linux</ex></ph> was removed from this browser but did not answer, so it still lists this browser. On that computer, open Settings &gt; Machines and remove it there, or run cloudchromium devices and then cloudchromium remove with its number.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CLOUD" desc="Cloud Chromium: Name of the row about the hosted computer.">
++      Cloud computer
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CLOUD_OFF" desc="Cloud Chromium: The hosted computer while cloud browsing is off.">
++      Optional. Hosted by us, needs approval
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CLOUD_ON" desc="Cloud Chromium: The hosted computer while cloud browsing is on.">
++      Cloud browsing is on for this profile. It is hosted by us and needs approval.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CLOUD_STATUS" desc="Cloud Chromium: Link to the status page.">
++      Check status
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CLOUD_SET_UP" desc="Cloud Chromium: Button that opens the Labs page, where cloud browsing is turned on.">
++      Set up
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_TITLE" desc="Cloud Chromium: Heading of the section about other browsers using this computer.">
++      This computer
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_CHECKING" desc="Cloud Chromium: Shown while the state of this computer is read.">
++      Checking this computer…
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_NO_PROGRAM" desc="Cloud Chromium: Shown when the program that serves other browsers is not installed.">
++      This package of CloudChromium does not include the program that lets your other browsers use this computer.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_TURNING_ON" desc="Cloud Chromium: State while being set up.">
++      Turning on…
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_TURNING_OFF" desc="Cloud Chromium: State while being turned off.">
++      Turning off…
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_ON" desc="Cloud Chromium: State: other browsers can use this computer.">
++      On
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_OFF" desc="Cloud Chromium: State: other browsers cannot use this computer.">
++      Off
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_DESCRIPTION" desc="Cloud Chromium: What turning it on does.">
++      CloudChromium runs pages for your other browsers on this computer, also when no window is open. It needs Tailscale and systemd.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_TURN_ON" desc="Cloud Chromium: Button that lets the other browsers of the person use this computer.">
++      Let my other browsers use this computer
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_TURN_OFF" desc="Cloud Chromium: Button that stops letting other browsers use this computer.">
++      Turn off
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_WARNING" desc="Cloud Chromium: What a paired browser can do.">
++      A paired browser has your full trust. It can use every page and sign-in in CloudChromium on this computer, and reach other devices on its network. All browsers paired with this computer can open its profiles. Pair only your own browsers.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_NOTES" desc="Cloud Chromium: What removing and losing a browser means.">
++      Removing a browser ends its access at once, but cannot undo what it already did. If a laptop is stolen, remove it on each computer it was paired with: under Settings &gt; Machines there, or with cloudchromium devices and then cloudchromium remove with its number. Pages run here in the background, without a window, and not in the profiles of an open CloudChromium window. A file that a page downloads this way is not saved.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_PROBLEM" desc="Cloud Chromium: Heading above what is wrong.">
++      This needs attention:
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_LINK_TITLE" desc="Cloud Chromium: Heading above the pairing link.">
++      Pairing link
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_LINK_HELP" desc="Cloud Chromium: What to do with the pairing link.">
++      On your other computer, open Settings, then Machines, then Add a machine, and paste this link. It works once, for <ph name="TIME">$1<ex>5 minutes</ex></ph>. Do not share it with anyone.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_CODE_LABEL" desc="Cloud Chromium: Label before the pairing code.">
++      Code
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_TYPED" desc="Cloud Chromium: For typing instead of pasting the link.">
++      Without the link, type the address <ph name="VALUE">$1<ex>Studio Linux</ex></ph> and the code there, and check that it shows the number <ph name="NUMBER">$2<ex>9f3c2b1a</ex></ph>.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_COPY" desc="Cloud Chromium: Button that copies the pairing link.">
++      Copy link
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_PAIRED" desc="Cloud Chromium: Shown when a browser was paired.">
++      Paired: <ph name="VALUE">$1<ex>Studio Linux</ex></ph>
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_BROWSERS" desc="Cloud Chromium: Heading of the list of browsers that can use this computer.">
++      Paired browsers
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_NO_BROWSERS" desc="Cloud Chromium: Shown when no browser is paired.">
++      No browser is paired.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_ADD_BROWSER" desc="Cloud Chromium: Button that shows a new pairing link.">
++      Add a browser
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_HOST_REMOVE_BODY" desc="Cloud Chromium: Confirmation text for removing a paired browser.">
++      Its access ends at once. What it already did is not undone.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CONFIRM_TITLE" desc="Cloud Chromium: Question before pairing with a computer.">
++      Is this your computer?
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CONFIRM_BODY" desc="Cloud Chromium: What pairing allows.">
++      This browser will be able to open pages there, including sites only that computer can reach. Sign-ins are not copied: on that computer you sign in to sites separately.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CONFIRM_KNOWN" desc="Cloud Chromium: Shown when the computer is already in the list.">
++      You have added this computer before. Pairing again replaces the old pairing.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CONFIRM_ID" desc="Cloud Chromium: Number to compare after typing the address and code.">
++      That computer shows the number <ph name="VALUE">$1<ex>Studio Linux</ex></ph> next to its code. If yours differs, choose Not mine.
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_ADD_HELP" desc="Cloud Chromium: Where the pairing link comes from. A command follows.">
++      Paste the pairing link from the other computer. You get one there under Settings, Machines, or with:
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_LINK" desc="Cloud Chromium: Label of the field for the pairing link.">
++      Pairing link
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_ADDRESS" desc="Cloud Chromium: Label of the field for the address.">
++      Address
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CODE" desc="Cloud Chromium: Label of the field for the code.">
++      Code
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_USE_ADDRESS" desc="Cloud Chromium: Link to the other way of adding.">
++      No link? Type the address and code instead
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_USE_LINK" desc="Cloud Chromium: Link back to the link field.">
++      Paste a link instead
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CONNECTING" desc="Cloud Chromium: Shown while the other computer is contacted.">
++      Connecting…
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_NOT_MINE" desc="Cloud Chromium: Button that declines pairing.">
++      Not mine
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_PAIR" desc="Cloud Chromium: Button that pairs with the computer.">
++      Pair
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_TRY_AGAIN" desc="Cloud Chromium: Button that tries to add the computer again after it did not work.">
++      Try again
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_NEW_LINK" desc="Cloud Chromium: Button that goes back to enter a new pairing link after the old one expired.">
++      Paste a new link
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_CONTINUE" desc="Cloud Chromium: Button that goes on to the confirmation.">
++      Continue
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_RENAME_TITLE" desc="Cloud Chromium: Heading of the rename dialog.">
++      Rename computer
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_NAME" desc="Cloud Chromium: Label of the name field.">
++      Name
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_REMOVE_TITLE" desc="Cloud Chromium: Heading of the confirmation for removing.">
++      Remove <ph name="VALUE">$1<ex>Studio Linux</ex></ph>?
++    </message>
++    <message name="IDS_SETTINGS_MACHINES_REMOVE_BODY" desc="Cloud Chromium: What removing a computer does.">
++      This browser stops using that computer and forgets how to reach it. Tabs that run there stay here and can be opened on this computer. Pages already open there keep running on that computer, and sign-ins stored there stay on it.
++    </message>
++
 +    <!-- Cloud Chromium Labs page -->
 +    <message name="IDS_SETTINGS_LABS_PAGE_TITLE" desc="Name of the experimental Labs settings page.">
 +      Labs
@@ -257,10 +430,10 @@ index c8b580b62400227c47a3f36b1383708f6da183f5..234740fc1a8705fbef8c579b0b6f937e
      <message name="IDS_SETTINGS_PERFORMANCE_PAGE_TITLE" desc="Name of the performance settings page.">
        Performance
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
-index f5de261917172019a5a4bb09f39320df6e954da9..4519caca54db6e89dd4c330180e688824353a065 100644
+index f5de261917172019a5a4bb09f39320df6e954da9..0ec28a4704be08f2f92a244372d1b62318f17bc7 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -546,6 +546,11 @@ build_webui("build") {
+@@ -546,6 +546,13 @@ build_webui("build") {
        "default_browser_page/default_browser_browser_proxy.ts",
        "default_browser_page/default_browser_page.html.ts",
        "default_browser_page/default_browser_page.ts",
@@ -269,6 +442,8 @@ index f5de261917172019a5a4bb09f39320df6e954da9..4519caca54db6e89dd4c330180e68882
 +      "cloud_account_page/cloud_account_page.ts",
 +      "labs_page/labs_page.html.ts",
 +      "labs_page/labs_page.ts",
++      "machines_page/machines_page.html.ts",
++      "machines_page/machines_page.ts",
        "languages_page/add_languages_dialog.html.ts",
        "languages_page/add_languages_dialog.ts",
        "languages_page/languages.ts",
@@ -288,10 +463,10 @@ index dc958930969a51dd091ed33930fe4d5ea76d22c8..8d8353893d52063bd4ff124c4c8eb340
  
    // <if expr="not is_chromeos">
 diff --git a/chrome/browser/resources/settings/route.ts b/chrome/browser/resources/settings/route.ts
-index 6fc01d20aa44c72e34b6d7a73c554c2bdbb66d14..4118bed98dee959d9f913eb3a107e58445c428ee 100644
+index 6fc01d20aa44c72e34b6d7a73c554c2bdbb66d14..37d2fdfd0397470f3e84f0fe96dbc43246bf2de7 100644
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
-@@ -434,6 +434,16 @@ function createRoutes(): SettingsRoutes {
+@@ -434,6 +434,23 @@ function createRoutes(): SettingsRoutes {
          loadTimeData.getString('performancePageTitle'), 'settings:speed');
    }
  
@@ -299,6 +474,13 @@ index 6fc01d20aa44c72e34b6d7a73c554c2bdbb66d14..4118bed98dee959d9f913eb3a107e584
 +  r.CLOUD_ACCOUNT = r.BASIC.createSection(
 +      '/cloudAccount', 'cloudAccount',
 +      loadTimeData.getString('cloudAccountPageTitle'), 'settings:person');
++
++  // Cloud Chromium: the person's own computers. Not in Incognito or Guest.
++  if (loadTimeData.getBoolean('showMachines')) {
++    r.MACHINES = r.BASIC.createSection(
++        '/machines', 'machines', loadTimeData.getString('machinesPageTitle'),
++        'cr:computer');
++  }
 +
 +  // Cloud Chromium: experimental features.
 +  r.LABS = r.BASIC.createSection(
@@ -308,7 +490,7 @@ index 6fc01d20aa44c72e34b6d7a73c554c2bdbb66d14..4118bed98dee959d9f913eb3a107e584
    return r as unknown as SettingsRoutes;
  }
  
-@@ -467,8 +477,10 @@ export let routes: SettingsRoutes = Router.getInstance().getRoutes();
+@@ -467,8 +484,10 @@ export let routes: SettingsRoutes = Router.getInstance().getRoutes();
  // Returns the "effective" route when at chrome://settings/.
  export function getTopLevelRoute(): Route {
    if (!loadTimeData.getBoolean('isGuest')) {
@@ -322,23 +504,25 @@ index 6fc01d20aa44c72e34b6d7a73c554c2bdbb66d14..4118bed98dee959d9f913eb3a107e584
  
    let guestTopLevelRoute = routes.SEARCH;
 diff --git a/chrome/browser/resources/settings/router.ts b/chrome/browser/resources/settings/router.ts
-index 6694608bcf3d10a92dc4444097507e3c5e3da7f9..ef009722d5d4fe6486461f6a4c5835be8052c13d 100644
+index 6694608bcf3d10a92dc4444097507e3c5e3da7f9..9c9522b3ccea1545d77384885ce4d8650d8abd40 100644
 --- a/chrome/browser/resources/settings/router.ts
 +++ b/chrome/browser/resources/settings/router.ts
-@@ -42,6 +42,8 @@ export interface SettingsRoutes {
+@@ -42,7 +42,10 @@ export interface SettingsRoutes {
    GLIC_SECTION: Route;
    IDENTITY_DOCS: Route;
    INLINE_CUE_MENU: Route;
 +  CLOUD_ACCOUNT: Route;
 +  LABS: Route;
    LANGUAGES: Route;
++  MACHINES: Route;
    MANAGE_PROFILE: Route;
    OFFERS_AND_LOYALTY_CARDS: Route;
+   OFFER_WRITING_HELP: Route;
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.html.ts b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
-index 59322d516c9b9bb2e11c7df8fe565fe8b762b083..5abb8fff42e4141bd2bf6b5b2e8283199543c190 100644
+index 59322d516c9b9bb2e11c7df8fe565fe8b762b083..ecc5e2e101ae734cdb22cb33a1aaed62659d05ca 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.html.ts
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
-@@ -81,6 +81,22 @@ ${this.showResetProfileBanner_ ? html`
+@@ -81,6 +81,32 @@ ${this.showResetProfileBanner_ ? html`
      </div>
    ` : ''}
  
@@ -349,6 +533,16 @@ index 59322d516c9b9bb2e11c7df8fe565fe8b762b083..5abb8fff42e4141bd2bf6b5b2e828319
 +      </settings-cloud-account-page>
 +    ` : ''}
 +  </div>
++
++  <!-- Cloud Chromium: the person's own computers. -->
++  ${this.routes_.MACHINES ? html`
++    <div slot="view" id="machines">
++      ${this.renderPlugin_(this.routes_.MACHINES) ? html`
++        <settings-machines-page ?in-search-mode="${this.inSearchMode_}">
++        </settings-machines-page>
++      ` : ''}
++    </div>
++  ` : ''}
 +
 +  <!-- Cloud Chromium: experimental features. -->
 +  <div slot="view" id="labs">
@@ -362,23 +556,24 @@ index 59322d516c9b9bb2e11c7df8fe565fe8b762b083..5abb8fff42e4141bd2bf6b5b2e828319
      <div slot="view" id="appearance">
        ${this.renderPlugin_(this.routes_.APPEARANCE) ? html`
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/chrome/browser/resources/settings/settings_main/settings_main.ts
-index bad51306b587a0c904bf4c628e9a9af7066780f9..476e3b85466245403326d669f8c8176cb1bf964d 100644
+index bad51306b587a0c904bf4c628e9a9af7066780f9..07c694a7cc6e821ff0a1e52ec642b66cc3c70c18 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.ts
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
-@@ -12,6 +12,8 @@ import 'chrome://resources/cr_elements/icons.html.js';
+@@ -12,6 +12,9 @@ import 'chrome://resources/cr_elements/icons.html.js';
  import '../about_page/about_page.js';
  import '../ai_page/ai_page_index.js';
  import '../appearance_page/appearance_page_index.js';
 +import '../cloud_account_page/cloud_account_page.js';
 +import '../labs_page/labs_page.js';
++import '../machines_page/machines_page.js';
  import '../autofill_page/autofill_page_index.js';
  import '../home_page/home_page_index.js';
  import '../on_startup_page/on_startup_page.js';
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
-index a51a5ea89f17facaafffb7e78b9a7d4e82d8e8b1..a1c3b33fc2741e4001842a0e5166b744f4257346 100644
+index a51a5ea89f17facaafffb7e78b9a7d4e82d8e8b1..eac3b5e10866896f62a1fcd49befbc445bf43c1e 100644
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
-@@ -33,6 +33,12 @@ export function getHtml(this: SettingsMenuElement) {
+@@ -33,6 +33,18 @@ export function getHtml(this: SettingsMenuElement) {
          <cr-ripple></cr-ripple>
        </a>
      `}
@@ -388,10 +583,16 @@ index a51a5ea89f17facaafffb7e78b9a7d4e82d8e8b1..a1c3b33fc2741e4001842a0e5166b744
 +      <span class="menu-label">$i18n{cloudAccountPageTitle}</span>
 +      <cr-ripple></cr-ripple>
 +    </a>
++    <a role="menuitem" id="machines" href="/machines"
++        class="cr-nav-menu-item menu-item" ?hidden="${!routes.MACHINES}">
++      <cr-icon icon="${this.getRouteIcon_(routes.MACHINES)}"></cr-icon>
++      <span class="menu-label">$i18n{machinesPageTitle}</span>
++      <cr-ripple></cr-ripple>
++    </a>
      <a role="menuitem" id="autofill" href="/autofill"
          @click="${this.onAutofillClick_}" class="cr-nav-menu-item menu-item"
          ?hidden="${
-@@ -62,6 +68,12 @@ export function getHtml(this: SettingsMenuElement) {
+@@ -62,6 +74,12 @@ export function getHtml(this: SettingsMenuElement) {
        <span class="menu-label">$i18n{aiPageTitle}</span>
        <cr-ripple></cr-ripple>
      </a>
@@ -405,20 +606,21 @@ index a51a5ea89f17facaafffb7e78b9a7d4e82d8e8b1..a1c3b33fc2741e4001842a0e5166b744
          ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.appearance)}"
          class="cr-nav-menu-item menu-item">
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
-index 1323457cd9314b62e9235633e628ac072b281a17..271aeccf509e1dae0ba637e129ec588cce5bd3ae 100644
+index 1323457cd9314b62e9235633e628ac072b281a17..afa4419c691dfabeef9182d52e7d22d6042172a9 100644
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.ts
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.ts
-@@ -97,6 +97,8 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
+@@ -97,6 +97,9 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
        ['/privacy', 'SettingsMenu_PrivacyClicked'],
        ['/performance', 'SettingsMenu_PerformanceClicked'],
        ['/ai', 'SettingsMenu_AiPageEntryPointClicked'],
 +      ['/labs', 'SettingsMenu_LabsClicked'],
 +      ['/cloudAccount', 'SettingsMenu_CloudAccountClicked'],
++      ['/machines', 'SettingsMenu_MachinesClicked'],
        ['/appearance', 'SettingsMenu_AppearanceClicked'],
        ['/search', 'SettingsMenu_SearchClicked'],
        ['/defaultBrowser', 'SettingsMenu_DefaultBrowserClicked'],
 diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
-index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..34732757d773e34afea7d99ee77e578ba615dd5b 100644
+index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..dfa3aed0b03495d8898284e5d4cd6a48164b1b31 100644
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
 @@ -31,6 +31,7 @@ source_set("settings") {
@@ -439,7 +641,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..34732757d773e34afea7d99ee77e578b
      ":element_ids",
      "//base",
      "//chrome/browser:shell_integration",
-@@ -145,6 +149,10 @@ source_set("settings") {
+@@ -145,6 +149,14 @@ source_set("settings") {
      sources += [ "mac_system_settings_handler.h" ]
    }
  
@@ -447,10 +649,14 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..34732757d773e34afea7d99ee77e578b
 +    sources += [ "cloud_local_agent_handler.h" ]
 +  }
 +
++  if (is_mac || is_linux) {
++    sources += [ "cloud_machines_handler.h" ]
++  }
++
    if (is_chromeos) {
      public_deps += [
        "//chrome/browser/ash/accessibility",
-@@ -157,6 +165,7 @@ source_set("settings") {
+@@ -157,6 +169,7 @@ source_set("settings") {
  
  source_set("impl") {
    sources = [
@@ -458,7 +664,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..34732757d773e34afea7d99ee77e578b
      "about_handler.cc",
      "accessibility_main_handler.cc",
      "appearance_handler.cc",
-@@ -203,6 +212,10 @@ source_set("impl") {
+@@ -203,6 +216,10 @@ source_set("impl") {
  
    deps = [
      ":settings",
@@ -469,7 +675,7 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..34732757d773e34afea7d99ee77e578b
      "//chrome/app:command_ids",
      "//chrome/app:generated_resources",
      "//chrome/app/vector_icons",
-@@ -395,6 +408,11 @@ source_set("impl") {
+@@ -395,6 +412,21 @@ source_set("impl") {
      ]
    }
  
@@ -478,11 +684,21 @@ index f0596c82d3aa7fb3d12b978c4a260fd6277bb474..34732757d773e34afea7d99ee77e578b
 +    deps += [ "//chrome/browser/cloud_chrome:local_agent" ]
 +  }
 +
++  if (is_mac || is_linux) {
++    sources += [ "cloud_machines_handler.cc" ]
++    deps += [
++      "//chrome/browser/cloud_chrome:cloud_browsing",
++      "//chrome/browser/cloud_chrome:cloud_tabs",
++      "//chrome/browser/cloud_chrome:machines",
++      "//chrome/browser/cloud_chrome:spaces",
++    ]
++  }
++
    if (is_mac) {
      sources += [
        "mac_system_settings_handler.cc",
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..d26cd328ac6908fcf99bb1cdfbf0b369401abbd3 100644
+index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..7090428c30f4927ec438a8b66c339ffd669e890f 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -23,6 +23,7 @@
@@ -541,10 +757,67 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..d26cd328ac6908fcf99bb1cdfbf0b369
        {"showBookmarksBar", IDS_SETTINGS_SHOW_BOOKMARKS_BAR},
        {"bookmarksBar", IDS_SETTINGS_BOOKMARKS_BAR},
        {"bookmarksBarAlwaysShow", IDS_SETTINGS_BOOKMARKS_BAR_ALWAYS_SHOW},
-@@ -1386,6 +1421,71 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1386,6 +1421,128 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"performancePageTitle", IDS_SETTINGS_PERFORMANCE_PAGE_TITLE},
        {"performanceGeneralPageTitle",
         IDS_SETTINGS_PERFORMANCE_GENERAL_PAGE_TITLE},
++      {"machinesPageTitle", IDS_SETTINGS_MACHINES_PAGE_TITLE},
++      {"machinesDescription", IDS_SETTINGS_MACHINES_DESCRIPTION},
++      {"machinesNone", IDS_SETTINGS_MACHINES_NONE},
++      {"machinesHowTo", IDS_SETTINGS_MACHINES_HOW_TO},
++      {"machinesAdd", IDS_SETTINGS_MACHINES_ADD},
++      {"machinesRename", IDS_SETTINGS_MACHINES_RENAME},
++      {"machinesRemove", IDS_SETTINGS_MACHINES_REMOVE},
++      {"machinesAdded", IDS_SETTINGS_MACHINES_ADDED},
++      {"machinesNotTold", IDS_SETTINGS_MACHINES_NOT_TOLD},
++      {"machinesCloud", IDS_SETTINGS_MACHINES_CLOUD},
++      {"machinesCloudOff", IDS_SETTINGS_MACHINES_CLOUD_OFF},
++      {"machinesCloudOn", IDS_SETTINGS_MACHINES_CLOUD_ON},
++      {"machinesCloudStatus", IDS_SETTINGS_MACHINES_CLOUD_STATUS},
++      {"machinesCloudSetUp", IDS_SETTINGS_MACHINES_CLOUD_SET_UP},
++      {"machinesHostTitle", IDS_SETTINGS_MACHINES_HOST_TITLE},
++      {"machinesHostChecking", IDS_SETTINGS_MACHINES_HOST_CHECKING},
++      {"machinesHostNoProgram", IDS_SETTINGS_MACHINES_HOST_NO_PROGRAM},
++      {"machinesHostTurningOn", IDS_SETTINGS_MACHINES_HOST_TURNING_ON},
++      {"machinesHostTurningOff", IDS_SETTINGS_MACHINES_HOST_TURNING_OFF},
++      {"machinesHostOn", IDS_SETTINGS_MACHINES_HOST_ON},
++      {"machinesHostOff", IDS_SETTINGS_MACHINES_HOST_OFF},
++      {"machinesHostDescription", IDS_SETTINGS_MACHINES_HOST_DESCRIPTION},
++      {"machinesHostTurnOn", IDS_SETTINGS_MACHINES_HOST_TURN_ON},
++      {"machinesHostTurnOff", IDS_SETTINGS_MACHINES_HOST_TURN_OFF},
++      {"machinesHostWarning", IDS_SETTINGS_MACHINES_HOST_WARNING},
++      {"machinesHostNotes", IDS_SETTINGS_MACHINES_HOST_NOTES},
++      {"machinesHostProblem", IDS_SETTINGS_MACHINES_HOST_PROBLEM},
++      {"machinesHostLinkTitle", IDS_SETTINGS_MACHINES_HOST_LINK_TITLE},
++      {"machinesHostLinkHelp", IDS_SETTINGS_MACHINES_HOST_LINK_HELP},
++      {"machinesHostCodeLabel", IDS_SETTINGS_MACHINES_HOST_CODE_LABEL},
++      {"machinesHostTyped", IDS_SETTINGS_MACHINES_HOST_TYPED},
++      {"machinesHostCopy", IDS_SETTINGS_MACHINES_HOST_COPY},
++      {"machinesHostPaired", IDS_SETTINGS_MACHINES_HOST_PAIRED},
++      {"machinesHostBrowsers", IDS_SETTINGS_MACHINES_HOST_BROWSERS},
++      {"machinesHostNoBrowsers", IDS_SETTINGS_MACHINES_HOST_NO_BROWSERS},
++      {"machinesHostAddBrowser", IDS_SETTINGS_MACHINES_HOST_ADD_BROWSER},
++      {"machinesHostRemoveBody", IDS_SETTINGS_MACHINES_HOST_REMOVE_BODY},
++      {"machinesConfirmTitle", IDS_SETTINGS_MACHINES_CONFIRM_TITLE},
++      {"machinesConfirmBody", IDS_SETTINGS_MACHINES_CONFIRM_BODY},
++      {"machinesConfirmKnown", IDS_SETTINGS_MACHINES_CONFIRM_KNOWN},
++      {"machinesConfirmId", IDS_SETTINGS_MACHINES_CONFIRM_ID},
++      {"machinesAddHelp", IDS_SETTINGS_MACHINES_ADD_HELP},
++      {"machinesLink", IDS_SETTINGS_MACHINES_LINK},
++      {"machinesAddress", IDS_SETTINGS_MACHINES_ADDRESS},
++      {"machinesCode", IDS_SETTINGS_MACHINES_CODE},
++      {"machinesUseAddress", IDS_SETTINGS_MACHINES_USE_ADDRESS},
++      {"machinesUseLink", IDS_SETTINGS_MACHINES_USE_LINK},
++      {"machinesConnecting", IDS_SETTINGS_MACHINES_CONNECTING},
++      {"machinesNotMine", IDS_SETTINGS_MACHINES_NOT_MINE},
++      {"machinesPair", IDS_SETTINGS_MACHINES_PAIR},
++      {"machinesTryAgain", IDS_SETTINGS_MACHINES_TRY_AGAIN},
++      {"machinesNewLink", IDS_SETTINGS_MACHINES_NEW_LINK},
++      {"machinesContinue", IDS_SETTINGS_MACHINES_CONTINUE},
++      {"machinesRenameTitle", IDS_SETTINGS_MACHINES_RENAME_TITLE},
++      {"machinesName", IDS_SETTINGS_MACHINES_NAME},
++      {"machinesRemoveTitle", IDS_SETTINGS_MACHINES_REMOVE_TITLE},
++      {"machinesRemoveBody", IDS_SETTINGS_MACHINES_REMOVE_BODY},
 +      {"labsPageTitle", IDS_SETTINGS_LABS_PAGE_TITLE},
 +      {"cloudAccountSignedInAs", IDS_SETTINGS_CLOUD_ACCOUNT_SIGNED_IN_AS},
 +      {"cloudAccountPageTitle", IDS_SETTINGS_CLOUD_ACCOUNT_PAGE_TITLE},
@@ -613,7 +886,7 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..d26cd328ac6908fcf99bb1cdfbf0b369
        {"memoryPageTitle", IDS_SETTINGS_PERFORMANCE_MEMORY_PAGE_TITLE},
        {"speedPageTitle", IDS_SETTINGS_PERFORMANCE_SPEED_PAGE_TITLE},
        {"memorySaverModeLabel",
-@@ -1462,6 +1562,24 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
+@@ -1462,6 +1619,24 @@ void AddPerformanceStrings(content::WebUIDataSource* html_source) {
        {"cpuPerformanceTierUltra", IDS_SETTINGS_CPU_PERFORMANCE_TIER_ULTRA},
    };
    html_source->AddLocalizedStrings(kLocalizedStrings);
@@ -639,21 +912,23 @@ index 417b0088bfee2aaebd3ce51f478fd1e124a94eb8..d26cd328ac6908fcf99bb1cdfbf0b369
    static constexpr struct {
      const char* id;
 diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
-index 114ac1d7dfe286cc728dfcec2ca151d419674abc..b96dd7b331c8ef8f77f1d47165537558f61d7c4e 100644
+index 114ac1d7dfe286cc728dfcec2ca151d419674abc..29942d6673b77c5b4ae575d01c239685aef24d2b 100644
 --- a/chrome/browser/ui/webui/settings/settings_ui.cc
 +++ b/chrome/browser/ui/webui/settings/settings_ui.cc
-@@ -201,6 +201,10 @@
+@@ -201,6 +201,12 @@
  #include "chrome/browser/ui/webui/cr_components/signin/signin_utils_handler.h"
  #include "chrome/browser/ui/webui/cr_components/theme_color_picker/theme_color_picker_handler.h"
  #include "chrome/browser/ui/webui/settings/captions_handler.h"
 +#include "chrome/browser/ui/webui/settings/cloud_account_handler.h"
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_targets.h"
 +#include "chrome/browser/ui/webui/settings/cloud_local_agent_handler.h"
++#include "chrome/browser/ui/webui/settings/cloud_machines_handler.h"
 +#endif
  #include "chrome/browser/ui/webui/settings/settings_default_browser_handler.h"
  #include "chrome/browser/ui/webui/settings/settings_manage_profile_handler.h"
  #include "chrome/browser/ui/webui/settings/system_handler.h"
-@@ -326,6 +330,10 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+@@ -326,6 +332,10 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
    AddSettingsPageUIHandler(
        std::make_unique<CaptionsHandler>(profile->GetPrefs()));
    AddSettingsPageUIHandler(std::make_unique<DefaultBrowserHandler>());
@@ -664,3 +939,22 @@ index 114ac1d7dfe286cc728dfcec2ca151d419674abc..b96dd7b331c8ef8f77f1d47165537558
    AddSettingsPageUIHandler(std::make_unique<ManageProfileHandler>(profile));
    AddSettingsPageUIHandler(std::make_unique<SystemHandler>());
  
+@@ -342,6 +352,18 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+         settings_search_registry_.get(), profile);
+   }
+ 
++  // Cloud Chromium: own computers are for regular profiles, not Incognito or
++  // Guest.
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  const bool show_machines = cloud_chrome::cloud_tabs::MayUseOwnMachines(profile);
++  if (show_machines) {
++    AddSettingsPageUIHandler(std::make_unique<CloudMachinesHandler>());
++  }
++#else
++  const bool show_machines = false;
++#endif
++  html_source->AddBoolean("showMachines", show_machines);
++
+   html_source->AddBoolean("signinAllowed", !profile->IsGuestSession() &&
+                                                profile->GetPrefs()->GetBoolean(
+                                                    prefs::kSigninAllowed));

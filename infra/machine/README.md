@@ -52,6 +52,7 @@ As the user whose computer it is, never root. Tailscale must be on.
     cloudchromium devices
     cloudchromium remove 1
     cloudchromium stop
+    cloudchromium disable      # stops and removes the service, deletes no file
     cloudchromium update       # or update --tag <release>
     cloudchromium uninstall    # --delete-data also deletes profiles, and asks first
     cloudchromium serve        # in the foreground, without systemd

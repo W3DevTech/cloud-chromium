@@ -36,6 +36,7 @@
     "chrome/browser/resources/cloud_tab/",
     "chrome/browser/resources/settings/cloud_account_page/",
     "chrome/browser/resources/settings/labs_page/",
+    "chrome/browser/resources/settings/machines_page/",
     "chrome/browser/ui/views/cloud_chrome/",
     "chrome/browser/ui/webui/cloud_chrome_command_bar/",
     "chrome/browser/ui/webui/cloud_chrome_onboarding/",
@@ -44,6 +45,7 @@
     "chrome/browser/ui/webui/cloud_tab/",
     "chrome/browser/ui/webui/settings/cloud_account_handler.*",
     "chrome/browser/ui/webui/settings/cloud_local_agent_handler.*",
+    "chrome/browser/ui/webui/settings/cloud_machines_handler.*",
     "chrome/browser/ui/webui/signin/cloud_account_profiles_handler.*",
     "components/sync/service/sync_custom_account_source.h"
   ],
@@ -153,7 +155,8 @@
         "chrome/browser/ui/browser_window/public/create_browser_window.h",
         "chrome/browser/resources/settings/appearance_page/",
         "components/tabs/public/tab_context_menu_command.h",
-        "chrome/browser/ui/tabs/tab_menu_model.cc"
+        "chrome/browser/ui/tabs/tab_menu_model.cc",
+        "chrome/browser/ui/tabs/tab_menu_model.h"
       ]
     },
     {

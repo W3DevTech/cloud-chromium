@@ -10,17 +10,20 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_session.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_history.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_input_queue.h"
+#include "chrome/browser/cloud_chrome/machines/machine_registry.h"
 #include "chrome/browser/cloud_chrome/machines/machine_viewer_socket.h"
 #include "chrome/browser/ui/webui/cloud_tab/cloud_tab.mojom.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -47,6 +50,7 @@ class CloudTabService;
 class CloudTabHelper : public content::WebContentsObserver,
                        public content::WebContentsUserData<CloudTabHelper>,
                        public cloud_tab::mojom::PageHandler,
+                       public machines::MachineRegistry::Observer,
                        public machines::MachineViewer::Delegate {
  public:
   // `error` is empty when the tab is now in the cloud.
@@ -73,16 +77,32 @@ class CloudTabHelper : public content::WebContentsObserver,
 
   ~CloudTabHelper() override;
 
-  // A website the cloud can reach, with no credentials in the address.
-  static bool CanMove(Profile* profile, const GURL& url);
+  // A website that may be moved to `machine_id`: the computer may be used, and
+  // the address means the same there, with no credentials in it.
+  static bool CanMove(Profile* profile,
+                      const GURL& url,
+                      const std::string& machine_id);
+  // A website a tab that already runs on `machine_id` may open there. An own
+  // computer also opens its own local addresses, such as a development server.
+  static bool CanOpen(Profile* profile,
+                      const GURL& url,
+                      const std::string& machine_id);
+  // Whether what `contents` shows runs on an own computer, or is about to.
+  static bool RunsOnOwnComputer(content::WebContents* contents);
 
   void Move(MoveCallback callback);
   // "Move anyway", while kAsking.
   void ConfirmMove();
   // Before the swap only; the local page stays as it is.
   void CancelMove();
-  // Loads the cloud page's address here and closes the cloud page.
+  // Loads the cloud page's address here and closes the cloud page. An address
+  // that only works on an own computer does not load here: the last one before
+  // it that does, or a new tab.
   void BringBack() override;
+  // What to say before BringBack() when it cannot load the address; else empty.
+  std::string BringBackNote() const;
+  // `text` for a card or a bubble, with BringBackNote() after it.
+  std::string WithBringBackNote(const std::string& text) const;
   // Continue, Try again, or a paused tab clicked.
   void Resume() override;
   // The account or the setting no longer allows this cloud page.
@@ -91,8 +111,9 @@ class CloudTabHelper : public content::WebContentsObserver,
   // A tab another cloud page opened; `page_id` is already open.
   void Adopt(const std::string& page_id, const GURL& url);
 
-  // An address the person gives a live cloud tab goes to the cloud. True when
-  // the navigation must not happen here.
+  // An address the person gives a live cloud tab goes to the cloud, and so does
+  // one that only works on the tab's own computer, which is reached again
+  // first. True when the navigation must not happen here.
   bool TakeNavigation(content::NavigationHandle* handle);
 
   // True while the tab shows the cloud page.
@@ -108,9 +129,16 @@ class CloudTabHelper : public content::WebContentsObserver,
   State state() const { return state_; }
   // The computer this tab runs on: the hosted cloud or an own one.
   const std::string& machine_id() const { return machine_id_; }
-  // Before the first move or Adopt(). Only tests and pages that a page of an
-  // own computer opened set another than the hosted one.
-  void set_machine_id(const std::string& id) { machine_id_ = id; }
+  // What the tab's accessible name ends with while it runs elsewhere.
+  std::string AccessibleSuffix() const;
+  // Before a move or Adopt(). What an earlier move left on another computer is
+  // given up first.
+  void set_machine_id(const std::string& id);
+  // The computer the tab menu's one item, or its submenu, named.
+  const std::string& offered_machine_id() const { return offered_machine_id_; }
+  void set_offered_machine_id(const std::string& id) {
+    offered_machine_id_ = id;
+  }
   const std::string& error() const { return error_; }
   // Empty until the first move.
   const std::string& cloud_tab_id() const { return cloud_tab_id_; }
@@ -159,6 +187,17 @@ class CloudTabHelper : public content::WebContentsObserver,
 
   // The session with this tab's computer, or null.
   CloudSession* Session() const;
+  bool OnOwnComputer() const;
+  // This tab's own computer is not paired any more.
+  bool ComputerRemoved() const;
+  // `hosted`, or for a tab on an own computer `own` with its name for "$1".
+  std::string Text(std::string_view hosted, std::string_view own) const;
+
+  // machines::MachineRegistry::Observer:
+  void OnMachinePaired(const std::string& id) override;
+  void OnMachineRemoved(const std::string& id) override;
+  void OnMachinesChanged() override;
+  void OnMachineRegistryDestroyed() override;
 
   // content::WebContentsObserver:
   void DidFinishNavigation(content::NavigationHandle* handle) override;
@@ -192,7 +231,9 @@ class CloudTabHelper : public content::WebContentsObserver,
   void Swap(const base::DictValue& state);
   void FailMove(const std::string& error);
   void ClosePage();
+  // CanMove() and CanOpen() for this tab's computer.
   bool CanMoveHere(const GURL& url) const;
+  bool CanOpenHere(const GURL& url) const;
   bool HasTypedText() const;
 
   // Continuing a restored, duplicated or lost tab: its saved cloud page, or a
@@ -274,6 +315,7 @@ class CloudTabHelper : public content::WebContentsObserver,
 
   const raw_ptr<Profile> profile_;
   std::string machine_id_ = "hosted";
+  std::string offered_machine_id_;
   // The picture from an own computer, while there is one.
   std::unique_ptr<machines::MachineViewer> viewer_;
   State state_ = State::kLocal;
@@ -290,6 +332,8 @@ class CloudTabHelper : public content::WebContentsObserver,
   bool confirmed_ = false;
 
   CloudTabHistory history_;
+  // An address to open once the tab's computer is reached again.
+  GURL pending_url_;
   bool showing_ = false;
   bool paused_ = false;
   bool lost_ = false;
@@ -356,6 +400,9 @@ class CloudTabHelper : public content::WebContentsObserver,
 
   mojo::Receiver<cloud_tab::mojom::PageHandler> receiver_{this};
   mojo::Remote<cloud_tab::mojom::Page> page_;
+  base::ScopedObservation<machines::MachineRegistry,
+                          machines::MachineRegistry::Observer>
+      registry_{this};
 
   base::WeakPtrFactory<CloudTabHelper> weak_factory_{this};
 

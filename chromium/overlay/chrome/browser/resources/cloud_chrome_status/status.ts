@@ -102,6 +102,8 @@ function render(checks: StatusCheck[]): void {
 async function load(): Promise<void> {
   refresh.disabled = true;
   document.body.dataset['ready'] = 'false';
+  // Your own computers are asked first, which can take a few seconds.
+  summary.textContent = 'Checking\u2026';
   try {
     const {snapshot} = await handler.getStatus();
     render(snapshot.checks);

@@ -73,6 +73,17 @@ const CloudEntry* CloudTabHistory::Get(int number) const {
   return it == entries_.end() ? nullptr : &it->second;
 }
 
+const CloudEntry* CloudTabHistory::LastAtOrBefore(
+    base::FunctionRef<bool(const GURL&)> keep) const {
+  for (auto it = entries_.upper_bound(current_); it != entries_.begin();) {
+    --it;
+    if (keep(it->second.url)) {
+      return &it->second;
+    }
+  }
+  return nullptr;
+}
+
 void CloudTabHistory::SetCurrent(int number) {
   if (entries_.contains(number)) {
     current_ = number;

@@ -57,6 +57,8 @@ class MachinePairing {
                   OfferCallback callback);
   // After an offer. `device_name` is what the machine calls this browser.
   void Confirm(const std::string& device_name, ResultCallback callback);
+  // The machine no longer takes this code: a new link is needed.
+  bool code_refused() const { return code_refused_; }
 
  private:
   void Reach(const std::string& host,
@@ -82,6 +84,7 @@ class MachinePairing {
   std::string request_;
   Machine machine_;
   int attempts_ = 0;
+  bool code_refused_ = false;
   base::WeakPtrFactory<MachinePairing> weak_factory_{this};
 };
 

@@ -7,8 +7,15 @@
 #include <utility>
 #include <vector>
 
+#include "base/barrier_closure.h"
+#include "base/functional/bind.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_targets.h"
+#include "chrome/browser/cloud_chrome/machines/machine_registry.h"  // nogncheck
+#include "chrome/browser/cloud_chrome/machines/paired_credentials.h"  // nogncheck
+#include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"  // nogncheck
 #include "chrome/browser/cloud_chrome/status/cloud_status_model.h"
 #include "chrome/browser/cloud_chrome/status/cloud_status_provider.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 
 namespace cloud_chrome::status {
 
@@ -41,14 +48,49 @@ mojom::StatusSnapshotPtr ToMojoSnapshot(
 
 CloudChromeStatusPageHandler::CloudChromeStatusPageHandler(
     mojo::PendingReceiver<cloud_chrome::status::mojom::PageHandler> receiver,
-    BrowserWindowInterface* window)
-    : window_(window), receiver_(this, std::move(receiver)) {}
+    BrowserWindowInterface* window,
+    content::WebContents* contents)
+    : window_(window),
+      contents_(contents),
+      receiver_(this, std::move(receiver)) {}
 
 CloudChromeStatusPageHandler::~CloudChromeStatusPageHandler() = default;
 
 void CloudChromeStatusPageHandler::GetStatus(GetStatusCallback callback) {
-  std::move(callback).Run(
-      ToMojoSnapshot(BuildCloudStatusChecks(window_.get())));
+  std::vector<machines::PairedCredentials*> computers;
+  machines::MachineRegistry* registry = machines::MachineRegistry::Get();
+  if (registry && window_ && !Held() &&
+      cloud_tabs::MayUseOwnMachines(window_->GetProfile())) {
+    for (const machines::Machine& machine : registry->List()) {
+      if (machines::PairedCredentials* credentials =
+              registry->CredentialsFor(machine.id)) {
+        computers.push_back(credentials);
+      }
+    }
+  }
+  if (computers.empty()) {
+    Reply(std::move(callback));
+    return;
+  }
+  const base::RepeatingClosure checked = base::BarrierClosure(
+      computers.size(),
+      base::BindOnce(&CloudChromeStatusPageHandler::Reply,
+                     weak_factory_.GetWeakPtr(), std::move(callback)));
+  for (machines::PairedCredentials* credentials : computers) {
+    credentials->Check(checked);
+  }
+}
+
+void CloudChromeStatusPageHandler::Reply(GetStatusCallback callback) {
+  CloudStatusInputs inputs = ComputeCloudStatusInputs(window_.get());
+  if (Held()) {
+    inputs.computers.clear();
+  }
+  std::move(callback).Run(ToMojoSnapshot(ComputeCloudStatusChecks(inputs)));
+}
+
+bool CloudChromeStatusPageHandler::Held() {
+  return spaces::SpaceBrowserService::IsAgentHeldContents(contents_);
 }
 
 }  // namespace cloud_chrome::status

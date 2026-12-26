@@ -13,7 +13,10 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_targets.h"
 #include "chrome/browser/cloud_chrome/launcher/cloud_launcher_client.h"
+#include "chrome/browser/cloud_chrome/machines/machine_registry.h"
+#include "chrome/browser/cloud_chrome/machines/paired_credentials.h"
 #include "chrome/browser/cloud_chrome/spaces/space_browser_service.h"
 #include "chrome/browser/cloud_chrome/spaces/space_control_lease.h"
 #include "chrome/browser/cloud_chrome/spaces/space_window_switcher.h"
@@ -132,6 +135,37 @@ std::optional<CloudStatusInputs::Account> ComputeAccount() {
   return account;
 }
 
+std::vector<CloudStatusInputs::OwnComputer> ComputeComputers(
+    Profile* profile) {
+  std::vector<CloudStatusInputs::OwnComputer> computers;
+  machines::MachineRegistry* registry = machines::MachineRegistry::Get();
+  if (!registry || !profile || !cloud_tabs::MayUseOwnMachines(profile)) {
+    return computers;
+  }
+  using State = machines::PairedCredentials::Health::State;
+  for (const machines::Machine& machine : registry->List()) {
+    machines::PairedCredentials* credentials =
+        registry->CredentialsFor(machine.id);
+    if (!credentials) {
+      continue;
+    }
+    const machines::PairedCredentials::Health health = credentials->health();
+    CloudStatusInputs::OwnComputer computer;
+    computer.name = machine.name;
+    computer.address = machine.host;
+    computer.label = machines::PairedCredentials::Label(health.state);
+    if (health.state == State::kConnected) {
+      computer.state = CloudStatusState::kPass;
+      computer.reason = "Tabs moved there run on that computer.";
+    } else {
+      computer.state = CloudStatusState::kFail;
+      computer.reason = health.detail;
+    }
+    computers.push_back(std::move(computer));
+  }
+  return computers;
+}
+
 }  // namespace
 
 CloudStatusInputs ComputeCloudStatusInputs(BrowserWindowInterface* window) {
@@ -149,6 +183,7 @@ CloudStatusInputs ComputeCloudStatusInputs(BrowserWindowInterface* window) {
     inputs.cloud_sandbox = ComputeCloudSandbox();
   }
   inputs.account = ComputeAccount();
+  inputs.computers = ComputeComputers(profile);
 
   // relaunch_pending, signed_in, control_plane and last_error have no native
   // datum in this build. Leaving them empty is deliberate: the mapping shows

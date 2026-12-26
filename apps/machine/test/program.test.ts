@@ -217,6 +217,33 @@ describe("the commands", () => {
     }
   }, 30_000);
 
+  test("answer Settings > Machines in one line of JSON, and remove by id", async () => {
+    const service = await running();
+    const json = async (...args: string[]) => JSON.parse((await service.run(...args)).text);
+    expect(await json("devices", "--json")).toEqual([]);
+    const laptop = await pairOne(service, "Laptop  two");
+    await pairOne(service, "Desk");
+
+    const listed = await json("devices", "--json") as Array<Record<string, unknown>>;
+    expect(listed.map((device) => device.name)).toEqual(["Laptop  two", "Desk"]);
+    expect(Object.keys(listed[0]!).sort()).toEqual(["id", "lastUsedAtMs", "login", "name", "pairedAtMs"]);
+    const status = await json("status", "--json");
+    expect(status).toMatchObject({ running: true, address: expect.stringMatching(/^127\.0\.0\.1:\d+$/) });
+    expect(status.checks).toContainEqual({ ok: true, text: "Tailscale is on at 127.0.0.1" });
+
+    expect((await service.run("remove", "--id", "nobody")).text).toBe("No browser was removed.");
+    expect((await service.run("remove", "--id", String(listed[0]!.id))).text)
+      .toBe("Removed Laptop  two. It has no access any more.");
+    expect((await laptop.browser.get("/product/spaces")).status).toBe(403);
+    await service.run("stop");
+    await service.served;
+    expect(await json("status", "--json")).toEqual({ running: false });
+    // Also while it is stopped.
+    expect((await service.run("remove", "--id", String(listed[1]!.id))).text)
+      .toBe("Removed Desk. It has no access any more.");
+    expect(await json("devices", "--json")).toEqual([]);
+  }, 30_000);
+
   test("list and remove also while the service is stopped, so a lost laptop can always go", async () => {
     const service = await running();
     await pairOne(service, "Lost");

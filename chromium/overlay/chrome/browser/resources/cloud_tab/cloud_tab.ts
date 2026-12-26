@@ -170,18 +170,23 @@ router.setLive.addListener((next: boolean) => {
   }
 });
 
-router.showCard.addListener((kind: CardKind, text: string) => {
+router.showCard.addListener((
+    kind: CardKind, text: string, computer: string) => {
   cardKind = kind;
   cardText.textContent = text;
   card.hidden = kind === CardKind.kNone;
   document.body.classList.toggle(
       'paused',
       kind === CardKind.kPaused || kind === CardKind.kLost ||
-          kind === CardKind.kRestored);
+          kind === CardKind.kRestored || kind === CardKind.kRemoved);
   resume.hidden = kind !== CardKind.kLost && kind !== CardKind.kRestored;
-  here.hidden = resume.hidden;
-  resume.textContent =
-      kind === CardKind.kRestored ? 'Continue in cloud' : 'Try again';
+  here.hidden = resume.hidden && kind !== CardKind.kRemoved;
+  if (kind !== CardKind.kRestored) {
+    resume.textContent = 'Try again';
+  } else {
+    resume.textContent =
+        computer ? `Continue on ${computer}` : 'Continue in cloud';
+  }
   here.textContent = navigator.platform.startsWith('Mac') ?
       'Open on This Mac' :
       'Open on This Computer';

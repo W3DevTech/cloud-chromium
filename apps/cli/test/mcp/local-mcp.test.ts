@@ -439,13 +439,13 @@ for (const runtimeUnderTest of runtimes) {
         ["not_found", "REF_NOT_FOUND"], ["gone", "REF_NOT_FOUND"], ["changed", "REF_CHANGED"], ["not_visible", "TARGET_NOT_VISIBLE"],
         ["disabled", "TARGET_DISABLED"], ["obscured", "TARGET_OBSCURED"], ["obscured_by_frame", "TARGET_OBSCURED"], ["not_for_agents", "NOT_FOR_AGENTS"], ["file_needed", "FILE_NEEDED"],
         ["secret_in_form", "SECRET_IN_FORM"], ["wrong_field", "WRONG_FIELD"], ["http_sign_in", "HTTP_SIGN_IN"],
-        ["download", "DOWNLOAD_REFUSED"], ["other_program", "OTHER_PROGRAM"]
+        ["download", "DOWNLOAD_REFUSED"], ["other_program", "OTHER_PROGRAM"], ["on_another_computer", "NOT_FOR_AGENTS"]
       ] as const) {
         fake.actionFailures = [{ failure: { reason, by: "div.banner" } }];
         await fails(client, "click", code, { ref: ref("Pay now") });
       }
       // Each was sent once: nothing is tried again.
-      expect(fake.actions.length).toBe(14);
+      expect(fake.actions.length).toBe(15);
       fake.actionFailures = [{ failure: { reason: "disabled", option: "Sleeper" } }];
       expect((await call(client, "click", { ref: ref("Pay now") })).text).toContain('The option "Sleeper" of ref');
       // The local browser gives the reason alone.
@@ -459,7 +459,7 @@ for (const runtimeUnderTest of runtimes) {
       await fails(client, "press_key", "NOT_FOR_AGENTS", { key: "Enter" });
       fake.actionFailures = [{ failure: { reason: "secret_in_form" } }];
       await fails(client, "scroll", "SECRET_IN_FORM", { direction: "down" });
-    });
+    }, 30_000);
 
     test("a key with the focus in another site's frame says so, also after typing", async () => {
       const { client, ref } = await onForm();

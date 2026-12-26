@@ -293,8 +293,8 @@ TEST_F(MachineRegistryTest, SaysThatALinkExpired) {
   const MachinePairing::Result result = Pair();
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error(),
-            "This link has expired. Run `cloudchromium pair` on that computer "
-            "to get a new one.");
+            "This link has expired. Get a new one on that computer: choose Add "
+            "a browser under Settings > Machines, or run cloudchromium pair.");
   EXPECT_TRUE(registry_->List().empty());
 }
 

@@ -111,6 +111,13 @@ async function pairedDevices(context: ProgramContext): Promise<PairedDevice[]> {
   return numbered(await withStoppedMachine(context.stateDirectory, ({ pairing }) => pairing.devices()) ?? []);
 }
 
+/** `devices --json`, for Settings > Machines: one line, with the ids `remove --id` takes. */
+export async function devicesJson(context: ProgramContext): Promise<number> {
+  context.write(JSON.stringify((await pairedDevices(context)).map(
+    ({ id, name, login, pairedAtMs, lastUsedAtMs }) => ({ id, name, login, pairedAtMs, lastUsedAtMs }))));
+  return 0;
+}
+
 export async function devices(context: ProgramContext): Promise<number> {
   const listed = await pairedDevices(context);
   if (listed.length === 0) {
@@ -138,6 +145,21 @@ export async function remove(context: ProgramContext, argument?: string): Promis
     context.writeError("There is no browser number " + argument + ". Run `cloudchromium devices`.");
     return 1;
   }
+  return removeChosen(context, chosen);
+}
+
+/** `remove --id`, for Settings > Machines: a number can name another browser by the time it is used. */
+export async function removeById(context: ProgramContext, id?: string): Promise<number> {
+  const chosen = (await pairedDevices(context)).find((device) => device.id === id);
+  if (chosen === undefined) {
+    context.write("No browser was removed.");
+    return 0;
+  }
+  return removeChosen(context, chosen);
+}
+
+/** Every browser without `chosen`. */
+async function removeChosen(context: ProgramContext, chosen: PairedDevice | undefined): Promise<number> {
   const request: AdminRequest = chosen === undefined
     ? { op: "remove", all: true } : { op: "remove", deviceId: chosen.id };
   let result = await ask(context, request) as { removed?: PairedDevice[]; persisted?: boolean } | undefined;

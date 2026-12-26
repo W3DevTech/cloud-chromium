@@ -34,6 +34,14 @@ export async function status(context: ProgramContext): Promise<number> {
   write("Browser   " + browser);
   write("");
 
+  const checks = await checksOf(context, running, browser);
+  for (const check of checks) write((check.ok ? "  ok    " : "  FIX   ") + check.text);
+  return checks.every((check) => check.ok) ? 0 : 1;
+}
+
+async function checksOf(
+  context: ProgramContext, running: ServiceStatus | undefined, browser: string
+): Promise<Check[]> {
   const tailscale = await tailscaleChecks(context.runTailscale, context.machine?.listenAddress);
   const checks: Check[] = [
     await flockPath() !== undefined
@@ -49,8 +57,23 @@ export async function status(context: ProgramContext): Promise<number> {
   } else {
     checks.push(await listeningCheck(running, tailscale.address));
   }
-  for (const check of checks) write((check.ok ? "  ok    " : "  FIX   ") + check.text);
-  return checks.every((check) => check.ok) ? 0 : 1;
+  return checks;
+}
+
+/**
+ * `status --json`, for Settings > Machines of the browser this program ships
+ * with: one line. The checks take a while, so they run only while the service
+ * does; `setup` says what keeps a computer from being set up.
+ */
+export async function statusJson(context: ProgramContext): Promise<number> {
+  const running = (await ask(context, { op: "status" }))?.status;
+  context.write(JSON.stringify(running === undefined ? { running: false } : {
+    running: true,
+    name: running.name,
+    ...(running.address === undefined ? {} : { address: running.address.host + ":" + running.address.port }),
+    checks: await checksOf(context, running, running.browser)
+  }));
+  return 0;
 }
 
 async function browserCheck(context: ProgramContext, browser: string): Promise<Check> {

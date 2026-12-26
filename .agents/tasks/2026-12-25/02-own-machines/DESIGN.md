@@ -179,6 +179,7 @@ One file from `bun build --compile` for `linux-x64`, **shipped inside the CloudC
 | `status` | Service, address, version, and what to fix |
 | `serve` | Runs in the foreground, for systems without systemd |
 | `stop` | Stops the service |
+| `disable` | Stops the service and removes its unit; no file of CloudChromium is removed. What Turn off in Settings > Machines runs |
 | `update` | Installs the latest release, or `--tag <release>`, and goes back if it does not work (3.6) |
 | `uninstall` | Removes the service, the command and the files; keeps profiles unless `--delete-data`, which asks first |
 | `version` | The release the program belongs to |

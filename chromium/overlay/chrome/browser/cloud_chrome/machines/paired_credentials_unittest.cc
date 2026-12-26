@@ -170,8 +170,8 @@ TEST_F(PairedCredentialsTest, AsksForAnotherChallengeOnce) {
 TEST_F(PairedCredentialsTest, ARemovedDeviceStaysRemoved) {
   machine_.Next("/pair/challenge", 403, R"({"errorCode":"DEVICE_REMOVED"})");
   EXPECT_EQ(Get().error,
-            "Studio Linux no longer accepts this browser. Remove it here and "
-            "pair it again.");
+            "Studio Linux no longer accepts this browser. Get a new pairing "
+            "link there and add it again.");
   EXPECT_TRUE(credentials_->removed_by_machine());
   const size_t requests = machine_.sent.size();
   EXPECT_NE(Get().error, "");
@@ -197,7 +197,8 @@ TEST_F(PairedCredentialsTest, SaysWhichSideNeedsAnUpdate) {
   EXPECT_EQ(Get().error, "Update this browser to use Studio Linux.");
   machine_.protocol = 0;
   EXPECT_EQ(Get().error,
-            "Studio Linux needs an update. Run `cloudchromium update` there.");
+            "Studio Linux needs an update. Update CloudChromium there; on a "
+            "computer without a screen, run cloudchromium update.");
   EXPECT_EQ(machine_.Count("/pair/challenge"), 0);
 }
 
@@ -206,6 +207,40 @@ TEST_F(PairedCredentialsTest, AsksNothingWithTailscaleOff) {
   EXPECT_EQ(Get().error,
             "Tailscale is off on this computer. Turn it on, then try again.");
   EXPECT_TRUE(machine_.sent.empty());
+}
+
+TEST_F(PairedCredentialsTest, AnOlderReasonEndsWithTheNextAnswer) {
+  using State = PairedCredentials::Health::State;
+  const char* refused = R"({"errorCode":"CALLER_REFUSED"})";
+  const auto expect_refused = [&] {
+    machine_.Next("/pair/challenge", 403, refused);
+    EXPECT_NE(Get().error, "");
+    EXPECT_EQ(credentials_->health().state, State::kProblem);
+    EXPECT_NE(credentials_->health().detail.find("does not accept this"),
+              std::string::npos)
+        << credentials_->health().detail;
+  };
+
+  tailscale_.SetTailscaleOn(false);
+  EXPECT_NE(Get().error, "");
+  EXPECT_EQ(credentials_->health().state, State::kTailscaleOff);
+  tailscale_.SetTailscaleOn(true);
+  expect_refused();
+
+  machine_.protocol = 0;
+  EXPECT_NE(Get().error, "");
+  EXPECT_EQ(credentials_->health().state, State::kNeedsUpdate);
+  machine_.protocol = 1;
+  expect_refused();
+
+  // Also what only a look, without a sign-in, finds out.
+  tailscale_.SetTailscaleOn(false);
+  EXPECT_NE(Get().error, "");
+  tailscale_.SetTailscaleOn(true);
+  credentials_->Probe();
+  Settle();
+  EXPECT_EQ(credentials_->health().state, State::kConnected)
+      << credentials_->health().detail;
 }
 
 TEST_F(PairedCredentialsTest, RefusesSwitchesThatTurnCertificateChecksOff) {

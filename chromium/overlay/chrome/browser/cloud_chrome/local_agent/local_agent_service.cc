@@ -33,6 +33,7 @@
 #include "chrome/browser/cloud_chrome/agent_control/agent_control_session.h"
 #include "chrome/browser/cloud_chrome/agent_control/agent_notices.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
 #include "chrome/browser/cloud_chrome/local_agent/agent_dialogs.h"
 #include "chrome/browser/cloud_chrome/local_agent/agent_page.h"
 #include "chrome/browser/cloud_chrome/local_agent/agent_secrets.h"
@@ -2473,6 +2474,14 @@ void LocalAgentService::Run(Session& session, Command command) {
     return;
   }
   const std::string& method = command.method;
+  // A tab on an own computer is not an agent's: there is no way to it yet.
+  if (method != "pages.list" && method != "pages.create") {
+    content::WebContents* target = FindPageContents(session, command.page_id);
+    if (target && cloud_tabs::CloudTabHelper::RunsOnOwnComputer(target)) {
+      Reply(session, id, BrowserRefusalReceipt(id, "on_another_computer"));
+      return;
+    }
+  }
   if (method == "page.element_snapshot") {
     base::DictValue receipt = FailedReceipt(id, "INVALID_ARGUMENT");
     receipt.Set("failure",
@@ -2613,6 +2622,12 @@ void LocalAgentService::RunInRuntime(Session& session) {
     content::WebContents* contents = FindPageContents(session, command.page_id);
     if (!contents) {
       FinishRunning(session, FailedReceipt(id, "REF_STALE"));
+      return;
+    }
+    // The person may have moved the tab while this command waited.
+    if (cloud_tabs::CloudTabHelper::RunsOnOwnComputer(contents)) {
+      FinishRunning(session,
+                    BrowserRefusalReceipt(id, "on_another_computer"));
       return;
     }
     // The person may have opened anything here while in control.
@@ -2862,6 +2877,10 @@ void LocalAgentService::RunAction(Session& session, ActionRequest request) {
     return;
   }
   const GURL url = contents->GetLastCommittedURL();
+  if (cloud_tabs::CloudTabHelper::RunsOnOwnComputer(contents)) {
+    FinishRunning(session, BrowserRefusalReceipt(id, "on_another_computer"));
+    return;
+  }
   if (IsOutOfReachUrl(url)) {
     FinishRunning(session, BrowserRefusalReceipt(id, "not_for_agents"));
     return;
@@ -3362,6 +3381,10 @@ void LocalAgentService::RunSecret(Session& session, SecretRequest request) {
     return;
   }
   const GURL url = contents->GetLastCommittedURL();
+  if (cloud_tabs::CloudTabHelper::RunsOnOwnComputer(contents)) {
+    FinishRunning(session, BrowserRefusalReceipt(id, "on_another_computer"));
+    return;
+  }
   if (IsOutOfReachUrl(url)) {
     FinishRunning(session, BrowserRefusalReceipt(id, "not_for_agents"));
     return;

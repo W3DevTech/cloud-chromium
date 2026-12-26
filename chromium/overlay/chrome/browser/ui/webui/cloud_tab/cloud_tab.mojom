@@ -50,6 +50,8 @@ enum CardKind {
   kLost,
   // A restored tab: continue in the cloud or open here.
   kRestored,
+  // Its own computer was removed from this browser: open here.
+  kRemoved,
 };
 
 interface PageHandler {
@@ -80,7 +82,8 @@ interface Page {
   SetDocument(int32 document_generation);
   // False closes the socket and takes no input; the last picture stays.
   SetLive(bool live);
-  ShowCard(CardKind kind, string text);
+  // `computer` names the own computer the tab is on; empty for the cloud.
+  ShowCard(CardKind kind, string text, string computer);
   SetCursor(string cursor);
   // Whether typing has a target on the cloud page.
   SetEditable(bool editable);

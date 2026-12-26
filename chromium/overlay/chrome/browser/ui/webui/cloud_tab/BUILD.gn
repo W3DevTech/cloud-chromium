@@ -21,7 +21,6 @@ source_set("cloud_tab") {
 
   deps = [
     "//base",
-    "//chrome/browser/cloud_chrome:cloud_browsing",
     "//chrome/browser/cloud_chrome:cloud_tabs",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resources/cloud_tab:resources",

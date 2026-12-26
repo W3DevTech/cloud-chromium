@@ -13,6 +13,9 @@
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cloud_chrome/machines/machine_network.h"
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/cloud_chrome/machines/machine_host.h"
+#endif
 #include "chrome/browser/cloud_chrome/machines/machine_wire.h"
 #include "chrome/browser/cloud_chrome/machines/paired_credentials.h"
 #include "chrome/browser/global_features.h"
@@ -25,7 +28,6 @@
 namespace cloud_chrome::machines {
 namespace {
 
-constexpr char kMachinesPref[] = "cloud_chrome.machines";
 // The contract's life of a pairing code.
 constexpr base::TimeDelta kCodeLifetime = base::Minutes(5);
 
@@ -72,7 +74,9 @@ MachineRegistry::MachineRegistry(PrefService* local_state,
       os_crypt_(os_crypt),
       transports_(std::move(transports)) {}
 
-MachineRegistry::~MachineRegistry() = default;
+MachineRegistry::~MachineRegistry() {
+  observers_.Notify(&Observer::OnMachineRegistryDestroyed);
+}
 
 // static
 MachineRegistry* MachineRegistry::Get() {
@@ -99,6 +103,10 @@ std::vector<Machine> MachineRegistry::List() const {
     }
   }
   return machines;
+}
+
+bool MachineRegistry::HasPaired() const {
+  return prefs()->HasPrefPath(kMachinesPref);
 }
 
 std::optional<Machine> MachineRegistry::Find(const std::string& id) const {
@@ -164,6 +172,9 @@ void MachineRegistry::Rename(const std::string& id, const std::string& name) {
     ScopedDictPrefUpdate update(prefs(), kMachinesPref);
     update->FindDict(id)->Set("name", clean);
   }
+  if (auto it = credentials_.find(id); it != credentials_.end()) {
+    it->second->SetName(clean);
+  }
   for (Observer& observer : observers_) {
     observer.OnMachinesChanged();
   }
@@ -198,6 +209,15 @@ PairedCredentials* MachineRegistry::CredentialsFor(const std::string& id) {
   credentials_[id] = std::move(credentials);
   return raw;
 }
+
+#if BUILDFLAG(IS_LINUX)
+MachineHost* MachineRegistry::host() {
+  if (!host_) {
+    host_ = std::make_unique<MachineHost>();
+  }
+  return host_.get();
+}
+#endif
 
 void MachineRegistry::Remove(const std::string& machine_id,
                              base::OnceCallback<void(bool)> done) {

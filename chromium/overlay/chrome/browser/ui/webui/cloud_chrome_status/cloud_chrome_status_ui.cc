@@ -7,7 +7,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
-#include "chrome/browser/cloud_chrome/cloud_browsing.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_targets.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_page_handler.h"
@@ -29,10 +29,10 @@ CloudChromeStatusUIConfig::CloudChromeStatusUIConfig()
 
 bool CloudChromeStatusUIConfig::IsWebUIEnabled(
     content::BrowserContext* browser_context) {
-  // With Labs off the page is not registered at all: chrome://cloud-chrome-
-  // status is not a chrome:// page for that profile.
+  // With Labs off and no computer paired the page is not registered at all:
+  // chrome://cloud-chrome-status is not a chrome:// page for that profile.
   return !browser_context->IsOffTheRecord() &&
-         cloud_chrome::IsCloudBrowsingEnabled(
+         cloud_chrome::cloud_tabs::AreCloudTabsAvailable(
              Profile::FromBrowserContext(browser_context));
 }
 
@@ -72,5 +72,5 @@ void CloudChromeStatusUI::CreatePageHandler(
       webui::GetBrowserWindowInterface(web_ui()->GetWebContents());
   page_handler_ =
       std::make_unique<cloud_chrome::status::CloudChromeStatusPageHandler>(
-          std::move(handler), browser);
+          std::move(handler), browser, web_ui()->GetWebContents());
 }

@@ -26,7 +26,7 @@ index c0914fd561e7de9bef0771d87d9562128eead200..f002030431032c807b4b28986a1c3638
  // Omnibox Everywhere status tray icon menu
  #define IDC_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE                      54030
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
-index abee8d241a993c49deb55c27054ccdf465261a44..aa432776dd68f5d9f8738b374de7772cf83f8155 100644
+index abee8d241a993c49deb55c27054ccdf465261a44..20b22dd0f0de4300d98324cbf06597b063123c8a 100644
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
 @@ -651,6 +651,18 @@ are declared in tools/grit/grit_args.gni.
@@ -48,7 +48,7 @@ index abee8d241a993c49deb55c27054ccdf465261a44..aa432776dd68f5d9f8738b374de7772c
          <message name="IDS_NEW_INCOGNITO_WINDOW" desc="The text label of a menu item for opening a new Incognito window">
            New &amp;Incognito window
          </message>
-@@ -11467,6 +11479,22 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -11467,6 +11479,34 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            =1 {Move tab to new window}
            other {Move tabs to new window}}
          </message>
@@ -57,6 +57,18 @@ index abee8d241a993c49deb55c27054ccdf465261a44..aa432776dd68f5d9f8738b374de7772c
 +        </message>
 +        <message name="IDS_TAB_CXMENU_CANCEL_MOVE_TO_CLOUD" desc="CloudChromium tab context menu item that stops moving this tab to the cloud.">
 +          Cancel move to Cloud
++        </message>
++        <message name="IDS_TAB_CXMENU_MOVE_TAB_TO" desc="CloudChromium tab context menu item that opens the list of computers this tab can be moved to.">
++          Move tab to
++        </message>
++        <message name="IDS_TAB_CXMENU_CLOUD_TARGET" desc="The hosted cloud computer, in the CloudChromium list of computers a tab can be moved to.">
++          Cloud
++        </message>
++        <message name="IDS_TAB_CXMENU_MOVE_TO_COMPUTER" desc="CloudChromium tab context menu item that moves this tab to one of the person's own computers.">
++          Move tab to <ph name="COMPUTER">$1<ex>Studio Linux</ex></ph>
++        </message>
++        <message name="IDS_TAB_CXMENU_CANCEL_MOVE_TO_COMPUTER" desc="CloudChromium tab context menu item that stops moving this tab to one of the person's own computers.">
++          Cancel move to <ph name="COMPUTER">$1<ex>Studio Linux</ex></ph>
 +        </message>
 +        <if expr="is_macosx">
 +        <message name="IDS_TAB_CXMENU_BRING_BACK_FROM_CLOUD" desc="CloudChromium tab context menu item that opens a cloud tab's address on this computer again.">
@@ -71,7 +83,7 @@ index abee8d241a993c49deb55c27054ccdf465261a44..aa432776dd68f5d9f8738b374de7772c
          <message name="IDS_TAB_CXMENU_MOVETOANOTHERWINDOW" desc="The label of the 'Move tabs to another window' Tab context menu item. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
            {NUM_TABS, plural,
            =1 {Move tab to another window}
-@@ -11589,6 +11617,22 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -11589,6 +11629,34 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            =1 {Move Tab to New Window}
            other {Move Tabs to New Window}}
          </message>
@@ -80,6 +92,18 @@ index abee8d241a993c49deb55c27054ccdf465261a44..aa432776dd68f5d9f8738b374de7772c
 +        </message>
 +        <message name="IDS_TAB_CXMENU_CANCEL_MOVE_TO_CLOUD" desc="In Title Case: CloudChromium tab context menu item that stops moving this tab to the cloud.">
 +          Cancel Move to Cloud
++        </message>
++        <message name="IDS_TAB_CXMENU_MOVE_TAB_TO" desc="In Title Case: CloudChromium tab context menu item that opens the list of computers this tab can be moved to.">
++          Move Tab to
++        </message>
++        <message name="IDS_TAB_CXMENU_CLOUD_TARGET" desc="In Title Case: The hosted cloud computer, in the CloudChromium list of computers a tab can be moved to.">
++          Cloud
++        </message>
++        <message name="IDS_TAB_CXMENU_MOVE_TO_COMPUTER" desc="In Title Case: CloudChromium tab context menu item that moves this tab to one of the person's own computers.">
++          Move Tab to <ph name="COMPUTER">$1<ex>Studio Linux</ex></ph>
++        </message>
++        <message name="IDS_TAB_CXMENU_CANCEL_MOVE_TO_COMPUTER" desc="In Title Case: CloudChromium tab context menu item that stops moving this tab to one of the person's own computers.">
++          Cancel Move to <ph name="COMPUTER">$1<ex>Studio Linux</ex></ph>
 +        </message>
 +        <if expr="is_macosx">
 +        <message name="IDS_TAB_CXMENU_BRING_BACK_FROM_CLOUD" desc="In Title Case: CloudChromium tab context menu item that opens a cloud tab's address on this computer again.">
@@ -1006,10 +1030,10 @@ index 67af5a42c04eec3fec5364b13d7715fac7bf5e68..660204597c7859b9721888a3bb65f204
  
  #endif  // CHROME_BROWSER_UI_BROWSER_WINDOW_PUBLIC_EMBEDDER_BROWSER_WINDOW_FEATURES_H_
 diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
-index 858b0716678bf3e46546f8f4163c5b456ab32879..47960cd875f760d25c2567d20e560f21c7b4f928 100644
+index 858b0716678bf3e46546f8f4163c5b456ab32879..e809a36dd3dfe5625cca442ef27f4558c417f0a1 100644
 --- a/chrome/browser/ui/tabs/BUILD.gn
 +++ b/chrome/browser/ui/tabs/BUILD.gn
-@@ -174,11 +174,14 @@ if (!is_android) {
+@@ -174,11 +174,13 @@ if (!is_android) {
      ]
  
      deps = [
@@ -1019,12 +1043,11 @@ index 858b0716678bf3e46546f8f4163c5b456ab32879..47960cd875f760d25c2567d20e560f21
        ":tab_strip",
        ":tabs",
        "//chrome/app/vector_icons",
-+      "//chrome/browser/cloud_chrome:cloud_browsing",
 +      "//chrome/browser/cloud_chrome:cloud_tabs",
        "//chrome/browser/commerce",
        "//chrome/browser/contextual_tasks",
        "//chrome/browser/extensions",
-@@ -387,6 +390,7 @@ if (!is_android) {
+@@ -387,6 +389,7 @@ if (!is_android) {
      ]
  
      deps = [
@@ -1032,7 +1055,7 @@ index 858b0716678bf3e46546f8f4163c5b456ab32879..47960cd875f760d25c2567d20e560f21
        ":tab_group",
        ":tab_model",
        ":tab_strip",
-@@ -549,6 +553,7 @@ if (!is_android) {
+@@ -549,6 +552,7 @@ if (!is_android) {
      }
  
      deps = [
@@ -1041,10 +1064,10 @@ index 858b0716678bf3e46546f8f4163c5b456ab32879..47960cd875f760d25c2567d20e560f21
        ":tab_model",
        ":tab_strip",
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
-index c8c2b057b154e7c31cb04b627750198084647c0c..b1cb4f26b604e8c4be6db4c25e55256b338c2b52 100644
+index c8c2b057b154e7c31cb04b627750198084647c0c..d372ad5aabd4e1e30582bd439732db10caefd867 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
-@@ -36,10 +36,15 @@
+@@ -36,10 +36,14 @@
  #include "base/notimplemented.h"
  #include "base/notreached.h"
  #include "base/observer_list.h"
@@ -1055,12 +1078,11 @@ index c8c2b057b154e7c31cb04b627750198084647c0c..b1cb4f26b604e8c4be6db4c25e55256b
  #include "base/types/pass_key.h"
  #include "build/build_config.h"
 +#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
-+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
-+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service_factory.h"
++#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_menu.h"
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
-@@ -136,6 +141,19 @@ using content::WebContents;
+@@ -136,6 +140,19 @@ using content::WebContents;
  namespace {
  
  TabGroupModelFactory* factory_instance = nullptr;
@@ -1080,7 +1102,7 @@ index c8c2b057b154e7c31cb04b627750198084647c0c..b1cb4f26b604e8c4be6db4c25e55256b
  
  // Works similarly to base::AutoReset but checks for access from the wrong
  // thread as well as ensuring that the previous value of the re-entrancy guard
-@@ -273,6 +291,7 @@ bool ShouldActivateWindowForContextMenuCommand(
+@@ -273,6 +290,7 @@ bool ShouldActivateWindowForContextMenuCommand(
      case TabStripModel::CommandAiModeUnshare:
      case TabStripModel::CommandToggleFocusGroup:
      case TabStripModel::CommandCopyLinks:
@@ -1088,7 +1110,7 @@ index c8c2b057b154e7c31cb04b627750198084647c0c..b1cb4f26b604e8c4be6db4c25e55256b
        return true;
    }
  }
-@@ -1608,6 +1627,38 @@ void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
+@@ -1608,6 +1626,38 @@ void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
    CloseWebContents(GetWebContentsAt(index), close_types);
  }
  
@@ -1127,27 +1149,21 @@ index c8c2b057b154e7c31cb04b627750198084647c0c..b1cb4f26b604e8c4be6db4c25e55256b
  bool TabStripModel::TabsNeedLoadingUI() const {
    for (const tabs::TabInterface* tab : *this) {
      if (tab->GetContents()->ShouldShowLoadingUI()) {
-@@ -3413,6 +3464,19 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+@@ -3413,6 +3463,13 @@ bool TabStripModel::IsContextMenuCommandEnabled(
  
      case CommandToggleVertical:
        return true;
 +
 +    case CommandMoveToCloudSpace: {
-+      if (!context_tab_ptr) {
-+        return false;
-+      }
-+      content::WebContents* contents = context_tab_ptr->GetContents();
-+      auto* cloud =
-+          cloud_chrome::cloud_tabs::CloudTabHelper::FromWebContents(contents);
 +      // Greyed out for addresses only this computer can reach.
-+      return (cloud && (cloud->showing_cloud() || cloud->moving())) ||
-+             cloud_chrome::cloud_tabs::CloudTabHelper::CanMove(
-+                 profile(), contents->GetLastCommittedURL());
++      return context_tab_ptr &&
++             cloud_chrome::cloud_tabs::IsCloudTabMenuItemEnabled(
++                 context_tab_ptr->GetContents());
 +    }
    }
    SCOPED_CRASH_KEY_NUMBER("TabStripModel", "command_id", command_id);
    NOTREACHED() << "Unsupported command: " << command_id;
-@@ -3834,6 +3898,31 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3834,6 +3891,19 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
        controller->UnshareTabs(GetTabsForCommand(context_tab));
        break;
      }
@@ -1155,25 +1171,13 @@ index c8c2b057b154e7c31cb04b627750198084647c0c..b1cb4f26b604e8c4be6db4c25e55256b
 +    case CommandMoveToCloudSpace: {
 +      using CloudTabHelper = cloud_chrome::cloud_tabs::CloudTabHelper;
 +      content::WebContents* contents = context_tab_ptr->GetContents();
-+      auto* service =
-+          cloud_chrome::cloud_tabs::CloudTabServiceFactory::GetForProfile(
-+              profile());
-+      if (!service) {
-+        break;
-+      }
 +      auto* cloud = CloudTabHelper::FromWebContents(contents);
-+      if (cloud && (cloud->moving() ||
-+                    cloud->state() == CloudTabHelper::State::kAsking)) {
-+        cloud->CancelMove();
-+        break;
++      if (!cloud || !(cloud->moving() ||
++                      cloud->state() == CloudTabHelper::State::kAsking)) {
++        // The person follows the tab, and sees a question it may ask.
++        ActivateTabAt(GetIndexOfTab(context_tab_ptr));
 +      }
-+      // The person follows the tab, and sees a question it may ask.
-+      ActivateTabAt(GetIndexOfTab(context_tab_ptr));
-+      if (cloud && cloud->showing_cloud()) {
-+        cloud->BringBack();
-+      } else {
-+        service->MoveTab(contents, base::DoNothing());
-+      }
++      cloud_chrome::cloud_tabs::RunCloudTabMenuItem(contents);
 +      break;
 +    }
      case CommandGlicUnshare: {

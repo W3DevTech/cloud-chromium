@@ -23,6 +23,8 @@ constexpr base::TimeDelta kTimeout = base::Seconds(10);
 // The bearer's last moments are not used: the request has to get there.
 constexpr base::TimeDelta kExpiryMargin = base::Seconds(10);
 constexpr base::TimeDelta kRenewAgain = base::Minutes(1);
+// A computer that was asleep a moment ago may be awake now.
+constexpr base::TimeDelta kUnavailableKnownFor = base::Minutes(1);
 // The contract's session lasts an hour.
 constexpr base::TimeDelta kMaxLifetime = base::Hours(1);
 constexpr size_t kMaxTokenLength = 256;
@@ -47,7 +49,10 @@ PairedCredentials::PairedCredentials(
       machine_(machine),
       transport_(std::move(transport)) {}
 
-PairedCredentials::~PairedCredentials() = default;
+PairedCredentials::~PairedCredentials() {
+  // Whoever waits for a check is not left waiting.
+  FinishChecks();
+}
 
 bool PairedCredentials::Current() const {
   // Asked at each use: a timer runs late after sleep.
@@ -62,10 +67,7 @@ void PairedCredentials::Get(CredentialSource::Callback callback) {
     if (!refusal.empty()) {
       credentials.error = refusal;
     } else if (removed_) {
-      credentials.error =
-          base::StrCat({machine_.name,
-                        " no longer accepts this browser. Remove it here and "
-                        "pair it again."});
+      credentials.error = RemovedText();
     } else {
       used_ = true;
       if (base::LiveTicks::Now() >= renew_at_) {
@@ -113,6 +115,72 @@ std::string PairedCredentials::NoAnswerText() const {
                        "Tailscale is on, on both computers."});
 }
 
+std::string PairedCredentials::UnavailableReason() const {
+  if (removed_) {
+    return "removed there";
+  }
+  if (transport_->refused_other_key()) {
+    return "a different computer answers";
+  }
+  return base::TimeTicks::Now() - unavailable_since_ < kUnavailableKnownFor
+             ? unavailable_
+             : std::string();
+}
+
+void PairedCredentials::SetUnavailable(const std::string& reason) {
+  unavailable_ = reason;
+  unavailable_since_ = base::TimeTicks::Now();
+  // Newer than what the last sign-in said.
+  if (!reason.empty()) {
+    problem_.clear();
+  }
+}
+
+void PairedCredentials::TailscaleIsOn() {
+  if (unavailable_ == "Tailscale is off") {
+    unavailable_.clear();
+    problem_.clear();
+  }
+}
+
+void PairedCredentials::Probe() {
+  if (probing_ || signing_in_ || removed_ || !OwnMachinesRefusal().empty()) {
+    return;
+  }
+  probing_ = true;
+  CheckTailscale(std::string(transport_->origin().host()),
+                 base::BindOnce(&PairedCredentials::OnProbeTailscale,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void PairedCredentials::OnProbeTailscale(bool on) {
+  if (!on) {
+    probing_ = false;
+    SetUnavailable("Tailscale is off");
+    return;
+  }
+  TailscaleIsOn();
+  transport_->Fetch("/machine", std::string(), std::nullopt, kTimeout,
+                    base::BindOnce(&PairedCredentials::OnProbe,
+                                   weak_factory_.GetWeakPtr()));
+}
+
+void PairedCredentials::OnProbe(MachineTransport::Response response) {
+  probing_ = false;
+  const std::optional<base::DictValue> info = Ok(response);
+  if (!info) {
+    SetUnavailable(response.status == -1 ? "offline"
+                                        : "does not accept this computer");
+    return;
+  }
+  SetUnavailable(ProtocolRefusal(info->FindInt("protocol").value_or(0),
+                                 info->FindInt("viewerProtocol").value_or(0),
+                                 machine_.name)
+                         .empty()
+                     ? std::string()
+                     : "needs an update");
+}
+
 void PairedCredentials::SignIn() {
   if (signing_in_ || removed_) {
     return;
@@ -126,9 +194,11 @@ void PairedCredentials::SignIn() {
 
 void PairedCredentials::OnTailscale(bool on) {
   if (!on) {
+    SetUnavailable("Tailscale is off");
     Fail("Tailscale is off on this computer. Turn it on, then try again.");
     return;
   }
+  TailscaleIsOn();
   if (key_) {
     RequestMachine();
     return;
@@ -153,8 +223,9 @@ void PairedCredentials::OnEncryptor(
 }
 
 void PairedCredentials::RequestMachine() {
-  // A renewal is for a machine that answered within the hour.
-  if (Current()) {
+  // A renewal is for a machine that answered within the hour. A check asks in
+  // any case.
+  if (Current() && !checking_) {
     RequestChallenge();
     return;
   }
@@ -173,6 +244,7 @@ void PairedCredentials::OnMachine(MachineTransport::Response response) {
       info->FindInt("protocol").value_or(0),
       info->FindInt("viewerProtocol").value_or(0), machine_.name);
   if (!refusal.empty()) {
+    SetUnavailable("needs an update");
     Fail(refusal);
     return;
   }
@@ -194,6 +266,15 @@ void PairedCredentials::OnChallenge(MachineTransport::Response response) {
       body ? body->FindString("challenge") : nullptr;
   if (!challenge) {
     Refusal(response);
+    return;
+  }
+  // Only looked at: the challenge showed that the machine still knows this
+  // browser, and the session stays as it is.
+  if (checking_ && waiting_.empty() && Current() &&
+      base::LiveTicks::Now() < renew_at_) {
+    problem_.clear();
+    SetUnavailable(std::string());
+    Finish(std::string());
     return;
   }
   const std::vector<uint8_t> signature = crypto::sign::Sign(
@@ -242,6 +323,8 @@ void PairedCredentials::OnSession(base::LiveTicks sent,
                      base::BindOnce(&PairedCredentials::Renew,
                                     base::Unretained(this)));
   // Only here did the machine answer.
+  problem_.clear();
+  SetUnavailable(std::string());
   registry_->SetLastSeen(machine_.id);
   Finish(std::string());
 }
@@ -253,14 +336,16 @@ void PairedCredentials::Renew() {
 }
 
 void PairedCredentials::Refusal(const MachineTransport::Response& response) {
+  // It answered, whatever it said, so no older reason holds.
+  if (response.status != -1) {
+    SetUnavailable(std::string());
+  }
   switch (MachineErrorOf(response.body)) {
     case MachineError::kDeviceRemoved:
       removed_ = true;
       bearer_.clear();
       renew_timer_.Stop();
-      Fail(base::StrCat({machine_.name,
-                         " no longer accepts this browser. Remove it here and "
-                         "pair it again."}));
+      Fail(RemovedText());
       return;
     case MachineError::kCallerRefused:
       Fail(base::StrCat({machine_.name,
@@ -272,6 +357,9 @@ void PairedCredentials::Refusal(const MachineTransport::Response& response) {
           {machine_.name, " got too many requests. Try again in a minute."}));
       return;
     default:
+      if (response.status == -1) {
+        SetUnavailable("offline");
+      }
       Fail(response.status == -1
                ? NoAnswerText()
                : base::StrCat({"Could not sign in to ", machine_.name, "."}));
@@ -280,6 +368,7 @@ void PairedCredentials::Refusal(const MachineTransport::Response& response) {
 }
 
 void PairedCredentials::Fail(const std::string& error) {
+  problem_ = error;
   if (Current()) {
     // A renewal that did not work: the bearer is still good, so try later.
     renew_at_ = base::LiveTicks::Now() + kRenewAgain;
@@ -295,6 +384,8 @@ void PairedCredentials::Fail(const std::string& error) {
 
 void PairedCredentials::Finish(const std::string& error) {
   signing_in_ = false;
+  checking_ = false;
+  FinishChecks();
   std::vector<CredentialSource::Callback> waiting;
   waiting.swap(waiting_);
   base::WeakPtr<PairedCredentials> self = weak_factory_.GetWeakPtr();
@@ -307,6 +398,86 @@ void PairedCredentials::Finish(const std::string& error) {
     }
     std::move(callback).Run(std::move(credentials));
   }
+}
+
+void PairedCredentials::Check(base::OnceClosure done) {
+  checks_.push_back(std::move(done));
+  if (removed_ || !OwnMachinesRefusal().empty()) {
+    FinishChecks();
+    return;
+  }
+  checking_ = true;
+  SignIn();
+}
+
+void PairedCredentials::FinishChecks() {
+  std::vector<base::OnceClosure> checks;
+  checks.swap(checks_);
+  for (base::OnceClosure& check : checks) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+                                                             std::move(check));
+  }
+}
+
+std::string PairedCredentials::RemovedText() const {
+  return base::StrCat(
+      {machine_.name,
+       " no longer accepts this browser. Get a new pairing link there and add "
+       "it again."});
+}
+
+// static
+const char* PairedCredentials::Label(Health::State state) {
+  using State = Health::State;
+  switch (state) {
+    case State::kConnected:
+      return "Connected";
+    case State::kOffline:
+      return "Asleep or offline";
+    case State::kNeedsUpdate:
+      return "Needs an update";
+    case State::kRemovedThere:
+      return "Removed there";
+    case State::kOtherComputer:
+      return "A different computer answers";
+    case State::kTailscaleOff:
+      return "Tailscale is off";
+    case State::kProblem:
+      return "Not available";
+  }
+}
+
+PairedCredentials::Health PairedCredentials::health() const {
+  using State = Health::State;
+  // Nothing is contacted then, so nothing else is known.
+  if (const std::string refusal = OwnMachinesRefusal(); !refusal.empty()) {
+    return {State::kProblem, refusal};
+  }
+  if (removed_) {
+    return {State::kRemovedThere, RemovedText()};
+  }
+  if (transport_->refused_other_key()) {
+    return {State::kOtherComputer, NoAnswerText()};
+  }
+  if (unavailable_ == "offline") {
+    return {State::kOffline, NoAnswerText()};
+  }
+  if (unavailable_ == "Tailscale is off") {
+    return {State::kTailscaleOff,
+            "Tailscale is off on this computer. Turn it on, then try again."};
+  }
+  if (unavailable_ == "needs an update") {
+    return {State::kNeedsUpdate,
+            problem_.empty() ? NeedsUpdateText(machine_.name) : problem_};
+  }
+  if (!problem_.empty()) {
+    return {State::kProblem, problem_};
+  }
+  if (!unavailable_.empty()) {
+    return {State::kProblem,
+            base::StrCat({machine_.name, " ", unavailable_, "."})};
+  }
+  return {};
 }
 
 void PairedCredentials::RefreshClock() {
@@ -375,6 +546,7 @@ void PairedCredentials::EndLongPoll() {
 }
 
 void PairedCredentials::Abort(const std::string& reason) {
+  FinishChecks();
   std::vector<CredentialSource::Callback> waiting;
   waiting.swap(waiting_);
   for (CredentialSource::Callback& callback : waiting) {

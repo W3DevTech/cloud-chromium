@@ -8,8 +8,8 @@
 #include <utility>
 
 #include "base/command_line.h"
-#include "chrome/browser/cloud_chrome/cloud_browsing.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_targets.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/grit/cloud_tab_resources.h"
 #include "chrome/grit/cloud_tab_resources_map.h"
@@ -27,8 +27,10 @@ CloudTabUIConfig::CloudTabUIConfig()
 
 bool CloudTabUIConfig::IsWebUIEnabled(
     content::BrowserContext* browser_context) {
+  // Also the page of a tab on an own computer. What a tab may still do there,
+  // or in the cloud, its helper decides.
   return !browser_context->IsOffTheRecord() &&
-         cloud_chrome::IsCloudBrowsingEnabled(
+         cloud_chrome::cloud_tabs::MayShowCloudTabPage(
              Profile::FromBrowserContext(browser_context));
 }
 

@@ -153,6 +153,11 @@ std::vector<CloudStatusCheck> ComputeCloudStatusChecks(
     checks.push_back(MakeCheck(
         "Cloud browsing", CloudStatusState::kPass, "Enabled",
         "Cloud browsing is on. Turn it off in chrome://settings/labs."));
+  } else if (!inputs.computers.empty()) {
+    checks.push_back(MakeCheck(
+        "Cloud browsing", CloudStatusState::kUnknown, "Off",
+        "Cloud browsing, our hosted computer, is off. Your own computers do "
+        "not need it."));
   } else {
     checks.push_back(MakeCheck(
         "Cloud browsing", CloudStatusState::kFail, "Off",
@@ -267,6 +272,12 @@ std::vector<CloudStatusCheck> ComputeCloudStatusChecks(
         "This build records no last-error state, so there is no code to show. "
         "Failing actions report stable codes directly, for example "
         "LEASE_EXPIRED or AGENT_OWNS_SPACE in the command bar."));
+  }
+
+  for (const CloudStatusInputs::OwnComputer& computer : inputs.computers) {
+    checks.push_back(MakeCheck(
+        "Computer: " + computer.name, computer.state,
+        computer.label + " \u00b7 " + computer.address, computer.reason));
   }
 
   return checks;

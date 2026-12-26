@@ -630,6 +630,7 @@ source_set("local_agent") {
       "local_agent/local_agent_service.cc",
       "local_agent/local_agent_service.h",
     ]
+    deps += [ ":cloud_tabs" ]
   }
 }
 
@@ -689,6 +690,12 @@ source_set("machines") {
     "machines/paired_credentials.cc",
     "machines/paired_credentials.h",
   ]
+  if (is_linux) {
+    sources += [
+      "machines/machine_host.cc",
+      "machines/machine_host.h",
+    ]
+  }
   public_deps = [
     "//base",
     "//crypto",
@@ -739,12 +746,16 @@ source_set("cloud_tabs") {
     "cloud_tabs/launcher_credentials.h",
     "cloud_tabs/cloud_tab_helper.cc",
     "cloud_tabs/cloud_tab_helper.h",
+    "cloud_tabs/cloud_tab_menu.cc",
+    "cloud_tabs/cloud_tab_menu.h",
     "cloud_tabs/cloud_tab_navigation_throttle.cc",
     "cloud_tabs/cloud_tab_navigation_throttle.h",
     "cloud_tabs/cloud_tab_service.cc",
     "cloud_tabs/cloud_tab_service.h",
     "cloud_tabs/cloud_tab_service_factory.cc",
     "cloud_tabs/cloud_tab_service_factory.h",
+    "cloud_tabs/cloud_tab_targets.cc",
+    "cloud_tabs/cloud_tab_targets.h",
   ]
   public_deps = [
     ":account",
@@ -762,6 +773,7 @@ source_set("cloud_tabs") {
     ":cloud_browsing",
     ":launcher",
     "//chrome/browser:browser_process",
+    "//chrome/app:generated_resources",
     "//chrome/browser:global_features",
     "//chrome/browser/lifetime",
     "//chrome/common:constants",
@@ -771,6 +783,7 @@ source_set("cloud_tabs") {
     "//skia",
     "//ui/base",
     "//ui/base/clipboard",
+    "//ui/menus",
     "//chrome/browser/profiles",
     "//chrome/browser/profiles:profile_util",
     "//chrome/browser/ui/profiles",
@@ -844,7 +857,9 @@ source_set("cloud_status") {
   ]
   deps = [
     ":account",
+    ":cloud_tabs",
     ":launcher",
+    ":machines",
     ":spaces",
     "//base",
     "//chrome/browser:browser_process",
@@ -1114,6 +1129,8 @@ if (!is_android) {
         "cloud_tabs/cloud_tab_browsertest.cc",
         "launcher/cloud_launcher_browsertest.cc",
         "machines/machine_browsertest.cc",
+        "machines/machine_program_for_testing.cc",
+        "machines/machine_program_for_testing.h",
         "onboarding/fake_onboarding_actions.cc",
         "onboarding/fake_onboarding_actions.h",
         "onboarding/onboarding_actions_browsertest.cc",

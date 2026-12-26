@@ -215,6 +215,12 @@ MachineError MachineErrorOf(std::string_view body) {
   return code ? ParseMachineError(*code) : MachineError::kNone;
 }
 
+std::string NeedsUpdateText(std::string_view name) {
+  return base::StrCat({name,
+                       " needs an update. Update CloudChromium there; on a "
+                       "computer without a screen, run cloudchromium update."});
+}
+
 std::string ProtocolRefusal(int protocol,
                             int viewer_protocol,
                             std::string_view name) {
@@ -222,8 +228,7 @@ std::string ProtocolRefusal(int protocol,
     return base::StrCat({"Update this browser to use ", name, "."});
   }
   if (protocol < kMinProtocol || viewer_protocol < kViewerStreamProtocol) {
-    return base::StrCat(
-        {name, " needs an update. Run `cloudchromium update` there."});
+    return NeedsUpdateText(name);
   }
   return std::string();
 }

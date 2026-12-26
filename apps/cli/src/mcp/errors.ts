@@ -254,6 +254,11 @@ const LOCAL_REFUSALS: Record<string, { code: McpErrorCode; message: string; reco
     message: "That is closed to agents: an address such as the browser's own settings, password, account and store pages.",
     recovery: "Do not look for another way into a closed page. If the user's task needs it, call request_takeover."
   },
+  on_another_computer: {
+    code: "NOT_FOR_AGENTS",
+    message: "That tab is running on another of the user's computers, which agents cannot use yet.",
+    recovery: "Work in another tab. If the user's task needs this one, call request_takeover."
+  },
   new_tab: {
     code: "NEW_TAB",
     message: "The page wanted to open a tab or window that the browser does not open, for example one no click asked for.",

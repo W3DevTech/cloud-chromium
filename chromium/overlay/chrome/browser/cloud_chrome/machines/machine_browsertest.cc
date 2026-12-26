@@ -23,22 +23,19 @@
 #include <vector>
 
 #include "base/auto_reset.h"
-#include "base/base_paths.h"
 #include "base/command_line.h"
 #include "base/environment.h"
-#include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
-#include "base/path_service.h"
-#include "base/process/launch.h"
-#include "base/process/process.h"
+#include "base/json/string_escape.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
@@ -46,20 +43,25 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/test_future.h"
-#include "base/test/test_timeouts.h"
 #include "base/thread_annotations.h"
-#include "base/threading/platform_thread.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/cloud_chrome/analytics/analytics_recorder.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_sessions.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service_factory.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_targets.h"
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/cloud_chrome/machines/machine_host.h"
+#endif
 #include "chrome/browser/cloud_chrome/machines/machine_network.h"
 #include "chrome/browser/cloud_chrome/machines/machine_pairing.h"
+#include "chrome/browser/cloud_chrome/machines/machine_program_for_testing.h"
 #include "chrome/browser/cloud_chrome/machines/machine_registry.h"
 #include "chrome/browser/cloud_chrome/machines/machine_viewer_socket.h"
 #include "chrome/browser/cloud_chrome/machines/machine_wire.h"
@@ -70,18 +72,34 @@
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/spellchecker/spellcheck_hunspell_dictionary.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_menu_model.h"
+#include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/cloud_chrome/cloud_tab_chip.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+#include "chrome/browser/ui/webui/cloud_chrome_status/cloud_chrome_status_ui.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
+#include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/network_session_configurator/common/network_switches.h"
 #include "components/omnibox/browser/aim_eligibility_service_features.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/network_time/network_time_tracker.h"
 #include "content/public/browser/network_service_util.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_ui.h"
+#include "content/public/common/referrer.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "mojo/public/cpp/test_support/test_utils.h"
@@ -100,8 +118,22 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
-#include "third_party/re2/src/re2/re2.h"
+#include "ui/base/clipboard/clipboard_buffer.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+#include "ui/events/keycodes/dom/dom_code.h"
+#include "ui/events/keycodes/dom/dom_key.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/events/test/event_generator.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/menus/simple_menu_model.h"
+#include "ui/views/controls/menu/menu_controller.h"
+#include "ui/views/controls/menu/menu_item_view.h"
+#include "ui/views/controls/menu/submenu_view.h"
+#include "ui/views/widget/widget_delegate.h"
+#include "ui/views/widget/widget_utils.h"
+#include "ui/views/window/dialog_delegate.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
@@ -111,6 +143,7 @@ namespace {
 using cloud_tabs::CloudSession;
 using cloud_tabs::CloudSessions;
 using cloud_tabs::CloudTabHelper;
+using cloud_tabs::CloudTabService;
 using cloud_tabs::CloudTabServiceFactory;
 
 constexpr char kCode[] = "K7QM4XPD";
@@ -191,6 +224,67 @@ class MachineBrowserTest : public InProcessBrowserTest {
     return result.has_value() ? std::string() : result.error();
   }
 
+  // What the tab menu of the active tab says about running it elsewhere: the
+  // item, then its choices. A "*" at the end marks one that cannot be chosen.
+  std::vector<std::u16string> CloudMenu() {
+    TabStripModel* strip = browser()->tab_strip_model();
+    TabMenuModel menu(nullptr, TabMenuModelDelegate::From(browser()), strip,
+                      strip->active_index());
+    const std::optional<size_t> at =
+        menu.GetIndexOfCommandId(TabStripModel::CommandMoveToCloudSpace);
+    if (!at) {
+      return {};
+    }
+    std::vector<std::u16string> items = {menu.GetLabelAt(*at)};
+    if (ui::MenuModel* choices = menu.GetSubmenuModelAt(*at)) {
+      for (size_t i = 0; i < choices->GetItemCount(); ++i) {
+        items.push_back(base::StrCat(
+            {choices->GetLabelAt(i), choices->IsEnabledAt(i) ? u"" : u"*"}));
+      }
+    } else if (!strip->IsContextMenuCommandEnabled(
+                   strip->active_index(),
+                   TabStripModel::CommandMoveToCloudSpace)) {
+      items[0] += u"*";
+    }
+    return items;
+  }
+
+  // Chooses the item, or with `choice` that one of its list.
+  void ChooseInCloudMenu(std::optional<size_t> choice = std::nullopt) {
+    TabStripModel* strip = browser()->tab_strip_model();
+    TabMenuModel menu(nullptr, TabMenuModelDelegate::From(browser()), strip,
+                      strip->active_index());
+    const std::optional<size_t> at =
+        menu.GetIndexOfCommandId(TabStripModel::CommandMoveToCloudSpace);
+    ASSERT_TRUE(at);
+    if (!choice) {
+      strip->ExecuteContextMenuCommand(
+          strip->GetActiveTab()->GetHandle(),
+          TabStripModel::CommandMoveToCloudSpace);
+      return;
+    }
+    ui::MenuModel* choices = menu.GetSubmenuModelAt(*at);
+    ASSERT_TRUE(choices);
+    choices->ActivatedAt(*choice);
+  }
+
+  CloudTabService* TabService() {
+    return CloudTabServiceFactory::GetForProfile(browser()->GetProfile());
+  }
+
+  const base::DictValue& Bindings() {
+    return browser()->GetProfile()->GetPrefs()->GetDict(
+        CloudTabService::kBindingsPref);
+  }
+
+  // As for a person who has not turned Cloud browsing on.
+  void WithoutCloudBrowsing() {
+    base::CommandLine::ForCurrentProcess()->RemoveSwitch(
+        switches::kEnableCloudBrowsing);
+    ASSERT_FALSE(cloud_tabs::IsMachineAllowed(browser()->GetProfile(),
+                                              cloud_tabs::kHostedMachineId));
+  }
+
   CloudSession* Session(const std::string& id, Profile* profile = nullptr) {
     return CloudSessions::Get(id, profile ? profile : browser()->GetProfile());
   }
@@ -266,6 +360,9 @@ class FakeMachineServer {
     if (!server_->InitializeAndListen(port)) {
       return false;
     }
+    // Kept, as a request can still be answered while Stop() takes the server
+    // away.
+    id_ = *MachineIdFromCertificate(*server_->GetCertificate());
     server_->StartAcceptingConnections();
     return true;
   }
@@ -276,9 +373,7 @@ class FakeMachineServer {
   int open_sockets() const { return open_sockets_; }
 
   int port() const { return server_->port(); }
-  std::string id() const {
-    return *MachineIdFromCertificate(*server_->GetCertificate());
-  }
+  std::string id() const { return id_; }
   std::string Link(const std::string& machine_id) const {
     return base::StrCat({"cloudchromium-pair:127.0.0.1:",
                          base::NumberToString(port()), "#", kCode, ".",
@@ -314,6 +409,8 @@ class FakeMachineServer {
   // What it refuses or gets wrong; change through Set().
   bool removed = false;
   bool refuse_caller = false;
+  // The error code it answers a redeemed code with.
+  std::string redeem_refusal;
   int drop_answers = 0;
   int replaced = 0;
   double clock_offset_ms = 0;
@@ -427,6 +524,9 @@ class FakeMachineServer {
                              .Set("timeMs", NowMs())));
     }
     if (path == "/pair/redeem") {
+      if (!redeem_refusal.empty()) {
+        return Refuse(net::HTTP_FORBIDDEN, redeem_refusal.c_str());
+      }
       return Answer(net::HTTP_OK,
                     Json(base::DictValue().Set("deviceId", "device-1")));
     }
@@ -531,6 +631,7 @@ class FakeMachineServer {
   std::set<std::string> spaces_;
   std::map<std::string, std::string> receipts_;
   int issued_ = 0;
+  std::string id_;
   std::atomic<int> sockets_ = 0;
   std::atomic<int> open_sockets_ = 0;
   // Last: its thread uses the rest until it has stopped.
@@ -692,8 +793,8 @@ IN_PROC_BROWSER_TEST_F(MachineFakeTest, SaysThatItWasRemovedThere) {
     fake.removed = true;
   });
   EXPECT_EQ(
-      "Fake machine no longer accepts this browser. Remove it here and pair it "
-      "again.",
+      "Fake machine no longer accepts this browser. Get a new pairing link "
+      "there and add it again.",
       CreatePage(fake_.id()).session_error);
   EXPECT_EQ(1, fake_.pages());
 }
@@ -843,6 +944,169 @@ IN_PROC_BROWSER_TEST_F(MachineFakeTest, KeepsPagesToCloseWhenPairedAgain) {
   ASSERT_TRUE(CreatePage(id).applied());
   EXPECT_TRUE(base::test::RunUntil(
       [&] { return fake_.Closed() == std::vector<std::string>{"page-1"}; }));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineFakeTest, TheTabMenuOffersEveryComputer) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title1.html")));
+  EXPECT_THAT(CloudMenu(), testing::ElementsAre(u"Move tab to Cloud"));
+
+  ASSERT_EQ("", Pair(fake_.Link()));
+  registry()->Rename(fake_.id(), "Studio & Linux");
+  EXPECT_THAT(CloudMenu(),
+              testing::ElementsAre(u"Move tab to", u"Studio && Linux",
+                                   u"Cloud"));
+  registry()->Rename(fake_.id(), "Studio Linux");
+
+  std::string attic;
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    ASSERT_TRUE(other_.Start(0, /*generated=*/true));
+    attic = other_.id();
+  }
+  ASSERT_EQ("", Pair(other_.Link()));
+  registry()->Rename(attic, "attic");
+  EXPECT_THAT(CloudMenu(), testing::ElementsAre(u"Move tab to", u"attic",
+                                                u"Studio Linux", u"Cloud"));
+
+  // Opening the menu asks each computer; the next one says what was found.
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    other_.Stop();
+  }
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    CloudMenu();
+    return registry()->CredentialsFor(attic)->UnavailableReason() == "offline";
+  }));
+  EXPECT_THAT(CloudMenu(),
+              testing::ElementsAre(u"Move tab to", u"attic (offline)*",
+                                   u"Studio Linux", u"Cloud"));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineFakeTest, APairedComputerAloneBringsCloudTabs) {
+  WithoutCloudBrowsing();
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL page = embedded_test_server()->GetURL("/title1.html");
+  const GURL status(kCloudChromeStatusURL);
+  VerticalTabStripRegionView* sidebar =
+      BrowserView::GetBrowserViewForBrowser(browser())
+          ->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(sidebar->cloud_status_button_for_testing());
+  const auto button = [&] {
+    return sidebar->cloud_status_button_for_testing()->GetVisible();
+  };
+  // Whether the status page is one: after a visit its files stay readable,
+  // without the page's way to the browser.
+  const auto status_opens = [&] {
+    std::ignore = ui_test_utils::NavigateToURL(browser(), status);
+    return !contents()->GetPrimaryMainFrame()->IsErrorDocument() &&
+           contents()->GetWebUI() != nullptr;
+  };
+  // The sidebar was made while the switch of the test held Cloud browsing on.
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetBoolean(prefs::kCloudChromeBrowsingEnabled, true);
+  prefs->SetBoolean(prefs::kCloudChromeBrowsingEnabled, false);
+
+  // Nothing paired: nothing of it shows.
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
+  EXPECT_THAT(CloudMenu(), testing::IsEmpty());
+  EXPECT_FALSE(button());
+  EXPECT_FALSE(status_opens());
+
+  ASSERT_EQ("", Pair(fake_.Link()));
+  EXPECT_TRUE(base::test::RunUntil(button));
+  EXPECT_TRUE(status_opens());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
+  EXPECT_THAT(CloudMenu(),
+              testing::ElementsAre(u"Move tab to Fake machine"));
+
+  base::test::TestFuture<bool> told;
+  registry()->Remove(fake_.id(), told.GetCallback());
+  EXPECT_TRUE(told.Get());
+  EXPECT_TRUE(base::test::RunUntil([&] { return !button(); }));
+  EXPECT_THAT(CloudMenu(), testing::IsEmpty());
+  EXPECT_FALSE(status_opens());
+}
+
+IN_PROC_BROWSER_TEST_F(MachineFakeTest, OnlyOwnComputersOpenLocalAddresses) {
+  ASSERT_EQ("", Pair(fake_.Link()));
+  Profile* profile = browser()->GetProfile();
+  const std::string& hosted = cloud_tabs::kHostedMachineId;
+  // The test switch allows local addresses for the test cloud, so it is taken
+  // away while the rules are asked.
+  base::test::ScopedCommandLine command_line;
+  command_line.GetProcessCommandLine()->RemoveSwitch(
+      "cloudchromium-launcher-origin-for-testing");
+  for (const char* address :
+       {"http://localhost:3000/", "http://127.0.0.1:8080/",
+        "http://192.168.1.4/", "http://printer.local/", "http://[::1]/"}) {
+    const GURL url(address);
+    // Not moved from here, to either: the address means another place there.
+    EXPECT_FALSE(CloudTabHelper::CanMove(profile, url, fake_.id())) << url;
+    EXPECT_FALSE(CloudTabHelper::CanMove(profile, url, hosted)) << url;
+    // A tab already there opens its own.
+    EXPECT_TRUE(CloudTabHelper::CanOpen(profile, url, fake_.id())) << url;
+    EXPECT_FALSE(CloudTabHelper::CanOpen(profile, url, hosted)) << url;
+  }
+  const GURL site("https://example.test/");
+  EXPECT_TRUE(CloudTabHelper::CanMove(profile, site, fake_.id()));
+  for (const char* address :
+       {"chrome://settings/", "file:///etc/hosts",
+        "http://user:secret@example.test/"}) {
+    EXPECT_FALSE(CloudTabHelper::CanOpen(profile, GURL(address), fake_.id()))
+        << address;
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(MachineFakeTest, ClosesAForgottenPageWhereItIs) {
+  const std::string id = fake_.id();
+  ASSERT_EQ("", Pair(fake_.Link()));
+  // A second computer, which is not reached before the first sweep.
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    ASSERT_TRUE(other_.Start(0, /*generated=*/true));
+  }
+  const std::string other = other_.id();
+  ASSERT_EQ("", Pair(other_.Link()));
+  ASSERT_TRUE(CreatePage(id).applied());
+  const std::string space = Session(id)->space_id();
+  ASSERT_FALSE(space.empty());
+  ASSERT_TRUE(Session(other)->space_id().empty());
+  {
+    ScopedDictPrefUpdate update(browser()->GetProfile()->GetPrefs(),
+                                CloudTabService::kBindingsPref);
+    const auto entry = [&](const char* page) {
+      return base::DictValue()
+          .Set("spaceId", space)
+          .Set("pageId", page)
+          .Set("lastUrl", "https://example.test/")
+          .Set("lastSeen", 0.0);
+    };
+    update->Set("own", entry("page-own").Set("machineId", id));
+    update->Set("other", entry("page-other").Set("machineId", other));
+    update->Set("gone", entry("page-gone")
+                            .Set("machineId", std::string(43, 'B')));
+    // Every computer names its Space alike, the hosted cloud too.
+    update->Set("hosted", entry("page-hosted"));
+  }
+  TabService()->Sweep();
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return fake_.Closed() == std::vector<std::string>{"page-own"}; }));
+  // Only what is closed, or belongs to no computer, is forgotten: whose page a
+  // binding is cannot be told before its computer was reached.
+  EXPECT_FALSE(Bindings().contains("own"));
+  EXPECT_FALSE(Bindings().contains("gone"));
+  EXPECT_TRUE(Bindings().contains("other"));
+  EXPECT_TRUE(Bindings().contains("hosted"));
+
+  ASSERT_TRUE(CreatePage(other).applied());
+  TabService()->Sweep();
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return other_.Closed() == std::vector<std::string>{"page-other"};
+  }));
+  EXPECT_FALSE(Bindings().contains("other"));
+  EXPECT_TRUE(Bindings().contains("hosted"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,161 +1265,6 @@ IN_PROC_BROWSER_TEST_F(MachineViewerMessageTest,
 // ---------------------------------------------------------------------------
 // The real program.
 
-// One machine's program with a home of its own.
-class MachineProgram {
- public:
-  ~MachineProgram() {
-    base::ScopedAllowBlockingForTesting blocking;
-    base::ScopedAllowBaseSyncPrimitivesForTesting waiting;
-    Stop();
-    End(pairing_);
-  }
-
-  bool Init(const base::FilePath& program) {
-    base::ScopedAllowBlockingForTesting blocking;
-    program_ = program;
-    // Short: the control socket's path has a limit.
-    if (!directory_.CreateUniqueTempDirUnderPath(
-            base::FilePath("/tmp")) ||
-        !base::PathService::Get(base::DIR_EXE, &browser_)) {
-      return false;
-    }
-    browser_ = browser_.AppendASCII("CloudChromium");
-    for (const char* name : {"home", "run", "state", "tmp"}) {
-      const base::FilePath path = directory_.GetPath().AppendASCII(name);
-      if (!base::CreateDirectory(path) ||
-          !base::SetPosixFilePermissions(path, 0700)) {
-        return false;
-      }
-    }
-    return base::PathExists(program_) && base::PathExists(browser_);
-  }
-
-  void Start(int port = 0) {
-    base::ScopedAllowBlockingForTesting blocking;
-    port_ = port;
-    serve_ = Launch("serve", Output("serve"));
-  }
-
-  void Stop() {
-    if (!serve_.IsValid()) {
-      return;
-    }
-    Run({"stop"});
-    End(serve_);
-  }
-
-  // Runs a command to its end and gives what it said.
-  std::string Run(const std::vector<std::string>& arguments) {
-    base::ScopedAllowBlockingForTesting blocking;
-    base::ScopedAllowBaseSyncPrimitivesForTesting waiting;
-    const base::FilePath output = Output("command");
-    base::Process process = Launch(arguments, output);
-    int code = 0;
-    if (!process.WaitForExitWithTimeout(TestTimeouts::action_max_timeout(),
-                                        &code)) {
-      process.Terminate(1, /*wait=*/true);
-    }
-    return Read(output);
-  }
-
-  // A new pairing link from `cloudchromium pair`, which then waits.
-  std::string Link() {
-    base::ScopedAllowBlockingForTesting blocking;
-    base::ScopedAllowBaseSyncPrimitivesForTesting waiting;
-    End(pairing_);
-    std::string link;
-    const base::TimeTicks deadline =
-        base::TimeTicks::Now() + TestTimeouts::action_max_timeout();
-    while (link.empty() && base::TimeTicks::Now() < deadline) {
-      const base::FilePath output = Output("pair");
-      pairing_ = Launch("pair", output);
-      // Until it shows a link, or gave up because the service is not up yet.
-      while (base::TimeTicks::Now() < deadline) {
-        if (re2::RE2::PartialMatch(Read(output),
-                                   "(cloudchromium-pair:\\S+)", &link)) {
-          break;
-        }
-        int code = 0;
-        if (pairing_.WaitForExitWithTimeout(base::Milliseconds(100), &code)) {
-          break;
-        }
-      }
-    }
-    return link;
-  }
-
-  // Sets how far this machine's clock is ahead.
-  void SetClock(int offset_ms) {
-    base::ScopedAllowBlockingForTesting blocking;
-    EXPECT_TRUE(base::WriteFile(directory_.GetPath().AppendASCII("clock"),
-                                base::NumberToString(offset_ms)));
-  }
-
- private:
-  base::FilePath Output(const std::string& name) {
-    return directory_.GetPath().AppendASCII(
-        base::StrCat({name, base::NumberToString(++outputs_), ".log"}));
-  }
-
-  static std::string Read(const base::FilePath& path) {
-    std::string text;
-    base::ReadFileToString(path, &text);
-    return text;
-  }
-
-  static void End(base::Process& process) {
-    if (!process.IsValid()) {
-      return;
-    }
-    int code = 0;
-    if (!process.WaitForExitWithTimeout(base::Seconds(10), &code)) {
-      process.Terminate(1, /*wait=*/true);
-    }
-    process.Close();
-  }
-
-  base::Process Launch(const std::string& command,
-                       const base::FilePath& output) {
-    return Launch(std::vector<std::string>{command}, output);
-  }
-
-  base::Process Launch(const std::vector<std::string>& arguments,
-                       const base::FilePath& output) {
-    base::CommandLine command_line(program_);
-    for (const std::string& argument : arguments) {
-      command_line.AppendArg(argument);
-    }
-    base::File file(output,
-                    base::File::FLAG_CREATE_ALWAYS | base::File::FLAG_APPEND);
-    const base::FilePath& root = directory_.GetPath();
-    base::LaunchOptions options;
-    // Nothing of this computer's own settings, sessions or folders.
-    options.clear_environment = true;
-    options.environment = {
-        {"PATH", "/usr/bin:/bin"},
-        {"HOME", root.AppendASCII("home").value()},
-        {"XDG_RUNTIME_DIR", root.AppendASCII("run").value()},
-        {"XDG_STATE_HOME", root.AppendASCII("state").value()},
-        {"TMPDIR", root.AppendASCII("tmp").value()},
-        {"CLOUD_CHROME_CHROME_BINARY", browser_.value()},
-        {"CC_TEST_CLOCK_OFFSET_FILE", root.AppendASCII("clock").value()},
-        {"CC_TEST_PORT", base::NumberToString(port_)},
-    };
-    options.fds_to_remap = {{file.GetPlatformFile(), 1},
-                            {file.GetPlatformFile(), 2}};
-    return base::LaunchProcess(command_line, options);
-  }
-
-  base::ScopedTempDir directory_;
-  base::FilePath program_;
-  base::FilePath browser_;
-  base::Process serve_;
-  base::Process pairing_;
-  int port_ = 0;
-  int outputs_ = 0;
-};
-
 class MachineProgramTest : public MachineBrowserTest {
  protected:
   MachineProgramTest() {
@@ -1180,12 +1289,31 @@ class MachineProgramTest : public MachineBrowserTest {
     embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
         [](const net::test_server::HttpRequest& request)
             -> std::unique_ptr<net::test_server::HttpResponse> {
-          if (!request.relative_url.starts_with("/click")) {
+          const bool opener = request.relative_url.starts_with("/opener");
+          const bool form = request.relative_url.starts_with("/form");
+          if (!opener && !form &&
+              !request.relative_url.starts_with("/click")) {
             return nullptr;
           }
           auto response =
               std::make_unique<net::test_server::BasicHttpResponse>();
           response->set_content_type("text/html");
+          if (opener) {
+            response->set_content(
+                "<title>Opener</title><button style='position:fixed;left:0;"
+                "top:0;width:100%;height:100%;font-size:80px' "
+                "onclick=\"window.open('/click?child')\">Open</button>");
+            return response;
+          }
+          if (form) {
+            // Not an input field: autofill would ask Google about it, as on
+            // any site.
+            response->set_content(
+                "<title>Form</title><div contenteditable style='position:fixed;"
+                "left:0;top:0;width:100%;height:100%;font-size:80px' oninput="
+                "\"document.title='typed ' + this.textContent\"></div>");
+            return response;
+          }
           response->set_content(
               "<title>Waiting</title><button style='position:fixed;left:0;"
               "top:0;width:100%;height:100%;font-size:80px' "
@@ -1207,6 +1335,8 @@ class MachineProgramTest : public MachineBrowserTest {
     MachineBrowserTest::TearDownOnMainThread();
   }
 
+  bool opens_new_tab_page_ = false;
+
   // Every request and connection of this browser went to the machine or to the
   // test site.
   void CheckAddresses() {
@@ -1217,6 +1347,11 @@ class MachineProgramTest : public MachineBrowserTest {
         const std::string* url = entry.params.FindString("url");
         if (!url || (!GURL(*url).SchemeIsHTTPOrHTTPS() &&
                      !GURL(*url).SchemeIsWSOrWSS())) {
+          continue;
+        }
+        // The new tab page asks its search provider for things, whatever a
+        // tab did before; the test's resolver lets none of it out.
+        if (opens_new_tab_page_ && GURL(*url).DomainIs("google.com")) {
           continue;
         }
         EXPECT_EQ("127.0.0.1", GURL(*url).host()) << *url;
@@ -1305,6 +1440,92 @@ class MachineProgramTest : public MachineBrowserTest {
                                   blink::WebMouseEvent::Button::kLeft,
                                   gfx::Point(100, 100));
     ack.Wait();
+  }
+
+  void PressKey(char16_t character, ui::DomCode code, ui::KeyboardCode key) {
+    content::SimulateKeyPress(contents(),
+                              ui::DomKey::FromCharacter(character), code, key,
+                              /*control=*/false, /*shift=*/false,
+                              /*alt=*/false, /*command=*/false);
+  }
+
+  // Opens the menu of the active tab with the right mouse button.
+  void RightClickTheTab() {
+    ::views::View* tab =
+        BrowserView::GetBrowserViewForBrowser(browser())
+            ->tab_strip_view()
+            ->GetTabAnchorView(
+                browser()->tab_strip_model()->GetActiveTab()->GetHandle());
+    ASSERT_TRUE(tab);
+    ui::test::EventGenerator mouse(::views::GetRootWindow(tab->GetWidget()));
+    mouse.MoveMouseTo(tab->GetBoundsInScreen().CenterPoint());
+    mouse.ClickRightButton();
+    ASSERT_TRUE(base::test::RunUntil(
+        [] { return ::views::MenuController::GetActiveInstance(); }));
+  }
+
+  // Clicks the item `title` of the menu that is open.
+  void PickInOpenMenu(const std::u16string& title) {
+    ::views::MenuItemView* root = ::views::MenuController::GetActiveInstance()
+                                    ->GetSelectedMenuItem()
+                                    ->GetRootMenuItem();
+    ::views::MenuItemView* picked = nullptr;
+    std::vector<std::u16string> titles;
+    for (::views::MenuItemView* item : root->GetSubmenu()->GetMenuItems()) {
+      titles.push_back(item->title());
+      if (item->title() == title) {
+        picked = item;
+      }
+    }
+    ASSERT_TRUE(picked) << base::JoinString(titles, u", ");
+    ASSERT_TRUE(picked->GetEnabled());
+    ui::test::EventGenerator mouse(::views::GetRootWindow(picked->GetWidget()));
+    mouse.MoveMouseTo(picked->GetBoundsInScreen().CenterPoint());
+    mouse.ClickLeftButton();
+    ASSERT_TRUE(base::test::RunUntil(
+        [] { return !::views::MenuController::GetActiveInstance(); }));
+  }
+
+  // Text or visibility of a part of the drawing page.
+  std::string Part(const std::string& expression) {
+    return content::EvalJs(contents(), expression,
+                           content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
+                           /*world_id=*/1)
+        .ExtractString();
+  }
+
+  // The buttons of the card: the text of each one that shows.
+  std::string CardButtons() {
+    return Part(R"(document.querySelector('#card').hidden ? '' :
+        ['#resume', '#here'].map(id => document.querySelector(id))
+            .filter(button => !button.hidden)
+            .map(button => button.textContent).join('|'))");
+  }
+
+  CloudTabHelper* Helper() {
+    return CloudTabHelper::FromWebContents(contents());
+  }
+
+  CloudTabChip* Chip() {
+    return CloudTabChip::From(*browser()->tab_strip_model()->GetActiveTab());
+  }
+
+  // Closes the current tab, with another one left, and opens it again.
+  void CloseAndReopen() {
+    CloudTabService::release_delay() = base::Milliseconds(100);
+    TabStripModel* strip = browser()->tab_strip_model();
+    ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+        browser(), GURL("about:blank"),
+        WindowOpenDisposition::kNewBackgroundTab,
+        ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+    strip->CloseWebContentsAt(strip->active_index(),
+                              TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+    ASSERT_EQ(1, strip->count());
+    ASSERT_TRUE(base::test::RunUntil([&] { return Bindings().empty(); }));
+    chrome::RestoreTab(browser());
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return strip->count() == 2 && Helper(); }));
+    content::WaitForLoadStop(contents());
   }
 
   net::RecordingNetLogObserver log_;
@@ -1465,9 +1686,10 @@ IN_PROC_BROWSER_TEST_F(MachineProgramTest, RefusesAnOldOrUsedCode) {
     const MachinePairing::Result result = Confirm(pairing);
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(
-        "This link has expired. Run `cloudchromium pair` on that computer to "
-        "get a new one.",
+        "This link has expired. Get a new one on that computer: choose Add a "
+        "browser under Settings > Machines, or run cloudchromium pair.",
         result.error());
+    EXPECT_TRUE(pairing.code_refused());
   }
   EXPECT_TRUE(registry()->List().empty());
   machine_.SetClock(0);
@@ -1493,6 +1715,76 @@ IN_PROC_BROWSER_TEST_F(MachineProgramTest, SaysWhenItWasRemovedThere) {
   EXPECT_NE(std::string::npos,
             CreatePage(id).session_error.find(
                 "no longer accepts this browser"));
+
+  // Added again from a new link, the same tab can go on.
+  const auto goes_on = [&] {
+    ASSERT_EQ("", Pair(machine_.Link()));
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return Part("document.querySelector('#card-text').textContent")
+                 .find("was paired again.") != std::string::npos;
+    }));
+    EXPECT_EQ("Try again|Open on This Computer", CardButtons());
+    helper->Resume();
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return !helper->lost() && !helper->page_id().empty() &&
+             CardButtons().empty();
+    }));
+    Drawn();
+    ASSERT_TRUE(TitleIs(u"Waiting"));
+  };
+  goes_on();
+
+  // Also after it was removed here, which only offered to open the tab here.
+  base::test::TestFuture<bool> told;
+  registry()->Remove(id, told.GetCallback());
+  ASSERT_TRUE(told.Get());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return CardButtons() == "Open on This Computer"; }))
+      << CardButtons();
+  goes_on();
+}
+
+IN_PROC_BROWSER_TEST_F(MachineProgramTest,
+                       NeverLoadsHereWhatOnlyThatComputerHas) {
+  opens_new_tab_page_ = true;
+  WithoutCloudBrowsing();
+  const std::string id = PairWithProgram();
+  registry()->Rename(id, "Test computer");
+  ASSERT_EQ("", MoveTo(id));
+  Drawn();
+  ASSERT_TRUE(TitleIs(u"Waiting"));
+  EXPECT_EQ("", Helper()->BringBackNote());
+  // Without the test switch the test site is what it is: a local address.
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch(
+      "cloudchromium-launcher-origin-for-testing");
+  EXPECT_NE("", Helper()->BringBackNote());
+  // The menu cannot say why, so it does not offer it.
+  EXPECT_THAT(CloudMenu(), testing::IsEmpty());
+
+  // The card says it before the button is pressed.
+  CloseAndReopen();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return CardButtons().starts_with("Continue on Test computer|"); }))
+      << CardButtons();
+  EXPECT_NE(std::string::npos,
+            Part("document.querySelector('#card-text').textContent")
+                .find("This address only works on that computer."));
+  // An address typed in a tab that is not connected yet is that computer's too.
+  const GURL typed = embedded_test_server()->GetURL("/opener");
+  contents()->GetController().LoadURL(typed, content::Referrer(),
+                                      ui::PAGE_TRANSITION_TYPED,
+                                      std::string());
+  ASSERT_TRUE(TitleIs(u"Opener"));
+  EXPECT_TRUE(Helper()->showing_cloud());
+  EXPECT_EQ(typed, contents()->GetVisibleURL());
+
+  // Opening the tab here does not ask this computer for that address.
+  Helper()->BringBack();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !Helper()->showing_cloud(); }));
+  ASSERT_TRUE(content::WaitForLoadStop(contents()));
+  EXPECT_EQ(GURL(chrome::kChromeUINewTabURL),
+            contents()->GetLastCommittedURL());
 }
 
 IN_PROC_BROWSER_TEST_F(MachineProgramTest, CarriesOnAfterTheMachineRestarts) {
@@ -1546,6 +1838,949 @@ IN_PROC_BROWSER_TEST_F(MachineProgramTest, RefusesAMachineWithAnotherKey) {
   EXPECT_NE(std::string::npos,
             other.Run({"devices"}).find("No browser is paired"));
 }
+
+class CountingSink : public analytics::RecorderSink {
+ public:
+  void RecordEvent(analytics::Event event,
+                   std::optional<analytics::ErrorCode> code) override {
+    events.push_back(event);
+  }
+  std::vector<analytics::Event> events;
+};
+
+// The whole way of a person who never turned Cloud browsing on.
+IN_PROC_BROWSER_TEST_F(MachineProgramTest, MovesAndComesBackByTheTabMenu) {
+  WithoutCloudBrowsing();
+  CountingSink sink;
+  analytics::ScopedRecorderSink recording(&sink);
+  const std::string id = PairWithProgram();
+  registry()->Rename(id, "Test computer");
+  const GURL page = embedded_test_server()->GetURL("/click");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
+  ASSERT_THAT(CloudMenu(),
+              testing::ElementsAre(u"Move tab to Test computer"));
+  ChooseInCloudMenu();
+  CloudTabHelper* helper = Helper();
+  ASSERT_TRUE(helper);
+  EXPECT_THAT(CloudMenu(),
+              testing::ElementsAre(u"Cancel move to Test computer"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return helper->showing_cloud(); }));
+  Drawn();
+  ASSERT_TRUE(TitleIs(u"Waiting"));
+  EXPECT_EQ(id, helper->machine_id());
+  EXPECT_EQ(page, contents()->GetVisibleURL());
+  EXPECT_EQ(id, contents()->GetController().GetLastCommittedEntry()->GetURL()
+                    .query());
+  EXPECT_TRUE(CloudTabHelper::RunsOnOwnComputer(contents()));
+  EXPECT_EQ(" - on Test computer", helper->AccessibleSuffix());
+  ASSERT_EQ(1u, Bindings().size());
+  EXPECT_EQ(id, *Bindings().begin()->second.GetDict().FindString("machineId"));
+
+  EXPECT_EQ(u"Test computer", Chip()->text_for_testing());
+  EXPECT_EQ(u"This tab is running on Test computer",
+            Chip()->tooltip_for_testing());
+  Chip()->OnClicked();
+  ASSERT_TRUE(Chip()->bubble_for_testing());
+  EXPECT_EQ(u"Test computer", Chip()
+                                  ->bubble_for_testing()
+                                  ->widget_delegate()
+                                  ->GetWindowTitle());
+  Chip()->bubble_for_testing()->CloseNow();
+
+  EXPECT_THAT(CloudMenu(),
+              testing::ElementsAre(u"Bring tab back to this computer"));
+  ChooseInCloudMenu();
+  ASSERT_TRUE(base::test::RunUntil([&] { return !helper->showing_cloud(); }));
+  ASSERT_TRUE(content::WaitForLoadStop(contents()));
+  EXPECT_EQ(page, contents()->GetLastCommittedURL());
+  EXPECT_FALSE(CloudTabHelper::RunsOnOwnComputer(contents()));
+  EXPECT_TRUE(Chip()->text_for_testing().empty());
+  // A tab on a person's own computer is no use of the cloud.
+  EXPECT_THAT(sink.events, testing::Not(testing::Contains(
+                               analytics::Event::kTabMovedToCloud)));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineProgramTest, OpensAnAddressTypedForThatComputer) {
+  const std::string id = PairWithProgram();
+  ASSERT_EQ("", MoveTo(id));
+  Drawn();
+  ASSERT_TRUE(TitleIs(u"Waiting"));
+  // Without the test switch a local address cannot be moved; the tab that is
+  // there already opens it there.
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch(
+      "cloudchromium-launcher-origin-for-testing");
+  const GURL local = embedded_test_server()->GetURL("/opener");
+  EXPECT_FALSE(
+      CloudTabHelper::CanMove(browser()->GetProfile(), local, id));
+  contents()->GetController().LoadURL(local, content::Referrer(),
+                                      ui::PAGE_TRANSITION_TYPED,
+                                      std::string());
+  ASSERT_TRUE(TitleIs(u"Opener"));
+  // Not loaded here: the tab still shows the computer's page.
+  EXPECT_TRUE(Helper()->showing_cloud());
+  EXPECT_EQ(local, contents()->GetVisibleURL());
+}
+
+IN_PROC_BROWSER_TEST_F(MachineProgramTest, APageItOpensIsOnTheSameComputer) {
+  WithoutCloudBrowsing();
+  const std::string id = PairWithProgram();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/opener")));
+  ChooseInCloudMenu();
+  CloudTabHelper* helper = Helper();
+  ASSERT_TRUE(base::test::RunUntil([&] { return helper->showing_cloud(); }));
+  Drawn();
+  ASSERT_TRUE(TitleIs(u"Opener"));
+  TabStripModel* strip = browser()->tab_strip_model();
+  ClickThePage();
+  ASSERT_TRUE(base::test::RunUntil([&] { return strip->count() == 2; }));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return Helper() && Helper()->showing_cloud() && !Helper()->page_id().empty();
+  }));
+  EXPECT_EQ(id, Helper()->machine_id());
+  EXPECT_NE(helper->page_id(), Helper()->page_id());
+  ASSERT_TRUE(TitleIs(u"Waiting"));
+}
+
+// Neither the Cloud browsing setting nor the account is an own computer's.
+IN_PROC_BROWSER_TEST_F(MachineProgramTest, StaysWhenTheCloudIsNoLongerUsed) {
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetBoolean(prefs::kCloudChromeBrowsingEnabled, true);
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch(
+      switches::kEnableCloudBrowsing);
+  const std::string id = PairWithProgram();
+  ASSERT_EQ("", MoveTo(id));
+  Drawn();
+  ASSERT_TRUE(TitleIs(u"Waiting"));
+  const std::string own = Helper()->cloud_tab_id();
+  const auto add_hosted = [&] {
+    ScopedDictPrefUpdate(prefs, CloudTabService::kBindingsPref)
+        ->Set("hosted", base::DictValue()
+                            .Set("spaceId", "space")
+                            .Set("pageId", "page")
+                            .Set("lastUrl", "https://example.test/")
+                            .Set("lastSeen", 0.0));
+  };
+
+  prefs->SetBoolean(prefs::kCloudChromeBrowsingEnabled, false);
+  EXPECT_FALSE(Helper()->lost());
+  EXPECT_TRUE(Helper()->showing_cloud());
+
+  add_hosted();
+  TabService()->set_account_for_testing("another");
+  TabService()->OnCloudAccountChanged();
+  EXPECT_FALSE(Bindings().contains("hosted"));
+  EXPECT_TRUE(Bindings().contains(own));
+  EXPECT_FALSE(Helper()->lost());
+  ForgetThePicture();
+  ClickThePage();
+  ASSERT_TRUE(TitleIs(u"clicked"));
+  Drawn();
+}
+
+IN_PROC_BROWSER_TEST_F(MachineProgramTest, AReopenedTabGoesBackToItsComputer) {
+  WithoutCloudBrowsing();
+  const std::string id = PairWithProgram();
+  registry()->Rename(id, "Test computer");
+  ASSERT_EQ("", MoveTo(id));
+  Drawn();
+  CloseAndReopen();
+  EXPECT_EQ(id, Helper()->machine_id());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return CardButtons().starts_with("Continue on Test computer|"); }))
+      << CardButtons();
+  EXPECT_EQ(CloudTabHelper::State::kRestored, Helper()->state());
+  Helper()->Resume();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !Helper()->lost() && !Helper()->page_id().empty() &&
+           CardButtons().empty();
+  }));
+  Drawn();
+  ASSERT_TRUE(TitleIs(u"Waiting"));
+  EXPECT_EQ(id, *Bindings().begin()->second.GetDict().FindString("machineId"));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineProgramTest, ARemovedComputersTabsOpenHere) {
+  WithoutCloudBrowsing();
+  const std::string id = PairWithProgram();
+  const GURL page = embedded_test_server()->GetURL("/click");
+  ASSERT_EQ("", MoveTo(id));
+  Drawn();
+  base::test::TestFuture<bool> told;
+  registry()->Remove(id, told.GetCallback());
+  // At once, whatever the computer answers.
+  EXPECT_TRUE(Helper()->lost());
+  EXPECT_TRUE(Bindings().empty());
+  EXPECT_TRUE(told.Get());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return CardButtons() == "Open on This Computer"; }))
+      << CardButtons();
+  EXPECT_EQ("That computer was removed from this browser.",
+            Part("document.querySelector('#card-text').textContent"));
+  EXPECT_EQ(u"Removed computer", Chip()->text_for_testing());
+  EXPECT_EQ(" - on a removed computer", Helper()->AccessibleSuffix());
+  Chip()->OnClicked();
+  ASSERT_TRUE(Chip()->bubble_for_testing());
+  EXPECT_EQ(u"Open on This Computer",
+            Chip()
+                ->bubble_for_testing()
+                ->widget_delegate()
+                ->AsDialogDelegate()
+                ->GetDialogButtonLabel(ui::mojom::DialogButton::kOk));
+  Chip()->bubble_for_testing()->CloseNow();
+
+  // Closed and opened again it says the same, and can only come here.
+  CloseAndReopen();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return Helper()->lost() &&
+                   CardButtons() == "Open on This Computer"; }))
+      << CardButtons();
+  EXPECT_THAT(CloudMenu(),
+              testing::ElementsAre(u"Bring tab back to this computer"));
+  ChooseInCloudMenu();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !Helper()->showing_cloud(); }));
+  ASSERT_TRUE(content::WaitForLoadStop(contents()));
+  EXPECT_EQ(page, contents()->GetLastCommittedURL());
+}
+
+// ---------------------------------------------------------------------------
+// chrome://settings/machines.
+
+constexpr char kMachinesURL[] = "chrome://settings/machines";
+
+// The shadow root of the Machines page, or nothing.
+constexpr char kPageRoot[] =
+    "document.querySelector('settings-ui')?.shadowRoot"
+    ".querySelector('settings-main')?.shadowRoot"
+    ".querySelector('settings-machines-page')?.shadowRoot";
+
+// Waits until `condition`, about `root`, holds on the Machines page. Gives up
+// with what the page says.
+[[nodiscard]] bool WaitOnPage(content::WebContents* tab,
+                              const std::string& condition) {
+  const std::string said =
+      content::EvalJs(tab, base::StrCat({R"(new Promise(resolve => {
+        const until = Date.now() + 20000;
+        const check = () => {
+          const root = )",
+                                         kPageRoot, R"(;
+          let holds = false;
+          try {
+            holds = !!root && !!()",
+                                         condition, R"();
+          } catch (e) {}
+          if (holds) {
+            resolve('');
+          } else if (Date.now() > until) {
+            resolve(root ? [...root.querySelectorAll('settings-section')]
+                               .map(s => s.textContent.replace(/\s+/g, ' '))
+                               .join(' | ')
+                         : 'No page.');
+          } else {
+            setTimeout(check, 50);
+          }
+        };
+        check();
+      }))"}))
+          .ExtractString();
+  EXPECT_EQ("", said) << condition;
+  return said.empty();
+}
+
+// The words of the part `selector`, on one line, or "-" without it.
+std::string TextOnPage(content::WebContents* tab, const std::string& selector) {
+  return content::EvalJs(
+             tab, base::StrCat({"(() => { const part = (", kPageRoot,
+                                ").querySelector(",
+                                base::GetQuotedJSONString(selector),
+                                "); return part ? part.textContent.replace("
+                                "/\\s+/g, ' ').trim() : '-'; })()"}))
+      .ExtractString();
+}
+
+[[nodiscard]] bool WaitForText(content::WebContents* tab,
+                               const std::string& selector,
+                               const std::string& words) {
+  return WaitOnPage(
+      tab, base::StrCat({"root.querySelector(",
+                         base::GetQuotedJSONString(selector),
+                         ")?.textContent.replace(/\\s+/g, ' ').includes(",
+                         base::GetQuotedJSONString(words), ")"}));
+}
+
+// Clicks the part `selector` once it is there.
+void ClickOnPage(content::WebContents* tab, const std::string& selector) {
+  const std::string part = base::StrCat(
+      {"root.querySelector(", base::GetQuotedJSONString(selector), ")"});
+  ASSERT_TRUE(WaitOnPage(tab, base::StrCat({part, " && !", part,
+                                            ".disabled"})))
+      << selector;
+  ASSERT_TRUE(content::ExecJs(
+      tab, base::StrCat({"(", kPageRoot, ").querySelector(",
+                         base::GetQuotedJSONString(selector), ").click()"})));
+}
+
+void TypeOnPage(content::WebContents* tab,
+                const std::string& selector,
+                const std::string& words) {
+  ASSERT_TRUE(WaitOnPage(
+      tab, base::StrCat({"root.querySelector(",
+                         base::GetQuotedJSONString(selector), ")"})))
+      << selector;
+  ASSERT_TRUE(content::ExecJs(
+      tab, base::StrCat({"(async () => { const input = (", kPageRoot,
+                         ").querySelector(",
+                         base::GetQuotedJSONString(selector),
+                         "); input.value = ",
+                         base::GetQuotedJSONString(words),
+                         "; await input.updateComplete; })()"})));
+}
+
+// Presses the left mouse button on the part `selector`, where it is on screen.
+void PressOnPage(content::WebContents* tab, const std::string& selector) {
+  const std::string part = base::StrCat(
+      {"root.querySelector(", base::GetQuotedJSONString(selector), ")"});
+  ASSERT_TRUE(WaitOnPage(tab, base::StrCat({part, " && !", part,
+                                            ".disabled"})))
+      << selector;
+  const base::ListValue at =
+      content::EvalJs(
+          tab, base::StrCat({R"((async () => {
+            const part = ()",
+                             kPageRoot, ").querySelector(",
+                             base::GetQuotedJSONString(selector), R"();
+            part.scrollIntoView({block: 'center'});
+            for (let i = 0; i < 3; ++i) {
+              await new Promise(resolve => requestAnimationFrame(resolve));
+            }
+            const box = part.getBoundingClientRect();
+            return [Math.round(box.x + box.width / 2),
+                    Math.round(box.y + box.height / 2)];
+          })())"}))
+          .TakeValue()
+          .TakeList();
+  ASSERT_EQ(2u, at.size());
+  content::WaitForCopyableViewInWebContents(tab);
+  content::SimulateMouseClickAt(tab, 0, blink::WebMouseEvent::Button::kLeft,
+                                gfx::Point(at[0].GetInt(), at[1].GetInt()));
+}
+
+// Whether the side menu of Settings offers the Machines page.
+bool MenuOffersMachines(content::WebContents* tab) {
+  return content::EvalJs(tab, R"(new Promise(resolve => {
+        const check = () => {
+          const item = document.querySelector('settings-ui')?.shadowRoot
+              .querySelector('settings-menu')?.shadowRoot
+              .querySelector('#machines');
+          item ? resolve(!item.hidden) : setTimeout(check, 50);
+        };
+        check();
+      }))")
+      .ExtractBool();
+}
+
+// All of it as a person does it, with the mouse, the keyboard and the menu that
+// a right click opens: add the computer by its link, move a tab, type, go on
+// after the service there restarted, and remove the computer.
+IN_PROC_BROWSER_TEST_F(MachineProgramTest, AsAPersonDoesIt) {
+  WithoutCloudBrowsing();
+  const std::string link = machine_.Link();
+  const std::optional<PairingLink> parsed = ParsePairingLink(link);
+  ASSERT_TRUE(parsed);
+  machine_ports_.insert(parsed->port);
+  const std::string id = parsed->machine_id;
+
+  // Adds it. The dialog's field has the focus, so the link is just pasted.
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kMachinesURL)));
+  contents()->Focus();
+  PressOnPage(contents(), "#machinesAdd");
+  ASSERT_TRUE(WaitOnPage(contents(),
+                         "root.activeElement?.id === 'machineLink'"));
+  {
+    ui::ScopedClipboardWriter clipboard(ui::ClipboardBuffer::kCopyPaste);
+    clipboard.WriteText(base::UTF8ToUTF16(link));
+  }
+  contents()->Paste();
+  ASSERT_TRUE(WaitOnPage(contents(),
+                         "root.querySelector('#machineLink').value !== ''"));
+  PressOnPage(contents(), "#machinesContinue");
+  ASSERT_TRUE(WaitForText(contents(), "#machinesOffer", "127.0.0.1"));
+  EXPECT_TRUE(registry()->List().empty());
+  PressOnPage(contents(), "#machinesPair");
+  ASSERT_TRUE(WaitOnPage(contents(),
+                         "root.querySelector('.computer[data-state="
+                         "connected]')"));
+  ASSERT_EQ(1u, registry()->List().size());
+  const std::u16string name = base::UTF8ToUTF16(registry()->List()[0].name);
+
+  // Moves a tab by its menu.
+  const GURL page = embedded_test_server()->GetURL("/form");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
+  RightClickTheTab();
+  PickInOpenMenu(base::StrCat({u"Move tab to ", name}));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return Helper() && Helper()->showing_cloud(); }));
+  EXPECT_EQ(id, Helper()->machine_id());
+  Drawn();
+  ASSERT_TRUE(TitleIs(u"Form"));
+  EXPECT_EQ(name, Chip()->text_for_testing());
+
+  // Types.
+  ClickThePage();
+  PressKey('h', ui::DomCode::US_H, ui::VKEY_H);
+  PressKey('i', ui::DomCode::US_I, ui::VKEY_I);
+  ASSERT_TRUE(TitleIs(u"typed hi"));
+
+  // The service there restarts. The page is loaded again and takes keys.
+  {
+    base::ScopedAllowBlockingForTesting blocking;
+    base::ScopedAllowBaseSyncPrimitivesForTesting waiting;
+    machine_.Stop();
+  }
+  ForgetThePicture();
+  machine_.Start();
+  ASSERT_TRUE(TitleIs(u"Form"));
+  EXPECT_TRUE(Helper()->showing_cloud());
+  EXPECT_FALSE(Helper()->lost());
+  Drawn();
+  ClickThePage();
+  PressKey('y', ui::DomCode::US_Y, ui::VKEY_Y);
+  PressKey('o', ui::DomCode::US_O, ui::VKEY_O);
+  ASSERT_TRUE(TitleIs(u"typed yo"));
+
+  // Removes the computer.
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL(kMachinesURL), WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  PressOnPage(contents(), ".computer .remove");
+  PressOnPage(contents(), "#machinesRemoveConfirm");
+  ASSERT_TRUE(WaitOnPage(contents(), "root.querySelector('#machinesNone')"));
+  EXPECT_TRUE(registry()->List().empty());
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return machine_.Run({"devices"}).find("No browser is paired") !=
+           std::string::npos;
+  }));
+  EXPECT_EQ("-", TextOnPage(contents(), "#machinesNotTold"));
+
+  // Its tab says so and comes back by its menu.
+  browser()->tab_strip_model()->ActivateTabAt(0);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return CardButtons() == "Open on This Computer"; }));
+  RightClickTheTab();
+  PickInOpenMenu(u"Bring tab back to this computer");
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return !Helper()->showing_cloud(); }));
+  ASSERT_TRUE(content::WaitForLoadStop(contents()));
+  EXPECT_EQ(page, contents()->GetLastCommittedURL());
+  EXPECT_FALSE(CloudTabHelper::RunsOnOwnComputer(contents()));
+}
+
+class MachineSettingsTest : public MachineFakeTest {
+ protected:
+  void OpenPage() {
+    ASSERT_TRUE(
+        ui_test_utils::NavigateToURL(browser(), GURL(kMachinesURL)));
+    ASSERT_TRUE(WaitOnPage(contents(), "root.querySelector('#machinesAdd')"));
+  }
+  [[nodiscard]] bool Wait(const std::string& condition) {
+    return WaitOnPage(contents(), condition);
+  }
+  [[nodiscard]] bool Says(const std::string& selector,
+                          const std::string& words) {
+    return WaitForText(contents(), selector, words);
+  }
+  std::string Read(const std::string& selector) {
+    return TextOnPage(contents(), selector);
+  }
+  void Click(const std::string& selector) {
+    ClickOnPage(contents(), selector);
+  }
+  void Type(const std::string& selector, const std::string& words) {
+    TypeOnPage(contents(), selector, words);
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(MachineSettingsTest, AddsAComputerByItsLink) {
+  WithoutCloudBrowsing();
+  OpenPage();
+  EXPECT_TRUE(MenuOffersMachines(contents()));
+  EXPECT_TRUE(Says("#machinesNone", "No computer added yet."));
+  EXPECT_TRUE(
+      Says("#machinesCloud", "Optional. Hosted by us, needs approval"));
+
+  Click("#machinesAdd");
+  Type("#machineLink", fake_.Link());
+  // Not saved for filling in again.
+  ASSERT_TRUE(Wait(
+      "root.querySelector('#machineLink').type === 'text' && "
+      "root.querySelector('#machineLink').inputElement.autocomplete === "
+      "'off'"));
+  Click("#machinesContinue");
+  ASSERT_TRUE(Says("#machinesOffer", "Fake machine \u00b7 127.0.0.1"));
+  // Nothing is paired before the person says so.
+  EXPECT_EQ(0, fake_.Count("/pair/redeem"));
+  EXPECT_EQ("-", Read("#machinesOfferId"));
+  EXPECT_EQ("Not mine", Read("#machinesAddCancel"));
+
+  Click("#machinesPair");
+  ASSERT_TRUE(Wait(
+      "root.querySelector('.computer[data-state=connected]') && "
+      "!root.querySelector('#machinesAddDialog')"));
+  EXPECT_EQ(1u, registry()->List().size());
+  EXPECT_EQ("Connected \u00b7 127.0.0.1", Read(".computer .status"));
+  EXPECT_TRUE(Says("#machinesAdded", "Fake machine is added."));
+  EXPECT_EQ("-", Read("#machinesNone"));
+
+  // The hosted computer is set up on the Labs page.
+  Click("#machinesCloudSetUp");
+  EXPECT_TRUE(Wait("location.pathname === '/labs'"));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineSettingsTest, AddsByAddressAndCodeOrNotAtAll) {
+  OpenPage();
+  EXPECT_TRUE(Says("#machinesCloud", "Cloud browsing is on for this profile."));
+  Click("#machinesAdd");
+  Click("#machinesTyped");
+  Type("#machineAddress",
+       base::StrCat({"127.0.0.1:", base::NumberToString(fake_.port())}));
+  Type("#machineCode", "K7QM-4XPD");
+  Click("#machinesContinue");
+  // Without the link there is a number to compare.
+  ASSERT_TRUE(Says("#machinesOfferId", fake_.id().substr(0, 8)));
+  Click("#machinesAddCancel");
+  ASSERT_TRUE(Wait("!root.querySelector('#machinesAddDialog')"));
+  EXPECT_TRUE(registry()->List().empty());
+  EXPECT_EQ(0, fake_.Count("/pair/redeem"));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineSettingsTest, SaysWhyItCouldNotAdd) {
+  OpenPage();
+  Click("#machinesAdd");
+  Type("#machineLink", "not a link");
+  Click("#machinesContinue");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesAddError')"));
+  EXPECT_NE("", Read("#machinesAddError"));
+  // Another computer than the one the link is from.
+  Type("#machineLink", fake_.Link(std::string(43, 'A')));
+  Click("#machinesContinue");
+  EXPECT_TRUE(
+      Says("#machinesAddError", "This is not the computer the link is from."));
+  EXPECT_TRUE(registry()->List().empty());
+}
+
+IN_PROC_BROWSER_TEST_F(MachineSettingsTest, KeepsTheLinkUntilTheComputerAnswers) {
+  OpenPage();
+  const std::string link = fake_.Link();
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    fake_.Stop();
+  }
+  Click("#machinesAdd");
+  Type("#machineLink", link);
+  EXPECT_EQ("Continue", Read("#machinesContinue"));
+  Click("#machinesContinue");
+  ASSERT_TRUE(Says("#machinesAddError", "is not answering"));
+  EXPECT_TRUE(Wait(base::StrCat({"root.querySelector('#machineLink').value === ",
+                                 base::GetQuotedJSONString(link)})));
+  EXPECT_EQ("Try again", Read("#machinesContinue"));
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    ASSERT_TRUE(fake_.Start(fake_port_));
+  }
+  Click("#machinesContinue");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesOffer')"));
+
+  // What can be tried again with the same code.
+  fake_.Set([](FakeMachineServer& fake) {
+    fake.redeem_refusal = "RATE_LIMITED";
+  });
+  Click("#machinesPair");
+  ASSERT_TRUE(Says("#machinesAddError", "Try again in a minute."));
+  EXPECT_EQ("Try again", Read("#machinesPair"));
+  EXPECT_EQ("-", Read("#machinesNewLink"));
+
+  // What cannot.
+  fake_.Set([](FakeMachineServer& fake) {
+    fake.redeem_refusal = "PAIRING_CODE_INVALID";
+  });
+  Click("#machinesPair");
+  ASSERT_TRUE(Says("#machinesAddError", "This link has expired."));
+  ASSERT_TRUE(Wait("!root.querySelector('#machinesPair')"));
+  EXPECT_EQ("Paste a new link", Read("#machinesNewLink"));
+  EXPECT_EQ("Cancel", Read("#machinesAddCancel"));
+  Click("#machinesNewLink");
+  EXPECT_TRUE(Wait("root.querySelector('#machineLink')?.value === '' && "
+                   "!root.querySelector('#machinesAddError')"));
+  EXPECT_TRUE(registry()->List().empty());
+}
+
+IN_PROC_BROWSER_TEST_F(MachineSettingsTest, SaysHowEachComputerIs) {
+  ASSERT_EQ("", Pair(fake_.Link()));
+  OpenPage();
+  ASSERT_TRUE(Wait("root.querySelector('.computer[data-state=connected]')"));
+  // What is said about it uses the name it has now.
+  registry()->Rename(fake_.id(), "Studio Linux");
+
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    fake_.Stop();
+  }
+  ASSERT_TRUE(content::ExecJs(contents(), "chrome.send('cloudMachinesCheck')"));
+  ASSERT_TRUE(Wait("root.querySelector('.computer[data-state=offline]')"));
+  EXPECT_EQ("Asleep or offline \u00b7 127.0.0.1", Read(".computer .status"));
+  EXPECT_TRUE(Says(".computer .detail", "Studio Linux is not answering."));
+
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    ASSERT_TRUE(fake_.Start(fake_port_));
+  }
+  fake_.Set([](FakeMachineServer& fake) {
+    fake.tokens.clear();
+    fake.removed = true;
+  });
+  ASSERT_TRUE(content::ExecJs(contents(), "chrome.send('cloudMachinesCheck')"));
+  ASSERT_TRUE(Wait("root.querySelector('.computer[data-state=removed]')"));
+  EXPECT_TRUE(Says(".computer .detail", "no longer accepts this browser."));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineSettingsTest, RenamesAndRemoves) {
+  ASSERT_EQ("", Pair(fake_.Link()));
+  OpenPage();
+  Click(".computer .rename");
+  Type("#machineName", "Studio <Linux>");
+  Click("#machinesRenameSave");
+  ASSERT_TRUE(Says(".computer .name", "Studio"));
+  ASSERT_EQ(1u, registry()->List().size());
+  EXPECT_EQ(registry()->List()[0].name, Read(".computer .name"));
+
+  Click(".computer .remove");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesRemoveDialog')"));
+  EXPECT_TRUE(Says("#machinesRemoveDialog [slot=body]",
+                   "Tabs that run there stay here and can be opened on this "
+                   "computer."));
+  EXPECT_EQ(1u, registry()->List().size());
+  Click("#machinesRemoveConfirm");
+  ASSERT_TRUE(Wait("!root.querySelector('.computer')"));
+  EXPECT_TRUE(registry()->List().empty());
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return fake_.Count("/pair/leave") == 1; }));
+  EXPECT_EQ("-", Read("#machinesNotTold"));
+
+  // One that cannot be told: what to do there.
+  ASSERT_EQ("", Pair(fake_.Link()));
+  ASSERT_TRUE(Wait("root.querySelector('.computer')"));
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    fake_.Stop();
+  }
+  Click(".computer .remove");
+  Click("#machinesRemoveConfirm");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesNotTold')"));
+  // The way of a computer that was set up in Settings first.
+  EXPECT_TRUE(Says("#machinesNotTold",
+                   "open Settings > Machines and remove it there, or run "
+                   "cloudchromium devices and then cloudchromium remove"));
+  EXPECT_TRUE(registry()->List().empty());
+}
+
+IN_PROC_BROWSER_TEST_F(MachineSettingsTest, IsNotThereInAGuestWindow) {
+  ASSERT_EQ("", Pair(fake_.Link()));
+  EXPECT_FALSE(cloud_tabs::MayUseOwnMachines(
+      browser()->GetProfile()->GetPrimaryOTRProfile(true)));
+  BrowserWindowInterface* guest = CreateGuestBrowser();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(guest, GURL(kMachinesURL)));
+  content::WebContents* tab =
+      guest->GetTabStripModel()->GetActiveWebContents();
+  EXPECT_FALSE(MenuOffersMachines(tab));
+  EXPECT_TRUE(content::EvalJs(tab, base::StrCat({"!(", kPageRoot, ")"}))
+                  .ExtractBool());
+}
+
+IN_PROC_BROWSER_TEST_F(MachineSettingsTest, TheStatusPageListsEachComputer) {
+  WithoutCloudBrowsing();
+  ASSERT_EQ("", Pair(fake_.Link()));
+  const auto row = [&] {
+    return content::EvalJs(contents(), R"(new Promise(resolve => {
+          const check = () => {
+            const row = document.querySelector(
+                'li[data-label="Computer: Fake machine"]');
+            document.body.dataset.ready === 'true' && row
+                ? resolve(row.dataset.state + '|' + row.dataset.detail + '|' +
+                          document.querySelector('li').dataset.reason)
+                : setTimeout(check, 50);
+          };
+          check();
+        }))")
+        .ExtractString();
+  };
+  ASSERT_TRUE(
+      ui_test_utils::NavigateToURL(browser(), GURL(kCloudChromeStatusURL)));
+  EXPECT_THAT(row(),
+              testing::StartsWith("pass|Connected \u00b7 127.0.0.1|"));
+  EXPECT_THAT(row(), testing::HasSubstr("Your own computers do not need it."));
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    fake_.Stop();
+  }
+  ASSERT_TRUE(content::ExecJs(contents(),
+                              "document.querySelector('#refresh').click()"));
+  EXPECT_THAT(row(),
+              testing::StartsWith("fail|Asleep or offline \u00b7 127.0.0.1|"));
+}
+
+#if BUILDFLAG(IS_LINUX)
+
+// "Let my other browsers use this computer", with a program that only says
+// what the real one would: no system service is touched.
+class MachineHostSettingsTest : public MachineSettingsTest {
+ protected:
+  void SetUpOnMainThread() override {
+    MachineSettingsTest::SetUpOnMainThread();
+    base::ScopedAllowBlockingForTesting allow;
+    ASSERT_TRUE(directory_.CreateUniqueTempDir());
+    const base::FilePath program = Path("program");
+    std::string script = R"sh(#!/bin/sh
+d="$FAKE_DIR"
+link="cloudchromium-pair:127.0.0.1:7843#K7QM4XPD.@ID@"
+show() {
+  echo 'Pairing with This box'
+  trap 'echo > "$d/withdrawn"; exit 130' TERM
+  echo "Link   $link"
+  echo 'Code   K7QM-4XPD'
+  echo 'Works once. Expires in 4 minutes.'
+  n=0
+  while [ ! -f "$d/use" ] && [ $n -lt 600 ]; do
+    if [ -f "$d/expire" ]; then
+      rm "$d/expire"
+      echo 'The code expired. Run `cloudchromium pair` for a new one.'
+      exit 1
+    fi
+    sleep 0.1
+    n=$((n+1))
+  done
+  rm -f "$d/use"
+  echo > "$d/paired"
+  echo 'Paired: Work laptop (me@example.test)'
+}
+echo "$*" >> "$d/calls"
+case "$1" in
+  status)
+    if [ -f "$d/on" ]; then
+      echo '{"running":true,"name":"This box","address":"100.101.102.103","checks":[{"ok":true,"text":"Fine"}]}'
+    else
+      echo '{"running":false}'
+    fi ;;
+  devices)
+    if [ -f "$d/paired" ]; then
+      echo '[{"id":"dev-1","name":"Work laptop","login":"me@example.test","pairedAtMs":1000,"lastUsedAtMs":2000}]'
+    else
+      echo '[]'
+    fi ;;
+  setup)
+    if [ -f "$d/broken" ]; then
+      echo '  FIX   Tailscale is not running.'
+      echo '          Run: sudo tailscale up'
+      exit 1
+    fi
+    echo '  ok    Tailscale is on'
+    # Said when found, and again at the end.
+    linger() {
+      if [ -f "$d/nolinger" ]; then
+        echo '  FIX   This system did not allow lingering. Run:'
+        echo '          sudo loginctl enable-linger me'
+      fi
+    }
+    linger
+    while [ -f "$d/slow" ]; do sleep 0.1; done
+    echo > "$d/on"
+    linger
+    show ;;
+  pair) show ;;
+  disable) rm -f "$d/on" ;;
+  remove) rm -f "$d/paired" ;;
+esac
+)sh";
+    base::ReplaceSubstringsAfterOffset(&script, 0, "@ID@",
+                                       std::string(43, 'A'));
+    ASSERT_TRUE(base::WriteFile(program, script));
+    ASSERT_TRUE(base::SetPosixFilePermissions(program, 0700));
+    MachineHost::SetProgramForTesting(
+        program, {{"PATH", "/usr/bin:/bin"},
+                  {"FAKE_DIR", directory_.GetPath().value()}});
+  }
+
+  base::FilePath Path(const char* name) {
+    return directory_.GetPath().AppendASCII(name);
+  }
+  void Mark(const char* name) {
+    base::ScopedAllowBlockingForTesting allow;
+    ASSERT_TRUE(base::WriteFile(Path(name), ""));
+  }
+  void Unmark(const char* name) {
+    base::ScopedAllowBlockingForTesting allow;
+    ASSERT_TRUE(base::DeleteFile(Path(name)));
+  }
+  bool Marked(const char* name) {
+    base::ScopedAllowBlockingForTesting allow;
+    return base::PathExists(Path(name));
+  }
+  std::string Calls() {
+    base::ScopedAllowBlockingForTesting allow;
+    std::string calls;
+    base::ReadFileToString(Path("calls"), &calls);
+    return calls;
+  }
+
+  base::ScopedTempDir directory_;
+};
+
+IN_PROC_BROWSER_TEST_F(MachineHostSettingsTest, TurnsThisComputerOnAndOff) {
+  OpenPage();
+  ASSERT_TRUE(Says("#machinesHostState", "Off"));
+  EXPECT_TRUE(Says("#machinesHostWarning",
+                   "A paired browser has your full trust."));
+  EXPECT_EQ("-", Read("#machinesHostAddBrowser"));
+
+  // What cannot be done is said in the program's words.
+  Mark("broken");
+  Click("#machinesHostTurnOn");
+  ASSERT_TRUE(Says("#machinesHostProblems", "Tailscale is not running."));
+  EXPECT_TRUE(Says("#machinesHostProblems", "Run: sudo tailscale up"));
+  Unmark("broken");
+
+  Click("#machinesHostTurnOn");
+  ASSERT_TRUE(Says("#machinesHostLink",
+                   "cloudchromium-pair:127.0.0.1:7843#K7QM4XPD."));
+  // As long as the program says.
+  EXPECT_TRUE(Says("#machinesHostLinkHelp", "It works once, for 4 minutes."));
+  EXPECT_TRUE(Says("#machinesHostCode", "K7QM-4XPD"));
+  EXPECT_TRUE(Says("#machinesHostCode", "127.0.0.1:7843"));
+  EXPECT_TRUE(Says("#machinesHostCode", "AAAAAAAA"));
+  EXPECT_TRUE(Says("#machinesHostState",
+                   "On \u00b7 This box \u00b7 100.101.102.103"));
+  EXPECT_EQ("-", Read("#machinesHostProblems"));
+
+  Mark("use");
+  ASSERT_TRUE(
+      Says("#machinesHostPaired", "Paired: Work laptop (me@example.test)"));
+  ASSERT_TRUE(Says(".browser .name", "Work laptop"));
+  EXPECT_TRUE(Says(".browser", "me@example.test"));
+  EXPECT_EQ("-", Read("#machinesHostLink"));
+
+  Click(".browser .remove");
+  Click("#machinesRemoveBrowserConfirm");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesHostNoBrowsers')"));
+  EXPECT_THAT(Calls(), testing::HasSubstr("remove --id dev-1\n"));
+
+  Click("#machinesHostTurnOff");
+  ASSERT_TRUE(Says("#machinesHostState", "Off"));
+  // Never `uninstall`: it deletes the installed CloudChromium.
+  EXPECT_THAT(Calls(), testing::HasSubstr("disable\n"));
+  EXPECT_THAT(Calls(), testing::Not(testing::HasSubstr("uninstall")));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineHostSettingsTest, SaysEachProblemOnce) {
+  Mark("nolinger");
+  OpenPage();
+  Click("#machinesHostTurnOn");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesHostLink')"));
+  EXPECT_TRUE(
+      Wait("root.querySelector('#machinesHostProblems').textContent"
+           ".split('did not allow lingering').length === 2"));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineHostSettingsTest,
+                       SetupGoesOnWhenThePageIsLoadedAgain) {
+  Mark("slow");
+  OpenPage();
+  Click("#machinesHostTurnOn");
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return Calls().find("setup\n") != std::string::npos; }));
+  OpenPage();
+  ASSERT_TRUE(Says("#machinesHostState", "Turning on"));
+  Unmark("slow");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesHostLink')"));
+  EXPECT_FALSE(Marked("withdrawn"));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineHostSettingsTest, PointsToAddABrowserAfterACode) {
+  Mark("on");
+  OpenPage();
+  Click("#machinesHostAddBrowser");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesHostLink')"));
+  Mark("expire");
+  ASSERT_TRUE(Says("#machinesHostProblems",
+                   "The code expired. Choose Add a browser for a new one."));
+  EXPECT_EQ("-", Read("#machinesHostLink"));
+  EXPECT_TRUE(Wait("root.querySelector('#machinesHostAddBrowser')"));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineHostSettingsTest, ACodeEndsWithThePage) {
+  Mark("on");
+  OpenPage();
+  Click("#machinesHostAddBrowser");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesHostLink')"));
+  Click("#machinesHostCancel");
+  ASSERT_TRUE(Wait("!root.querySelector('#machinesHostLink')"));
+  EXPECT_TRUE(base::test::RunUntil([&] { return Marked("withdrawn"); }));
+  Unmark("withdrawn");
+
+  Click("#machinesHostAddBrowser");
+  ASSERT_TRUE(Wait("root.querySelector('#machinesHostLink')"));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
+  EXPECT_TRUE(base::test::RunUntil([&] { return Marked("withdrawn"); }));
+}
+
+IN_PROC_BROWSER_TEST_F(MachineHostSettingsTest, SaysWhenThePackageHasNoProgram) {
+  MachineHost::SetProgramForTesting(Path("missing"), {});
+  OpenPage();
+  EXPECT_TRUE(Says("#machinesHostNoProgram",
+                   "does not include the program"));
+  EXPECT_EQ("-", Read("#machinesHostTurnOn"));
+  // The other half of the page works without it.
+  EXPECT_TRUE(Wait("!root.querySelector('#machinesAdd').disabled"));
+}
+
+// The same page over the real program, without its setup, which would make a
+// system service.
+IN_PROC_BROWSER_TEST_F(MachineProgramTest, SettingsAddsAndRemovesABrowser) {
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return machine_.Run({"status", "--json"}).find("\"running\":true") !=
+           std::string::npos;
+  }));
+  MachineHost::SetProgramForTesting(machine_.program(),
+                                    machine_.Environment());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kMachinesURL)));
+  ClickOnPage(contents(), "#machinesHostAddBrowser");
+  ASSERT_TRUE(WaitOnPage(contents(), "root.querySelector('#machinesHostLink')"));
+  const std::string link = TextOnPage(contents(), "#machinesHostLink");
+  const std::optional<PairingLink> parsed = ParsePairingLink(link);
+  ASSERT_TRUE(parsed);
+  ASSERT_TRUE(WaitForText(contents(), "#machinesHostLinkHelp",
+                          "It works once, for 5 minutes."));
+  machine_ports_.insert(parsed->port);
+  ASSERT_EQ("", Pair(link));
+  ASSERT_TRUE(WaitForText(contents(), "#machinesHostPaired",
+                          "Paired: Test browser"));
+  ASSERT_TRUE(WaitForText(contents(), ".browser .name", "Test browser"));
+  // The computer it now uses is in the other half of the page.
+  ASSERT_TRUE(WaitOnPage(contents(),
+                         "root.querySelector('.computer[data-state="
+                         "connected]')"));
+
+  ClickOnPage(contents(), ".browser .remove");
+  ClickOnPage(contents(), "#machinesRemoveBrowserConfirm");
+  ASSERT_TRUE(WaitOnPage(contents(),
+                         "root.querySelector('#machinesHostNoBrowsers')"));
+  ASSERT_TRUE(content::ExecJs(contents(), "chrome.send('cloudMachinesCheck')"));
+  ASSERT_TRUE(WaitOnPage(contents(),
+                         "root.querySelector('.computer[data-state="
+                         "removed]')"));
+  EXPECT_THAT(machine_.Run({"devices", "--json"}), testing::HasSubstr("[]"));
+}
+
+#endif  // BUILDFLAG(IS_LINUX)
 
 }  // namespace
 }  // namespace cloud_chrome::machines

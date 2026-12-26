@@ -9,10 +9,12 @@
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/strings/strcat.h"
 #include "base/values.h"
 #include "chrome/browser/cloud_chrome/cloud_browsing.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_session.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_sessions.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_targets.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -28,10 +30,6 @@ namespace {
 
 // An unseen binding's page is closed after this long.
 constexpr base::TimeDelta kForgottenAfter = base::Hours(24);
-
-CloudSession* Hosted(Profile* profile) {
-  return CloudSessions::Get(kHostedMachineId, profile);
-}
 
 void ClosePage(Profile* profile,
                const std::string& machine_id,
@@ -63,12 +61,16 @@ CloudTabService::CloudTabService(Profile* profile) : profile_(profile) {
     subject_ = account->subject_id();
     account_.Observe(account);
   }
+  if (auto* registry = machines::MachineRegistry::Get()) {
+    registry_.Observe(registry);
+  }
 }
 
 CloudTabService::~CloudTabService() = default;
 
 void CloudTabService::Shutdown() {
   account_.Reset();
+  registry_.Reset();
   prefs_.RemoveAll();
   released_.clear();
   weak_factory_.InvalidateWeakPtrs();
@@ -78,18 +80,21 @@ base::WeakPtr<CloudTabService> CloudTabService::AsWeakPtr() {
   return weak_factory_.GetWeakPtr();
 }
 
-bool CloudTabService::CanMove(const GURL& url) const {
-  return CloudTabHelper::CanMove(profile_, url);
-}
-
 void CloudTabService::MoveTab(content::WebContents* contents,
                               CloudTabHelper::MoveCallback callback) {
-  if (!CanMove(contents->GetLastCommittedURL())) {
-    std::move(callback).Run("This page cannot be opened in the cloud.");
+  CloudTabHelper::CreateForWebContents(contents);
+  CloudTabHelper* helper = CloudTabHelper::FromWebContents(contents);
+  const std::string& machine_id = helper->machine_id();
+  if (!CloudTabHelper::CanMove(profile_, contents->GetLastCommittedURL(),
+                               machine_id)) {
+    const std::string name = MachineName(machine_id);
+    std::move(callback).Run(
+        name.empty()
+            ? "This page cannot be opened in the cloud."
+            : base::StrCat({"This page cannot be opened on ", name, "."}));
     return;
   }
-  CloudTabHelper::CreateForWebContents(contents);
-  CloudTabHelper::FromWebContents(contents)->Move(std::move(callback));
+  helper->Move(std::move(callback));
 }
 
 void CloudTabService::CancelMove(content::WebContents* contents) {
@@ -113,14 +118,17 @@ void CloudTabService::Remember(const std::string& id,
                                const CloudTabBinding& binding) {
   Claim(id, helper);
   released_.erase(id);
+  base::DictValue entry =
+      base::DictValue()
+          .Set("spaceId", binding.space_id)
+          .Set("pageId", binding.page_id)
+          .Set("lastUrl", binding.last_url.spec())
+          .Set("lastSeen", base::Time::Now().InSecondsFSinceUnixEpoch());
+  if (binding.machine_id != kHostedMachineId) {
+    entry.Set("machineId", binding.machine_id);
+  }
   ScopedDictPrefUpdate update(profile_->GetPrefs(), kBindingsPref);
-  update->Set(
-      id, base::DictValue()
-              .Set("spaceId", binding.space_id)
-              .Set("pageId", binding.page_id)
-              .Set("lastUrl", binding.last_url.spec())
-              .Set("lastSeen",
-                   base::Time::Now().InSecondsFSinceUnixEpoch()));
+  update->Set(id, std::move(entry));
 }
 
 std::optional<CloudTabBinding> CloudTabService::GetBinding(
@@ -133,7 +141,9 @@ std::optional<CloudTabBinding> CloudTabService::GetBinding(
   if (!space || !page || !url) {
     return std::nullopt;
   }
-  return CloudTabBinding{*space, *page, GURL(*url)};
+  const std::string* machine = entry->FindString("machineId");
+  return CloudTabBinding{*space, *page, GURL(*url),
+                         machine ? *machine : kHostedMachineId};
 }
 
 void CloudTabService::Release(const std::string& id, CloudTabHelper* helper) {
@@ -166,7 +176,7 @@ bool CloudTabService::TakeReleased(const std::string& id) {
 
 void CloudTabService::CloseReleased(const std::string& id) {
   if (std::optional<CloudTabBinding> binding = GetBinding(id)) {
-    ClosePage(profile_, kHostedMachineId, binding->page_id);
+    ClosePage(profile_, binding->machine_id, binding->page_id);
   }
   Forget(id);
 }
@@ -197,11 +207,22 @@ void CloudTabService::Sweep() {
     }
   }
   std::erase_if(owners_, [](const auto& owner) { return !owner.second; });
-  CloudSession* session = Hosted(profile_);
   for (const std::string& id : stale) {
-    std::optional<CloudTabBinding> binding = GetBinding(id);
-    if (binding && session && binding->space_id == session->space_id()) {
-      ClosePage(profile_, kHostedMachineId, binding->page_id);
+    // The computer and the Space: every computer names its Space alike.
+    if (std::optional<CloudTabBinding> binding = GetBinding(id)) {
+      // Null for a computer that is no longer paired.
+      CloudSession* session =
+          CloudSessions::Get(binding->machine_id, profile_);
+      if (session) {
+        // Not connected yet, so it cannot be told whether this is its page.
+        // Kept for a later sweep, or the page would stay open there.
+        if (session->space_id().empty()) {
+          continue;
+        }
+        if (binding->space_id == session->space_id()) {
+          session->ClosePage(binding->page_id);
+        }
+      }
     }
     Forget(id);
   }
@@ -212,7 +233,8 @@ void CloudTabService::OpenChild(base::WeakPtr<content::WebContents> opener,
                                 const std::string& page_id,
                                 const GURL& url,
                                 bool foreground) {
-  if (!opener || !opener->GetDelegate() || !IsCloudBrowsingEnabled(profile_)) {
+  if (!opener || !opener->GetDelegate() ||
+      !IsMachineAllowed(profile_, machine_id)) {
     ClosePage(profile_, machine_id, page_id);
     return;
   }
@@ -221,6 +243,8 @@ void CloudTabService::OpenChild(base::WeakPtr<content::WebContents> opener,
           content::WebContents::CreateParams(profile_));
   content::WebContents* child = contents.get();
   CloudTabHelper::CreateForWebContents(child);
+  // On the same computer as the page that opened it.
+  CloudTabHelper::FromWebContents(child)->set_machine_id(machine_id);
   const base::WeakPtr<content::WebContents> added = child->GetWeakPtr();
   opener->GetDelegate()->AddNewContents(
       opener.get(), std::move(contents), url,
@@ -232,8 +256,6 @@ void CloudTabService::OpenChild(base::WeakPtr<content::WebContents> opener,
     ClosePage(profile_, machine_id, page_id);
     return;
   }
-  // On the same computer as the page that opened it.
-  CloudTabHelper::FromWebContents(child)->set_machine_id(machine_id);
   CloudTabHelper::FromWebContents(child)->Adopt(page_id, url);
 }
 
@@ -245,28 +267,51 @@ void CloudTabService::OnCloudAccountChanged() {
   if (!changed) {
     return;
   }
-  // The other account has its own sandbox.
-  if (CloudSession* session = Hosted(profile_)) {
+  // The other account has its own sandbox. Own computers have no account.
+  if (CloudSession* session =
+          CloudSessions::Get(kHostedMachineId, profile_)) {
     session->Reset();
   }
-  released_.clear();
-  profile_->GetPrefs()->ClearPref(kBindingsPref);
-  DisconnectAll("The CloudChromium account changed.");
+  ForgetBindingsOf(kHostedMachineId);
+  DisconnectHosted("The CloudChromium account changed.");
 }
 
 void CloudTabService::OnCloudBrowsingChanged() {
   if (!IsCloudBrowsingEnabled(profile_)) {
-    DisconnectAll("Cloud browsing is turned off.");
+    DisconnectHosted("Cloud browsing is turned off.");
   }
 }
 
-void CloudTabService::DisconnectAll(const std::string& reason) {
+void CloudTabService::OnMachineRegistryDestroyed() {
+  registry_.Reset();
+}
+
+void CloudTabService::OnMachineRemoved(const std::string& id) {
+  // Its tabs hear of it themselves.
+  ForgetBindingsOf(id);
+}
+
+void CloudTabService::ForgetBindingsOf(const std::string& machine_id) {
+  std::vector<std::string> gone;
+  for (const auto [id, value] : profile_->GetPrefs()->GetDict(kBindingsPref)) {
+    const std::optional<CloudTabBinding> binding = GetBinding(id);
+    if (binding && binding->machine_id == machine_id) {
+      gone.push_back(id);
+    }
+  }
+  for (const std::string& id : gone) {
+    released_.erase(id);
+    ScopedDictPrefUpdate(profile_->GetPrefs(), kBindingsPref)->Remove(id);
+  }
+}
+
+void CloudTabService::DisconnectHosted(const std::string& reason) {
   std::vector<base::WeakPtr<CloudTabHelper>> helpers;
   for (auto& [id, helper] : owners_) {
     helpers.push_back(helper);
   }
   for (auto& helper : helpers) {
-    if (helper) {
+    if (helper && helper->machine_id() == kHostedMachineId) {
       helper->Disconnect(reason);
     }
   }

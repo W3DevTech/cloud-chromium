@@ -41,6 +41,7 @@ class CloudTabChip : public tabs::ContentsObservingTabFeature {
   void OnClicked();
 
   const std::u16string& text_for_testing() const { return text_; }
+  const std::u16string& tooltip_for_testing() const { return tooltip_; }
   views::Widget* dialog_for_testing() { return dialog_.get(); }
   views::Widget* bubble_for_testing() { return bubble_.get(); }
 
@@ -62,7 +63,10 @@ class CloudTabChip : public tabs::ContentsObservingTabFeature {
   const raw_ref<page_actions::PageActionController> page_actions_;
   base::CallbackListSubscription state_subscription_;
   std::u16string text_;
+  std::u16string tooltip_;
   bool failed_ = false;
+  // The move has taken a while, and the chip says so.
+  bool starting_ = false;
   base::OneShotTimer slow_start_;
   base::WeakPtr<views::Widget> dialog_;
   base::WeakPtr<views::Widget> bubble_;

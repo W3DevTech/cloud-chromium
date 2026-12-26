@@ -24,7 +24,6 @@ source_set("cloud_chrome_status") {
   ]
   public_deps = [
     ":mojo_bindings",
-    "//chrome/browser/cloud_chrome:cloud_browsing",
     "//chrome/browser/cloud_chrome:cloud_status",
     "//chrome/browser/ui/browser_window",
     "//content/public/browser",
@@ -32,6 +31,9 @@ source_set("cloud_chrome_status") {
   ]
   deps = [
     "//base",
+    "//chrome/browser/cloud_chrome:cloud_tabs",
+    "//chrome/browser/cloud_chrome:machines",
+    "//chrome/browser/cloud_chrome:spaces",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resources/cloud_chrome_status:resources",
     "//chrome/browser/ui/webui:webui_util",

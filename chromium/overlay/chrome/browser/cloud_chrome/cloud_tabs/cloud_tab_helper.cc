@@ -25,7 +25,10 @@
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_sessions.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_service_factory.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_targets.h"
+#include "chrome/browser/cloud_chrome/machines/machine_wire.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/common/webui_url_constants.h"
 #include "components/performance_manager/public/graph/page_node.h"
 #include "components/performance_manager/public/performance_manager.h"
 #include "content/public/browser/navigation_controller.h"
@@ -51,15 +54,20 @@ using cloud_tab::mojom::InputType;
 using cloud_tab::mojom::MouseButton;
 
 constexpr char kPausedText[] = "Paused. Click to continue";
-constexpr char kRestoredText[] = "This tab was running in the cloud.";
 #if BUILDFLAG(IS_MAC)
 constexpr char kNoDownloads[] =
     "Downloads are not available in cloud tabs yet. Bring the tab back to this "
     "Mac.";
+constexpr char kNoDownloadsThere[] =
+    "A file a page downloads on $1 is not saved there. Bring the tab back to "
+    "this Mac to download it.";
 #else
 constexpr char kNoDownloads[] =
     "Downloads are not available in cloud tabs yet. Bring the tab back to this "
     "computer.";
+constexpr char kNoDownloadsThere[] =
+    "A file a page downloads on $1 is not saved there. Bring the tab back to "
+    "this computer to download it.";
 #endif
 constexpr base::TimeDelta kNoticeTime = base::Seconds(8);
 // The longest text the worker takes in one event.
@@ -85,6 +93,26 @@ constexpr base::TimeDelta kMinPollInterval = base::Milliseconds(200);
 constexpr base::TimeDelta kShortPoll = base::Seconds(1);
 constexpr char kRemovedText[] =
     "That computer was removed from this browser.";
+constexpr char kBringBackNote[] =
+    "This address only works on that computer. Opening the tab here shows an "
+    "earlier page or a new tab instead.";
+
+// Whether `url` is the same place from another computer.
+bool MeansTheSameElsewhere(const GURL& url) {
+  // The test cloud runs on this computer and so do the test sites.
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+          "cloudchromium-launcher-origin-for-testing")) {
+    return true;
+  }
+  net::IPAddress address;
+  const bool literal = address.AssignFromIPLiteral(url.HostNoBracketsPiece());
+  return !net::IsLocalhost(url) &&
+         !base::EndsWith(url.host(), ".local",
+                         base::CompareCase::INSENSITIVE_ASCII) &&
+         !base::EndsWith(url.host(), ".local.",
+                         base::CompareCase::INSENSITIVE_ASCII) &&
+         (!literal || address.IsPubliclyRoutable());
+}
 
 std::vector<CloudEntry> ReadHistory(const base::DictValue& history) {
   std::vector<CloudEntry> result;
@@ -270,8 +298,11 @@ CloudTabHelper::Timing& CloudTabHelper::timing() {
 CloudTabHelper::CloudTabHelper(content::WebContents* contents)
     : content::WebContentsObserver(contents),
       content::WebContentsUserData<CloudTabHelper>(*contents),
-      profile_(
-          Profile::FromBrowserContext(contents->GetBrowserContext())) {}
+      profile_(Profile::FromBrowserContext(contents->GetBrowserContext())) {
+  if (machines::MachineRegistry* registry = machines::MachineRegistry::Get()) {
+    registry_.Observe(registry);
+  }
+}
 
 CloudTabHelper::~CloudTabHelper() {
   // Quitting closes nothing: the tabs come back with the next start.
@@ -287,28 +318,145 @@ CloudTabHelper::~CloudTabHelper() {
 }
 
 // static
-bool CloudTabHelper::CanMove(Profile* profile, const GURL& url) {
-  if (!IsCloudBrowsingEnabled(profile) || !CloudTabHistory::CanShow(url)) {
-    return false;
+bool CloudTabHelper::CanMove(Profile* profile,
+                             const GURL& url,
+                             const std::string& machine_id) {
+  return IsMachineAllowed(profile, machine_id) &&
+         CloudTabHistory::CanShow(url) && MeansTheSameElsewhere(url);
+}
+
+// static
+bool CloudTabHelper::CanOpen(Profile* profile,
+                             const GURL& url,
+                             const std::string& machine_id) {
+  if (machine_id == kHostedMachineId) {
+    return CanMove(profile, url, machine_id);
   }
-  // The test cloud runs on this computer and so do the test sites.
-  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-          "cloudchromium-launcher-origin-for-testing")) {
-    return true;
+  return IsMachineAllowed(profile, machine_id) &&
+         CloudTabHistory::CanShow(url);
+}
+
+// static
+bool CloudTabHelper::RunsOnOwnComputer(content::WebContents* contents) {
+  // The entry says it too, also before a restored tab's page has connected.
+  content::NavigationEntry* committed =
+      contents->GetController().GetLastCommittedEntry();
+  if (committed) {
+    const GURL& url = committed->GetURL();
+    if (url.SchemeIs("chrome-untrusted") && url.host() == kCloudTabHost &&
+        url.has_query()) {
+      return true;
+    }
   }
-  net::IPAddress address;
-  const bool literal = address.AssignFromIPLiteral(url.HostNoBracketsPiece());
-  return !net::IsLocalhost(url) &&
-         !base::EndsWith(url.host(), ".local",
-                         base::CompareCase::INSENSITIVE_ASCII) &&
-         !base::EndsWith(url.host(), ".local.",
-                         base::CompareCase::INSENSITIVE_ASCII) &&
-         (!literal || address.IsPubliclyRoutable());
+  CloudTabHelper* helper = FromWebContents(contents);
+  return helper && helper->OnOwnComputer() &&
+         (helper->moving() || helper->state_ == State::kAsking);
 }
 
 bool CloudTabHelper::CanMoveHere(const GURL& url) const {
-  return CanMove(
-      Profile::FromBrowserContext(web_contents()->GetBrowserContext()), url);
+  return CanMove(profile_, url, machine_id_);
+}
+
+bool CloudTabHelper::CanOpenHere(const GURL& url) const {
+  return CanOpen(profile_, url, machine_id_);
+}
+
+bool CloudTabHelper::OnOwnComputer() const {
+  return machine_id_ != kHostedMachineId;
+}
+
+bool CloudTabHelper::ComputerRemoved() const {
+  machines::MachineRegistry* registry = machines::MachineRegistry::Get();
+  return OnOwnComputer() && (!registry || !registry->Find(machine_id_));
+}
+
+std::string CloudTabHelper::Text(std::string_view hosted,
+                                 std::string_view own) const {
+  if (!OnOwnComputer()) {
+    return std::string(hosted);
+  }
+  if (ComputerRemoved()) {
+    return kRemovedText;
+  }
+  return base::ReplaceStringPlaceholders(own, {MachineName(machine_id_)},
+                                         nullptr);
+}
+
+std::string CloudTabHelper::AccessibleSuffix() const {
+  if (!OnOwnComputer()) {
+    return " - in the cloud";
+  }
+  return ComputerRemoved()
+             ? " - on a removed computer"
+             : base::StrCat({" - on ", MachineName(machine_id_)});
+}
+
+void CloudTabHelper::set_machine_id(const std::string& id) {
+  if (id == machine_id_) {
+    return;
+  }
+  // The earlier page is on the computer it was moved to, not on this one.
+  if (CloudTabService* service = Service();
+      service && !cloud_tab_id_.empty()) {
+    service->Forget(cloud_tab_id_);
+  }
+  DeleteCloudEntries();
+  ClosePage();
+  cloud_tab_id_.clear();
+  pending_url_ = GURL();
+  machine_id_ = id;
+}
+
+void CloudTabHelper::OnMachineRegistryDestroyed() {
+  registry_.Reset();
+}
+
+void CloudTabHelper::OnMachinePaired(const std::string& id) {
+  if (id != machine_id_ || !showing_cloud() || !lost_) {
+    return;
+  }
+  // Also a card that said the computer was removed: the tab can go on now.
+  ShowCard(CardKind::kLost,
+           WithBringBackNote(Text("", "$1 was paired again.")));
+  Changed();
+}
+
+void CloudTabHelper::OnMachineRemoved(const std::string& id) {
+  if (id != machine_id_) {
+    return;
+  }
+  pending_url_ = GURL();
+  if (moving() || state_ == State::kAsking) {
+    // Not kFailed: there is nothing to try again.
+    ++attempt_;
+    timer_.Stop();
+    page_id_.clear();
+    state_ = State::kLocal;
+    Changed();
+    if (move_callback_) {
+      std::move(move_callback_).Run(kRemovedText);
+    }
+    return;
+  }
+  if (state_ == State::kFailed) {
+    state_ = State::kLocal;
+    Changed();
+    return;
+  }
+  // There is nothing left to ask about its pages.
+  page_id_.clear();
+  if (showing_cloud()) {
+    state_ = State::kCloud;
+    paused_ = false;
+    Lose(kRemovedText);
+  }
+}
+
+void CloudTabHelper::OnMachinesChanged() {
+  // Its name may be another.
+  if (OnOwnComputer()) {
+    Changed();
+  }
 }
 
 bool CloudTabHelper::HasTypedText() const {
@@ -322,11 +470,14 @@ void CloudTabHelper::Move(MoveCallback callback) {
   const GURL url = web_contents()->GetLastCommittedURL();
   // A tab that went back past an earlier move can be moved again.
   if (showing_ || moving() || state_ == State::kAsking) {
-    std::move(callback).Run("This tab is already moving or in the cloud.");
+    std::move(callback).Run(
+        Text("This tab is already moving or in the cloud.",
+             "This tab is already moving or on another computer."));
     return;
   }
   if (!Session()) {
-    std::move(callback).Run("Cloud browsing is not available.");
+    std::move(callback).Run(
+        Text("Cloud browsing is not available.", "$1 cannot be used here."));
     return;
   }
   // An earlier move's page: the new ID makes it unreachable from this tab.
@@ -376,7 +527,8 @@ void CloudTabHelper::Start() {
   Changed();
   CloudSession* session = Session();
   if (!session) {
-    FailMove("Cloud browsing is not available.");
+    FailMove(
+        Text("Cloud browsing is not available.", "$1 cannot be used here."));
     return;
   }
   session->EnsureReady(base::BindOnce(&CloudTabHelper::OnReady,
@@ -444,7 +596,7 @@ void CloudTabHelper::Remember() {
   const CloudEntry* entry = history_.Get(history_.current());
   if (service && session && entry && !page_id_.empty()) {
     service->Remember(cloud_tab_id_, this,
-                      {session->space_id(), page_id_, entry->url});
+                      {session->space_id(), page_id_, entry->url, machine_id_});
   }
 }
 
@@ -558,7 +710,8 @@ void CloudTabHelper::OnReady(int attempt, const std::string& error) {
   }
   CloudSession* session = Session();
   if (!session) {
-    FailMove("Cloud browsing is not available.");
+    FailMove(
+        Text("Cloud browsing is not available.", "$1 cannot be used here."));
     return;
   }
   state_ = State::kOpening;
@@ -595,7 +748,9 @@ void CloudTabHelper::OnPageCreated(CloudSession::Reply reply) {
   const std::string* id =
       result ? result->FindStringByDottedPath("page.pageId") : nullptr;
   if (!id) {
-    FailMove(FailureText(reply, "Could not open the page in the cloud."));
+    FailMove(FailureText(reply,
+                         Text("Could not open the page in the cloud.",
+                              "Could not open the page on $1.")));
     return;
   }
   page_id_ = *id;
@@ -612,11 +767,14 @@ void CloudTabHelper::OnFirstState(int attempt, CloudSession::Reply reply) {
   }
   const base::DictValue* state = Result(reply);
   if (!state) {
-    FailMove(FailureText(reply, "Could not open the page in the cloud."));
+    FailMove(FailureText(reply, Text("Could not open the page in the cloud.",
+                                     "Could not open the page on $1.")));
     return;
   }
   if (state->FindInt("viewerProtocol").value_or(1) != kViewerProtocol) {
-    FailMove("Your cloud browser needs an update.");
+    FailMove(OnOwnComputer() && !ComputerRemoved()
+                 ? machines::NeedsUpdateText(MachineName(machine_id_))
+                 : Text("Your cloud browser needs an update.", ""));
     return;
   }
   // The drawing page reports its exact size and scale once it is there.
@@ -660,7 +818,8 @@ void CloudTabHelper::OnDocumentState(int attempt, CloudSession::Reply reply) {
   if (!current.ready ||
       !CloudTabHistory::CanShow(current.entries[current.index].url)) {
     if (base::TimeTicks::Now() > opening_deadline_) {
-      FailMove("The page did not open in the cloud.");
+      FailMove(Text("The page did not open in the cloud.",
+                    "The page did not open on $1."));
       return;
     }
     timer_.Start(
@@ -698,7 +857,8 @@ void CloudTabHelper::OnLocalPageChanged(int attempt,
   }
   if (!reply.applied()) {
     // The cloud page may still be the one the person has left.
-    FailMove(FailureText(reply, "Could not open the page in the cloud."));
+    FailMove(FailureText(reply, Text("Could not open the page in the cloud.",
+                                     "Could not open the page on $1.")));
     return;
   }
   opening_deadline_ = base::TimeTicks::Now() + kOpenBudget;
@@ -715,8 +875,12 @@ void CloudTabHelper::Swap(const base::DictValue& state) {
 }
 
 GURL CloudTabHelper::InternalUrl(int number) const {
-  return GURL(base::StrCat(
-      {kCloudTabUrl, cloud_tab_id_, "#", base::NumberToString(number)}));
+  // An own computer is in the address, so that a tab restored or reopened
+  // without its saved binding never goes to the hosted cloud instead.
+  return GURL(base::StrCat({kCloudTabUrl, cloud_tab_id_,
+                            OnOwnComputer() ? "?" : "",
+                            OnOwnComputer() ? machine_id_ : std::string(), "#",
+                            base::NumberToString(number)}));
 }
 
 int CloudTabHelper::NumberOf(const GURL& url) const {
@@ -809,7 +973,7 @@ void CloudTabHelper::ShowCard(CardKind kind, const std::string& text) {
   card_kind_ = kind;
   card_ = text;
   if (page_) {
-    page_->ShowCard(card_kind_, card_);
+    page_->ShowCard(card_kind_, card_, MachineName(machine_id_));
   }
 }
 
@@ -1061,7 +1225,12 @@ void CloudTabHelper::Lose(const std::string& reason) {
   DropInput();
   stream_wanted_ = false;
   SetLive();
-  ShowCard(CardKind::kLost, reason);
+  if (ComputerRemoved()) {
+    // Nothing to try again: only opening it here is offered.
+    ShowCard(CardKind::kRemoved, WithBringBackNote(kRemovedText));
+  } else {
+    ShowCard(CardKind::kLost, WithBringBackNote(reason));
+  }
   Changed();
 }
 
@@ -1094,7 +1263,7 @@ void CloudTabHelper::Resume() {
 void CloudTabHelper::Continue() {
   CloudSession* session = Session();
   const CloudEntry* entry = history_.Get(history_.current());
-  if (!session && machine_id_ != kHostedMachineId && entry && !connecting_) {
+  if (!session && OnOwnComputer() && entry && !connecting_) {
     state_ = State::kCloud;
     Lose(kRemovedText);
     return;
@@ -1108,11 +1277,11 @@ void CloudTabHelper::Continue() {
   ++attempt_;
   timer_.Stop();
   SetLive();
-  ShowCard(CardKind::kNote, "Connecting to the cloud…");
+  ShowCard(CardKind::kNote,
+           Text("Connecting to the cloud…", "Connecting to $1…"));
   Changed();
-  if (!IsCloudBrowsingEnabled(
-          Profile::FromBrowserContext(web_contents()->GetBrowserContext()))) {
-    Lose("Cloud browsing is turned off.");
+  if (!IsMachineAllowed(profile_, machine_id_)) {
+    Lose(Text("Cloud browsing is turned off.", "$1 cannot be used here."));
     return;
   }
   session->EnsureReady(base::BindOnce(&CloudTabHelper::OnContinueReady,
@@ -1131,7 +1300,8 @@ void CloudTabHelper::OnContinueReady(int attempt, const std::string& error) {
   const std::optional<CloudTabBinding> binding =
       service ? service->GetBinding(cloud_tab_id_) : std::nullopt;
   CloudSession* session = Session();
-  if (binding && session && binding->space_id == session->space_id()) {
+  if (binding && binding->machine_id == machine_id_ && session &&
+      binding->space_id == session->space_id()) {
     page_id_ = binding->page_id;
     SendCommand(kViewerCommands, "page.viewer_state", base::DictValue(),
                 base::Seconds(10),
@@ -1152,7 +1322,8 @@ void CloudTabHelper::OnContinueState(int attempt, CloudSession::Reply reply) {
     return;
   }
   if (!reply.session_error.empty() || reply.body.empty()) {
-    Lose(FailureText(reply, "The cloud is unavailable."));
+    Lose(FailureText(
+        reply, Text("The cloud is unavailable.", "$1 is unavailable.")));
     return;
   }
   page_id_.clear();  // The cloud page is gone.
@@ -1161,8 +1332,9 @@ void CloudTabHelper::OnContinueState(int attempt, CloudSession::Reply reply) {
 
 void CloudTabHelper::CreateAgain() {
   const CloudEntry* entry = history_.Get(history_.current());
-  if (!entry || !CanMoveHere(entry->url)) {
-    Lose("This page cannot be opened in the cloud.");
+  if (!entry || !CanOpenHere(entry->url)) {
+    Lose(Text("This page cannot be opened in the cloud.",
+              "This page cannot be opened on $1."));
     return;
   }
   CloudSession::Command command;
@@ -1172,7 +1344,7 @@ void CloudTabHelper::CreateAgain() {
   command.timeout = base::Seconds(30);
   CloudSession* session = Session();
   if (!session) {
-    Lose("Cloud browsing is not available.");
+    Lose(Text("Cloud browsing is not available.", "$1 cannot be used here."));
     return;
   }
   session->Send(
@@ -1201,7 +1373,8 @@ void CloudTabHelper::OnCreatedAgain(int attempt, CloudSession::Reply reply) {
   const std::string* id =
       result ? result->FindStringByDottedPath("page.pageId") : nullptr;
   if (!id) {
-    Lose(FailureText(reply, "Could not open the page in the cloud."));
+    Lose(FailureText(reply, Text("Could not open the page in the cloud.",
+                                 "Could not open the page on $1.")));
     return;
   }
   page_id_ = *id;
@@ -1232,6 +1405,13 @@ void CloudTabHelper::Attach() {
   RestartIdleTimer();
   OnVisibilityChanged(web_contents()->GetVisibility());
   Changed();
+  if (pending_url_.is_valid()) {
+    base::DictValue params;
+    params.Set("action", "goto");
+    params.Set("url", std::exchange(pending_url_, GURL()).spec());
+    Navigate(std::move(params));
+    return;
+  }
   Poll();
 }
 
@@ -1240,8 +1420,7 @@ bool CloudTabHelper::Restore() {
       web_contents()->GetController().GetLastCommittedEntry();
   Profile* profile = profile_;
   CloudTabService* service = CloudTabServiceFactory::GetForProfile(profile);
-  if (!committed || !service || moving() || state_ == State::kAsking ||
-      !IsCloudBrowsingEnabled(profile)) {
+  if (!committed || !service || moving() || state_ == State::kAsking) {
     return false;
   }
   const GURL url = committed->GetURL();
@@ -1254,9 +1433,17 @@ bool CloudTabHelper::Restore() {
     return false;
   }
   const std::string id(url.path().substr(1));
+  const std::string machine =
+      url.has_query() ? std::string(url.query()) : kHostedMachineId;
+  // Also a tab of a removed computer is restored: it says so itself.
+  if (machine == kHostedMachineId ? !IsCloudBrowsingEnabled(profile)
+                                  : !MayUseOwnMachines(profile)) {
+    return false;
+  }
   if (id != cloud_tab_id_) {
     Release();
   }
+  machine_id_ = machine;
   ++attempt_;
   timer_.Stop();
   cloud_tab_id_ = id;
@@ -1266,6 +1453,7 @@ bool CloudTabHelper::Restore() {
                  {0, committed->GetVirtualURL(), committed->GetTitle()});
   showing_ = true;
   paused_ = lost_ = connecting_ = bringing_back_ = false;
+  pending_url_ = GURL();
   document_generation_ = kNoDocument;
   expected_ = 0;
   state_ = State::kRestored;
@@ -1286,18 +1474,31 @@ void CloudTabHelper::Adopt(const std::string& page_id, const GURL& url) {
 
 bool CloudTabHelper::TakeNavigation(content::NavigationHandle* handle) {
   const GURL& url = handle->GetURL();
-  if (state_ != State::kCloud || !showing_ || lost_ || connecting_ ||
-      bringing_back_ || !handle->IsInPrimaryMainFrame() ||
+  if (!showing_cloud() || bringing_back_ || !handle->IsInPrimaryMainFrame() ||
       handle->IsRendererInitiated() || !url.SchemeIsHTTPOrHTTPS() ||
       (handle->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK) ||
       handle->GetReloadType() != content::ReloadType::NONE) {
     return false;
   }
+  const bool live = state_ == State::kCloud && !lost_ && !connecting_;
+  // A tab that is not connected loads here what is the same here, and never
+  // what only its own computer has: that would be this computer's page.
+  if (!live && (!OnOwnComputer() || ComputerRemoved() ||
+                MeansTheSameElsewhere(url))) {
+    return false;
+  }
   if (url.has_username() || url.has_password()) {
     return true;  // Refused.
   }
-  if (!CanMoveHere(url)) {
+  if (!CanOpenHere(url)) {
     return false;  // Only this computer can reach it.
+  }
+  if (!live) {
+    pending_url_ = url;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&CloudTabHelper::Resume,
+                                  weak_factory_.GetWeakPtr()));
+    return true;
   }
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
@@ -1319,12 +1520,32 @@ bool CloudTabHelper::TakeNavigation(content::NavigationHandle* handle) {
   return true;
 }
 
+std::string CloudTabHelper::BringBackNote() const {
+  const CloudEntry* entry = history_.Get(history_.current());
+  return OnOwnComputer() && entry && !MeansTheSameElsewhere(entry->url)
+             ? kBringBackNote
+             : std::string();
+}
+
+std::string CloudTabHelper::WithBringBackNote(const std::string& text) const {
+  const std::string note = BringBackNote();
+  return note.empty() ? text : base::StrCat({text, " ", note});
+}
+
 void CloudTabHelper::BringBack() {
   const CloudEntry* entry = history_.Get(history_.current());
   if (!showing_cloud() || bringing_back_ || !entry ||
       !CloudTabHistory::CanShow(entry->url)) {
     return;
   }
+  GURL url = entry->url;
+  if (!BringBackNote().empty()) {
+    const CloudEntry* earlier = history_.LastAtOrBefore([](const GURL& before) {
+      return CloudTabHistory::CanShow(before) && MeansTheSameElsewhere(before);
+    });
+    url = earlier ? earlier->url : GURL(chrome::kChromeUINewTabURL);
+  }
+  pending_url_ = GURL();
   bringing_back_ = true;
   connecting_ = false;
   ++attempt_;
@@ -1333,7 +1554,7 @@ void CloudTabHelper::BringBack() {
   hidden_timer_.Stop();
   DropInput();
   SetLive();
-  content::NavigationController::LoadURLParams params(entry->url);
+  content::NavigationController::LoadURLParams params(url);
   params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
   params.should_replace_current_entry = true;
   web_contents()->GetController().LoadURLWithParams(params);
@@ -1369,12 +1590,14 @@ void CloudTabHelper::DeleteCloudEntries() {
       [](const std::string& prefix, content::NavigationEntry* entry) {
         return entry->GetURL().spec().starts_with(prefix);
       },
-      base::StrCat({kCloudTabUrl, cloud_tab_id_, "#"})));
+      // Every ID is as long, so no other tab's starts the same.
+      base::StrCat({kCloudTabUrl, cloud_tab_id_})));
 }
 
 void CloudTabHelper::Suspend() {
   // The cloud page stays a minute for Forward; nothing is asked of it.
   showing_ = false;
+  pending_url_ = GURL();
   ++attempt_;
   timer_.Stop();
   hidden_timer_.Stop();
@@ -1492,7 +1715,8 @@ void CloudTabHelper::CheckConnection() {
     // Starting a stopped worker can take minutes, and the last picture would
     // look alive all that time.
     DropInput();
-    ShowCard(CardKind::kNote, "Reconnecting to the cloud…");
+    ShowCard(CardKind::kNote,
+             Text("Reconnecting to the cloud…", "Reconnecting to $1…"));
   }
 }
 
@@ -1502,7 +1726,7 @@ void CloudTabHelper::OnState(int attempt, CloudSession::Reply reply) {
   }
   reconnect_timer_.Stop();
   const base::DictValue* state = Result(reply);
-  if (!state && machine_id_ != kHostedMachineId && !Session()) {
+  if (!state && OnOwnComputer() && !Session()) {
     Lose(kRemovedText);
     return;
   }
@@ -1520,11 +1744,13 @@ void CloudTabHelper::OnState(int attempt, CloudSession::Reply reply) {
     }
     wait = base::Seconds(std::min(1 << std::min(poll_failures_++, 4), 15));
     if (base::TimeTicks::Now() + wait > reconnect_until_) {
-      Lose(FailureText(reply, "Cloud unavailable."));
+      Lose(FailureText(reply,
+                       Text("Cloud unavailable.", "$1 is unavailable.")));
       return;
     }
     ShowCard(CardKind::kNote,
-             FailureText(reply, "Reconnecting to the cloud…"));
+             FailureText(reply, Text("Reconnecting to the cloud…",
+                                     "Reconnecting to $1…")));
   } else {
     bool reconnected = false;
     if (CloudSession* session = Session()) {
@@ -1592,7 +1818,9 @@ bool CloudTabHelper::Apply(const base::DictValue& state) {
     document_generation_ = kNoDocument;
     AnnounceDocument();
     DropInput();
-    ShowCard(CardKind::kNote, "This page cannot be shown in a cloud tab.");
+    ShowCard(CardKind::kNote,
+             Text("This page cannot be shown in a cloud tab.",
+                  "This page cannot be shown from $1."));
     return true;
   }
   HideCard();
@@ -1666,7 +1894,7 @@ void CloudTabHelper::ApplyDownloads(const base::DictValue& state) {
   if (before == -1 || downloads <= before) {
     return;
   }
-  notice_ = kNoDownloads;
+  notice_ = Text(kNoDownloads, kNoDownloadsThere);
   notice_timer_.Start(FROM_HERE, kNoticeTime,
                       base::BindOnce(
                           [](CloudTabHelper* self) {
@@ -1688,7 +1916,8 @@ void CloudTabHelper::OnPageGone() {
                                   web_contents()->GetWeakPtr()));
     return;
   }
-  Lose("This page was closed in the cloud.");
+  Lose(Text("This page was closed in the cloud.",
+            "This page was closed on $1."));
 }
 
 void CloudTabHelper::ShowDialog() {
@@ -1774,11 +2003,18 @@ void CloudTabHelper::BindPage(
   cursor_.clear();
   editable_ = false;
   if (state_ == State::kRestored) {
-    ShowCard(CardKind::kRestored, kRestoredText);
+    if (ComputerRemoved()) {
+      state_ = State::kCloud;
+      Lose(kRemovedText);
+    } else {
+      ShowCard(CardKind::kRestored,
+               WithBringBackNote(Text("This tab was running in the cloud.",
+                                      "This tab was running on $1.")));
+    }
   }
   AnnounceDocument();
   if (card_kind_ != CardKind::kNone) {
-    page_->ShowCard(card_kind_, card_);
+    page_->ShowCard(card_kind_, card_, MachineName(machine_id_));
   }
   SetLive();
   if (!dialog_.empty()) {

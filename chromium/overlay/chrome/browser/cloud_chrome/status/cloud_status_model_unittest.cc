@@ -351,4 +351,30 @@ TEST(CloudStatusModelTest, SignedInWithoutDisplayNameStillShowsSignedIn) {
   EXPECT_EQ("Signed in", FindRow(checks, "Account")->detail);
 }
 
+TEST(CloudStatusModelTest, OwnComputersAreListedAfterTheOtherRows) {
+  CloudStatusInputs inputs;
+  const size_t without = ComputeCloudStatusChecks(inputs).size();
+  inputs.computers.push_back({.name = "Studio Linux",
+                              .address = "100.101.102.103",
+                              .state = CloudStatusState::kPass,
+                              .label = "Connected",
+                              .reason = "Tabs moved there run on it."});
+  inputs.computers.push_back({.name = "Attic",
+                              .address = "100.101.102.104",
+                              .state = CloudStatusState::kFail,
+                              .label = "Asleep or offline",
+                              .reason = "Attic is not answering."});
+  const auto checks = ComputeCloudStatusChecks(inputs);
+  ASSERT_EQ(without + 2, checks.size());
+  EXPECT_EQ("Computer: Studio Linux", checks[without].label);
+  EXPECT_EQ(CloudStatusState::kPass, checks[without].state);
+  EXPECT_EQ("Connected \u00b7 100.101.102.103", checks[without].detail);
+  EXPECT_EQ("Computer: Attic", checks[without + 1].label);
+  EXPECT_EQ(CloudStatusState::kFail, checks[without + 1].state);
+  EXPECT_EQ("Attic is not answering.", checks[without + 1].reason);
+  // Cloud browsing being off is no failure for someone with a computer.
+  EXPECT_EQ(CloudStatusState::kUnknown, checks[0].state);
+  EXPECT_NE(std::string::npos, checks[0].reason.find("do not need it"));
+}
+
 }  // namespace cloud_chrome::status

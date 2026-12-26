@@ -112,6 +112,17 @@ struct CloudStatusInputs {
   };
   std::optional<CommandBar> command_bar;
 
+  // The person's own computers this profile has added. They need neither
+  // Cloud browsing nor the CloudChromium service.
+  struct OwnComputer {
+    std::string name;
+    std::string address;  // The address only: no port, no path.
+    CloudStatusState state = CloudStatusState::kUnknown;
+    std::string label;   // "Connected", "Asleep or offline".
+    std::string reason;  // What it means and what to do.
+  };
+  std::vector<OwnComputer> computers;
+
   // Last error code. Nothing in this build records one, so this stays empty.
   std::optional<std::string> last_error;
 };

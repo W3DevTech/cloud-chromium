@@ -19,6 +19,7 @@
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 
 class PrefRegistrySimple;
 class PrefService;
@@ -30,6 +31,7 @@ class OSCryptAsync;
 
 namespace cloud_chrome::machines {
 
+class MachineHost;
 class MachineTransport;
 class PairedCredentials;
 
@@ -52,6 +54,9 @@ struct Machine {
   double last_seen = 0;
 };
 
+// The pref of the list below.
+inline constexpr char kMachinesPref[] = "cloud_chrome.machines";
+
 // The list of own computers, in Local State, so that every profile of this
 // browser shares it, and the one set of credentials each of them has.
 class MachineRegistry {
@@ -63,6 +68,8 @@ class MachineRegistry {
     virtual void OnMachineRemoved(const std::string& id) {}
     // Anything a list of machines shows.
     virtual void OnMachinesChanged() {}
+    // The browser is shutting down: the registry goes before the profiles.
+    virtual void OnMachineRegistryDestroyed() {}
   };
 
   // A redeem request that may have reached its machine and got no answer.
@@ -94,6 +101,8 @@ class MachineRegistry {
   static void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
 
   std::vector<Machine> List() const;
+  // True once a computer was paired, also after it was removed.
+  bool HasPaired() const;
   std::optional<Machine> Find(const std::string& id) const;
 
   // Adds a paired machine, or replaces the entry of the same key.
@@ -107,6 +116,12 @@ class MachineRegistry {
 
   // The one sign-in of `id`; null for an unknown machine.
   PairedCredentials* CredentialsFor(const std::string& id);
+
+#if BUILDFLAG(IS_LINUX)
+  // Letting other browsers use this computer. Made on first use; like the
+  // list, one for the browser.
+  MachineHost* host();
+#endif
 
   void GetEncryptor(EncryptorCallback callback);
   std::unique_ptr<MachineTransport> CreateTransport(
@@ -140,6 +155,9 @@ class MachineRegistry {
   base::OneShotTimer forget_unanswered_;
   // Removed machines that are still being told.
   std::vector<std::unique_ptr<PairedCredentials>> leaving_;
+#if BUILDFLAG(IS_LINUX)
+  std::unique_ptr<MachineHost> host_;
+#endif
   base::ObserverList<Observer> observers_;
   base::WeakPtrFactory<MachineRegistry> weak_factory_{this};
 };

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "base/functional/function_ref.h"
 #include "url/gurl.h"
 
 namespace cloud_chrome::cloud_tabs {
@@ -49,6 +50,9 @@ class CloudTabHistory {
   Result Apply(const std::vector<CloudEntry>& cloud, int index);
 
   const CloudEntry* Get(int number) const;
+  // The current entry, or the nearest before it, whose address `keep` takes.
+  const CloudEntry* LastAtOrBefore(
+      base::FunctionRef<bool(const GURL&)> keep) const;
   void SetCurrent(int number);
   // The current entry takes whatever the cloud shows next.
   void Unbind();

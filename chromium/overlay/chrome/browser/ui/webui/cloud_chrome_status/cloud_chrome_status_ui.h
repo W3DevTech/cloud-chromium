@@ -23,7 +23,7 @@ class CloudChromeStatusPageHandler;
 
 // Host and URL of the cloud browsing status page. Registered only when the
 // Labs Cloud browsing preference (or the --enable-cloud-browsing switch) is
-// on for the profile, so with Labs off the page does not exist at all.
+// on for the profile or a computer is paired; otherwise it does not exist.
 inline constexpr char kCloudChromeStatusHost[] = "cloud-chrome-status";
 inline constexpr char kCloudChromeStatusURL[] = "chrome://cloud-chrome-status/";
 
@@ -32,7 +32,7 @@ class CloudChromeStatusUIConfig
  public:
   CloudChromeStatusUIConfig();
 
-  // Only non-off-the-record profiles with Labs Cloud browsing on.
+  // Only non-off-the-record profiles with cloud tabs available.
   bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
 };
 

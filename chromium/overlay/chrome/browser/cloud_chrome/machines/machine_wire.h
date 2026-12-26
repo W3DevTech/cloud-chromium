@@ -99,6 +99,9 @@ MachineError ParseMachineError(std::string_view code);
 // The `errorCode` of a JSON body; kNone without one.
 MachineError MachineErrorOf(std::string_view body);
 
+// That `name` runs a CloudChromium too old for this browser, and what to do.
+std::string NeedsUpdateText(std::string_view name);
+
 // Why this browser cannot use a machine that speaks these versions, or empty.
 std::string ProtocolRefusal(int protocol,
                             int viewer_protocol,

@@ -77,12 +77,12 @@ void MachinePairing::StartTyped(const std::string& address,
   std::string host;
   uint16_t port = 0;
   if (!ParseAddress(address, &host, &port)) {
-    FailOffer("Enter the address as `cloudchromium pair` shows it.");
+    FailOffer("Enter the address as the other computer shows it.");
     return;
   }
   const std::optional<std::string> normalized = NormalizePairingCode(code);
   if (!normalized) {
-    FailOffer("Enter the code as `cloudchromium pair` shows it.");
+    FailOffer("Enter the code as the other computer shows it.");
     return;
   }
   code_ = *normalized;
@@ -265,9 +265,10 @@ void MachinePairing::OnRedeemed(MachineTransport::Response response) {
     }
     switch (error) {
       case MachineError::kPairingCodeInvalid:
+        code_refused_ = true;
         Fail(
-            "This link has expired. Run `cloudchromium pair` on that computer "
-            "to get a new one.");
+            "This link has expired. Get a new one on that computer: choose Add "
+            "a browser under Settings > Machines, or run cloudchromium pair.");
         return;
       case MachineError::kRateLimited:
         Fail(base::StrCat(

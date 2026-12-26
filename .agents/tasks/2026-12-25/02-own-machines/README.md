@@ -1,6 +1,6 @@
 # Your own computers: the part that runs on them
 
-Status 2026-12-26: work packages M1, M2, M3 and B1 are built, checked and on `main`. The other computer can be set up and run, and CloudChromium has the code to pair with it and show its pages ([B1.md](B1.md)). **You cannot use it from CloudChromium yet:** there is no menu item or settings page (B2, B3). Releases do not carry the program until the security review (V).
+Status 2026-12-26: work packages M1, M2, M3, B1, B2 and B3 are on `main`, which includes the tab menu and Settings > Machines ([B2-B3.md](B2-B3.md) says how to try them). **It was not tried between two real computers over Tailscale,** and releases do not carry the program until the security review (V).
 
 The design is in [DESIGN.md](DESIGN.md). How to build and test the program is in `infra/machine/README.md`.
 
@@ -72,7 +72,7 @@ The two failures are not from this work:
 
 ## M3: install, setup, update, uninstall
 
-Built on 2026-12-26, not committed yet. How it works is in DESIGN.md 3.2 and 3.6 and in `infra/machine/README.md`.
+Built on 2026-12-26. How it works is in DESIGN.md 3.2 and 3.6 and in `infra/machine/README.md`.
 
 - `infra/machine/install.sh` installs a release after checking the signature of its update manifest. It is **not** under `apps/site` and nothing may link to it before the security review (V).
 - `setup`, `update`, `uninstall`, `version`, `system-install` and `system-uninstall` are in the program.

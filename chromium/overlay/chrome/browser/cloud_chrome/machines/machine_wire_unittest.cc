@@ -210,7 +210,8 @@ TEST_F(MachineWireTest, Protocols) {
   EXPECT_EQ(ProtocolRefusal(2, 1, "Studio"),
             "Update this browser to use Studio.");
   EXPECT_EQ(ProtocolRefusal(0, 1, "Studio"),
-            "Studio needs an update. Run `cloudchromium update` there.");
+            "Studio needs an update. Update CloudChromium there; on a computer "
+            "without a screen, run cloudchromium update.");
 }
 
 TEST(MachineClockTest, FollowsTheMachinesTimeNotThisComputers) {

@@ -73,5 +73,24 @@ TEST(CloudTabHistoryTest, AnUnboundEntryTakesWhatComesNext) {
   EXPECT_EQ(40, history.Get(1)->id);
 }
 
+TEST(CloudTabHistoryTest, FindsTheNearestEarlierAddressThatIsWanted) {
+  CloudTabHistory history;
+  const auto wanted = [](const GURL& url) { return url.path() != "/local"; };
+  EXPECT_EQ(nullptr, history.LastAtOrBefore(wanted));
+  history.Push(Entry(10, "a"));
+  history.Push(Entry(11, "b"));
+  history.Push(Entry(12, "local"));
+  history.Push(Entry(13, "local"));
+  EXPECT_EQ(11, history.LastAtOrBefore(wanted)->id);
+  history.SetCurrent(1);
+  EXPECT_EQ(10, history.LastAtOrBefore(wanted)->id);
+  // Never one that is ahead.
+  CloudTabHistory only_later;
+  only_later.Push(Entry(20, "local"));
+  only_later.Push(Entry(21, "b"));
+  only_later.SetCurrent(1);
+  EXPECT_EQ(nullptr, only_later.LastAtOrBefore(wanted));
+}
+
 }  // namespace
 }  // namespace cloud_chrome::cloud_tabs

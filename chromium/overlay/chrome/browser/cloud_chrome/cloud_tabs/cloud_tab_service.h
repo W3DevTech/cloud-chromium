@@ -16,7 +16,9 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/cloud_chrome/account/cloud_account_service.h"
+#include "chrome/browser/cloud_chrome/cloud_tabs/cloud_sessions.h"
 #include "chrome/browser/cloud_chrome/cloud_tabs/cloud_tab_helper.h"
+#include "chrome/browser/cloud_chrome/machines/machine_registry.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "url/gurl.h"
@@ -31,14 +33,19 @@ struct CloudTabBinding {
   std::string space_id;
   std::string page_id;
   GURL last_url;
+  // The computer it is on. A saved entry without one is on the hosted cloud.
+  std::string machine_id = kHostedMachineId;
 };
 
 // A profile's cloud tabs: moves, saved bindings, tabs the cloud opens, and
 // closing the cloud pages of tabs that are gone. Incognito and Guest have none.
+// Tabs on own computers are cloud tabs too, but neither the account nor the
+// Cloud browsing setting is theirs.
 class CloudTabService : public KeyedService,
-                        public account::CloudAccountService::Observer {
+                        public account::CloudAccountService::Observer,
+                        public machines::MachineRegistry::Observer {
  public:
-  // {cloud tab ID: {spaceId, pageId, lastUrl, lastSeen}}
+  // {cloud tab ID: {spaceId, pageId, lastUrl, lastSeen, machineId}}
   static constexpr char kBindingsPref[] = "cloud_chrome.cloud_tabs";
   static void RegisterProfilePrefs(PrefRegistrySimple* registry);
 
@@ -48,8 +55,7 @@ class CloudTabService : public KeyedService,
   explicit CloudTabService(Profile* profile);
   ~CloudTabService() override;
 
-  // A website the cloud can reach, with no credentials in the address.
-  bool CanMove(const GURL& url) const;
+  // To the computer the tab's helper is set to.
   void MoveTab(content::WebContents* contents,
                CloudTabHelper::MoveCallback callback);
   void CancelMove(content::WebContents* contents);
@@ -88,11 +94,23 @@ class CloudTabService : public KeyedService,
 
   // account::CloudAccountService::Observer:
   void OnCloudAccountChanged() override;
+  // As if this account had been another, so that the next change of account
+  // notification is a change.
+  void set_account_for_testing(const std::string& subject) {
+    subject_ = subject;
+  }
+
+  // machines::MachineRegistry::Observer:
+  void OnMachineRemoved(const std::string& id) override;
+  void OnMachineRegistryDestroyed() override;
 
  private:
   void CloseReleased(const std::string& id);
   void OnCloudBrowsingChanged();
-  void DisconnectAll(const std::string& reason);
+  // The tabs on the hosted cloud.
+  void DisconnectHosted(const std::string& reason);
+  // Drops every binding of `machine_id`; its pages are not closed.
+  void ForgetBindingsOf(const std::string& machine_id);
 
   const raw_ptr<Profile> profile_;
   std::map<std::string, base::WeakPtr<CloudTabHelper>> owners_;
@@ -102,6 +120,9 @@ class CloudTabService : public KeyedService,
   base::ScopedObservation<account::CloudAccountService,
                           account::CloudAccountService::Observer>
       account_{this};
+  base::ScopedObservation<machines::MachineRegistry,
+                          machines::MachineRegistry::Observer>
+      registry_{this};
   base::WeakPtrFactory<CloudTabService> weak_factory_{this};
 };
 
