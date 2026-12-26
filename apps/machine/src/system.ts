@@ -4,8 +4,10 @@
  * owned by root, with an AppArmor profile for that folder. `system-uninstall`
  * takes both away again.
  *
- * Root copies nothing the person could have changed: it downloads the release
- * they have and checks it itself.
+ * Root copies nothing from the person's folders: it downloads the release they
+ * have and checks it itself. The command that does this is still their copy of
+ * the program, run with sudo: whoever could replace that file before is not
+ * held off by the check.
  */
 import { mkdir, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

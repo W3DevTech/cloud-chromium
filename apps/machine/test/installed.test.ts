@@ -432,9 +432,43 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("update"
     expect(await releases()).toEqual([NEW, "v2027-03-31"]);
   }, 60_000);
 
+  test("says that the release in use is not safe, and that a newest release is old", async () => {
+    await page.add("v2020-01-01", { manifest: { minimumTag: "v2027-02-01" } });
+    const { text, code } = await command(["update"]).done();
+    expect(text).toContain("error: Release " + OLD + " is no longer safe to use: the oldest safe one is v2027-02-01.");
+    expect(text).toContain("Note: the newest release on the releases page is from 2020-01-01");
+    expect(code).toBe(0);
+  }, 30_000);
+
+  test("tells the person and paired browsers that the release is no longer safe", async () => {
+    await page.add("v2027-02-01", { manifest: { minimumTag: "v2027-02-01" } });
+    const { text, browser } = await setupAndPair();
+    for (let tries = 0; (await serviceStatus())?.update?.unsafe !== true; tries++) {
+      expect(tries).toBeLessThan(400);
+      await Bun.sleep(50);
+    }
+    const unsafe = "Release " + OLD + " is no longer safe to use: the oldest safe one is v2027-02-01.";
+    const status = await command(["status"]).done();
+    expect(status.text).toContain("FIX   " + unsafe);
+    expect(status.code).toBe(1);
+    expect((await browser.get("/machine")).json.updateRequired).toBe(true);
+    const offer = command(["pair"]);
+    await until(() => offer.out.some((line) => line.startsWith("Waiting")), 20_000);
+    expect(offer.out.join("\n")).toContain(unsafe);
+    const paired = browserFor(printedLink(offer.out.join("\n")));
+    expect((await paired.browser.redeem(paired.code)).status).toBe(200);
+    expect(await offer.code).toBe(0);
+    expect(text).toContain("Paired: Laptop");
+
+    // Once updated, nothing is said.
+    expect((await command(["update"]).done()).code).toBe(0);
+    expect((await serviceStatus())?.update).toBeUndefined();
+  }, 90_000);
+
   test("goes to an older release only when it is named", async () => {
     await page.add("v2027-01-01");
-    expect((await command(["update"]).done()).text).toBe("Up to date: this is " + OLD + ".");
+    expect((await command(["update"]).done()).text).toBe("Nothing was changed: this is " + OLD +
+      ", newer than v2027-01-01, the newest release on the releases page.");
     expect(await readlink(current())).toBe("releases/" + OLD);
     const named = await command(["update", "--tag", "v2027-01-01"]).done();
     expect(named.text).toContain("older than " + OLD);

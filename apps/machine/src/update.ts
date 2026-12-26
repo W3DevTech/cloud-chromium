@@ -26,6 +26,7 @@ import {
   compareTags, fetchRelease, needsProgram, parseTag, placeRelease, readReleaseFile, stageRelease, textOf
 } from "./release";
 import { answersAs } from "./status";
+import { laterTag, readKnownReleases, staleSentence } from "./update-check";
 
 /** How long a restarted service gets to answer. */
 const HEALTH_TIMEOUT_MS = 60_000;
@@ -79,11 +80,27 @@ async function change(planned: Update, requested: string | undefined): Promise<n
   const { write, writeError } = context;
   const current = readReleaseFile(installation.current)!.tag;
   const release = await fetchRelease(context.releases, requested);
-  if (release.tag === current || (requested === undefined && compareTags(release.tag, current) < 0)) {
-    write("Up to date: this is " + current + ".");
+  // What the service saw counts too. Root's copy in /opt has no state folder.
+  const floor = laterTag(release.minimumTag, context.stateDirectory === ""
+    ? undefined : (await readKnownReleases(join(context.stateDirectory, "update-check.json"))).minimumTag);
+  const unsafe = (tag: string) => floor !== undefined && compareTags(tag, floor) < 0;
+  if (unsafe(current)) {
+    writeError("Release " + current + " is no longer safe to use: the oldest safe one is " + floor + ".");
+  }
+  const older = requested === undefined && compareTags(release.tag, current) < 0;
+  if (release.tag === current || older) {
+    write(older
+      ? "Nothing was changed: this is " + current + ", newer than " + release.tag +
+        ", the newest release on the releases page."
+      : "Up to date: this is " + current + ".");
+    const stale = staleSentence(release.tag, Date.now());
+    if (stale !== undefined) write(stale);
     return 0;
   }
   needsProgram(release);
+  if (unsafe(release.tag)) {
+    writeError("Release " + release.tag + " is older than " + floor + " too, so it is not safe to use either.");
+  }
   if (compareTags(release.tag, current) < 0) {
     write(release.tag + " is older than " + current + ". Going back to it because you named it.");
   }

@@ -5,6 +5,7 @@
 #include "chrome/browser/cloud_chrome/machines/machine_wire.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "base/base64url.h"
 #include "base/compiler_specific.h"
@@ -37,12 +38,25 @@ std::optional<bool>& TailscaleOverride() {
 constexpr std::string_view kRedeemLabel = "redeem-v1";
 constexpr std::string_view kSessionLabel = "session-v1";
 
+// What a name may not hold, the same as in the contract: control, direction and
+// other format characters, characters that draw nothing, every space but the
+// ASCII one, and surrogates.
+constexpr std::pair<uint32_t, uint32_t> kForbiddenNamePoints[] = {
+    {0x0000, 0x001f}, {0x007f, 0x00a0}, {0x00ad, 0x00ad}, {0x034f, 0x034f},
+    {0x0600, 0x0605}, {0x061c, 0x061c}, {0x06dd, 0x06dd}, {0x070f, 0x070f},
+    {0x0890, 0x0891}, {0x08e2, 0x08e2}, {0x115f, 0x1160}, {0x1680, 0x1680},
+    {0x17b4, 0x17b5}, {0x180b, 0x180f}, {0x2000, 0x200f}, {0x2028, 0x202f},
+    {0x205f, 0x206f}, {0x2800, 0x2800}, {0x3000, 0x3000}, {0x3164, 0x3164},
+    {0xd800, 0xdfff}, {0xfe00, 0xfe0f}, {0xfeff, 0xfeff}, {0xffa0, 0xffa0},
+    {0xfff0, 0xfffb}, {0x110bd, 0x110bd}, {0x110cd, 0x110cd},
+    {0x13430, 0x1343f}, {0x1bca0, 0x1bca3}, {0x1d173, 0x1d17a},
+    {0xe0000, 0xe0fff},
+};
+
 bool IsForbiddenNamePoint(uint32_t point) {
-  return point <= 0x1f || (point >= 0x7f && point <= 0x9f) || point == 0x061c ||
-         point == 0x200e || point == 0x200f ||
-         (point >= 0x2028 && point <= 0x202e) ||
-         (point >= 0x2066 && point <= 0x2069) ||
-         (point >= 0xd800 && point <= 0xdfff);
+  return std::ranges::any_of(kForbiddenNamePoints, [point](const auto& range) {
+    return point >= range.first && point <= range.second;
+  });
 }
 
 }  // namespace

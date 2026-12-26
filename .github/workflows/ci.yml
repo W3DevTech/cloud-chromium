@@ -100,6 +100,8 @@ jobs:
         run: bash infra/ci/test-find-main-macos-package.sh
       - name: Publish release platform script
         run: bash infra/ci/test-publish-release-platform.sh
+      - name: What the release jobs may do with the signing key
+        run: python3 infra/ci/test-release-workflow.py
       - name: Process-group watchdog (bounded) of the macOS package test
         run: bash infra/ci/test-bounded.sh 300
       - name: Shipped-package checks (launcher, glibc, macOS package script)

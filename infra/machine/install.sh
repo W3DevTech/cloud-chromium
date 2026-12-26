@@ -123,6 +123,17 @@ read_manifest() {
   grep -q '"machineProgram":true' "$work/manifest" ||
     fail "Release $release does not include the program for paired computers, so it cannot be used here.
 Releases made after the program was added include it. Nothing was installed."
+  [ -n "$tag" ] || warn_if_old "$release"
+}
+
+# A manifest is signed with its release's date and no expiry: an old one that is
+# offered as the newest shows only by its age.
+warn_if_old() {
+  day=${1#v}
+  released="$(date -u -d "${day%%.*}" +%s 2>/dev/null)" || return 0
+  age=$((($(date -u +%s) - released) / 86400))
+  [ "$age" -le 90 ] ||
+    say "Note: the newest release offered, $1, is $age days old. Check $releases for a newer one."
 }
 
 install_release() {

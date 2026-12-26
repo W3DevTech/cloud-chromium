@@ -49,6 +49,9 @@ std::optional<Machine> ReadMachine(const std::string& id,
   Machine machine;
   machine.id = id;
   machine.name = SanitizeMachineName(*name);
+  if (machine.name.empty()) {
+    machine.name = *host;  // Nothing of the stored name can be seen.
+  }
   machine.host = *host;
   machine.port = static_cast<uint16_t>(port);
   machine.device_id = *device;

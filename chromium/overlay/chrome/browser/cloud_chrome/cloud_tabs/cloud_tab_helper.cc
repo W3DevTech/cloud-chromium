@@ -75,7 +75,27 @@ constexpr size_t kMaxText = 4096;
 constexpr base::TimeDelta kKeepAlive = base::Seconds(1);
 // A new tab is opened only this soon after the person's own input.
 constexpr base::TimeDelta kOpenAfterInput = base::Seconds(2);
+// How many tabs one click or key may open.
 constexpr int kMaxOpens = 3;
+// Of the pages one state reports as opened, only this many are looked at. The
+// computer that runs them holds a few at most.
+constexpr size_t kMaxOpened = 32;
+// The longest ID of an opened page that is taken.
+constexpr size_t kMaxId = 128;
+// What a computer may say about a page: the longest address and title, and the
+// most history entries in one state. A worker sends 50 at most.
+constexpr size_t kMaxAddress = 16 * 1024;
+constexpr size_t kMaxTitle = 4096;
+constexpr size_t kMaxEntries = 100;
+// The longest ID and kind of a dialog a page shows.
+constexpr size_t kMaxDialogKind = 32;
+// A page on an own computer moves the tab to a new history entry, or to another
+// one it has, only after the person did something: the next time however late it
+// comes, and a few more soon after. Each is a visit in the browser's history.
+constexpr int kEntriesPerAction = 10;
+constexpr base::TimeDelta kEntriesAfterAction = base::Seconds(15);
+// The shortest time between two state requests to an own computer.
+constexpr base::TimeDelta kMinStateGap = base::Milliseconds(100);
 constexpr size_t kMaxClipboard = 64 * 1024;
 
 constexpr char kCommands[] = "/product/commands";
@@ -114,17 +134,26 @@ bool MeansTheSameElsewhere(const GURL& url) {
          (!literal || address.IsPubliclyRoutable());
 }
 
+// `url` if it is of a length that is taken, else nothing.
+GURL ReadAddress(const std::string& url) {
+  return url.size() <= kMaxAddress ? GURL(url) : GURL();
+}
+
+// Empty, so that the state is not used, when there are more entries than a
+// worker sends.
 std::vector<CloudEntry> ReadHistory(const base::DictValue& history) {
   std::vector<CloudEntry> result;
-  if (const base::ListValue* entries = history.FindList("entries")) {
+  if (const base::ListValue* entries = history.FindList("entries");
+      entries && entries->size() <= kMaxEntries) {
     for (const base::Value& value : *entries) {
       const base::DictValue* entry = value.GetIfDict();
       const std::string* url = entry ? entry->FindString("url") : nullptr;
       const std::string* title = entry ? entry->FindString("title") : nullptr;
       // Every entry keeps its position, readable or not.
       result.push_back({entry ? entry->FindInt("id").value_or(0) : 0,
-                        url ? GURL(*url) : GURL(),
-                        base::UTF8ToUTF16(title ? *title : std::string())});
+                        url ? ReadAddress(*url) : GURL(),
+                        base::UTF8ToUTF16(base::TruncateUTF8ToByteSize(
+                            title ? *title : std::string_view(), kMaxTitle))});
     }
   }
   return result;
@@ -157,7 +186,7 @@ CurrentEntry ReadCurrentEntry(const base::DictValue& state) {
     return result;
   }
   const GURL& entry = result.entries[result.index].url;
-  const GURL document(*url);
+  const GURL document = ReadAddress(*url);
   // An error page stands for the entry's address. Anything else that is not a
   // website, such as about:blank, has to be the entry itself.
   result.ready =
@@ -1645,7 +1674,20 @@ void CloudTabHelper::OnUserMovedTo(int number) {
   Navigate(std::move(params));
 }
 
+void CloudTabHelper::NoteAction() {
+  acted_at_ = base::TimeTicks::Now();
+  entries_left_ = kEntriesPerAction;
+}
+
+bool CloudTabHelper::MayMove() const {
+  return !OnOwnComputer() ||
+         (entries_left_ > 0 &&
+          (entries_left_ == kEntriesPerAction ||
+           base::TimeTicks::Now() - acted_at_ <= kEntriesAfterAction));
+}
+
 void CloudTabHelper::Navigate(base::DictValue params) {
+  NoteAction();  // Back, Forward, reload or an address the person typed.
   ++attempt_;  // Drops the poll in flight, which saw the page before this.
   timer_.Stop();
   const std::string* action = params.FindString("action");
@@ -1784,6 +1826,11 @@ void CloudTabHelper::OnState(int attempt, CloudSession::Reply reply) {
       revision_ = 0;
       wait = kMinPollInterval;
     }
+    // Also not while the other computer says that everything changed.
+    if (OnOwnComputer()) {
+      wait = std::max(wait,
+                      kMinStateGap - (base::TimeTicks::Now() - polled_at_));
+    }
     if (std::exchange(stream_wanted_, false)) {
       RequestStream();
     }
@@ -1831,7 +1878,12 @@ bool CloudTabHelper::Apply(const base::DictValue& state) {
   }
   document_generation_ = generation;
   const CloudTabHistory::Result change =
-      history_.Apply(current.entries, current.index);
+      history_.Apply(current.entries, current.index, MayMove());
+  const bool moves = change.change == CloudTabHistory::Change::kPush ||
+                     change.change == CloudTabHistory::Change::kGoTo;
+  if (moves && entries_left_ > 0) {
+    --entries_left_;
+  }
   switch (change.change) {
     case CloudTabHistory::Change::kPush:
       // Announced to the page once the new entry has committed.
@@ -1924,13 +1976,14 @@ void CloudTabHelper::ShowDialog() {
   if (!page_) {
     return;
   }
-  const auto text = [&](const char* key) {
+  const auto text = [&](const char* key, size_t longest) {
     const std::string* value = dialog_.FindString(key);
-    return value ? *value : std::string();
+    return std::string(base::TruncateUTF8ToByteSize(
+        value ? *value : std::string_view(), longest));
   };
   const CloudEntry* entry = history_.Get(history_.current());
-  page_->ShowDialog(text("dialogId"), text("kind"), text("message"),
-                    text("defaultPrompt"),
+  page_->ShowDialog(text("dialogId", kMaxId), text("kind", kMaxDialogKind),
+                    text("message", kMaxText), text("defaultPrompt", kMaxText),
                     entry ? std::string(entry->url.host()) : std::string());
 }
 
@@ -1940,34 +1993,40 @@ void CloudTabHelper::ApplyOpened(const base::DictValue& state) {
   if (!opened || !service) {
     return;
   }
-  int allowed = kMaxOpens;
-  for (const base::Value& value : *opened) {
-    const base::DictValue* open = value.GetIfDict();
+  std::set<std::string> listed;
+  const size_t count = std::min(opened->size(), kMaxOpened);
+  for (size_t i = 0; i < count; ++i) {
+    const base::DictValue* open = (*opened)[i].GetIfDict();
     const std::string* open_id = open ? open->FindString("openId") : nullptr;
     const std::string* page_id = open ? open->FindString("pageId") : nullptr;
     const std::string* url = open ? open->FindString("url") : nullptr;
-    if (!open_id || !page_id || !url) {
+    if (!open_id || !page_id || !url || open_id->size() > kMaxId ||
+        page_id->size() > kMaxId) {
       continue;
     }
     open_acks_.push_back(*open_id);
-    if (!seen_opens_.insert(*open_id).second) {
+    if (!listed.insert(*open_id).second || seen_opens_.contains(*open_id)) {
       continue;
     }
-    // Only what follows the person's own click opens a tab here.
-    if (allowed > 0 && !last_input_.is_null() &&
-        base::TimeTicks::Now() - last_input_ <= kOpenAfterInput &&
-        CloudTabHistory::CanShow(GURL(*url))) {
-      --allowed;
+    // Only what follows the person's own click or key opens a tab here, and
+    // only a few for each.
+    const GURL address = ReadAddress(*url);
+    if (opens_left_ > 0 && !open_input_.is_null() &&
+        base::TimeTicks::Now() - open_input_ <= kOpenAfterInput &&
+        CloudTabHistory::CanShow(address)) {
+      --opens_left_;
       // After this state is applied: the new tab takes the focus.
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE,
           base::BindOnce(&CloudTabService::OpenChild, service->AsWeakPtr(),
-                         web_contents()->GetWeakPtr(), machine_id_, *page_id, GURL(*url),
-                         open->FindBool("foreground").value_or(true)));
+                         web_contents()->GetWeakPtr(), machine_id_, *page_id,
+                         address, open->FindBool("foreground").value_or(true)));
     } else {
       CloseCloudPage(machine_id_, profile_->GetWeakPtr(), *page_id);
     }
   }
+  // Only what is still listed can be listed again.
+  seen_opens_ = std::move(listed);
 }
 
 void CloudTabHelper::BindPage(
@@ -2154,11 +2213,19 @@ void CloudTabHelper::SendInput(
     // Moving the pointer over the page is not using it.
     if (!release && (event->type != InputType::kMouse ||
                      event->action != InputAction::kMove || event->buttons)) {
-      // Only input to the focused page may open a tab.
-      if (focused) {
-        last_input_ = base::TimeTicks::Now();
-      }
       RestartIdleTimer();
+    }
+    // Only a click or a key in the focused page may open tabs; each new one
+    // allows a few, and letting go of it only gives them more time.
+    if (focused && (event->type == InputType::kMouse ||
+                    event->type == InputType::kKey)) {
+      if (event->action == InputAction::kDown) {
+        NoteAction();
+        opens_left_ = kMaxOpens;
+        open_input_ = base::TimeTicks::Now();
+      } else if (event->action == InputAction::kUp) {
+        open_input_ = base::TimeTicks::Now();
+      }
     }
     Queue(std::move(converted));
   }
@@ -2235,7 +2302,6 @@ void CloudTabHelper::CopySelection(bool cut) {
       !web_contents()->HasRecentInteraction()) {
     return;
   }
-  last_input_ = base::TimeTicks::Now();
   RestartIdleTimer();
   // In its place among the keys, such as those that made the selection.
   Queue(base::DictValue().Set("type", "copy").Set("cut", cut));
@@ -2277,7 +2343,7 @@ void CloudTabHelper::Paste(const std::string& text) {
       text.empty() || text.size() > kMaxClipboard) {
     return;
   }
-  last_input_ = base::TimeTicks::Now();
+  NoteAction();
   RestartIdleTimer();
   // As text the person typed: it keeps its place among the keys, and reaches
   // every field typing does. The worker's paste command refuses password,
@@ -2311,6 +2377,9 @@ void CloudTabHelper::AnswerDialog(const std::string& dialog_id,
   }
   if (*kind == "beforeunload" && !accept) {
     hold_until_ = base::TimeTicks();  // The cloud page stays where it is.
+  }
+  if (accept) {
+    NoteAction();
   }
   base::DictValue params;
   params.Set("dialogId", dialog_id);

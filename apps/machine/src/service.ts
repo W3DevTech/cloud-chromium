@@ -1,6 +1,6 @@
 /** `cloudchromium serve`: the worker in paired mode, with its control socket. */
 import { appendFileSync, renameSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import {
   createPairedControlPlane, ensurePrivateDirectory, pairedConfigFromEnvironment, type MachineAddressState,
@@ -11,7 +11,9 @@ import { browserPath, browserStartProblem, canRun, compiled, flockPath, programV
 import { ask } from "./commands";
 import { socketDirectory, socketPath } from "./locations";
 import { ALREADY_RUNNING, type ProgramContext } from "./program";
+import { readReleaseFile } from "./release";
 import { addressSentence } from "./status";
+import { startUpdateChecks, updateNotice, type UpdateChecks } from "./update-check";
 
 const LOG_LIMIT_BYTES = 1_048_576;
 
@@ -62,11 +64,18 @@ export async function serve(context: ProgramContext): Promise<number> {
   let checked = Promise.resolve();
   let admin: AdminServer | undefined;
   let instance: PairedControlPlane | undefined;
+  // Only a copy from a release can be an old one.
+  const installed = context.programPath === undefined
+    ? undefined : readReleaseFile(dirname(context.programPath))?.tag;
+  let updates: UpdateChecks | undefined;
+  const notice = () => installed === undefined || updates === undefined
+    ? undefined : updateNotice(installed, updates.known());
   try {
     instance = await createPairedControlPlane({
       stateDirectory,
       chromeBinary: browser,
       version,
+      updateRequired: () => notice()?.unsafe === true,
       // The guardian of a compiled program is the program itself; from source it
       // is the entry script, without the `.env` of whatever folder it runs in.
       guardianCommand: compiled
@@ -90,7 +99,8 @@ export async function serve(context: ProgramContext): Promise<number> {
     const service: AdminService = {
       status: () => ({
         pid: process.pid, machineId: machine.machineId, name: machine.name, version, browser, startedAtMs,
-        address: machine.address(), keptPort: machine.keptPort(), browsers: machine.devices().length
+        address: machine.address(), keptPort: machine.keptPort(), browsers: machine.devices().length,
+        update: notice()
       }),
       devices: () => machine.devices(),
       remove: (deviceId) => machine.removeDevice(deviceId),
@@ -102,6 +112,9 @@ export async function serve(context: ProgramContext): Promise<number> {
     log({ service: "cloudchromium-machine", status: "started", version, name: machine.name });
     announce = true;
     tell();
+    if (installed !== undefined) {
+      updates = startUpdateChecks({ releases: context.releases, file: join(stateDirectory, "update-check.json"), log });
+    }
     // A browser that cannot start would otherwise only show in the paired browser, as a tab that never opens.
     checked = browserStartProblem(browser, context.machine?.noSandbox, browserCheck.signal).then((problem) => {
       if (problem === undefined || browserCheck.signal.aborted) return;
@@ -120,6 +133,7 @@ export async function serve(context: ProgramContext): Promise<number> {
     process.off("SIGTERM", requestStop);
     await instance?.stop().catch(() => undefined);
     browserCheck.abort();
+    await updates?.stop();
     await checked;
     await telling;
     // Last, so that `stop` hears of it only once the browsers are gone.

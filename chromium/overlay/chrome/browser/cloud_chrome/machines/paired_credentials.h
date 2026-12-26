@@ -145,6 +145,8 @@ class PairedCredentials {
   bool challenged_again_ = false;
   bool probing_ = false;
   bool checking_ = false;
+  // It said that its release is no longer safe to use.
+  bool outdated_ = false;
   std::vector<base::OnceClosure> checks_;
   // Why the last sign-in or check did not work, in a sentence.
   std::string problem_;

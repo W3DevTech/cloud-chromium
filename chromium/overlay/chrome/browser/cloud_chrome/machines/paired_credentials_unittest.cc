@@ -202,6 +202,23 @@ TEST_F(PairedCredentialsTest, SaysWhichSideNeedsAnUpdate) {
   EXPECT_EQ(machine_.Count("/pair/challenge"), 0);
 }
 
+TEST_F(PairedCredentialsTest, SaysThatAnUnsafeReleaseNeedsAnUpdate) {
+  using State = PairedCredentials::Health::State;
+  machine_.update_required = true;
+  // It is told, and nothing stops working.
+  EXPECT_EQ(Get().error, "");
+  EXPECT_EQ(credentials_->health().state, State::kNeedsUpdate);
+  EXPECT_NE(credentials_->health().detail.find("no longer safe"),
+            std::string::npos)
+      << credentials_->health().detail;
+  EXPECT_EQ(credentials_->UnavailableReason(), "");
+
+  machine_.update_required = false;
+  credentials_->Probe();
+  Settle();
+  EXPECT_EQ(credentials_->health().state, State::kConnected);
+}
+
 TEST_F(PairedCredentialsTest, AsksNothingWithTailscaleOff) {
   tailscale_.SetTailscaleOn(false);
   EXPECT_EQ(Get().error,

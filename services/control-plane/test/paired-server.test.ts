@@ -219,6 +219,11 @@ describe("pairing over the listener", () => {
       const response = await call(instance, path, options);
       expect([path, response.status, response.json]).toEqual([path, 403, { errorCode: "CALLER_REFUSED" }]);
     }
+    // The program asks this way whether it answers, so the other accounts
+    // cannot use that up.
+    for (let index = 0; index < 100; index++) {
+      expect((await call(instance, "/machine")).status).toBe(200);
+    }
     expect(machine.caller.asked).toBe(0);
   });
 });

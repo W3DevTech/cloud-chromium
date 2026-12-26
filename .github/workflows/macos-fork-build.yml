@@ -69,7 +69,7 @@ jobs:
     steps:
       - name: Record macOS job start for the checkpoint deadline
         run: echo "CLOUD_CHROME_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -87,7 +87,7 @@ jobs:
           xcrun --sdk macosx --show-sdk-version
           xcrun --sdk macosx --show-sdk-path
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
 
@@ -173,7 +173,7 @@ jobs:
         run: bash infra/ci/verify-checkpoint-run.sh macos "$CHECKPOINT_RUN_ID"
       - name: Download the prior macOS checkpoint
         if: inputs.checkpoint_run_id != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: chromium-build-checkpoint-macos
           path: ${{ runner.temp }}/macos-checkpoint
@@ -198,7 +198,7 @@ jobs:
           test -s "$RUNNER_TEMP/CloudChromium-macOS-arm64.zip"
           test -s "$RUNNER_TEMP/CloudChromium-macOS-arm64.sha256"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 15
         with:
           name: chromium-arm64-development
@@ -254,7 +254,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/infra/ci/macos-package-check-informational.sh" "$RUNNER_TEMP/CloudChromium-macOS-arm64.zip" "$RUNNER_TEMP/macos-package-reports" 1800
       - name: Keep the packaged-app check reports and crash reports
         if: ${{ always() && steps.package_check.conclusion != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-package-check-reports
           path: ${{ runner.temp }}/macos-package-reports
@@ -279,7 +279,7 @@ jobs:
           echo 'created=true' >> "$GITHUB_OUTPUT"
       - name: Upload in-progress macOS build checkpoint
         if: failure() && !cancelled() && github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && steps.save_macos_checkpoint.outputs.created == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 35
         with:
           name: chromium-build-checkpoint-macos
@@ -290,7 +290,7 @@ jobs:
 
       - name: Upload build smoke result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-fork-build-smoke
           path: |

@@ -65,7 +65,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertRegex(step["run"], r"macos-package-reports\" \d+")
         # Reports are kept, also when the check had trouble.
         keep = build[index + 1]
-        self.assertEqual(keep["uses"], "actions/upload-artifact@v4")
+        self.assertRegex(keep["uses"], r"^actions/upload-artifact@[0-9a-f]{40}$")
         self.assertIn("always()", keep["if"])
         self.assertIn("macos-package-reports", keep["with"]["path"])
 

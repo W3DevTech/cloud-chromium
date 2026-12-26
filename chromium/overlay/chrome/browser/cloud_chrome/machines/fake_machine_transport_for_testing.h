@@ -43,6 +43,8 @@ struct FakeMachine {
   double time_ms = 1798675200000;
   bool other_key = false;
   bool offline = false;
+  // What /machine then says about its release.
+  bool update_required = false;
   int tokens = 0;
   std::vector<Sent> sent;
   std::map<std::string, std::deque<MachineTransport::Response>> next;

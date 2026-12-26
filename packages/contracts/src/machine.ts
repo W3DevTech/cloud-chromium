@@ -56,6 +56,8 @@ export interface MachineInfo {
   viewerProtocol: number;
   /** The machine's clock. Command deadlines and lease times are compared with it. */
   timeMs: number;
+  /** Set when the release it runs is no longer safe to use. */
+  updateRequired?: boolean;
 }
 
 /** `POST /pair/redeem` */
@@ -145,9 +147,11 @@ export function formatPairingCode(code: string): string {
 }
 
 /**
- * Names from the other side go into terminals and pages. Control characters,
- * direction characters and lone surrogates are dropped, spaces at both ends
- * are removed and at most 64 code points stay. Both sides apply this.
+ * Names from the other side go into terminals and pages. Control, direction
+ * and format characters, characters that draw nothing, spaces other than the
+ * ASCII one and lone surrogates are dropped, spaces at both ends are removed
+ * and at most 64 code points stay. Empty means that nothing of the name can be
+ * seen. Both sides apply this.
  */
 export function sanitizeMachineName(input: string): string {
   let kept = "";
@@ -163,10 +167,22 @@ export function sanitizeMachineName(input: string): string {
   return kept.replace(/ +$/, "");
 }
 
+// The same table as in the browser: control, direction and other format
+// characters, characters that draw nothing, every space but the ASCII one, and
+// surrogates.
+const FORBIDDEN_NAME_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x0000, 0x001f], [0x007f, 0x00a0], [0x00ad, 0x00ad], [0x034f, 0x034f],
+  [0x0600, 0x0605], [0x061c, 0x061c], [0x06dd, 0x06dd], [0x070f, 0x070f],
+  [0x0890, 0x0891], [0x08e2, 0x08e2], [0x115f, 0x1160], [0x1680, 0x1680],
+  [0x17b4, 0x17b5], [0x180b, 0x180f], [0x2000, 0x200f], [0x2028, 0x202f],
+  [0x205f, 0x206f], [0x2800, 0x2800], [0x3000, 0x3000], [0x3164, 0x3164],
+  [0xd800, 0xdfff], [0xfe00, 0xfe0f], [0xfeff, 0xfeff], [0xffa0, 0xffa0],
+  [0xfff0, 0xfffb], [0x110bd, 0x110bd], [0x110cd, 0x110cd], [0x13430, 0x1343f],
+  [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a], [0xe0000, 0xe0fff]
+];
+
 function isForbiddenNamePoint(point: number): boolean {
-  return point <= 0x1f || (point >= 0x7f && point <= 0x9f) || point === 0x061c ||
-    point === 0x200e || point === 0x200f || (point >= 0x2028 && point <= 0x202e) ||
-    (point >= 0x2066 && point <= 0x2069) || (point >= 0xd800 && point <= 0xdfff);
+  return FORBIDDEN_NAME_RANGES.some(([first, last]) => point >= first && point <= last);
 }
 
 export function formatPairingLink(link: PairingLink): string {

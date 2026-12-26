@@ -49,6 +49,8 @@ export interface Release {
   sha256: string;
   /** Whether the package holds the `cloudchromium` program. Releases from before it do not. */
   machineProgram: boolean;
+  /** Releases older than this are no longer safe to use. */
+  minimumTag?: string;
 }
 
 export function assetName(tag: string): string {
@@ -108,7 +110,10 @@ export function verifyManifest(manifest: Uint8Array, signature: string, source: 
   if (url !== source.base + "/download/" + tag + "/" + assetName(tag)) {
     throw new Error("The release's manifest points outside CloudChromium's releases. Nothing was changed.");
   }
-  return { tag, url, size, sha256, machineProgram: found.machineProgram === true };
+  return {
+    tag, url, size, sha256, machineProgram: found.machineProgram === true,
+    ...(typeof minimumTag === "string" ? { minimumTag } : {})
+  };
 }
 
 /** The verified manifest of the newest release, or of the release `tag` names. */

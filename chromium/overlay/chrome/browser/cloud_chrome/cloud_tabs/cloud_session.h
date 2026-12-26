@@ -140,6 +140,7 @@ class CloudSession {
   void Invalidate(int connection);
 
   void SendCloses();
+  void OnClosed(const std::string& page_id, int connection, Reply reply);
 
   void SendReady(std::unique_ptr<Pending> pending, const std::string& error);
   void Transmit(std::unique_ptr<Pending> pending);
@@ -180,6 +181,7 @@ class CloudSession {
   base::OneShotTimer replaced_timer_;
   std::vector<ReadyCallback> waiting_;
   std::set<std::string> closing_;  // Cloud pages still to close.
+  std::set<std::string> closes_sent_;  // Those of them waiting for an answer.
 
   GURL worker_origin_;
   std::string token_;

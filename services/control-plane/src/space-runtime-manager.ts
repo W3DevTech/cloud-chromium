@@ -75,7 +75,16 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
   private readonly runtimes = new Map<string, RuntimeEntry>();
   private readonly starting = new Map<string, PendingRuntime>();
   private readonly profileOwners = new Map<string, string>();
-  private readonly operationTails = new Map<string, Promise<void>>();
+  /**
+   * Commands wait in lines. Each page has its own, so that a page that hangs
+   * holds up only itself. What changes which tabs there are waits in the
+   * Space's line. The tab list is read and changed by one at a time.
+   */
+  private readonly lineTails = new Map<string, Promise<void>>();
+  /** Per Space, the transfer or stop that whatever arrives now waits for. */
+  private readonly exclusiveTails = new Map<string, Promise<void>>();
+  /** A save of the tabs that has not started reading them yet. */
+  private readonly queuedSaves = new Map<RuntimeEntry, Promise<void>>();
   private readonly stoppingSpaces = new Set<string>();
   private readonly stopOperations = new Map<string, Promise<void>>();
   private readonly tabCheckpoints = new Map<string, SpaceTabCheckpoint>();
@@ -258,7 +267,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
     assertAuthority?: () => void,
     observer?: ActionObserver
   ): Promise<NativeCommandResult> {
-    const applyToCurrentRuntime = async () => {
+    const applyToCurrentRuntime = async (save: (entry: RuntimeEntry) => Promise<void>) => {
       if (this.stoppingSpaces.has(command.spaceId)) {
         throw new ContractErrorException("RUNTIME_REPLACED", "The Space runtime is stopping");
       }
@@ -281,7 +290,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       if (!skipsCheckpoint(command) && this.config.onTabCheckpointChanged !== undefined &&
         entry.runtime.captureTabCheckpoint !== undefined) {
         try {
-          await this.persistTabCheckpoint(command.spaceId, entry);
+          await save(entry);
         } catch {
           console.error("standalone_tab_checkpoint_save_failed");
           if (!isReadOnlyCommand(command.method)) {
@@ -294,14 +303,22 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       }
       return result;
     };
+    const { spaceId, pageId } = command;
+    const persist = (entry: RuntimeEntry) => this.persistTabCheckpoint(spaceId, entry);
     // A modal can block the action that triggered it. Only the fenced event
-    // read and dialog responses may bypass that in-flight action's queue, with
+    // read and dialog responses may bypass that in-flight action's line, with
     // the viewer's own traffic: state long polls, input (ordered per page),
-    // sizing, and stopping a load that is what holds the queue.
-    return command.method === "browser.events.read" || command.method === "page.dialog.accept" ||
-      command.method === "page.dialog.dismiss" || skipsCheckpoint(command)
-      ? applyToCurrentRuntime()
-      : this.withSpaceOperation(command.spaceId, applyToCurrentRuntime);
+    // sizing, and stopping a load that is what holds the line.
+    if (command.method === "browser.events.read" || command.method === "page.dialog.accept" ||
+      command.method === "page.dialog.dismiss" || skipsCheckpoint(command)) {
+      return applyToCurrentRuntime(persist);
+    }
+    // Closing a page does not wait behind what hangs on it.
+    if (pageId === undefined || command.method === "page.close" || command.method === "page.activate") {
+      return this.onTabs(spaceId, () => applyToCurrentRuntime(persist));
+    }
+    return this.onPage(spaceId, pageId, () =>
+      applyToCurrentRuntime((entry) => this.saveTabs(spaceId, entry)));
   }
 
   async withTransferRuntime<T>(
@@ -383,7 +400,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
     pageId: string,
     expectedRuntimeGeneration: number
   ): Promise<ReadableStream<Uint8Array> | undefined> {
-    return this.withSpaceOperation(spaceId, async () => {
+    return this.onPage(spaceId, pageId, async () => {
       const entry = this.runtimes.get(spaceId);
       if (
         entry === undefined ||
@@ -401,7 +418,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
     pageId: string,
     expectedRuntimeGeneration: number
   ): Promise<ReadableStream<Uint8Array> | undefined> {
-    return this.withSpaceOperation(spaceId, async () => {
+    return this.onPage(spaceId, pageId, async () => {
       const entry = this.runtimes.get(spaceId);
       if (
         entry === undefined ||
@@ -423,7 +440,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
     pageId: string,
     expectedRuntimeGeneration: number
   ): Promise<ReadableStream<Uint8Array> | undefined> {
-    return this.withSpaceOperation(spaceId, async () => {
+    return this.onPage(spaceId, pageId, async () => {
       const entry = this.runtimes.get(spaceId);
       if (entry?.generation !== expectedRuntimeGeneration || this.stoppingSpaces.has(spaceId)) {
         return undefined;
@@ -497,25 +514,82 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
     clearTimeout(timer);
   }
 
+  /** A transfer or a stop: nothing else of the Space runs beside it. */
   private async withSpaceOperation<T>(spaceId: string, operation: () => Promise<T>): Promise<T> {
-    const previous = this.operationTails.get(spaceId);
+    const before = this.exclusiveTails.get(spaceId);
     let release!: () => void;
     const gate = new Promise<void>((resolveGate) => {
       release = resolveGate;
     });
-    const tail = previous === undefined
-      ? gate
-      : previous.then(() => gate, () => gate);
-    this.operationTails.set(spaceId, tail);
-    if (previous !== undefined) {
-      await previous.catch(() => undefined);
-    }
+    const tail = before === undefined ? gate : before.then(() => gate);
+    this.exclusiveTails.set(spaceId, tail);
+    const lines = [...this.lineTails]
+      .filter(([key]) => key === spaceId || key.startsWith(spaceId + "\npage\n"))
+      .map(([, line]) => line);
     try {
+      await before;
+      await Promise.all(lines);
+      return await this.holdingTabs(spaceId, operation);
+    } finally {
+      release();
+      if (this.exclusiveTails.get(spaceId) === tail) {
+        this.exclusiveTails.delete(spaceId);
+      }
+    }
+  }
+
+  private onPage<T>(spaceId: string, pageId: string, operation: () => Promise<T>): Promise<T> {
+    return this.inLine(spaceId, spaceId + "\npage\n" + pageId, operation);
+  }
+
+  private onTabs<T>(spaceId: string, operation: () => Promise<T>): Promise<T> {
+    return this.inLine(spaceId, spaceId, () => this.holdingTabs(spaceId, operation));
+  }
+
+  private inLine<T>(spaceId: string, line: string, operation: () => Promise<T>): Promise<T> {
+    // What arrived before a transfer or stop does not wait for it.
+    const exclusive = this.exclusiveTails.get(spaceId);
+    return this.queued(line, async () => {
+      await exclusive;
+      return operation();
+    });
+  }
+
+  /** Held only while the tab list is read or changed, never while waiting. */
+  private holdingTabs<T>(spaceId: string, operation: () => Promise<T>): Promise<T> {
+    return this.queued(spaceId + "\ntabs", operation);
+  }
+
+  /** Saves the tabs. Commands that end while one save waits share the next. */
+  private saveTabs(spaceId: string, entry: RuntimeEntry): Promise<void> {
+    let save = this.queuedSaves.get(entry);
+    if (save === undefined) {
+      save = this.holdingTabs(spaceId, async () => {
+        // Not before it is in the map, which a later command must not share.
+        await null;
+        this.queuedSaves.delete(entry);
+        await this.persistTabCheckpoint(spaceId, entry);
+      });
+      this.queuedSaves.set(entry, save);
+    }
+    return save;
+  }
+
+  private async queued<T>(key: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.lineTails.get(key);
+    let release!: () => void;
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate;
+    });
+    const tail = previous === undefined ? gate : previous.then(() => gate);
+    this.lineTails.set(key, tail);
+    try {
+      await previous;
       return await operation();
     } finally {
       release();
-      if (this.operationTails.get(spaceId) === tail) {
-        this.operationTails.delete(spaceId);
+      if (this.lineTails.get(key) === tail) {
+        this.lineTails.delete(key);
       }
     }
   }
@@ -601,7 +675,7 @@ export class ChromiumSpaceRuntimeManager implements NativeCommandRuntime {
       entry.checkpointTimer = setTimeout(() => {
         entry.checkpointTimer = undefined;
         entry.checkpointedAt = performance.now();
-        void this.withSpaceOperation(spaceId, async () => {
+        void this.onTabs(spaceId, async () => {
           if (this.runtimes.get(spaceId) === entry && !this.stoppingSpaces.has(spaceId)) {
             await this.persistTabCheckpoint(spaceId, entry);
           }

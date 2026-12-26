@@ -35,6 +35,11 @@ import { viewerFocusProbe, viewerHistoryWindow, ViewerPageState } from "./viewer
 /** The largest frame the worker renders; a bigger page gets a lower scale. */
 const VIEWER_MAX_PIXELS = 9_200_000;
 const VIEWER_TITLE_CHECK_MS = 500;
+/** How long a page may take to answer before it counts as one that hangs. */
+const ATTACH_WAIT_MS = 3_000;
+const SELECTED_WAIT_MS = 1_000;
+/** The longest a timer can wait. Closing the page or the browser ends it. */
+const UNTIL_CLOSED_MS = 2 ** 31 - 1;
 
 export interface ChromiumRuntimeConfig {
   executablePath: string;
@@ -145,6 +150,7 @@ interface CdpPendingReply {
   resolve: (message: CdpMessage) => void;
   reject: (error: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
+  sessionId?: string;
 }
 
 type CdpEventObserver = (message: CdpMessage) => void;
@@ -191,6 +197,8 @@ interface ChromiumPageTarget {
   transferNavigationGeneration?: number;
   lifecycleState: "open" | "closed";
   closeCleanup?: Promise<void>;
+  /** The question whether the page is the selected one, while it has no answer. */
+  selectedCheck?: { answer: Promise<boolean | undefined>; untilMs: number };
   screencastStarted: boolean;
 }
 
@@ -345,11 +353,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       });
       const sessionId = requireString(attached.result?.sessionId, "sessionId");
 
-      await connection.send("Page.enable", {}, sessionId);
-      await connection.send("Runtime.enable", {}, sessionId);
-      await connection.send("DOM.enable", {}, sessionId);
-      await connection.send("Page.setLifecycleEventsEnabled", { enabled: true }, sessionId);
-      const frameTree = await connection.send("Page.getFrameTree", {}, sessionId);
+      const enabling = enablePage(connection, sessionId);
+      const identity = await answerWithin(enabling, ATTACH_WAIT_MS);
 
       const initialPage: ChromiumPageTarget = {
         pageId: initialAssignment.pageId || config.initialPageId || "page-1",
@@ -358,7 +363,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         url: typeof initialAssignment.info.url === "string" ? initialAssignment.info.url : "about:blank",
         title: typeof initialAssignment.info.title === "string" ? initialAssignment.info.title : "",
         documentGeneration: 0,
-        ...mainFrameIdentity(frameTree),
+        ...identity,
         viewer: new ViewerPageState(),
         input: new ViewerPageInput(),
         lifecycleState: "open",
@@ -370,6 +375,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
         connection,
         initialPage
       );
+      if (identity === undefined) runtime.identifyLate(initialPage, enabling);
       if (checkpoint !== undefined) {
         runtime.nextPageNumber = checkpoint.nextPageNumber + (checkpoint.pages.length === 0 ? 1 : 0);
       }
@@ -1232,13 +1238,21 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
   }
 
   private async isBrowserSelectedPage(page: ChromiumPageTarget): Promise<boolean | undefined> {
-    if (page.lifecycleState !== "open" || page.mainFrameId === undefined) {
-      return undefined;
-    }
+    // A page that hangs is waited for once, not again by every command.
+    if (page.lifecycleState !== "open" || page.mainFrameId === undefined) return undefined;
+    page.selectedCheck ??= {
+      untilMs: performance.now() + SELECTED_WAIT_MS,
+      answer: this.askWhetherSelected(page).finally(() => { page.selectedCheck = undefined; })
+    };
+    const { answer, untilMs } = page.selectedCheck;
+    return answerWithin(answer, Math.max(0, untilMs - performance.now()));
+  }
+
+  private async askWhetherSelected(page: ChromiumPageTarget): Promise<boolean | undefined> {
     try {
       const world = await this.connection.send("Page.createIsolatedWorld", {
         frameId: page.mainFrameId, worldName: "CloudChromeActiveTabCheck"
-      }, page.sessionId, 750);
+      }, page.sessionId);
       const contextId = world.result?.executionContextId;
       if (typeof contextId !== "number" || !Number.isSafeInteger(contextId)) {
         return undefined;
@@ -1246,7 +1260,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       const evaluated = await this.connection.send("Runtime.evaluate", {
         expression: "document.visibilityState === 'visible'",
         contextId, returnByValue: true
-      }, page.sessionId, 750);
+      }, page.sessionId);
       const value = evaluated.result?.result;
       if (evaluated.result?.exceptionDetails !== undefined ||
           !isRecord(value) || typeof value.value !== "boolean") {
@@ -1312,11 +1326,8 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       flatten: true
     });
     const sessionId = requireString(attached.result?.sessionId, "sessionId");
-    await this.connection.send("Page.enable", {}, sessionId);
-    await this.connection.send("Runtime.enable", {}, sessionId);
-    await this.connection.send("DOM.enable", {}, sessionId);
-    await this.connection.send("Page.setLifecycleEventsEnabled", { enabled: true }, sessionId);
-    const frameTree = await this.connection.send("Page.getFrameTree", {}, sessionId);
+    const enabling = enablePage(this.connection, sessionId);
+    const identity = await answerWithin(enabling, ATTACH_WAIT_MS);
 
     const page: ChromiumPageTarget = {
       pageId: pageId ?? this.allocatePageId(),
@@ -1325,7 +1336,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
       url: typeof info.url === "string" ? info.url : "about:blank",
       title: typeof info.title === "string" ? info.title : "",
       documentGeneration: 0,
-      ...mainFrameIdentity(frameTree),
+      ...identity,
       viewer: new ViewerPageState(),
       input: new ViewerPageInput(),
       lifecycleState: "open",
@@ -1337,7 +1348,17 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     if (this.activePageId === undefined) {
       this.activePageId = page.pageId;
     }
+    if (identity === undefined) this.identifyLate(page, enabling);
     return page;
+  }
+
+  /** A page that hung while it was attached works once it answers after all. */
+  private identifyLate(page: ChromiumPageTarget, enabling: Promise<PageIdentity>): void {
+    void enabling.then((identity) => {
+      page.mainFrameId ??= identity.mainFrameId;
+      page.loaderId ??= identity.loaderId;
+      this.changed(page);
+    }, () => undefined);
   }
 
   private requireOpenPage(pageId: string): ChromiumPageTarget {
@@ -1408,6 +1429,7 @@ export class ChromiumRuntime implements ChromiumTransferTabs {
     // recording cleanup can await DevTools or ffmpeg teardown and must not
     // delay the page's closed state.
     page.lifecycleState = "closed";
+    this.connection.abandon(page.sessionId);
     page.input.disarm();
     page.viewer.wake();
     if (page.openerPageId !== undefined) this.pages.get(page.openerPageId)?.viewer.bump();
@@ -2637,7 +2659,7 @@ export class CdpConnection {
           "Chromium DevTools command timed out"
         ));
       }, Math.max(1, timeoutMs));
-      this.pending.set(id, { resolve: resolvePromise, reject, timeout });
+      this.pending.set(id, { resolve: resolvePromise, reject, timeout, sessionId });
       this.socket.send(JSON.stringify(message));
     }).then((reply) => {
       if (reply.error !== undefined) {
@@ -2655,6 +2677,19 @@ export class CdpConnection {
   close(): void {
     this.socket.close();
     this.closed();
+  }
+
+  /**
+   * Gives up on what was asked of a session that is gone: a page that hangs
+   * never answers, also once it is closed.
+   */
+  abandon(sessionId: string): void {
+    for (const [id, pending] of this.pending) {
+      if (pending.sessionId !== sessionId) continue;
+      this.pending.delete(id);
+      clearTimeout(pending.timeout);
+      pending.reject(new ContractErrorException("REF_STALE", "The page was closed"));
+    }
   }
 
   private receive(data: unknown): void {
@@ -3060,7 +3095,37 @@ function viewerClipboardExpression(text: string | undefined): string {
   })()`;
 }
 
-function mainFrameIdentity(reply: CdpMessage): Pick<ChromiumPageTarget, "mainFrameId" | "loaderId"> {
+/**
+ * Turns on what a page reports. A page can hang from its first script on, and
+ * then answers none of this: whoever attaches it goes on without the answer, or
+ * that page would hold up every other tab, could not be closed, and as a
+ * restored tab would keep the browser from starting.
+ */
+async function enablePage(connection: CdpConnection, sessionId: string): Promise<PageIdentity> {
+  const ask = (method: string, params: Record<string, unknown> = {}) =>
+    connection.send(method, params, sessionId, UNTIL_CLOSED_MS);
+  await ask("Page.enable");
+  await ask("Runtime.enable");
+  await ask("DOM.enable");
+  await ask("Page.setLifecycleEventsEnabled", { enabled: true });
+  return mainFrameIdentity(await ask("Page.getFrameTree"));
+}
+
+/** The answer, or nothing when it takes longer than `waitMs`. */
+async function answerWithin<T>(answer: Promise<T>, waitMs: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([answer, new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), waitMs);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type PageIdentity = Pick<ChromiumPageTarget, "mainFrameId" | "loaderId">;
+
+function mainFrameIdentity(reply: CdpMessage): PageIdentity {
   const tree = reply.result?.frameTree;
   if (!isRecord(tree) || !isRecord(tree.frame)) {
     return {};

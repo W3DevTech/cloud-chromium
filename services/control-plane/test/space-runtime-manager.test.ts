@@ -49,6 +49,31 @@ function managerConfig(userDataRoot: string) {
   };
 }
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("took_too_long")), ms);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function envelope(spaceId: string, requestId: string, method: string, pageId?: string): CommandEnvelope {
+  return {
+    protocolVersion: "v1", requestId, spaceId, ...(pageId === undefined ? {} : { pageId }),
+    method: method as CommandEnvelope["method"], params: {},
+    expectedEpoch: 1, expectedRuntimeGeneration: 1, deadlineMs: Date.now() + 5_000
+  };
+}
+
 describe("per-Space Chromium runtime manager", () => {
   test.skipIf(!process.env.CLOUD_CHROME_TEST_CHROME_BINARY)(
     "swapped fork profile directories fail before either replacement runtime starts", async () => {
@@ -265,6 +290,164 @@ describe("per-Space Chromium runtime manager", () => {
       expect(effects).toEqual(["ready", "close-source", "page.goto"]);
     } finally {
       release();
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a page that hangs holds up only itself, and can still be closed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-page-lines-"));
+    const held = deferred();
+    const applied: string[] = [];
+    const manager = new ChromiumSpaceRuntimeManager(managerConfig(root), async (config) => ({
+      ...fakeRuntime(config),
+      allocateTransferTab: async () => "page-9",
+      openTransferTab: async () => {},
+      transferSourceTab: async () => undefined,
+      closeTransferSource: async () => {},
+      apply: async (command: CommandEnvelope) => {
+        applied.push(command.requestId);
+        if (command.requestId === "hang") await held.promise;
+        return {};
+      }
+    }));
+    try {
+      const space = createSpace("fixture-a");
+      await manager.open(space);
+      const run = (requestId: string, method: string, pageId?: string) =>
+        manager.apply(envelope(space.id, requestId, method, pageId));
+      const hang = run("hang", "page.click", "page-1");
+      const behind = run("behind", "page.snapshot", "page-1");
+      await within(1_000, Promise.all([
+        run("other", "page.click", "page-2"),
+        run("list", "pages.list"),
+        run("create", "pages.create"),
+        run("close", "page.close", "page-1")
+      ]));
+      expect(applied).toEqual(["hang", "other", "list", "create", "close"]);
+      // A transfer waits for what runs on a page, and what comes later for it.
+      const transfer = manager.withTransferRuntime(space.id, space.runtimeGeneration, async () => {
+        applied.push("transfer");
+      });
+      const later = run("later", "page.click", "page-3");
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      expect(applied).toHaveLength(5);
+      held.resolve();
+      await within(1_000, Promise.all([hang, behind, transfer, later]));
+      expect(applied.slice(5)).toEqual(["behind", "transfer", "later"]);
+    } finally {
+      held.resolve();
+      await manager.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!process.env.CLOUD_CHROME_TEST_CHROME_BINARY)(
+    "closing a page ends what waits for it to answer", async () => {
+      const root = await mkdtemp(join(tmpdir(), "cloud-chrome-hung-page-"));
+      const config = managerConfig(root);
+      config.runtime.executablePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY!;
+      config.runtime.startupTimeoutMs = 30_000;
+      const manager = new ChromiumSpaceRuntimeManager(config);
+      try {
+        const space = createSpace("fixture-a");
+        await manager.open(space);
+        const run = (method: string, pageId: string | undefined, params: object) => manager.apply({
+          ...envelope(space.id, crypto.randomUUID(), method, pageId), params: params as never,
+          deadlineMs: Date.now() + 40_000
+        });
+        const hung = ((await run("pages.create", undefined, {
+          url: "data:text/html,<button id=b>b</button><script>setTimeout(()=>{for(;;){}},300)</script>"
+        })).result as { page: { pageId: string } }).page.pageId;
+        await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+        const click = run("page.click", hung, { selector: "#b" }).then(() => "applied", (error) => String(error));
+        await within(5_000, run("page.goto", "page-1", { url: "data:text/html,other" }));
+        await within(10_000, run("page.close", hung, {}));
+        expect(await within(2_000, click)).toContain("The page was closed");
+      } finally {
+        await manager.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    }, 90_000
+  );
+
+  test.skipIf(!process.env.CLOUD_CHROME_TEST_CHROME_BINARY)(
+    "a page that hangs from its first script on stops neither the other tabs nor a restart", async () => {
+      const root = await mkdtemp(join(tmpdir(), "cloud-chrome-hung-start-"));
+      const site = Bun.serve({
+        hostname: "127.0.0.1", port: 0,
+        fetch: (request) => new Response(request.url.endsWith("/hang") ? "<script>for(;;);</script>" : "fine",
+          { headers: { "content-type": "text/html" } })
+      });
+      const config = managerConfig(root);
+      config.runtime.executablePath = process.env.CLOUD_CHROME_TEST_CHROME_BINARY!;
+      config.runtime.startupTimeoutMs = 30_000;
+      const manager = new ChromiumSpaceRuntimeManager({ ...config, onTabCheckpointChanged: () => {} });
+      const space = createSpace("fixture-a");
+      const run = async (method: string, pageId?: string, params: object = {}, deadlineMs = 40_000) =>
+        (await manager.apply({
+          ...envelope(space.id, crypto.randomUUID(), method, pageId), params: params as never,
+          deadlineMs: Date.now() + deadlineMs
+        })).result as any;
+      const hangUrl = new URL("/hang", site.url).href;
+      try {
+        await manager.open(space);
+        const created = await within(10_000, run("pages.create", undefined, { url: hangUrl }));
+        await within(8_000, run("page.goto", "page-1", { url: site.url.href }));
+        await within(1_000, run("page.goto", "page-1", { url: site.url.href }));
+        await within(3_000, run("page.close", created.page.pageId));
+        // The only tab hangs, and is what the next start restores.
+        await run("page.goto", "page-1", { url: hangUrl }, 2_000).catch(() => undefined);
+        await manager.stopSpace(space.id);
+        await within(20_000, manager.open(space));
+        const { pages } = await run("pages.list");
+        expect(pages.map((page: { url: string }) => page.url)).toEqual([hangUrl]);
+        await within(5_000, run("page.close", pages[0].pageId));
+        await within(10_000, run("pages.create", undefined, { url: site.url.href }));
+      } finally {
+        await manager.stop();
+        await site.stop(true);
+        await rm(root, { recursive: true, force: true });
+      }
+    }, 120_000
+  );
+
+  test("the tabs are read by one at a time, and commands that end together share a save", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cloud-chrome-page-saves-"));
+    let reading = 0;
+    let most = 0;
+    let reads = 0;
+    const touch = async () => {
+      most = Math.max(most, ++reading);
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      reading -= 1;
+    };
+    const manager = new ChromiumSpaceRuntimeManager({
+      ...managerConfig(root), onTabCheckpointChanged: () => {}
+    }, async (config) => ({
+      ...fakeRuntime(config),
+      apply: async (command: CommandEnvelope) => {
+        if (command.method === "pages.create") await touch();
+        return {};
+      },
+      captureTabCheckpoint: async (spaceId, runtimeGeneration, profileRef) => {
+        reads += 1;
+        await touch();
+        return { spaceId, profileRef, runtimeGeneration, pages: [], activePageId: null, nextPageNumber: 2 };
+      }
+    }));
+    try {
+      const space = createSpace("fixture-a");
+      await manager.open(space);
+      await within(2_000, Promise.all(Array.from({ length: 8 }, (_, index) =>
+        manager.apply(envelope(space.id, "click-" + index, "page.click", "page-" + index)))));
+      expect(reads).toBeLessThanOrEqual(2);
+      await within(2_000, Promise.all([
+        manager.apply(envelope(space.id, "create", "pages.create")),
+        manager.apply(envelope(space.id, "after", "page.click", "page-1"))
+      ]));
+      expect(most).toBe(1);
+    } finally {
       await manager.stop();
       await rm(root, { recursive: true, force: true });
     }

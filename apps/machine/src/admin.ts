@@ -8,6 +8,7 @@
 import { chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import type { PairedDevice } from "@cloud-chrome/control-plane";
+import type { UpdateNotice } from "./update-check";
 
 export const ADMIN_PROTOCOL = 1;
 const LONGEST_REQUEST = 4_096;
@@ -24,6 +25,8 @@ export interface ServiceStatus {
   address?: { host: string; port: number };
   keptPort?: number;
   browsers: number;
+  /** Set when the release in use is not the newest, or no longer safe. */
+  update?: UpdateNotice;
 }
 
 export type AdminRequest =

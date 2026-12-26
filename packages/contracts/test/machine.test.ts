@@ -36,14 +36,14 @@ describe("paired machine wire format", () => {
     expect(formatPairingCode("K7QM4XPD")).toBe("K7QM-4XPD");
   });
 
-  test("removes control and direction characters from names and keeps 64 characters", () => {
+  test("removes characters that cannot be seen from names and keeps 64 characters", () => {
     for (const entry of vectors.names) {
       expect(sanitizeMachineName(entry.input)).toBe(entry.sanitized);
     }
     for (const range of vectors.forbiddenNameCodePoints) {
       const [first, last] = range.split("-").map((part) => parseInt(part, 16)) as [number, number?];
       for (const point of [first, last ?? first]) {
-        expect([range, sanitizeMachineName("a" + String.fromCharCode(point) + "b")]).toEqual([range, "ab"]);
+        expect([range, sanitizeMachineName("a" + String.fromCodePoint(point) + "b")]).toEqual([range, "ab"]);
       }
     }
     expect([...sanitizeMachineName("\u{1f5a5}".repeat(100))]).toHaveLength(64);

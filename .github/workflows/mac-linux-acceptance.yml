@@ -117,7 +117,7 @@ jobs:
     steps:
       - name: Record Linux job start for the checkpoint deadline
         run: echo "CLOUD_CHROME_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Validate artifact and checkpoint inputs
@@ -142,7 +142,7 @@ jobs:
             echo 'Choose either a completed Mac package or an in-progress checkpoint.' >&2
             exit 2
           fi
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
       - name: Set up the pinned compiler cache
@@ -173,7 +173,7 @@ jobs:
         run: bash infra/ci/verify-checkpoint-run.sh linux "$CHECKPOINT_RUN_ID"
       - name: Download the in-progress Linux build checkpoint
         if: inputs.linux_checkpoint_run_id != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: chromium-build-checkpoint-linux
           path: ${{ runner.temp }}/linux-checkpoint
@@ -181,7 +181,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Download the previously built Linux fork package
         if: inputs.linux_build_run_id != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-fork-worker
           path: ${{ runner.temp }}/reused-linux-worker
@@ -246,7 +246,7 @@ jobs:
           echo 'created=true' >> "$GITHUB_OUTPUT"
       - name: Upload in-progress Linux build checkpoint
         if: failure() && !cancelled() && inputs.linux_build_run_id == '' && github.repository == 'W3DevTech/cloud-chromium' && github.ref == 'refs/heads/main' && steps.save_linux_checkpoint.outputs.created == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 35
         with:
           name: chromium-build-checkpoint-linux
@@ -254,7 +254,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: inputs.linux_build_run_id == ''
         with:
           name: linux-fork-worker
@@ -278,7 +278,7 @@ jobs:
           PRIOR_LINUX_BUILD: ${{ inputs.linux_build_run_id }}
         run: |
           set -euo pipefail
-          bun install --ignore-scripts
+          bun install --frozen-lockfile --ignore-scripts
           dex="$RUNNER_TEMP/fixture-dex"
           bash services/auth-server/start-local.sh "$dex"
           trap 'docker stop "$(cat "$dex/container-id")" >/dev/null' EXIT
@@ -308,7 +308,7 @@ jobs:
             tee "$RUNNER_TEMP/verified-linux/failures.tsv"
       - name: Upload the current Linux verification summary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-verification-summary
           path: |
@@ -318,7 +318,7 @@ jobs:
             ${{ runner.temp }}/verified-linux/browser.txt
           if-no-files-found: ignore
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: linux-compiler-cache-stats
@@ -335,13 +335,13 @@ jobs:
     timeout-minutes: 175
     environment: cloud-chromium-private-worker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-fork-worker
           path: ${{ runner.temp }}/worker
@@ -368,7 +368,7 @@ jobs:
           docker info >/dev/null
           sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
           ln -s "$GITHUB_WORKSPACE" "$HOME/project"
-          bun install --ignore-scripts
+          bun install --frozen-lockfile --ignore-scripts
       - name: Start the private Linux endpoint
         env:
           CLOUD_CHROME_TUNNEL_CONFIG: ${{ secrets.LINUX_TUNNEL }}
@@ -406,7 +406,7 @@ jobs:
             sudo apt-get -y install --no-install-recommends xvfb xauth
           fi
           xvfb-run -a bun tests/integration/worker-render-modes.ts | tee "$RUNNER_TEMP/worker-render-modes.jsonl"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: worker-render-modes
@@ -431,7 +431,7 @@ jobs:
           report="$RUNNER_TEMP/worker-profile-volumes.txt"
           printf 'outer_revision=%s\nbrowser_sha256=%s\n' "$GITHUB_SHA" "$VERIFIED_BROWSER_SHA256" > "$report"
           bun infra/worker-image/profile-volume-attachment-smoke.ts "$image" "$policy" | tee -a "$report"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: worker-profile-volumes
@@ -452,10 +452,10 @@ jobs:
     environment: cloud-chromium-private-worker
     timeout-minutes: 160
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
       - name: Verify previously built artifacts against this checkout
@@ -465,13 +465,13 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "$PRIOR_MAC" ]]; then bash infra/ci/verify-build-inputs.sh mac "$PRIOR_MAC"; fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: chromium-arm64-development
           path: ${{ runner.temp }}/mac
           run-id: ${{ inputs.mac_build_run_id || github.run_id }}
           github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: inputs.worker_network != 'native-wireguard'
         with:
           name: linux-fork-worker
@@ -528,7 +528,7 @@ jobs:
             echo 'The Mac network-change check requires worker_network=native-wireguard' >&2
             exit 2
           fi
-          bun install --ignore-scripts
+          bun install --frozen-lockfile --ignore-scripts
           bun test ./services/control-plane/test/linux-chromium-launcher.test.ts
           bun tests/integration/macos-native-input-smoke.ts
           ssh_config="$RUNNER_TEMP/cloud-chromium-guest/ssh-config"
@@ -571,7 +571,7 @@ jobs:
         run: python3 infra/ci/check-acceptance-reports.py
       - name: Save checked guest and client reports
         if: always() && steps.check_reports.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-linux-guest-resources
           path: ${{ runner.temp }}/checked-acceptance-reports/
@@ -608,7 +608,7 @@ jobs:
     if: always() && (needs.acceptance.result == 'success' || needs.acceptance.result == 'failure')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Record the Mac and worker locations
@@ -622,7 +622,7 @@ jobs:
           else
             cp "$RUNNER_TEMP/mac-location.json" "$RUNNER_TEMP/worker-location.json"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-linux-host-location
           path: |

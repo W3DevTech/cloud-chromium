@@ -4,6 +4,8 @@ Status 2026-12-26: work packages M1, M2, M3, B1, B2 and B3 are on `main`, which 
 
 The design is in [DESIGN.md](DESIGN.md). How to build and test the program is in `infra/machine/README.md`.
 
+The security review is in [SECURITY.md](SECURITY.md): the switch stays off until the GitHub settings are made and it was tried between two computers.
+
 ## What works
 
 - **Pairing.** `cloudchromium pair` prints a link that works once, for 5 minutes. A wrong, used, expired or withdrawn code is refused, and so is a request signed with another key.
@@ -66,7 +68,6 @@ The two failures are not from this work:
 
 ## Known limits
 
-- **One slow page holds up the others in its Space.** Commands of one Space wait in one line. In the check, another browser waited 30 s for a page that never answered, even after the browser that opened it was removed. Design 4.5 plans one line per page, in package A. You would notice it earlier, with two tabs of one profile, so consider doing it with B2.
 - If the browser itself is killed, sign-ins from about the last 30 seconds can be lost, as in any Chromium.
 - Until package P, a profile there starts without your sign-ins.
 
@@ -121,7 +122,7 @@ In a throwaway Ubuntu 24.04 container without any network, with real systemd, `s
 
 ### Known limits
 
-- The release job checks the program and the browser without its secrets in their environment, but in the same job. Hostile code in either could still read them from the parent process. Splitting that job would close it; decide this in the security review (V).
+- Publishing is split so that nothing from a package runs where the signing key is (`RELEASING.md`). The GitHub settings that protect the key from a changed workflow are the owner's to make, before the switch goes on.
 - While the switch is off, `release.yml` still keeps the built program for 7 days as a file of the workflow run, which people who can see the repository's runs can download.
 
 ## What B1 needs

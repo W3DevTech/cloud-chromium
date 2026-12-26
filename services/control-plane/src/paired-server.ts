@@ -65,6 +65,8 @@ export interface PairedControlPlaneConfig {
   chromeBinary: string;
   /** Program version, shown by `GET /machine`. */
   version?: string;
+  /** Whether that version is no longer safe to use; `GET /machine` then says so. */
+  updateRequired?: () => boolean;
   /** `codeId` is the one `createPairingCode` gave for the code that was used. */
   onPaired?: (device: PairedDevice, codeId: number) => void;
   onRemoved?: (deviceId: string) => void;
@@ -228,7 +230,8 @@ async function start(
   const front = createPairedFront({
     info: () => ({
       machineId, name, version: config.version ?? "0.0.0",
-      protocol: MACHINE_PROTOCOL, viewerProtocol: MACHINE_VIEWER_PROTOCOL
+      protocol: MACHINE_PROTOCOL, viewerProtocol: MACHINE_VIEWER_PROTOCOL,
+      ...(config.updateRequired?.() ? { updateRequired: true } : {})
     }),
     servedHost: () => servedHost,
     store: pairing,

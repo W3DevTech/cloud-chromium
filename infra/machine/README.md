@@ -22,11 +22,21 @@ has one, and `install.sh`, `update` and `system-install` accept no such release.
 `release.yml` still builds the program, as a check of the build. Turning the
 switch to `on` is a commit of its own.
 
-When it says `on`, `infra/ci/publish-release-platform.sh` puts the program from
+When it says `on`, `infra/ci/publish-release-platform.sh package` puts the program from
 that job beside `CloudChromium` in the Linux package and in its `SHA256SUMS`,
 replacing any copy that came with the browser package. The signed update manifest
 then says `"machineProgram": true`, and `check-linux-package.sh` runs
 `cloudchromium version` and compares it with `cloudchromium-release.json`.
+
+The program is compiled by the Bun archive whose SHA-256 is in
+`bun-linux-x64.sha256`; change both together with the version in `release.yml`.
+The release job installs no package for it: `link-workspace.sh` links this
+repository's own, and the program holds no other.
+
+A release that is not safe any more is named by `infra/ci/minimum-tag.txt`
+(see `RELEASING.md`). Paired computers learn it from the next release's manifest:
+the service reads it about once a day, and `status`, `pair`, `update` and the
+browser's Settings > Machines say so. Nothing installs by itself.
 
 ## Install
 

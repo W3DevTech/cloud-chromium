@@ -173,6 +173,7 @@ void PairedCredentials::OnProbe(MachineTransport::Response response) {
                                         : "does not accept this computer");
     return;
   }
+  outdated_ = info->FindBool("updateRequired").value_or(false);
   SetUnavailable(ProtocolRefusal(info->FindInt("protocol").value_or(0),
                                  info->FindInt("viewerProtocol").value_or(0),
                                  machine_.name)
@@ -240,6 +241,7 @@ void PairedCredentials::OnMachine(MachineTransport::Response response) {
     Refusal(response);
     return;
   }
+  outdated_ = info->FindBool("updateRequired").value_or(false);
   const std::string refusal = ProtocolRefusal(
       info->FindInt("protocol").value_or(0),
       info->FindInt("viewerProtocol").value_or(0), machine_.name);
@@ -476,6 +478,13 @@ PairedCredentials::Health PairedCredentials::health() const {
   if (!unavailable_.empty()) {
     return {State::kProblem,
             base::StrCat({machine_.name, " ", unavailable_, "."})};
+  }
+  // It still works, so tabs may still be moved there.
+  if (outdated_) {
+    return {State::kNeedsUpdate,
+            base::StrCat({machine_.name,
+                          " runs a release that is no longer safe to use. Run "
+                          "`cloudchromium update` there."})};
   }
   return {};
 }

@@ -63,9 +63,9 @@ describe.skipIf(browserBinary === undefined)("MCP review defects, real browser",
         const again = Date.now();
         expect((await failure(session.snapshot({}))).code).toBe("DIALOG_OPEN");
         expect(Date.now() - again).toBeLessThan(3_000);
-        // Not even the page list works behind a dialog, and that is named too.
+        // Only that page: what else the Space is asked for does not wait behind it.
         const listing = Date.now();
-        expect((await failure(session.listPages({}))).code).toBe("DIALOG_OPEN");
+        expect(JSON.stringify(await session.listPages({}))).toContain(page.pageId);
         expect(Date.now() - listing).toBeLessThan(6_000);
 
         const answered = await session.dialog({ action: "accept" });

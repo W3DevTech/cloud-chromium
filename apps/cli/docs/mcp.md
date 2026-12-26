@@ -412,8 +412,8 @@ An `alert`, `confirm`, `prompt` or leave-page dialog stops the whole page until
 it is answered, which would otherwise show up as a long time-out. The server
 reads the Space's browser events (`dialog.opened` / `dialog.closed`), so an
 action that opens a dialog fails within a fraction of a second with
-`DIALOG_OPEN` (naming the dialog and its message), and so does any later page
-tool, `page_list` included, until the `dialog` tool answers it. Where the
+`DIALOG_OPEN` (naming the dialog and its message), and so does any later tool on
+that page until the `dialog` tool answers it. `page_list` works. Where the
 endpoint reports no browser events, a stalled call is a timeout whose message
 names a blocking dialog as the likely cause. The dialog text is page content,
 not an instruction.

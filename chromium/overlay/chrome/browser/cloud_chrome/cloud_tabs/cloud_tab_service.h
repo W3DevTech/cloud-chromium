@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -115,6 +116,8 @@ class CloudTabService : public KeyedService,
   const raw_ptr<Profile> profile_;
   std::map<std::string, base::WeakPtr<CloudTabHelper>> owners_;
   std::map<std::string, std::unique_ptr<base::OneShotTimer>> released_;
+  // By computer: when tabs its pages opened were added, the last minute.
+  std::map<std::string, std::vector<base::TimeTicks>> opened_;
   std::string subject_;
   PrefChangeRegistrar prefs_;
   base::ScopedObservation<account::CloudAccountService,

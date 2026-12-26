@@ -66,7 +66,8 @@ describe("a manifest", () => {
     expect(check({})()).toEqual({
       tag, url: good.url, size: good.size, sha256: good.sha256, machineProgram: false
     });
-    expect(check({ machineProgram: true, minimumTag: "v2026-12-17" })().machineProgram).toBe(true);
+    expect(check({ machineProgram: true, minimumTag: "v2026-12-17" })())
+      .toMatchObject({ machineProgram: true, minimumTag: "v2026-12-17" });
     expect(check({ machineProgram: "yes" })().machineProgram).toBe(false);
     const manifest = bytes(good);
     expect(() => verifyManifest(manifest, signed(manifest) + "\n", test_)).not.toThrow();

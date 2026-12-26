@@ -261,6 +261,10 @@ class CloudTabHelper : public content::WebContentsObserver,
   void OnPageGone();
   void ApplyDownloads(const base::DictValue& state);
   void Navigate(base::DictValue params);
+  // The person did something that may lead the page elsewhere.
+  void NoteAction();
+  // Whether the page may move this tab to a new entry or another one it has.
+  bool MayMove() const;
   void OnNavigated(int entry_number, CloudSession::Reply reply);
   void OnStream(const std::string& page_id, CloudSession::Reply reply);
   void OnUserMovedTo(int number);
@@ -387,13 +391,18 @@ class CloudTabHelper : public content::WebContentsObserver,
   bool input_in_flight_ = false;
   int input_seq_ = 0;
   int held_buttons_ = 0;
-  base::TimeTicks last_input_;
+  // The last click or key in the page, and how many tabs it may still open.
+  base::TimeTicks open_input_;
+  int opens_left_ = 0;
+  // The last thing the person did there, and how often it may still move the tab.
+  base::TimeTicks acted_at_;
+  int entries_left_ = 0;
   base::OneShotTimer keep_alive_timer_;
   base::OneShotTimer hidden_timer_;
   base::OneShotTimer idle_timer_;
 
   // New tabs the cloud page reported that have been dealt with.
-  std::set<std::string> seen_opens_;
+  std::set<std::string> seen_opens_;  // At most as many as one state lists.
   std::vector<std::string> open_acks_;
 
   base::RepeatingClosureList state_callbacks_;

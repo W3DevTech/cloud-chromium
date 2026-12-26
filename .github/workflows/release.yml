@@ -14,7 +14,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -73,19 +73,24 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
+      # The program is shipped, so the Bun that compiles it is the archive whose
+      # SHA-256 is committed, not whatever a download gives today.
       - name: Build cloudchromium and hold it under the glibc limit
         run: |
           set -euo pipefail
-          bun install --ignore-scripts
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/bun-linux-x64.zip" \
+            https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip
+          (cd "$RUNNER_TEMP" && sha256sum --strict --check "$GITHUB_WORKSPACE/infra/machine/bun-linux-x64.sha256")
+          unzip -q "$RUNNER_TEMP/bun-linux-x64.zip" -d "$RUNNER_TEMP/bun"
+          export PATH="$RUNNER_TEMP/bun/bun-linux-x64:$PATH"
+          # No package is installed: the program holds only this repository's code.
+          bash infra/machine/link-workspace.sh
           bash infra/machine/build.sh "$RUNNER_TEMP/machine-program/cloudchromium"
           python3 infra/ci/check-linux-glibc.py "$RUNNER_TEMP/machine-program"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-machine-program
           path: ${{ runner.temp }}/machine-program/cloudchromium
@@ -101,7 +106,7 @@ jobs:
     outputs:
       run_id: ${{ steps.find.outputs.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Find a main-branch macOS package built from the same native inputs
@@ -121,25 +126,59 @@ jobs:
     with:
       build_only: true
 
-  publish-linux:
+  # The Linux package is published in three jobs, because the package holds code
+  # from many places and a program that runs in a job can read that job's
+  # secrets and write token. package-linux makes the final archive and reports
+  # its SHA-256 without running any of it; check-linux opens and runs it with no
+  # secrets and a read-only token; publish-linux signs and attaches it and never
+  # runs anything from it. publish-linux takes the SHA-256 from package-linux
+  # only: check-linux has run the package, so nothing it says is trusted.
+  package-linux:
     needs: [validate-tag, build-linux, build-machine-program]
     runs-on: ubuntu-24.04
-    environment: release-signing
     permissions:
-      actions: read
-      contents: write
+      contents: read
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+      glibc: ${{ steps.package.outputs.glibc }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-fork-worker
           path: ${{ runner.temp }}/release-inputs/linux
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-machine-program
           path: ${{ runner.temp }}/release-inputs/machine-program
+      - name: Stamp the release identity and make the final archive
+        id: package
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          CLOUDCHROMIUM_MACHINE_PROGRAM: ${{ runner.temp }}/release-inputs/machine-program/cloudchromium
+        run: bash infra/ci/publish-release-platform.sh package linux "$RUNNER_TEMP/release-inputs/linux"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-release-package
+          path: ${{ runner.temp }}/release-package
+          if-no-files-found: error
+          retention-days: 7
+
+  check-linux:
+    needs: [validate-tag, package-linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-release-package
+          path: ${{ runner.temp }}/release-package
       - name: Install xvfb for the packaged-browser check
         run: |
           set -euo pipefail
@@ -147,25 +186,55 @@ jobs:
             sudo apt-get update
             sudo apt-get -y install --no-install-recommends xvfb xauth
           fi
-      # publish-release-platform.sh stamps the archive, then runs
-      # infra/ci/check-linux-package.sh on that exact archive: glibc ceiling,
-      # xvfb launch with an empty profile, page rendered, every process exited.
-      - name: Test, verify and attach the Linux package
+      # infra/ci/check-linux-package.sh on the exact archive that will be
+      # attached: SHA256SUMS, the program's own version, glibc ceiling, xvfb
+      # launch with an empty profile, page rendered, every process exited.
+      - name: Test the Linux package
         timeout-minutes: 30
         env:
-          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-          CLOUDCHROMIUM_UPDATE_SIGNING_KEY: ${{ secrets.CLOUDCHROMIUM_UPDATE_SIGNING_KEY }}
-          CLOUDCHROMIUM_MACHINE_PROGRAM: ${{ runner.temp }}/release-inputs/machine-program/cloudchromium
-        run: bash infra/ci/publish-release-platform.sh linux "$RUNNER_TEMP/release-inputs/linux"
+          EXPECTED_SHA256: ${{ needs.package-linux.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/release-package/cloud-chromium-$RELEASE_TAG-linux-x86_64.tar.gz"
+          echo "$EXPECTED_SHA256  $archive" | sha256sum --strict --check
+          bash infra/ci/check-linux-package.sh "$archive" "$RUNNER_TEMP/linux-package-reports"
       - name: Keep the packaged-browser reports
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-package-test-reports
           path: ${{ runner.temp }}/linux-package-reports
           if-no-files-found: ignore
           retention-days: 14
+
+  publish-linux:
+    needs: [validate-tag, package-linux, check-linux]
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-release-package
+          path: ${{ runner.temp }}/release-package
+      - name: Verify the package and sign its manifest
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          EXPECTED_SHA256: ${{ needs.package-linux.outputs.sha256 }}
+          LINUX_GLIBC: ${{ needs.package-linux.outputs.glibc }}
+          CLOUDCHROMIUM_UPDATE_SIGNING_KEY: ${{ secrets.CLOUDCHROMIUM_UPDATE_SIGNING_KEY }}
+        run: bash infra/ci/publish-release-platform.sh sign linux "$RUNNER_TEMP/release-package"
+      - name: Attach the Linux package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash infra/ci/publish-release-platform.sh upload linux
 
   stamp-macos:
     # The reused package does not know its release tag; stamp it and re-sign
@@ -176,11 +245,13 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: chromium-arm64-development
           path: ${{ runner.temp }}/release-inputs/macos
@@ -191,6 +262,12 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: bash infra/ci/stamp-macos-release.sh "$RUNNER_TEMP/release-inputs/macos"
+      - name: Record the SHA-256 of the zip before anything runs it
+        id: digest
+        run: |
+          set -euo pipefail
+          digest="$(shasum -a 256 "$RUNNER_TEMP/release-inputs/macos/CloudChromium-macOS-arm64.zip" | cut -d' ' -f1)"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
       # The exact zip that ships: unpack, verify the signature, run windowed
       # with the GPU on and an empty profile, then run again from a mounted
       # disk image and from an emulated App Translocation mount. Those two
@@ -210,13 +287,13 @@ jobs:
         run: bash infra/ci/test-macos-package.sh "$RUNNER_TEMP/release-inputs/macos/CloudChromium-macOS-arm64.zip" "$RUNNER_TEMP/macos-package-reports"
       - name: Keep the packaged-app reports and crash reports
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-package-test-reports
           path: ${{ runner.temp }}/macos-package-reports
           if-no-files-found: ignore
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-release-stamped
           path: |
@@ -235,16 +312,21 @@ jobs:
       actions: read
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: macos-release-stamped
           path: ${{ runner.temp }}/release-inputs/macos
-      - name: Verify and attach the macOS package
+      - name: Verify the package and sign its manifest
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          EXPECTED_SHA256: ${{ needs.stamp-macos.outputs.sha256 }}
+          CLOUDCHROMIUM_UPDATE_SIGNING_KEY: ${{ secrets.CLOUDCHROMIUM_UPDATE_SIGNING_KEY }}
+        run: bash infra/ci/publish-release-platform.sh sign macos "$RUNNER_TEMP/release-inputs/macos"
+      - name: Attach the macOS package
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-          CLOUDCHROMIUM_UPDATE_SIGNING_KEY: ${{ secrets.CLOUDCHROMIUM_UPDATE_SIGNING_KEY }}
-        run: bash infra/ci/publish-release-platform.sh macos "$RUNNER_TEMP/release-inputs/macos"
+        run: bash infra/ci/publish-release-platform.sh upload macos

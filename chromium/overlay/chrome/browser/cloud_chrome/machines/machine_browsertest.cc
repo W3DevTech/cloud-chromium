@@ -415,6 +415,8 @@ class FakeMachineServer {
   int replaced = 0;
   double clock_offset_ms = 0;
   std::set<std::string> tokens;
+  // What it says about a page a tab is watching; change through Set().
+  base::DictValue view;
   // Pages it was told to close.
   std::vector<std::string> closed;
   std::vector<std::string> Closed() {
@@ -586,6 +588,23 @@ class FakeMachineServer {
                                                NowMs() + 3600000)));
       }
       return Answer(net::HTTP_OK, base::WriteJson(list).value_or("[]"));
+    }
+    if (path == "/viewer/session") {
+      return Answer(net::HTTP_CREATED,
+                    Json(base::DictValue().Set("ticket",
+                                               std::string(43, 't'))));
+    }
+    if (path == "/viewer/command" && body) {
+      base::DictValue result;
+      if (const std::string* method = body->FindString("method");
+          method && *method == "page.viewer_state") {
+        result = view.Clone();
+      }
+      return Answer(net::HTTP_OK,
+                    Json(base::DictValue()
+                             .Set("requestId", *body->FindString("requestId"))
+                             .Set("status", "applied")
+                             .Set("result", std::move(result))));
     }
     if (path != "/product/commands" || !body) {
       return Refuse(net::HTTP_NOT_FOUND, "INVALID_ARGUMENT");
@@ -1111,6 +1130,245 @@ IN_PROC_BROWSER_TEST_F(MachineFakeTest, ClosesAForgottenPageWhereItIs) {
 
 // ---------------------------------------------------------------------------
 // The picture socket on its own, against the stand-in.
+
+// A tab watching a page of the fake computer, which says about it whatever a
+// test has it say.
+class MachineViewTest : public MachineFakeTest {
+ protected:
+  static base::DictValue EntryOf(int id,
+                                 const std::string& url,
+                                 const std::string& title) {
+    return base::DictValue().Set("id", id).Set("url", url).Set("title", title);
+  }
+
+  // The page's history, the last entry current.
+  void Show(base::ListValue entries, base::ListValue opened = {}) {
+    const int last = static_cast<int>(entries.size()) - 1;
+    ShowAt(last, std::move(entries), std::move(opened));
+  }
+
+  void ShowAt(int index, base::ListValue entries, base::ListValue opened = {}) {
+    const std::string url = *entries[index].GetDict().FindString("url");
+    const int revision = ++revision_;
+    fake_.Set([&](FakeMachineServer& fake) {
+      fake.view = base::DictValue()
+                      .Set("history", base::DictValue()
+                                          .Set("index", index)
+                                          .Set("entries", std::move(entries)))
+                      .Set("url", url)
+                      .Set("documentGeneration", 0)
+                      .Set("stateRevision", revision)
+                      .Set("viewerProtocol", 2)
+                      .Set("opened", std::move(opened));
+    });
+  }
+
+  base::ListValue Entries(int count) {
+    base::ListValue entries;
+    entries.Append(EntryOf(1, page_.spec(), "One"));
+    for (int i = 2; i <= count; ++i) {
+      entries.Append(EntryOf(
+          i, base::StrCat({"https://", base::NumberToString(i), ".example/"}),
+          base::NumberToString(i)));
+    }
+    return entries;
+  }
+
+  // The page reports `count` tabs it opened, their IDs starting with `name`.
+  void Opens(const std::string& name, int count) {
+    base::ListValue opened;
+    for (int i = 0; i < count; ++i) {
+      const std::string id = name + base::NumberToString(i);
+      opened.Append(base::DictValue()
+                        .Set("openId", id)
+                        .Set("pageId", "p-" + id)
+                        .Set("url", "https://opened.example/")
+                        .Set("foreground", false));
+    }
+    Show(Entries(1), std::move(opened));
+  }
+
+  // Moves the tab to the fake computer and waits until it takes input.
+  void Watch() {
+    ASSERT_TRUE(embedded_test_server()->Start());
+    page_ = embedded_test_server()->GetURL("/title2.html");
+    Show(Entries(1));
+    ASSERT_EQ("", Pair(fake_.Link()));
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page_));
+    CloudTabHelper::CreateForWebContents(contents());
+    CloudTabHelper::FromWebContents(contents())->set_machine_id(fake_.id());
+    base::test::TestFuture<const std::string&> moved;
+    TabService()->MoveTab(contents(), moved.GetCallback());
+    ASSERT_EQ("", moved.Get());
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return fake_.sockets() > 0 &&
+             content::EvalJs(contents(),
+                             "!!document.querySelector('#keys') && "
+                             "document.querySelector('#card').hidden",
+                             content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
+                             /*world_id=*/1)
+                 .ExtractBool();
+    }));
+    // The picture is what is clicked; the fake computer sends none.
+    ASSERT_TRUE(content::ExecJs(
+        contents(), "document.querySelector('#surface').hidden = false",
+        content::EXECUTE_SCRIPT_DEFAULT_OPTIONS, /*world_id=*/1));
+    content::WaitForCopyableViewInWebContents(contents());
+  }
+
+  int Inputs() {
+    int count = 0;
+    for (const auto& seen : fake_.All("/viewer/command")) {
+      count += seen.body.find("\"up\"") != std::string::npos;
+    }
+    return count;
+  }
+
+  // A click on the page, once the computer has it.
+  void Click() {
+    const int before = Inputs();
+    content::SimulateMouseClickAt(contents(), 0,
+                                  blink::WebMouseEvent::Button::kLeft,
+                                  gfx::Point(60, 60));
+    ASSERT_TRUE(base::test::RunUntil([&] { return Inputs() > before; }));
+  }
+
+  // Until the tab has asked a few more times.
+  void AskedAgain() {
+    const int before = fake_.Count("/viewer/command");
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return fake_.Count("/viewer/command") >= before + 3; }));
+  }
+
+  std::set<std::string> ClosedPages() {
+    const std::vector<std::string> closed = fake_.Closed();
+    return std::set<std::string>(closed.begin(), closed.end());
+  }
+
+  int tabs() { return browser()->tab_strip_model()->count(); }
+
+  GURL page_;
+  int revision_ = 0;
+};
+
+// A computer that lists tabs without end costs a few requests, not all the
+// memory there is.
+IN_PROC_BROWSER_TEST_F(MachineViewTest, TakesOnlyAFewOfTheTabsAStateLists) {
+  Watch();
+  // Short IDs, so that the whole list is within the longest answer taken.
+  base::ListValue opened;
+  for (int i = 0; i < 20000; ++i) {
+    const std::string id = base::NumberToString(i);
+    opened.Append(
+        base::DictValue().Set("openId", id).Set("pageId", id).Set("url", "x"));
+  }
+  Show(Entries(1), std::move(opened));
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return fake_.Closed().size() >= 32u; }));
+  AskedAgain();
+  EXPECT_EQ(32u, fake_.Closed().size());
+  EXPECT_EQ(32u, ClosedPages().size());
+  EXPECT_EQ(1, tabs());
+}
+
+IN_PROC_BROWSER_TEST_F(MachineViewTest, OneClickOpensAFewTabs) {
+  Watch();
+  Click();
+  Opens("a", 10);
+  ASSERT_TRUE(base::test::RunUntil([&] { return tabs() == 4; }));
+  // However many states report more of them.
+  Opens("b", 3);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return ClosedPages().contains("p-b2"); }));
+  EXPECT_TRUE(ClosedPages().contains("p-b0"));
+  EXPECT_EQ(4, tabs());
+
+  // Nor can a computer have tabs without end while the person clicks away.
+  for (int i = 0; i < 12; ++i) {
+    const std::string name = "c" + base::NumberToString(i) + "-";
+    Click();
+    const int before = tabs();
+    Opens(name, 3);
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return tabs() == std::min(before + 3, 31) &&
+             (before < 31 || ClosedPages().contains("p-" + name + "2"));
+    })) << tabs();
+  }
+  EXPECT_EQ(31, tabs());
+}
+
+IN_PROC_BROWSER_TEST_F(MachineViewTest,
+                       OnlyWhatThePersonDidAddsToTheTabAndToHistory) {
+  Watch();
+  content::NavigationController& controller = contents()->GetController();
+  const int entries = controller.GetEntryCount();
+  const auto title_is = [&](const std::u16string& title) {
+    return base::test::RunUntil(
+        [&] { return contents()->GetTitle() == title; });
+  };
+  const auto visited = [&] {
+    ui_test_utils::HistoryEnumerator history(browser()->GetProfile());
+    return history.urls();
+  };
+  const std::vector<GURL> before = visited();
+
+  // Nobody did anything: the tab follows, and neither its history nor the
+  // browser's grows.
+  Show(Entries(2));
+  ASSERT_TRUE(title_is(u"2"));
+  Show(Entries(3));
+  ASSERT_TRUE(title_is(u"3"));
+  EXPECT_EQ(GURL("https://3.example/"), contents()->GetVisibleURL());
+  EXPECT_EQ(entries, controller.GetEntryCount());
+  EXPECT_EQ(before, visited());
+
+  // What follows a click is where the person went.
+  Click();
+  Show(Entries(4));
+  ASSERT_TRUE(title_is(u"4"));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return controller.GetEntryCount() == entries + 1; }));
+
+  // More entries than a tab has are not taken at all, a title only in part.
+  Show(Entries(101));
+  AskedAgain();
+  EXPECT_EQ(u"4", contents()->GetTitle());
+  base::ListValue long_title = Entries(4);
+  long_title.back().GetDict().Set("title", std::string(100000, 'x'));
+  Show(std::move(long_title));
+  ASSERT_TRUE(title_is(std::u16string(4096, u'x')));
+}
+
+// Going back and forth between entries the tab has would be a visit each time.
+IN_PROC_BROWSER_TEST_F(MachineViewTest, GoingBackAndForthAloneIsNoVisit) {
+  Watch();
+  content::NavigationController& controller = contents()->GetController();
+  const int entries = controller.GetEntryCount();
+  Click();
+  Show(Entries(2));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return controller.GetEntryCount() == entries + 1; }));
+
+  const auto visited = [&] {
+    ui_test_utils::HistoryEnumerator history(browser()->GetProfile());
+    return history.urls().size();
+  };
+  const size_t before = visited();
+  for (int i = 0; i < 40; ++i) {
+    const std::string name = base::StrCat({"n", base::NumberToString(i)});
+    const std::string url = base::StrCat({"https://", name, ".example/"});
+    base::ListValue both;
+    both.Append(EntryOf(1, url, name));
+    both.Append(EntryOf(2, url, name));
+    ShowAt(i % 2, std::move(both));
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return contents()->GetTitle() == base::UTF8ToUTF16(name);
+    })) << i;
+  }
+  // The click allows ten in all.
+  EXPECT_LE(visited(), before + 9);
+  EXPECT_EQ(entries + 1, controller.GetEntryCount());
+}
 
 class MachineViewerTest : public MachineFakeTest, public MachineViewer::Delegate {
  protected:

@@ -25,6 +25,9 @@ struct CloudEntry {
 // internal URL) with the cloud page's entries. The cloud is the truth.
 class CloudTabHistory {
  public:
+  // The entries that are kept, as many as a tab keeps of its own.
+  static constexpr size_t kMaxKept = 50;
+
   enum class Change {
     kNone,
     kUpdate,  // The current entry has a new address or title.
@@ -46,8 +49,12 @@ class CloudTabHistory {
   int Push(CloudEntry entry);
   // Sets the entry of a tab entry that already exists, as after a restore.
   void Adopt(int number, CloudEntry entry);
-  // Takes the cloud page's history and its current index.
-  Result Apply(const std::vector<CloudEntry>& cloud, int index);
+  // Takes the cloud page's history and its current index. Without `may_move`
+  // the current entry takes the address instead of a new or another one: each
+  // move of the tab is a visit in the browser's history.
+  Result Apply(const std::vector<CloudEntry>& cloud,
+               int index,
+               bool may_move = true);
 
   const CloudEntry* Get(int number) const;
   // The current entry, or the nearest before it, whose address `keep` takes.
@@ -59,6 +66,9 @@ class CloudTabHistory {
   int current() const { return current_; }
 
  private:
+  // Drops the oldest entries, but never the current one or `number`.
+  void Trim(int number);
+
   std::map<int, CloudEntry> entries_;
   int current_ = 0;
   int last_number_ = 0;

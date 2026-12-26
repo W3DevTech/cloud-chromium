@@ -22,6 +22,7 @@ int CloudTabHistory::Push(CloudEntry entry) {
   entries_.erase(entries_.upper_bound(current_), entries_.end());
   current_ = ++last_number_;
   entries_[current_] = std::move(entry);
+  Trim(current_);
   return current_;
 }
 
@@ -31,11 +32,13 @@ void CloudTabHistory::Adopt(int number, CloudEntry entry) {
   if (!current_) {
     current_ = number;
   }
+  Trim(number);
 }
 
 CloudTabHistory::Result CloudTabHistory::Apply(
     const std::vector<CloudEntry>& cloud,
-    int index) {
+    int index,
+    bool may_move) {
   if (index < 0 || static_cast<size_t>(index) >= cloud.size() ||
       !entries_.contains(current_)) {
     return {};
@@ -59,6 +62,10 @@ CloudTabHistory::Result CloudTabHistory::Apply(
     mine = now;
     return {Change::kUpdate, current_};
   }
+  if (!may_move) {
+    mine = now;
+    return {Change::kUpdate, current_};
+  }
   for (auto& [number, entry] : entries_) {
     if (entry.id == now.id) {
       entry = now;
@@ -66,6 +73,17 @@ CloudTabHistory::Result CloudTabHistory::Apply(
     }
   }
   return {Change::kPush, Push(now)};
+}
+
+void CloudTabHistory::Trim(int number) {
+  for (auto it = entries_.begin();
+       entries_.size() > kMaxKept && it != entries_.end();) {
+    if (it->first == current_ || it->first == number) {
+      ++it;
+    } else {
+      it = entries_.erase(it);
+    }
+  }
 }
 
 const CloudEntry* CloudTabHistory::Get(int number) const {

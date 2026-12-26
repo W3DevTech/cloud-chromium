@@ -3,7 +3,7 @@
 // says it is not root. One test runs it as shipped against what the release
 // script publishes.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -105,6 +105,17 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("install
     expect(other.out).toContain("cloudchromium update --tag v2027-02-28");
     expect(page.requested).toEqual([]);
   });
+
+  test("says when the newest release offered is old, and not when it is named", async () => {
+    await add("v2026-01-31");
+    const offered = await install();
+    expect(offered.code).toBe(0);
+    expect(offered.out).toMatch(/Note: the newest release offered, v2026-01-31, is \d+ days old/);
+    await rm(root(), { recursive: true });
+    const named = await install(["--tag", "v2026-01-31"]);
+    expect(named.code).toBe(0);
+    expect(named.out).not.toContain("days old");
+  }, 30_000);
 
   test("installs the release it is told to, under XDG_DATA_HOME when set", async () => {
     await add("v2027-01-31");
@@ -257,13 +268,13 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("install
     const runner = join(at.root, "runner");
     for (const folder of [input, bundle, runner]) await mkdir(folder);
     await writePackage(bundle, tag, { program: false });
+    await writeFile(join(bundle, "libfake.so"), "\x7fELF\n");
     await writeFile(join(at.root, "program"), PROGRAM);
     const key = generateKeyPairSync("ed25519");
     const publicKey = key.publicKey.export({ type: "spki", format: "pem" }) as string;
     await writeFile(join(at.root, "key.pub"), publicKey);
     await writeFile(join(at.root, "switch-on"), "on\n");
     await fake("gh", "[ \"$2\" = view ] && echo '{\"isDraft\":true,\"assets\":[]}'; exit 0");
-    await fake("check", "mkdir -p \"$2\" && echo 2.17 > \"$2/linux-glibc.txt\"");
     const run = async (argv: string[], env: Record<string, string>) => {
       const child = Bun.spawn(argv, { cwd: repository, env, stdout: "pipe", stderr: "pipe" });
       const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
@@ -271,12 +282,23 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("install
     };
     await run(["tar", "-czf", join(input, "linux-worker.tar.gz"), "-C", bundle, "."], { PATH: "/usr/bin:/bin" });
     const commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: repository }).stdout.toString().trim();
-    await run(["bash", "infra/ci/publish-release-platform.sh", "linux", input], {
-      CLOUDCHROMIUM_MACHINE_SWITCH: join(at.root, "switch-on"), PATH: bin + ":/usr/bin:/bin", HOME: at.home, RELEASE_TAG: tag, GITHUB_SHA: commit,
-      GITHUB_REPOSITORY: "W3DevTech/cloud-chromium", RUNNER_TEMP: runner,
+    // The stand-in package has no real program to read a glibc version from.
+    await fake("readelf", "[ \"$2\" = -V ] || echo ' 1: 0 0 FUNC GLOBAL DEFAULT UND memcpy@GLIBC_2.17'");
+    const env = {
+      CLOUDCHROMIUM_MACHINE_SWITCH: join(at.root, "switch-on"), PATH: bin + ":/usr/bin:/bin", HOME: at.home,
+      RELEASE_TAG: tag, GITHUB_SHA: commit, GITHUB_REPOSITORY: "W3DevTech/cloud-chromium", RUNNER_TEMP: runner
+    };
+    const publish = (phase: string, ...args: string[]) =>
+      ["bash", "infra/ci/publish-release-platform.sh", phase, "linux", ...args];
+    const made = join(runner, "release-package");
+    await run(publish("package", input), { ...env, CLOUDCHROMIUM_MACHINE_PROGRAM: join(at.root, "program") });
+    const archive = join(made, "cloud-chromium-" + tag + "-linux-x86_64.tar.gz");
+    await run(publish("sign", made), {
+      ...env,
+      EXPECTED_SHA256: createHash("sha256").update(await readFile(archive)).digest("hex"),
+      LINUX_GLIBC: "2.17",
       CLOUDCHROMIUM_UPDATE_SIGNING_KEY: key.privateKey.export({ type: "pkcs8", format: "pem" }) as string,
-      UPDATE_SIGNING_PUBLIC_KEY: join(at.root, "key.pub"),
-      CLOUDCHROMIUM_LINUX_PACKAGE_CHECK: join(bin, "check"), CLOUDCHROMIUM_MACHINE_PROGRAM: join(at.root, "program")
+      UPDATE_SIGNING_PUBLIC_KEY: join(at.root, "key.pub")
     });
     const assets = join(runner, "release-assets-linux");
 

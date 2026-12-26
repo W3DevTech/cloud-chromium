@@ -29,7 +29,12 @@ export const PAIRED_ROUTES: ReadonlyMap<string, "GET" | "POST"> = new Map([
   ["/product/commands", "POST"]
 ]);
 
-/** `/machine` and `/pair/challenge`, each, per login and minute. */
+/**
+ * `/machine` and `/pair/challenge`, each, per login and minute. `/machine`
+ * from this computer's own address is not counted: every account here would
+ * share one allowance with the program's own health check, and could use it up
+ * so that setup stops and an update is undone.
+ */
 export const REQUESTS_PER_LOGIN_PER_MINUTE = 60;
 
 const KNOWN_CALLER_MS = 60_000;
@@ -84,7 +89,8 @@ export function createPairedFront(
     if (!address) throw new MachineError("CALLER_REFUSED");
     const path = new URL(request.url).pathname;
     let login: string;
-    if (options.isOwnAddress(address)) {
+    const own = options.isOwnAddress(address);
+    if (own) {
       // Another account on this computer. Only the self-test may call from here.
       if (path !== "/machine" || request.method !== "GET") throw new MachineError("CALLER_REFUSED");
       login = "this computer";
@@ -104,7 +110,7 @@ export function createPairedFront(
 
     switch (path) {
       case "/machine":
-        if (!machineRequests.take(login)) throw new MachineError("RATE_LIMITED");
+        if (!own && !machineRequests.take(login)) throw new MachineError("RATE_LIMITED");
         return reply({ ...options.info(), timeMs: options.nowMs() } satisfies MachineInfo);
       case "/pair/redeem": {
         const { device, replay, codeId } = options.store.redeem(await pairBody(request), login);

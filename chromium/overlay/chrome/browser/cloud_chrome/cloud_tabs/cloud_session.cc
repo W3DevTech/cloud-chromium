@@ -28,6 +28,9 @@ namespace cloud_chrome::cloud_tabs {
 namespace {
 
 constexpr size_t kMaxBodyBytes = 1024 * 1024;
+// Cloud pages that wait to be closed, and how many are asked for at once.
+constexpr size_t kMaxClosing = 256;
+constexpr size_t kMaxClosesSent = 4;
 // Added to a command's time limit for the answer to travel back.
 constexpr base::TimeDelta kTransportMargin = base::Seconds(2);
 // An own computer whose browser is being started again is asked again.
@@ -445,33 +448,52 @@ void CloudSession::Invalidate(int connection) {
 }
 
 void CloudSession::ClosePage(const std::string& page_id) {
-  closing_.insert(page_id);
-  SendCloses();
+  // A computer that names pages without end does not fill this browser.
+  if (closing_.size() < kMaxClosing && closing_.insert(page_id).second) {
+    SendCloses();
+  }
 }
 
 void CloudSession::SendCloses() {
-  const std::set<std::string> pages = closing_;
+  std::vector<std::string> pages;
+  for (const std::string& page_id : closing_) {
+    if (closes_sent_.size() + pages.size() >= kMaxClosesSent) {
+      break;
+    }
+    if (!closes_sent_.contains(page_id)) {
+      pages.push_back(page_id);
+    }
+  }
   for (const std::string& page_id : pages) {
     if (!ready_) {
       return;
     }
+    closes_sent_.insert(page_id);
     Command command;
     command.route = "/product/commands";
     command.method = "page.close";
     command.page_id = page_id;
     command.once = true;
     Send(std::move(command),
-         base::BindOnce(
-             [](base::WeakPtr<CloudSession> self, const std::string& page_id,
-                int connection, Reply reply) {
-               // Any answer from the worker about the page itself settles it;
-               // a lost session keeps it for the next one.
-               if (self && self->ready_ && self->connection_ == connection &&
-                   reply.status != -1) {
-                 self->closing_.erase(page_id);
-               }
-             },
-             weak_factory_.GetWeakPtr(), page_id, connection_));
+         base::BindOnce(&CloudSession::OnClosed, weak_factory_.GetWeakPtr(),
+                        page_id, connection_));
+  }
+}
+
+void CloudSession::OnClosed(const std::string& page_id,
+                            int connection,
+                            Reply reply) {
+  closes_sent_.erase(page_id);
+  // Any answer from the worker about the page itself settles it; a lost
+  // session keeps it for the next one.
+  const bool settled =
+      ready_ && connection_ == connection && reply.status != -1;
+  if (settled) {
+    closing_.erase(page_id);
+  }
+  // Without an answer from this connection, the next one asks again.
+  if (ready_ && (settled || connection_ != connection)) {
+    SendCloses();
   }
 }
 

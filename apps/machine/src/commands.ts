@@ -78,6 +78,8 @@ export async function pair(context: ProgramContext): Promise<number> {
     write("Paste the link in the other browser. If you type the address " + offer.address!.host + ":" +
       offer.address!.port + " and the code instead, the browser shows an id: it starts " +
       offer.machineId!.slice(0, 8) + ".");
+    const update = (await ask(context, { op: "status" }))?.status?.update;
+    if (update !== undefined) write(update.text);
     write("Waiting for the browser. Press Ctrl+C to cancel.");
     const outcome = await Promise.race([client.next(), cancelled]);
     if (outcome === "cancelled") {

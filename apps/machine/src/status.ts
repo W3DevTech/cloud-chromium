@@ -31,6 +31,8 @@ export async function status(context: ProgramContext): Promise<number> {
     write("Paired    " + running.browsers + (running.browsers === 1 ? " browser" : " browsers"));
   }
   write("Version   " + version);
+  // What is unsafe is among the things to fix, below.
+  if (running?.update !== undefined && !running.update.unsafe) write("Update    " + running.update.text);
   write("Browser   " + browser);
   write("");
 
@@ -44,6 +46,7 @@ async function checksOf(
 ): Promise<Check[]> {
   const tailscale = await tailscaleChecks(context.runTailscale, context.machine?.listenAddress);
   const checks: Check[] = [
+    ...(running?.update?.unsafe ? [{ ok: false, text: running.update.text }] : []),
     await flockPath() !== undefined
       ? { ok: true, text: "`flock` is installed" }
       : { ok: false, text: "`flock` is missing. Install the util-linux package." },

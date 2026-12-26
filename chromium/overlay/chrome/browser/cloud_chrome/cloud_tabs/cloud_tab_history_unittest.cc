@@ -44,6 +44,43 @@ TEST(CloudTabHistoryTest, FollowsThePageGoingBackAndDropsEntriesAhead) {
   EXPECT_FALSE(history.Get(2));
 }
 
+TEST(CloudTabHistoryTest, KeepsAsManyEntriesAsATab) {
+  CloudTabHistory history;
+  const int first = history.Push(Entry(1, "a"));
+  for (size_t id = 2; id <= CloudTabHistory::kMaxKept + 20; ++id) {
+    history.Push(Entry(static_cast<int>(id), "a"));
+  }
+  const int last = history.current();
+  EXPECT_FALSE(history.Get(first));
+  EXPECT_FALSE(history.Get(last - static_cast<int>(CloudTabHistory::kMaxKept)));
+  EXPECT_TRUE(
+      history.Get(last - static_cast<int>(CloudTabHistory::kMaxKept) + 1));
+  // An entry the tab went back to is kept, however old.
+  history.Adopt(first, Entry(1, "a"));
+  EXPECT_TRUE(history.Get(first));
+  EXPECT_TRUE(history.Get(last));
+}
+
+TEST(CloudTabHistoryTest, StaysInPlaceWhenItMayNotMove) {
+  CloudTabHistory history;
+  const int first = history.Push(Entry(10, "a"));
+  auto moved =
+      history.Apply({Entry(10, "a"), Entry(11, "b")}, 1, /*may_move=*/false);
+  EXPECT_EQ(Change::kUpdate, moved.change);
+  EXPECT_EQ(first, moved.number);
+  EXPECT_EQ(first, history.current());
+  EXPECT_EQ(11, history.Get(first)->id);
+
+  // Nor does it go to an entry the tab has.
+  const int second = history.Push(Entry(12, "c"));
+  auto back =
+      history.Apply({Entry(11, "x"), Entry(12, "c")}, 0, /*may_move=*/false);
+  EXPECT_EQ(Change::kUpdate, back.change);
+  EXPECT_EQ(second, back.number);
+  EXPECT_EQ(GURL("https://example.com/x"), history.Get(second)->url);
+  EXPECT_EQ(GURL("https://example.com/b"), history.Get(first)->url);
+}
+
 TEST(CloudTabHistoryTest, IgnoresAddressesThatAreNotWebsites) {
   CloudTabHistory history;
   history.Push(Entry(10, "a"));

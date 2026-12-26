@@ -30,6 +30,8 @@ namespace {
 
 // An unseen binding's page is closed after this long.
 constexpr base::TimeDelta kForgottenAfter = base::Hours(24);
+// Tabs the pages of one computer may open here in a minute.
+constexpr size_t kMaxOpenedPerMinute = 30;
 
 void ClosePage(Profile* profile,
                const std::string& machine_id,
@@ -233,11 +235,18 @@ void CloudTabService::OpenChild(base::WeakPtr<content::WebContents> opener,
                                 const std::string& page_id,
                                 const GURL& url,
                                 bool foreground) {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  std::vector<base::TimeTicks>& recent = opened_[machine_id];
+  std::erase_if(recent, [now](base::TimeTicks time) {
+    return now - time >= base::Minutes(1);
+  });
   if (!opener || !opener->GetDelegate() ||
-      !IsMachineAllowed(profile_, machine_id)) {
+      !IsMachineAllowed(profile_, machine_id) ||
+      recent.size() >= kMaxOpenedPerMinute) {
     ClosePage(profile_, machine_id, page_id);
     return;
   }
+  recent.push_back(now);
   std::unique_ptr<content::WebContents> contents =
       content::WebContents::Create(
           content::WebContents::CreateParams(profile_));

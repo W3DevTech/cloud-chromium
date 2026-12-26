@@ -89,7 +89,8 @@ MachineTransport::Response FakeMachine::Answer(const std::string& path) {
                           .Set("version", "1.2.3")
                           .Set("protocol", protocol)
                           .Set("viewerProtocol", 1)
-                          .Set("timeMs", time_ms))};
+                          .Set("timeMs", time_ms)
+                          .Set("updateRequired", update_required))};
   }
   if (path == "/pair/redeem") {
     return {200, R"({"deviceId":"3f0f2a3e-7f0e-4c6b-9a53-0c6b1d9e2a11"})"};
