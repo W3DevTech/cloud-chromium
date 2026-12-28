@@ -44,6 +44,7 @@ class LocalAgentServer final : public net::HttpServer::Delegate {
     kCommands,
     // The profiles agents may use; needs no session, like /local/v1/info.
     kProfiles,
+    kMobile,
   };
 
   struct Request {

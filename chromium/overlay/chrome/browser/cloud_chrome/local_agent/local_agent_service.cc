@@ -14,6 +14,7 @@
 
 #include "base/base64url.h"
 #include "base/containers/fixed_flat_map.h"
+#include "base/environment.h"
 #include "base/functional/bind.h"
 #include "base/i18n/case_conversion.h"
 #include "base/json/json_reader.h"
@@ -70,6 +71,7 @@
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "crypto/hash.h"
 #include "crypto/random.h"
 #include "crypto/sha2.h"
 #include "ui/base/base_window.h"
@@ -1036,6 +1038,66 @@ void LocalAgentService::OnRequest(uint64_t generation,
     WatchSpaces();
     Respond(connection, 200,
             ToJson(base::DictValue().Set("profiles", ProfileList())));
+    return;
+  }
+  if (request.route == LocalAgentServer::Route::kMobile) {
+    // The local companion holds a separate random capability. Only its
+    // digest is passed to the browser. Agent session tokens never qualify.
+    const auto digest =
+        base::Environment::Create()->GetVar("CLOUDCHROMIUM_MOBILE_SHA256");
+    if (!digest || request.token.size() != 64 ||
+        *digest != base::HexEncodeLower(crypto::hash::Sha256(request.token))) {
+      RespondError(connection, 403, "NOT_AUTHORIZED", "Unavailable.");
+      return;
+    }
+    const auto body =
+        base::JSONReader::ReadDict(request.body, base::JSON_PARSE_RFC);
+    const auto* op = body ? body->FindString("op") : nullptr;
+    const auto* id = body ? body->FindString("id") : nullptr;
+    if (op && *op == "status") {
+      base::ListValue agents;
+      for (const auto& [key, current] : sessions_) {
+        agents.Append(base::DictValue()
+                          .Set("id", key)
+                          .Set("task", base::UTF16ToUTF8(current->name))
+                          .Set("client", base::UTF16ToUTF8(current->client_name)));
+      }
+      base::ListValue asks;
+      for (const SecretAsk* ask : sign_in_.OpenAsks()) {
+        if (ask->kind == SecretAsk::Kind::kUnlock) {
+          asks.Append(base::DictValue()
+                          .Set("id", ask->id)
+                          .Set("site", base::UTF16ToUTF8(ask->site))
+                          .Set("profile", base::UTF16ToUTF8(ask->profile_name))
+                          .Set("task", base::UTF16ToUTF8(ask->task_name)));
+        }
+      }
+      Respond(connection, 200,
+              ToJson(base::DictValue()
+                         .Set("agents", std::move(agents))
+                         .Set("asks", std::move(asks))));
+      return;
+    }
+    if (op && id && *op == "stop" && Find(*id)) {
+      Stop(*id);
+      Respond(connection, 200, "{}");
+      return;
+    }
+    if (op && id && (*op == "allow" || *op == "deny")) {
+      for (const SecretAsk* ask : sign_in_.OpenAsks()) {
+        if (ask->id == *id && ask->kind == SecretAsk::Kind::kUnlock) {
+          if (*op == "allow") {
+            sign_in_.Unlock(*id);
+          } else {
+            sign_in_.Decline(*id);
+          }
+          // Unlock can still require local authentication. Never report a fill.
+          Respond(connection, 200, "{}");
+          return;
+        }
+      }
+    }
+    RespondError(connection, 400, "INVALID_ARGUMENT", "No current request.");
     return;
   }
   Session* session = FindByToken(request.token);

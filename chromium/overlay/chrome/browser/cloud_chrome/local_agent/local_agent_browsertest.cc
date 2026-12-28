@@ -20,6 +20,7 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/scoped_environment_variable_override.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -180,6 +181,34 @@ class OnProfileLoadStarted : public ProfileManagerObserver {
   const base::FilePath path_;
   base::OnceClosure action_;
 };
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, MobileRejectsAgentToken) {
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(client);
+  EXPECT_EQ(403, Post(*client, "/local/v1/mobile", R"({"op":"status"})").status);
+  EXPECT_EQ(403, Post(*client, "/local/v1/mobile",
+                      R"({"op":"allow","id":"ask-1"})").status);
+  EXPECT_EQ(1u, service()->connected_agents());
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, MobileCompanionScope) {
+  base::ScopedEnvironmentVariableOverride digest(
+      "CLOUDCHROMIUM_MOBILE_SHA256",
+      "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb");
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(client);
+  Client phone;
+  phone.token = std::string(64, 'a');
+  const std::string route = "/local/v1/mobile";
+  auto response = Post(phone, route, R"({"op":"status"})");
+  ASSERT_EQ(200, response.status);
+  EXPECT_EQ(std::string::npos, response.body.find(client->token));
+  EXPECT_EQ(400, Post(phone, route, R"({"op":"allow","id":"old"})").status);
+  EXPECT_EQ(400, Post(phone, route, R"({"op":"commands"})").status);
+  EXPECT_EQ(401, Post(phone, "/product/commands", "{}").status);
+}
 
 IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, OffByDefaultAndOffAgain) {
   EXPECT_EQ(LocalAgentService::Status::kOff, service()->status());
