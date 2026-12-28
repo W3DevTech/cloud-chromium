@@ -1,4 +1,11 @@
 import SwiftUI
+import UIKit
+
+// The shared PNG is a standalone bundle resource, outside Assets.xcassets.
+enum Landscape {
+    static let image = Bundle.main.path(forResource: "daybreak", ofType: "png")
+        .flatMap { UIImage(contentsOfFile: $0) }
+}
 
 extension Color {
     static let ink = Color(red: 0.14, green: 0.137, blue: 0.14)
@@ -21,9 +28,11 @@ struct Sky: View {
             .init(color: .cream, location: 0.65)
         ], startPoint: .top, endPoint: .bottom)
         .overlay {
-            EllipticalGradient(colors: [Color(red: 0.973, green: 0.808, blue: 0.788), .clear],
-                               center: UnitPoint(x: 0.9, y: 0.12), startRadiusFraction: 0, endRadiusFraction: 0.69)
-                .scaleEffect(x: 1, y: 0.5, anchor: UnitPoint(x: 0.9, y: 0.12))
+            GeometryReader { proxy in
+                RadialGradient(colors: [Color(red: 0.973, green: 0.808, blue: 0.788), .clear],
+                               center: UnitPoint(x: 0.9, y: 0.12), startRadius: 0,
+                               endRadius: min(proxy.size.width * 0.82, proxy.size.height * 0.45))
+            }
         }
     }
 }
@@ -55,9 +64,11 @@ struct Daybreak: View {
                             .multilineTextAlignment(.center).padding(.top, 24)
                     }
                     ZStack(alignment: .bottom) {
-                        Image("daybreak").resizable().accessibilityHidden(true)
-                            .frame(width: proxy.size.width, height: min(max(190, proxy.size.width * 0.59), 300))
-                            .padding(.bottom, 26)
+                        if let landscape = Landscape.image {
+                            Image(uiImage: landscape).resizable().accessibilityHidden(true)
+                                .frame(width: proxy.size.width, height: min(max(190, proxy.size.width * 0.59), 300))
+                                .padding(.bottom, 26)
+                        }
                         search
                     }
                     VStack(alignment: .leading, spacing: 0) {

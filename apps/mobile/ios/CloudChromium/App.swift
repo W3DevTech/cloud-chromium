@@ -169,7 +169,8 @@ struct Home: View {
                 } label: {
                     VStack(alignment: .leading) {
                         Text(item.name).font(.headline)
-                        Text("\(item.pages.count) tabs · Profile · \(owner?.name ?? item.name)").font(.caption)
+                        let count = item.pages.count == 1 ? "1 tab" : "\(item.pages.count) tabs"
+                            Text(count + " · Profile · " + (owner?.name ?? item.name)).font(.caption)
                     }
                 }
             }

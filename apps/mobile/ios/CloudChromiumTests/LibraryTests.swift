@@ -1,8 +1,15 @@
+import UIKit
 import XCTest
 import WebKit
 @testable import CloudChromium
 
 final class LibraryTests: XCTestCase {
+    @MainActor func testLandscapeResource() throws {
+        let image = try XCTUnwrap(Landscape.image)
+        XCTAssertEqual(image.cgImage?.width, 1080)
+        XCTAssertEqual(image.cgImage?.height, 690)
+    }
+
     func testDaybreak() throws {
         XCTAssertEqual(greeting(8), "Good morning.")
         XCTAssertEqual(greeting(14), "Good afternoon.")
