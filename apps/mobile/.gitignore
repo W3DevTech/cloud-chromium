@@ -1,0 +1,25 @@
+# Xcode
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive
+*.ipa
+*.p12
+*.mobileprovision
+
+# Android Studio and Gradle
+.idea/
+.gradle/
+.kotlin/
+local.properties
+*.iml
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+
+# Local build output
+build/
+.build/
+.DS_Store
