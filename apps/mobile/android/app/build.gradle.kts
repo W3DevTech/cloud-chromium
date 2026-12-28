@@ -12,6 +12,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    sourceSets["main"].res.srcDir("../../shared/assets")
     buildFeatures { compose = true }
 }
 dependencies {

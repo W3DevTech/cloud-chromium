@@ -13,7 +13,10 @@ targets:
   CloudChromium:
     type: application
     platform: iOS
-    sources: [CloudChromium]
+    sources:
+      - CloudChromium
+      - path: ../shared/assets/drawable-nodpi/daybreak.png
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.cloudchromium.mobile
