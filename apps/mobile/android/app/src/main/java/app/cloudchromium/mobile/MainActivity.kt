@@ -15,6 +15,9 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.*
@@ -25,10 +28,7 @@ import androidx.webkit.WebViewFeature
 import org.json.*
 import java.util.UUID
 
-private val Purple = Color(0xff6643c7)
-private val sections = listOf("Browser", "Spaces", "Agents", "Machines", "Vault")
-private val symbols = listOf(Icons.Default.Home, Icons.Default.List, Icons.Default.Person, Icons.Default.Settings, Icons.Default.Lock)
-
+@OptIn(ExperimentalMaterial3Api::class)
 class MainActivity : ComponentActivity() {
     private val cache = mutableMapOf<String, WebView>()
     private val spaces = mutableStateListOf<Space>()
@@ -48,7 +48,10 @@ class MainActivity : ComponentActivity() {
                 val entries = row.getJSONArray("tabs")
                 val restored = List(entries.length()) { Tab(url = entries.getString(it)) }
                 Space(row.getString("name"), row.getString("profile"), restored,
-                    row.getInt("selected").coerceIn(restored.indices.first, restored.indices.last))
+                    row.getInt("selected").coerceIn(restored.indices.first, restored.indices.last),
+                    row.optJSONArray("favorites")?.let { links ->
+                        List(links.length()) { links.getString(it) }
+                    } ?: startLinks)
             }
         }.getOrNull()
         spaces.addAll(data.orEmpty().ifEmpty { listOf(Space("Personal", "Default")) })
@@ -57,29 +60,38 @@ class MainActivity : ComponentActivity() {
             incoming = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::target)
         }
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Color(0xfff6f5fb),
-                surface = Color.White, onSurface = Color(0xff221c35))) {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Ink, background = Cream,
+                surface = Cream, onSurface = Ink, onBackground = Ink, surfaceVariant = Color.White,
+                surfaceContainerHighest = Color.White, secondaryContainer = Color(0xfff5dfd4))) {
                 val space = spaces[active]
-                Scaffold(bottomBar = {
-                    NavigationBar(containerColor = Color.White) {
-                        sections.forEachIndexed { index, name ->
-                            NavigationBarItem(selected = section == index, onClick = {
-                                tabs = false
-                                section = index
-                            }, icon = { Icon(symbols[index], null) }, label = { Text(name, maxLines = 1) })
+                Box(Modifier.fillMaxSize()) {
+                    DawnSky()
+                    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.weight(1f)) {
+                            key(space.current.id) { Browser(space) }
+                        }
+                        Dock(space.tabs.size) { i ->
+                            when (i) {
+                                0 -> section = 1
+                                1 -> section = 2
+                                2 -> change(space.open())
+                                3 -> section = 3
+                                4 -> tabs = true
+                            }
                         }
                     }
-                }) { padding ->
-                    Column(Modifier.fillMaxSize().padding(padding)) {
+                }
+                if (section != 0 || tabs) {
+                    ModalBottomSheet(onDismissRequest = { section = 0; tabs = false },
+                        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                        containerColor = Cream, shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)) {
                         when {
                             section == 1 -> Spaces(space)
                             section > 1 -> Connected(section, space.current.url)
                             tabs -> Tabs(space)
-                            else -> key(space.current.id) { Browser(space) }
                         }
                     }
                 }
-                BackHandler(section != 0 || tabs) { section = 0; tabs = false }
                 incoming?.let { url ->
                     AlertDialog(onDismissRequest = { incoming = null }, title = { Text("Open in ${space.name}?") },
                         text = { Text(url) }, confirmButton = { TextButton(onClick = {
@@ -96,6 +108,7 @@ class MainActivity : ComponentActivity() {
         val rows = JSONArray()
         spaces.forEach { s ->
             rows.put(JSONObject().put("name", s.name).put("profile", s.profile)
+                .put("favorites", JSONArray(s.favorites))
                 .put("tabs", JSONArray(s.tabs.map { it.url })).put("selected", s.selected))
         }
         prefs.edit().putInt("active", active).putString("spaces", rows.toString()).apply()
@@ -138,8 +151,8 @@ class MainActivity : ComponentActivity() {
         var invalid by remember { mutableStateOf(false) }
         val focus = LocalFocusManager.current
         val view = remember { web(space) }
-        fun go() {
-            val url = target(query)
+        fun go(input: String = query) {
+            val url = target(input)
             invalid = url == null
             if (url != null) {
                 focus.clearFocus()
@@ -147,7 +160,12 @@ class MainActivity : ComponentActivity() {
                 view.loadUrl(url)
             }
         }
-        if (tab.url.isBlank()) Heading(space.name)
+        if (tab.url.isBlank()) {
+            if (invalid) Text("Enter a web address or search.", Modifier.padding(horizontal = 16.dp))
+            Daybreak(space, query, { query = it; invalid = false }, { go(it) }, { section = it },
+                { change(space.copy(selected = it)) }, { change(space.copy(favorites = it)) })
+            return
+        }
         Row(Modifier.fillMaxWidth().padding(10.dp)) {
             OutlinedTextField(query, { query = it; invalid = false }, Modifier.weight(1f),
                 singleLine = true, placeholder = { Text("Search or enter address") },
@@ -158,31 +176,28 @@ class MainActivity : ComponentActivity() {
             TextButton(onClick = { tabs = true }) { Text("Tabs ${space.tabs.size}") }
         }
         if (invalid) Text("Enter a web address or search.", Modifier.padding(horizontal = 16.dp))
-        if (tab.url.isEmpty()) {
-            Heading("Continue")
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                space.tabs.forEachIndexed { i, t ->
-                    if (t.url.isNotBlank()) Entry(t.url) { change(space.copy(selected = i)) }
-                }
-                Entry("Manage Spaces") { section = 1 }
-            }
-        } else {
-            AndroidView(factory = { view }, modifier = Modifier.fillMaxWidth().weight(1f))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                IconButton(onClick = { view.goBack() }) { Icon(Icons.Default.ArrowBack, "Back") }
-                IconButton(onClick = { view.goForward() }) { Icon(Icons.Default.ArrowForward, "Forward") }
-                IconButton(onClick = { view.reload() }) { Icon(Icons.Default.Refresh, "Reload") }
-                IconButton(onClick = { change(space.open()) }) { Icon(Icons.Default.Add, "New tab") }
-                IconButton(onClick = { section = 3 }) { Icon(Icons.Default.Send, "Send link") }
-            }
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxWidth().weight(1f))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            IconButton(onClick = { view.goBack() }) { Icon(Icons.Default.ArrowBack, "Back") }
+            IconButton(onClick = { view.goForward() }) { Icon(Icons.Default.ArrowForward, "Forward") }
+            IconButton(onClick = { view.reload() }) { Icon(Icons.Default.Refresh, "Reload") }
+            val saved = tab.url in space.favorites
+            IconButton(onClick = {
+                change(space.copy(favorites = if (saved) space.favorites - tab.url else space.favorites + tab.url))
+            }) { Icon(Icons.Default.Star, if (saved) "Remove favorite" else "Add favorite",
+                tint = if (saved) Color(0xffb14124) else Ink.copy(alpha = .5f)) }
+            IconButton(onClick = { section = 3 }) { Icon(Icons.Default.Send, "Send link") }
         }
     }
 
     @Composable private fun Tabs(space: Space) {
+        var filter by remember { mutableStateOf("") }
         Heading("Tabs · ${space.name}")
+        OutlinedTextField(filter, { filter = it }, Modifier.padding(horizontal = 16.dp), singleLine = true, label = { Text("Find a tab") })
         Entry("+  New tab") { change(space.open()); tabs = false }
         Column(Modifier.verticalScroll(rememberScrollState())) {
             space.tabs.forEachIndexed { i, tab ->
+                if (!tab.url.ifBlank { "New tab" }.contains(filter, true)) return@forEachIndexed
                 Row {
                     Box(Modifier.weight(1f)) {
                         Entry(tab.url.ifBlank { "New tab" }) { change(space.copy(selected = i)); tabs = false }
@@ -226,10 +241,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun Heading(text: String) {
-    Text(text, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(18.dp))
+    Text(text, fontFamily = FontFamily.Serif, fontSize = 30.sp, lineHeight = 34.sp, modifier = Modifier.padding(18.dp))
 }
 
 @Composable fun Entry(text: String, onClick: () -> Unit) {
     Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp)) { Text(text, Modifier.padding(16.dp), maxLines = 3) }
+        color = Color.White, shape = RoundedCornerShape(16.dp)) { Text(text, Modifier.padding(16.dp), maxLines = 3) }
 }

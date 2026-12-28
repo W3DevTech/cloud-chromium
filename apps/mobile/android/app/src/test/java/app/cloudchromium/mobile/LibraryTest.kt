@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryTest {
+    @Test fun daybreak() {
+        assertEquals("Good morning.", greeting(8))
+        assertEquals("Good afternoon.", greeting(14))
+        assertEquals("Good evening.", greeting(21))
+        val first = Space("Home", "common").copy(favorites = emptyList())
+        assertTrue(first.open().close(0).favorites.isEmpty())
+        assertEquals(4, Space("Other", "common").favorites.size)
+    }
     @Test fun invitationsStayPrivate() {
         val invite = "cloudchromium-mobile:linux.tail.ts.net#" + "f".repeat(48)
         assertEquals("linux.tail.ts.net", invitation(invite)?.first)

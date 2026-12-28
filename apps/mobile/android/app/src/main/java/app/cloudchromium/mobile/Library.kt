@@ -22,7 +22,8 @@ data class Space(
     val name: String,
     val profile: String,
     val tabs: List<Tab> = listOf(Tab()),
-    val selected: Int = 0
+    val selected: Int = 0,
+    val favorites: List<String> = startLinks
 ) {
     val current get() = tabs[selected]
     fun open(url: String = "") = copy(tabs = tabs + Tab(url = url), selected = tabs.size)
@@ -37,4 +38,15 @@ fun invitation(input: String): Pair<String, String>? {
     val parts = Regex("""cloudchromium-mobile:([a-z0-9-]+[.][a-z0-9-]+[.]ts[.]net)#([a-f0-9]{48})""")
         .matchEntire(input.trim())?.groupValues ?: return null
     return parts[1] to parts[2]
+}
+
+val startLinks = listOf("https://maps.google.com/", "https://www.notion.so/", "https://www.figma.com/", "https://kyoto.travel/")
+
+fun linkName(link: String): String = listOf("Maps", "Notion", "Figma", "Kyoto")
+    .getOrNull(startLinks.indexOf(link)) ?: runCatching { URI(link).host.orEmpty().removePrefix("www.") }.getOrDefault(link)
+
+fun greeting(hour: Int) = when (hour) {
+    in 5..11 -> "Good morning."
+    in 12..17 -> "Good afternoon."
+    else -> "Good evening."
 }

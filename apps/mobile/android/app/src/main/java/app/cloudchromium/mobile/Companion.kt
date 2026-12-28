@@ -132,7 +132,7 @@ private fun post(host: String, token: String, body: JSONObject): JSONObject {
         state = null
         if (host.isNotEmpty() && index != 3) request("status")
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Heading(listOf("Agents", "Machines", "Vault")[index - 2])
         if (host.isEmpty()) {
@@ -161,7 +161,7 @@ private fun post(host: String, token: String, body: JSONObject): JSONObject {
                 repeat(rows?.length() ?: 0) { i ->
                     val row = rows!!.getJSONObject(i)
                     val id = row.getString("id")
-                    Card(Modifier.fillMaxWidth()) {
+                    Card(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
                         Column(Modifier.padding(16.dp)) {
                             Text(row.optString(if (index == 2) "client" else "site"), style = MaterialTheme.typography.titleLarge)
                             if (index == 4) Text("Profile · " + row.optString("profile"))
