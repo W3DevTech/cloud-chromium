@@ -233,9 +233,3 @@ class MainActivity : ComponentActivity() {
     Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp)) { Text(text, Modifier.padding(16.dp), maxLines = 3) }
 }
-
-@Composable fun Connected(index: Int, url: String) {
-    Heading(sections[index])
-    Text("Connect a Linux computer to continue.", Modifier.padding(18.dp))
-    if (index == 3 && url.isNotEmpty()) Text(url, Modifier.padding(18.dp))
-}

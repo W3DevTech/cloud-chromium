@@ -6,7 +6,7 @@ import java.util.UUID
 
 fun target(input: String): String? {
     val value = input.trim()
-    if (value.contains("cloudchromium-", ignoreCase = true) && value.contains(":")) return null
+    if (Regex("cloudchromium-(pair|mobile):", RegexOption.IGNORE_CASE).containsMatchIn(value)) return null
     if (value.isBlank() || value.any(Char::isISOControl) || value.length > 8192) return null
     val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(value)
     if (!scheme && (" " in value || "." !in value)) {
@@ -31,4 +31,10 @@ data class Space(
         if (remaining.isEmpty()) return copy(tabs = listOf(Tab()), selected = 0)
         return copy(tabs = remaining, selected = if (index < selected) selected - 1 else minOf(selected, remaining.lastIndex))
     }
+}
+
+fun invitation(input: String): Pair<String, String>? {
+    val parts = Regex("""cloudchromium-mobile:([a-z0-9-]+[.][a-z0-9-]+[.]ts[.]net)#([a-f0-9]{48})""")
+        .matchEntire(input.trim())?.groupValues ?: return null
+    return parts[1] to parts[2]
 }

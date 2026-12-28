@@ -1,0 +1,46 @@
+name: Android build and emulator
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/android/**'
+      - '.github/workflows/mobile-android.yml'
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/mobile/android
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test and assemble
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease
+      - name: Launch browser on an Android virtual device
+        run: |
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          image="system-images;android-35;google_apis;x86_64"
+          sdkmanager "$image"
+          echo no | avdmanager create avd --name smoke --package "$image"
+          emulator -avd smoke -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done'
+          adb shell input keyevent 82
+          adb install app/build/outputs/apk/debug/app-debug.apk
+          adb shell am start -W -n app.cloudchromium.mobile/.MainActivity
+          for i in {1..10}; do
+            adb shell uiautomator dump /sdcard/window.xml || continue
+            if adb exec-out cat /sdcard/window.xml | grep 'Manage Spaces' >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          adb logcat -d -b crash
+          exit 1

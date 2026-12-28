@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryTest {
+    @Test fun invitationsStayPrivate() {
+        val invite = "cloudchromium-mobile:linux.tail.ts.net#" + "f".repeat(48)
+        assertEquals("linux.tail.ts.net", invitation(invite)?.first)
+        assertNull(invitation(invite.replace("ts.net", "ts.net.example.org")))
+        assertNull(target("open $invite"))
+    }
     @Test fun destinations() {
         assertEquals("https://example.com", target("example.com"))
         assertTrue(target("two words")!!.endsWith("two+words"))
