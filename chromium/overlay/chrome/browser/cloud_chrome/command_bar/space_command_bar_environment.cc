@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "base/feature_list.h"
+#include "base/hash/sha1.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
@@ -335,6 +337,39 @@ class SpaceCommandBarEnvironment : public CommandBarEnvironment {
       return nullptr;
     }
     return std::make_unique<DisabledMoveTabSource>();
+  }
+
+  std::string RouteKey(std::string_view id) const override {
+    auto* binding = service_ ? service_->registry()->Find(id) : nullptr;
+    auto* window = binding ? binding->browser_window.get() : nullptr;
+    if (!window || window->IsDeleteScheduled() || !binding->profile ||
+        window->GetProfile() != binding->profile ||
+        binding->profile->IsOffTheRecord() || service_->IsAgentOnly(window) ||
+        GetLeaseFactsForSpace(id).binding || !window->GetActiveTabInterface() ||
+        !IsTabInSpaceProfile(id, window->GetActiveTabInterface())) {
+      return {};
+    }
+    // A display identifier only. Rebinding a Space to another profile
+    // invalidates its saved rules without exposing the profile path.
+    return base::HexEncode(base::SHA1HashString(
+        std::string(id) + "|" + binding->profile->GetPath().AsUTF8Unsafe()));
+  }
+
+  bool OpenRoute(std::string_view id, std::string_view key,
+                 std::string_view url) override {
+    if (key.empty() || RouteKey(id) != key || !IsAllowedSuggestionUrl(url) ||
+        !GetCurrentTab() || GetLeaseFacts().binding) {
+      return false;
+    }
+    auto* window = service_->registry()->Find(id)->browser_window.get();
+    NavigateParams params(window, GURL(url), ui::PAGE_TRANSITION_TYPED);
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    Navigate(&params);
+    if (!params.navigated_or_inserted_contents || !service_) {
+      return false;
+    }
+    service_->ActivateSpace(id);
+    return true;
   }
 
   bool OpenUrlInNewTab(std::string_view url,

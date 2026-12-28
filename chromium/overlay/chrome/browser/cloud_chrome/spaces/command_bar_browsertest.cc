@@ -785,6 +785,49 @@ IN_PROC_BROWSER_TEST_F(CommandBarBrowserTest,
   GetBar(second_window)->Hide();
 }
 
+IN_PROC_BROWSER_TEST_F(CommandBarBrowserTest, RouteOpensOnlyInChosenProfile) {
+  const std::string a = CreateLocalSpace();
+  const std::string b = CreateLocalSpace();
+  auto* from = WindowOf(a);
+  auto* to = WindowOf(b);
+  ASSERT_TRUE(from);
+  ASSERT_TRUE(to);
+  ASSERT_NE(from->GetProfile(), to->GetProfile());
+  Activate(from);
+  auto* source = from->GetTabStripModel()->GetActiveWebContents();
+  const int count = to->GetTabStripModel()->count();
+  OpenBarWithCommand(from);
+  auto* bar = GetBar(from);
+  auto recorder = Record(bar);
+  const auto empty = RunQuery(bar, *recorder, "");
+  ASSERT_TRUE(empty);
+  std::string key;
+  for (const auto& item : empty->items) {
+    if (item.kind == CommandBarItemKind::kSpaceSwitch && item.space_id == b) {
+      key = item.route_key;
+    }
+  }
+  ASSERT_FALSE(key.empty());
+  const GURL address("https://docs.example/page?q=exact#section");
+  const auto rows = RunQuery(bar, *recorder, address.spec());
+  ASSERT_TRUE(rows);
+  std::string token;
+  for (const auto& item : rows->items) {
+    if (item.kind == CommandBarItemKind::kSuggestionUrl &&
+        item.route_key == key) {
+      token = item.id;
+    }
+  }
+  ASSERT_FALSE(token.empty());
+  ASSERT_EQ(CommandBarErrorCode::kOk, bar->Execute(bar->show_id(), token).error);
+  EXPECT_EQ(source, from->GetTabStripModel()->GetActiveWebContents());
+  EXPECT_EQ(count + 1, to->GetTabStripModel()->count());
+  auto* opened = to->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(opened);
+  EXPECT_EQ(to->GetProfile(), opened->GetBrowserContext());
+  EXPECT_EQ(address, opened->GetVisibleURL());
+}
+
 // Same entry points, flag off: stock NewTab, no bar model at all.
 class CommandBarFlagOffBrowserTest : public InProcessBrowserTest {
  public:

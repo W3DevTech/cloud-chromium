@@ -103,6 +103,7 @@ mojom::ItemPtr ToMojo(const CommandBarItem& item) {
   result->pinned = item.pinned;
   result->same_profile = item.same_profile;
   result->reusable = item.reusable;
+  result->route_key = item.route_key;
   // Presentation of a move's state; the page never sends it back.
   result->move_state = item.move_state;
   return result;

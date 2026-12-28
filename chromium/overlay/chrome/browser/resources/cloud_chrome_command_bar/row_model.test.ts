@@ -289,3 +289,29 @@ test('reuse compares the entire web address', () => {
     expect(matchesOpenUrl(other, url)).toBe(false);
   }
 });
+
+import {routeFor, ruleDomain} from './row_model.ts';
+
+test('route rules respect label boundaries, order, exact matches and disabling', () => {
+  const broad = {host:'example.com', children:true, enabled:true, key:'work'};
+  const exact = {...broad, host:'docs.example.com', children:false, key:'docs'};
+  const url = 'https://DOCS.example.com/path?q=1#heading';
+  expect(routeFor(url, [broad, exact])).toBe(broad);
+  expect(routeFor(url, [exact, broad])).toBe(exact);
+  expect(routeFor(url, [{...broad, enabled:false}, exact])).toBe(exact);
+  expect(routeFor('http://example.com/', [broad])).toBe(broad);
+  expect(routeFor('https://x.docs.example.com', [exact])).toBeUndefined();
+  for (const host of ['notexample.com', 'example.com.invalid', 'example.com@evil.com',
+                      'user:pass@example.com', 'exаmple.com']) {
+    expect(routeFor('https://' + host, [broad])).toBeUndefined();
+  }
+  expect(routeFor('chrome://example.com', [broad])).toBeUndefined();
+});
+
+test('rule editor accepts domains only', () => {
+  expect(ruleDomain(' EXAMPLE.com ')).toBe('example.com');
+  for (const host of ['*.example.com', 'a..com', 'x.com/p', 'http://x.com',
+                      '127.1', 'user@a.com', '-x.com', 'com']) {
+    expect(ruleDomain(host)).toBeNull();
+  }
+});

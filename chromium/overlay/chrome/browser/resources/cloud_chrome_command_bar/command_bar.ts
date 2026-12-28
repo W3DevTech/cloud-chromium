@@ -10,7 +10,8 @@ import {getFaviconForPageURL} from 'chrome://resources/js/icon.js';
 
 import type {ExecuteResult, Item} from './cloud_chrome_command_bar.mojom-webui.js';
 import {ErrorCode, ItemKind, Location, Mode, PageCallbackRouter, PageHandlerFactory, PageHandlerRemote, Scope} from './cloud_chrome_command_bar.mojom-webui.js';
-import {matchesOpenUrl, BarState, countAnnouncement, currentMoveState, defaultSelection, listKeyAction, ModeTracker, moveAnnouncement, moveSelection, selectionAfterSnapshot, ScopeToggle} from './row_model.js';
+import type {DomainRule} from './row_model.js';
+import {routeFor, ruleDomain, matchesOpenUrl, BarState, countAnnouncement, currentMoveState, defaultSelection, listKeyAction, ModeTracker, moveAnnouncement, moveSelection, selectionAfterSnapshot, ScopeToggle} from './row_model.js';
 
 const state = new BarState();
 const scopeToggle = new ScopeToggle();
@@ -58,11 +59,117 @@ const profile = preference('profile');
 const reuse = preference('reuse');
 document.body.classList.toggle('compact', compact.checked);
 
+const editor = document.querySelector<HTMLDialogElement>('#routes')!;
+const domain = document.querySelector<HTMLInputElement>('#domain')!;
+const children = document.querySelector<HTMLInputElement>('#children')!;
+const destination = document.querySelector<HTMLSelectElement>('#destination')!;
+const feedback = document.querySelector<HTMLElement>('#feedback')!;
+const routeList = document.querySelector<HTMLElement>('#rules')!;
+const preview = document.querySelector<HTMLElement>('#preview')!;
+const editRoutes = document.querySelector<HTMLButtonElement>('#edit-routes')!;
+const spaces = new Map<string, string>();
+let rules: DomainRule[] = [];
+try {
+  const saved = JSON.parse(localStorage.getItem('bar.routes') || '[]');
+  if (Array.isArray(saved)) {
+    rules = saved.filter(r => r && typeof r.host === 'string' &&
+        ruleDomain(r.host) === r.host && typeof r.key === 'string' &&
+        typeof r.enabled === 'boolean' && typeof r.children === 'boolean');
+  }
+} catch {
+  // A disabled or corrupt store leaves the editor usable.
+}
+
+function showRules() {
+  routeList.replaceChildren();
+  rules.forEach((rule, index) => {
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = rule.host + (rule.children ? ' + subdomains' : '') +
+        ' → ' + (spaces.get(rule.key) || 'Unavailable');
+    row.append(label);
+    function control(text: string, action: () => void, disabled = false) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = text;
+      button.disabled = disabled;
+      button.onclick = action;
+      row.append(button);
+    }
+    control(rule.enabled ? 'Disable' : 'Enable', () => {
+      rule.enabled = !rule.enabled;
+      saveRules();
+    });
+    function move(to: number) {
+      rules.splice(index, 1);
+      rules.splice(to, 0, rule);
+      saveRules();
+    }
+    control('Up', () => move(index - 1), index === 0);
+    control('Down', () => move(index + 1), index === rules.length - 1);
+    control('Edit', () => {
+      domain.value = rule.host;
+      children.checked = rule.children;
+      destination.value = rule.key;
+      editing = rule;
+      domain.focus();
+    });
+    control('Remove', () => {
+      rules.splice(index, 1);
+      saveRules();
+    });
+    routeList.append(row);
+  });
+}
+
+let editing: DomainRule|undefined;
+function saveRules() {
+  try {
+    localStorage.setItem('bar.routes', JSON.stringify(rules));
+    feedback.textContent = 'Saved';
+  } catch {
+    feedback.textContent = 'Storage unavailable. Changes apply until closed.';
+  }
+  editing = undefined;
+  domain.value = '';
+  showRules();
+}
+
+editRoutes.onclick = () => {
+  destination.replaceChildren();
+  spaces.forEach((name, key) => destination.add(new Option(name, key)));
+  feedback.textContent = spaces.size ? '' : 'Open another local Space first.';
+  editing = undefined;
+  domain.value = '';
+  showRules();
+  editor.showModal();
+};
+document.querySelector<HTMLButtonElement>('#done')!.onclick = () => editor.close();
+editor.onclose = () => {
+  input.focus();
+  sendQuery();
+};
+document.querySelector<HTMLButtonElement>('#save')!.onclick = () => {
+  const host = ruleDomain(domain.value);
+  if (!host || !spaces.has(destination.value)) {
+    feedback.textContent = 'Enter a domain such as example.com and choose a Space.';
+    return;
+  }
+  const rule = {host, key: destination.value, children: children.checked,
+                enabled: editing?.enabled ?? true};
+  if (editing) {
+    rules[rules.indexOf(editing)] = rule;
+  } else {
+    rules.push(rule);
+  }
+  saveRules();
+};
+
 function freshIndex() {
   const typed = input.value.trim();
   if (/^https?:/i.test(typed)) {
     return items.findIndex(item => item.enabled &&
-        item.kind === ItemKind.kSuggestionUrl && matchesOpenUrl(typed, item.url));
+        !item.routeKey && item.kind === ItemKind.kSuggestionUrl && matchesOpenUrl(typed, item.url));
   }
   return items.findIndex(item => item.enabled &&
       (item.kind === ItemKind.kSuggestionUrl ||
@@ -212,7 +319,7 @@ function glyph(item: Item): string {
 
 function rowKey(item: Item): string {
   // Stable across a refresh of one query (tokens may be reused or rebuilt).
-  const key = `${item.kind}|${item.title}|${item.url}`;
+  const key = `${item.routeKey}|${item.kind}|${item.title}|${item.url}`;
   // Tabs of different Spaces can share a title and, with no `url`, differ only
   // by Space and address.
   return item.kind === ItemKind.kOtherSpaceTab ||
@@ -476,6 +583,9 @@ allSpaces.addEventListener('change', () => {
 });
 
 document.addEventListener('keydown', (e: KeyboardEvent) => {
+  if (editor.open) {
+    return;
+  }
   if (!state.active) {
     return;
   }
@@ -560,6 +670,15 @@ callbackRouter.itemsChanged.addListener(
           null;
       items = rows;
       options.hidden = modeTracker.move;
+      preview.hidden = true;
+      if (!input.value && !modeTracker.move) {
+        spaces.clear();
+        for (const row of rows) {
+          if (row.routeKey && row.kind === ItemKind.kSpaceSwitch) {
+            spaces.set(row.routeKey, row.title);
+          }
+        }
+      }
       if (!modeTracker.move) {
         if (profile.checked) {
           items = items.filter(item => item.kind !== ItemKind.kOtherSpaceTab ||
@@ -567,7 +686,21 @@ callbackRouter.itemsChanged.addListener(
         }
         // Only reorder browser-issued tokens. Never manufacture a destination.
         const text = input.value.trim();
+        const route = routeFor(input.value, rules);
+        items = items.filter(item => item.kind !== ItemKind.kSuggestionUrl ||
+            !item.routeKey || item.routeKey === route?.key);
+        if (route) {
+          const match = items.find(item => item.kind === ItemKind.kSuggestionUrl &&
+              item.routeKey === route.key);
+          preview.hidden = false;
+          preview.textContent = match ? 'Suggested by ' + route.host + ' · ' +
+              match.title + ' using its profile' :
+              'Destination unavailable for ' + route.host + '. Choose another result explicitly.';
+        }
         const priority = (item: Item) => {
+          if (item.routeKey && item.kind === ItemKind.kSuggestionUrl) {
+            return -1;
+          }
           if (!text) {
             return pins.checked && item.pinned ? 0 : 1;
           }
@@ -589,6 +722,13 @@ callbackRouter.itemsChanged.addListener(
           items.map(item => ({informational: item.kind === ItemKind.kStatus})));
       selected = selectionAfterSnapshot(
           isNewQuery, previousKey, items.map(rowKey), fallback);
+      if (!preview.hidden && (isNewQuery || !previousKey ||
+          !items.some(item => rowKey(item) === previousKey))) {
+        // Never send an address to a different profile by pressing Enter
+        // while typing. The user must choose the destination explicitly.
+        selected = -1;
+        activateWhenSettled = false;
+      }
       render();
       // A move's state changes are announced with their explanation (for
       // example that the tab stayed open), once per change.

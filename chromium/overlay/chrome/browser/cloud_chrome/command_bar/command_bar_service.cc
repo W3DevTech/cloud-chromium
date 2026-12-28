@@ -406,6 +406,41 @@ CommandBarSnapshot CommandBarService::BuildSnapshot(std::string_view text,
     }
   }
   std::vector<CommandBarRow> action_rows = action_provider_->Provide(context);
+  // Rules can only rank a browser-issued exact address. Never offer an
+  // autocomplete completion, search, internal page or remote runtime.
+  if (!facts.binding && environment_->GetCurrentTab() &&
+      CommandBarLeasePolicy::Evaluate(facts, CommandBarAction::kHumanEffect)
+          .allowed) {
+    if (text.empty()) {
+      for (auto& row : action_rows) {
+        if (row.item.kind == CommandBarItemKind::kSpaceSwitch) {
+          row.item.route_key = environment_->RouteKey(row.item.space_id);
+        }
+      }
+    } else if (IsAllowedSuggestionUrl(text)) {
+      for (const auto& space : environment_->ListSpaces()) {
+        if (space.space_id == *current_space) {
+          continue;
+        }
+        auto key = environment_->RouteKey(space.space_id);
+        if (key.empty()) {
+          continue;
+        }
+        CommandBarRow row;
+        row.item.kind = CommandBarItemKind::kSuggestionUrl;
+        row.item.space_id = *current_space;
+        row.item.route_key = std::move(key);
+        row.item.title = "Open in " + (space.display_name.empty()
+                                          ? std::string("Untitled Space")
+                                          : space.display_name);
+        row.item.subtitle = std::string(text);
+        row.item.url = row.item.subtitle;
+        row.url = row.item.url;
+        row.route_space = space.space_id;
+        rows.push_back(std::move(row));
+      }
+    }
+  }
   // The Move entry row is an action: it ranks with the Space actions.
   for (CommandBarRow& row : move_provider_->Provide(context)) {
     action_rows.push_back(std::move(row));
@@ -457,7 +492,7 @@ CommandBarSnapshot CommandBarService::FinishSnapshot(
          row.item.space_id, "|", base::NumberToString(row.tab_id), "|", row.url,
          "|", row.cloud.page_id, "|",
          base::NumberToString(row.cloud.runtime_generation), "|",
-         row.item.title});
+         row.item.title, "|", row.item.route_key});
     auto previous = previous_tokens.find(key);
     if (previous != previous_tokens.end() &&
         !targets_.contains(previous->second)) {
@@ -474,6 +509,8 @@ CommandBarSnapshot CommandBarService::FinishSnapshot(
         .url = row.url,
         .transition = row.transition,
         .typed_destination = row.typed_destination,
+        .route_space = row.route_space,
+        .route_key = row.item.route_key,
         .cloud = row.cloud,
         .move = row.move,
         .key = key,
@@ -614,6 +651,20 @@ CommandBarService::ExecuteResult CommandBarService::ExecuteRow(
       if (!current || *current != target.space_id) {
         Hide();
         return Reject(CommandBarErrorCode::kWindowGone);
+      }
+      if (!target.route_space.empty()) {
+        if (target.url != last_query_text_ || !IsAllowedSuggestionUrl(target.url) ||
+            environment_->GetLeaseFacts().binding ||
+            !environment_->GetCurrentTab() || target.route_key.empty() ||
+            environment_->RouteKey(target.route_space) != target.route_key) {
+          return Reject(CommandBarErrorCode::kBlockedUrl);
+        }
+        Hide();
+        if (!environment_->OpenRoute(target.route_space, target.route_key,
+                                     target.url)) {
+          return Reject(CommandBarErrorCode::kWindowGone);
+        }
+        return ExecuteResult{};
       }
       // Close first, then navigate, so the new tab takes focus from a closed
       // bar rather than racing its dismissal.

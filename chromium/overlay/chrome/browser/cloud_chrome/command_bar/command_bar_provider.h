@@ -35,6 +35,7 @@ struct CommandBarRow {
   // exactly what the person typed. The only way a chrome:// destination is
   // ever executable; re-checked when the row runs.
   bool typed_destination = false;
+  std::string route_space;
   // kCloudTab rows only: what activating the row opens. Resolved by the
   // service from its token table; the page never sees or supplies it.
   CloudViewerTarget cloud;

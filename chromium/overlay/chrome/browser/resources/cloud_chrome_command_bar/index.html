@@ -40,8 +40,21 @@
       <label><input type="checkbox" id="pins"> Pinned first</label>
       <label><input type="checkbox" id="profile"> Same profile tabs</label>
       <label><input type="checkbox" id="reuse"> Prefer open tabs</label>
+      <button type="button" id="edit-routes">Routes</button>
       <button id="fresh" type="button" disabled>Open new</button>
     </div>
+    <div id="preview" role="status" hidden></div>
+    <dialog id="routes" aria-labelledby="route-title">
+      <strong id="route-title">Local Space rules</strong>
+      <button type="button" id="done">Done</button>
+      <p>The first matching rule suggests a Space and its profile for a full web address. Select the result to open it.</p>
+      <input id="domain" placeholder="example.com" aria-label="Domain" spellcheck="false">
+      <select id="destination" aria-label="Destination Space"></select>
+      <label><input id="children" type="checkbox"> Include subdomains</label>
+      <button type="button" id="save">Save</button>
+      <div id="feedback" role="status"></div>
+      <ol id="rules"></ol>
+    </dialog>
     <ul id="results" class="results" role="listbox"
         aria-label="Results"></ul>
     <p id="empty" class="empty" hidden>No matches</p>

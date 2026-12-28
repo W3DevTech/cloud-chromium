@@ -80,6 +80,8 @@ struct Item {
   bool pinned;
   bool same_profile;
   bool reusable;
+  // Stable display preference key. Never accepted as an action token.
+  string route_key;
   // Stable machine-readable code (e.g. "AGENT_OWNS_SPACE"); empty when the
   // row is enabled.
   string disabled_reason;

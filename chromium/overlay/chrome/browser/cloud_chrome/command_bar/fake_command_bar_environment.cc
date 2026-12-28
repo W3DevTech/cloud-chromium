@@ -449,4 +449,15 @@ void RecordingObserver::OnReset() {
   ++reset_count;
 }
 
+std::string FakeCommandBarEnvironment::RouteKey(std::string_view id) const {
+  return id == "space-b" ? route_key : std::string();
+}
+
+bool FakeCommandBarEnvironment::OpenRoute(std::string_view id,
+                                          std::string_view key,
+                                          std::string_view url) {
+  routed_url = std::string(url);
+  return key == RouteKey(id);
+}
+
 }  // namespace cloud_chrome::command_bar

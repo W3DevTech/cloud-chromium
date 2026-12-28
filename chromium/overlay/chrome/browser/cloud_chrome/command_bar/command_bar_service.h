@@ -164,6 +164,8 @@ class CommandBarService {
     // `url` is an allowlisted chrome:// page that was exactly what the person
     // typed when the row was built (checked again against the query at execute).
     bool typed_destination = false;
+    std::string route_space;
+    std::string route_key;
     // kCloudTab rows only; resolved here, never supplied by the page.
     CloudViewerTarget cloud;
     // kMoveDestination rows only; resolved here, never supplied by the page.

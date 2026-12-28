@@ -239,8 +239,9 @@ body {
   border-bottom: 1px solid var(--bar-line);
   color: var(--bar-quiet);
   display: flex;
+  flex-wrap: wrap;
   font-size: 12px;
-  gap: 12px;
+  gap: 7px;
   padding: 6px 16px;
 }
 
@@ -276,4 +277,66 @@ body {
 
 .compact .row[aria-disabled='true'] .text {
   display: block;
+}
+
+#routes {
+  background: var(--bar-bg);
+  border: 1px solid var(--bar-line);
+  border-radius: 12px;
+  color: var(--bar-fg);
+  max-height: 92vh;
+  width: 580px;
+}
+
+#routes::backdrop {
+  background: rgb(0 0 0 / 28%);
+}
+
+#routes button,
+#edit-routes,
+#routes input,
+#routes select {
+  background: var(--bar-hover);
+  border: 1px solid var(--bar-line);
+  border-radius: 5px;
+  color: var(--bar-fg);
+  padding: 5px;
+}
+
+#routes select {
+  max-width: 154px;
+}
+
+#routes button:disabled {
+  opacity: .45;
+}
+
+#done {
+  float: right;
+}
+
+#rules {
+  padding: 0;
+}
+
+#rules li {
+  align-items: center;
+  display: flex;
+  gap: 4px;
+  padding-block: 4px;
+}
+
+#rules li span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+#feedback,
+#preview {
+  background: var(--bar-selected);
+  padding: 6px 12px;
+}
+
+#feedback:empty {
+  display: none;
 }

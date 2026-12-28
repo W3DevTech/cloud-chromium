@@ -168,6 +168,37 @@ TEST_F(CommandBarServiceTest, SnapshotEchoesShowAndQueryIds) {
   EXPECT_EQ(snapshot.scope, CommandBarScope::kCurrentSpace);
 }
 
+TEST_F(CommandBarServiceTest, RouteBindsExactAddressAndProfile) {
+  env_->current_tab = env_->tabs.front();
+  env_->route_key = "profile-b";
+  const auto snapshot = ShowAndQuery("https://docs.example/p?q=1#heading");
+  const auto* row = FindTitle(snapshot, "Open in Personal");
+  ASSERT_TRUE(row);
+  EXPECT_EQ(row->route_key, "profile-b");
+  EXPECT_EQ(service_->Execute(service_->show_id(), row->id).error,
+            CommandBarErrorCode::kOk);
+  EXPECT_EQ(env_->routed_url, "https://docs.example/p?q=1#heading");
+}
+
+TEST_F(CommandBarServiceTest, RouteFailsClosedOnRebind) {
+  env_->current_tab = env_->tabs.front();
+  env_->route_key = "profile-b";
+  const auto snapshot = ShowAndQuery("https://docs.example/");
+  const auto* row = FindTitle(snapshot, "Open in Personal");
+  ASSERT_TRUE(row);
+  env_->route_key = "changed";
+  EXPECT_EQ(service_->Execute(service_->show_id(), row->id).error,
+            CommandBarErrorCode::kBlockedUrl);
+  EXPECT_TRUE(env_->routed_url.empty());
+}
+
+TEST_F(CommandBarServiceTest, NoRouteForPrivilegedAddress) {
+  env_->current_tab = env_->tabs.front();
+  env_->route_key = "profile-b";
+  const auto snapshot = ShowAndQuery("chrome://settings/");
+  EXPECT_FALSE(FindTitle(snapshot, "Open in Personal"));
+}
+
 TEST_F(CommandBarServiceTest, EmptyQueryListsTabsByRecencyThenActions) {
   const CommandBarSnapshot snapshot = ShowAndQuery("");
   ASSERT_GE(snapshot.items.size(), 4u);

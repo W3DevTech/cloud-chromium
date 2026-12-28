@@ -146,6 +146,11 @@ class CommandBarEnvironment {
   virtual std::unique_ptr<CommandBarSuggestionSource>
   CreateSuggestionSource() = 0;
 
+  // A local Space and profile pair. Empty for unavailable destinations.
+  virtual std::string RouteKey(std::string_view space_id) const = 0;
+  virtual bool OpenRoute(std::string_view space_id, std::string_view key,
+                         std::string_view url) = 0;
+
   // Opens `url` in a new foreground tab of the CURRENT Space's own window,
   // carrying `transition` (a ui::PageTransition value). The environment
   // resolves the window itself (never a last-active-browser lookup). False

@@ -175,6 +175,7 @@ struct CommandBarItem {
   bool pinned = false;
   bool same_profile = false;
   bool reusable = false;
+  std::string route_key;
   bool enabled = true;
   CommandBarDisabledReason disabled_reason = CommandBarDisabledReason::kNone;
   // Short explanation for disabled rows. Presentation only.

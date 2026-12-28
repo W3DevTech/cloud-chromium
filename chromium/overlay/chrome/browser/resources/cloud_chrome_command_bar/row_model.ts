@@ -333,3 +333,40 @@ export function matchesOpenUrl(text: string, candidate: string): boolean {
     return false;
   }
 }
+
+export interface DomainRule {
+  host: string;
+  children: boolean;
+  enabled: boolean;
+  key: string;
+}
+
+export function ruleDomain(input: string): string|null {
+  const host = input.trim().toLowerCase();
+  if (host.length > 253 || !host.includes('.') ||
+      !host.split('.').every(part =>
+          /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))) {
+    return null;
+  }
+  try {
+    return new URL('https://' + host).hostname === host ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+export function routeFor(input: string, rules: DomainRule[]): DomainRule|undefined {
+  if (!/^https?:\/\//i.test(input) || /[\s\\]/.test(input)) {
+    return undefined;
+  }
+  try {
+    const url = new URL(input);
+    if (url.username || url.password) {
+      return undefined;
+    }
+    return rules.find(r => r.enabled && (url.hostname === r.host ||
+        (r.children && url.hostname.endsWith('.' + r.host))));
+  } catch {
+    return undefined;
+  }
+}

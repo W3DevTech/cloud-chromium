@@ -218,6 +218,11 @@ class FakeCommandBarEnvironment : public CommandBarEnvironment {
   std::optional<std::string> current_space = "space-a";
   CommandBarLeaseFacts facts;
   std::vector<OpenTab> tabs;
+  std::string RouteKey(std::string_view id) const override;
+  bool OpenRoute(std::string_view id, std::string_view key,
+                 std::string_view url) override;
+  std::string route_key;
+  std::string routed_url;
   std::vector<SpaceInfo> spaces;
   bool can_create_local_space = true;
   bool suggestions_available = true;
