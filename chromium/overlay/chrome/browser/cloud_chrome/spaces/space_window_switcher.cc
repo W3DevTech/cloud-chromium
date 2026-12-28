@@ -837,12 +837,11 @@ void SpaceWindowSwitcher::UpdateKeepLive() {
       // becomes on-screen (a switch adopted it); its compositor then belongs
       // to the visible widget and must not be parked here, or the freshly
       // shown window would stay blank with nothing to re-wake it.
-      if (state.thumbnail_capture_in_flight && wake_callback_ &&
-          !IsOnScreen(window)) {
-        wake_callback_.Run(window, false);
+      if (state.thumbnail_capture_in_flight) {
+        state.thumbnail_capturer.reset();
+        state.thumbnail_capture_in_flight = false;
+        Park(window);
       }
-      state.thumbnail_capturer.reset();
-      state.thumbnail_capture_in_flight = false;
       continue;
     }
     any_kept_live = true;
@@ -997,6 +996,11 @@ void SpaceWindowSwitcher::RefreshThumbnail(BrowserWindowInterface* window) {
   }
   // A hidden native window parks the Space's compositor; wake it so the
   // still-live renderer surface can produce a frame for the capture.
+  // Wayland also needs frame acknowledgements while unmapped. Share
+  // the agent's drawing hold for the lifetime of this capture.
+  if (agent_drawing_callback_ && !agent_drawing_.contains(window)) {
+    agent_drawing_callback_.Run(window, true);
+  }
   if (wake_callback_) {
     wake_callback_.Run(window, true);
   }
@@ -1058,6 +1062,13 @@ void SpaceWindowSwitcher::OnThumbnailFrame(
 }
 
 void SpaceWindowSwitcher::Park(BrowserWindowInterface* window) {
+  auto it = state_.find(window);
+  if (!window || (it != state_.end() && it->second.thumbnail_capture_in_flight)) {
+    return;
+  }
+  if (agent_drawing_callback_ && !agent_drawing_.contains(window)) {
+    agent_drawing_callback_.Run(window, false);
+  }
   // A window an agent holds goes on drawing: its pages may animate, and lists
   // may open, between two actions too.
   if (!IsOnScreen(window) && wake_callback_ &&
@@ -1103,8 +1114,8 @@ void SpaceWindowSwitcher::SetAgentDrawing(BrowserWindowInterface* window,
   } else if (!agent_drawing_.erase(window)) {
     return;
   }
-  if (agent_drawing_callback_) {
-    agent_drawing_callback_.Run(window, held);
+  if (held && agent_drawing_callback_) {
+    agent_drawing_callback_.Run(window, true);
   }
   if (!held) {
     Park(window);

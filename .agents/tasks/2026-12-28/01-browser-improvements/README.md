@@ -52,3 +52,9 @@ For each phase, record implemented behavior, existing coverage, tests run and pl
 - Linux Release builds of chrome, browser_tests and cloud_chrome_unit_tests passed. All 535 native unit cases and 25 command bar row-model tests passed. One initial browser test could not spawn the GPU process because a concurrent relink replaced the running binary. Subsequent runs use the completed build.
 
 Unchecked items above remain open. No public release was made.
+
+### Wayland verification after 7105fc8
+
+- Source export matched the checkout at b0823f3b20a00d137d642a1d306857e7f2f9aaf6d753027c6f1f65a94e84a062. All 99 Xvfb browser tests passed (SpaceRestoreBrowserTest, CommandBarBrowserTest, AgentSignInTest, AgentSecretCardTest and MachineFakeTest).
+- The first tiled Sway suite passed 60 of 63 cases. A hidden Space had a real frame acknowledgement stall. Thumbnail capture now borrows the hidden Wayland drawing hold and releases it on completion, cancellation or watchdog expiry, preserving a concurrent agent hold. A keyboard test also needed to wait for asynchronous activation.
+- Rebuilt both binaries. All 62 tiled cases passed with a virtual keyboard (wtype) in headless Sway. The remaining resize case passed under floating Sway, which permits the requested 440 px window. Covered overview reorder, tab drops, background thumbnails, split navigation, agent dialogs and input ownership. No physical touchpad or touchscreen, macOS or slow extension run.

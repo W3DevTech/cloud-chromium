@@ -1909,6 +1909,8 @@ IN_PROC_BROWSER_TEST_F(SpaceLayoutBrowserTest, EditModeKeyboardReorder) {
   overview->SetEditMode(true);
   ::views::View* tile = overview->tile_view_for_testing(0);
   ASSERT_TRUE(tile);
+  // On Wayland a newly mapped Space receives activation asynchronously.
+  ASSERT_TRUE(base::test::RunUntil([&] { return tile->GetWidget()->IsActive(); }));
   tile->RequestFocus();
   ASSERT_TRUE(tile->HasFocus());
   PauseForRecording();
