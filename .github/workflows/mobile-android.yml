@@ -30,8 +30,16 @@ jobs:
           sudo chmod g+rw /dev/kvm
           image="system-images;android-35;google_apis;x86_64"
           sdkmanager "$image"
-          echo no | avdmanager create avd --name smoke --package "$image"
-          emulator -avd smoke -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect &
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name smoke --package "$image" --path "$ANDROID_AVD_HOME/smoke.avd"
+          # Some command-line tools write the index under the XDG config root.
+          if [ ! -f "$ANDROID_AVD_HOME/smoke.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/smoke.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/smoke.ini"
+          fi
+          emulator -list-avds | grep -Fx smoke
+          emulator -avd smoke -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader &
           trap 'adb emu kill || true' EXIT
           timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done'
           adb shell input keyevent 82
