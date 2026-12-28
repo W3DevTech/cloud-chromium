@@ -1,0 +1,34 @@
+import XCTest
+import WebKit
+@testable import CloudChromium
+
+final class LibraryTests: XCTestCase {
+    func testAddresses() {
+        XCTAssertEqual(destination("example.org")?.host, "example.org")
+        XCTAssertEqual(destination("two words")?.host, "www.google.com")
+        for value in ["javascript:alert(1)", "file:///etc", "https://a@b", "cloudchromium-pair:secret", ""] {
+            XCTAssertNil(destination(value))
+        }
+    }
+
+    func testRestore() throws {
+        var library = Library()
+        library.open(URL(string: "https://example.org"))
+        library.current.close(0)
+        let copy = try JSONDecoder().decode(Library.self, from: JSONEncoder().encode(library))
+        XCTAssertEqual(copy.page.url?.host, "example.org")
+        library.current.close(0)
+        XCTAssertNil(library.page.url)
+    }
+
+    @MainActor func testProfiles() {
+        let browser = Browser()
+        let previous = browser.library
+        defer { browser.library = previous }
+        let first = browser.web().configuration.websiteDataStore
+        browser.library.add("Shared", isolated: false)
+        XCTAssertTrue(first === browser.web().configuration.websiteDataStore)
+        browser.library.add("Other", isolated: true)
+        XCTAssertFalse(first === browser.web().configuration.websiteDataStore)
+    }
+}
