@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'apps/mobile/ios/**'
+      - 'apps/mobile/shared/assets/**'
       - '.github/workflows/mobile-ios.yml'
 
 permissions:
@@ -37,6 +38,14 @@ jobs:
           xcodebuild test -project CloudChromium.xcodeproj -scheme CloudChromium \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/simulator" -resultBundlePath "$RUNNER_TEMP/Tests.xcresult"
+      - name: Export simulator screenshots
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Tests.xcresult" --output-path "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: daybreak-ios
+          path: ${{ runner.temp }}/screens/*.png
+          retention-days: 7
       - name: Package unsigned device build
         run: |
           xcodebuild build -project CloudChromium.xcodeproj -scheme CloudChromium \

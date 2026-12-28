@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'apps/mobile/android/**'
+      - 'apps/mobile/shared/assets/**'
       - '.github/workflows/mobile-android.yml'
 permissions:
   contents: read
@@ -47,8 +48,18 @@ jobs:
           adb shell am start -W -n app.cloudchromium.mobile/.MainActivity
           for i in {1..10}; do
             adb shell uiautomator dump /sdcard/window.xml || continue
-            if adb exec-out cat /sdcard/window.xml | grep 'Manage Spaces' >/dev/null; then exit 0; fi
+            adb exec-out cat /sdcard/window.xml > "$RUNNER_TEMP/window.xml"
+            if grep -q 'Continue browsing' "$RUNNER_TEMP/window.xml" && grep -q 'Vault' "$RUNNER_TEMP/window.xml"; then
+              adb exec-out screencap -p > "$RUNNER_TEMP/daybreak-android.png"
+              exit 0
+            fi
             sleep 2
           done
           adb logcat -d -b crash
           exit 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: daybreak-android
+          path: ${{ runner.temp }}/daybreak-android.png
+          if-no-files-found: error
+          retention-days: 7
