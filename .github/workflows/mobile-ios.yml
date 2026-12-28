@@ -13,7 +13,8 @@ permissions:
 
 jobs:
   ios:
-    runs-on: macos-26
+    # Keep simulator jobs independent of the constrained arm64 runner pool.
+    runs-on: macos-26-intel
     timeout-minutes: 30
     defaults:
       run:
