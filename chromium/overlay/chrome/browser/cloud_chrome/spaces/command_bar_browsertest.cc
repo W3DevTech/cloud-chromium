@@ -785,6 +785,64 @@ IN_PROC_BROWSER_TEST_F(CommandBarBrowserTest,
   GetBar(second_window)->Hide();
 }
 
+IN_PROC_BROWSER_TEST_F(CommandBarBrowserTest, EditAndPreviewLocalRoute) {
+  ASSERT_FALSE(CreateLocalSpace().empty());
+  const std::string last = CreateLocalSpace();
+  auto* window = WindowOf(last);
+  ASSERT_TRUE(window);
+  Activate(window);
+  OpenBarWithCommand(window);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    auto* widget = FindBarWidget(window);
+    auto* contents = widget ? FindWebContents(widget->GetRootView()) : nullptr;
+    auto* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
+    return view && view->HasFocus() && !contents->IsLoading();
+  }));
+  auto* page = FindWebContents(FindBarWidget(window)->GetRootView());
+  ASSERT_TRUE(content::ExecJs(page, R"JS(
+    (async () => {
+      const byId = id => document.getElementById(id);
+      const wait = async (check, name) => {
+        for (let i = 0; i < 200; ++i) {
+          if (check()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw new Error(name);
+      };
+      await wait(() => byId('results').children.length, 'initial snapshot');
+      byId('edit-routes').click();
+      if (!byId('destination').options.length) throw new Error('no Space');
+      byId('domain').value = 'example.com';
+      byId('children').checked = true;
+      byId('save').click();
+      if (byId('feedback').textContent !== 'Saved') throw new Error('save');
+      const control = label => Array.from(byId('rules').querySelectorAll('button'))
+          .find(button => button.textContent === label).click();
+      control('Disable');
+      control('Enable');
+      control('Edit');
+      byId('domain').value = 'docs.example.com';
+      byId('save').click();
+      byId('done').click();
+      const input = byId('query');
+      input.value = 'https://a.docs.example.com/path?q=1#heading';
+      input.dispatchEvent(new Event('input'));
+      await wait(() => !byId('preview').hidden, 'rule preview');
+      if (!byId('preview').textContent.includes('Open in ')) {
+        throw new Error('destination unavailable');
+      }
+      if (input.getAttribute('aria-activedescendant')) {
+        throw new Error('cross-profile result was implicitly selected');
+      }
+      byId('edit-routes').click();
+      control('Remove');
+      byId('done').click();
+      await wait(() => byId('preview').hidden, 'rule removed');
+    })();
+  )JS"));
+  GetBar(window)->Hide();
+}
+
 IN_PROC_BROWSER_TEST_F(CommandBarBrowserTest, RouteOpensOnlyInChosenProfile) {
   const std::string a = CreateLocalSpace();
   const std::string b = CreateLocalSpace();
