@@ -157,6 +157,8 @@ class AgentNoticeController : public ::views::ViewObserver,
   raw_ptr<AgentNoticeCardView> card_ = nullptr;
   raw_ptr<AgentSecretCardView> secret_ = nullptr;
   raw_ptr<::views::View> secret_notice_ = nullptr;
+  raw_ptr<::views::View> approval_notice_ = nullptr;
+  unsigned approval_generation_ = 0;
   raw_ptr<AgentSecretEndedView> secret_ended_ = nullptr;
   bool button_lit_ = false;
   // The last question F6 went to by itself.

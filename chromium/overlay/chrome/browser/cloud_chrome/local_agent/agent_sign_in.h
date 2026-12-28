@@ -85,13 +85,12 @@ struct SecretAsk {
   // profile: a temporary one.
   std::string space_id;
   std::u16string task_name;
+  std::u16string client_name;
   base::FilePath shared_profile;
   std::u16string profile_name;
   // The site, as the address bar would show it. Never cut it.
   std::u16string site;
-  // The site has subdomains the browser fills on too: then this is the domain
-  // they share, else empty.
-  std::u16string shared_domain;
+  bool username_only = false;
   // "The agent says".
   std::u16string reason;
   // Filled in beforehand, when known.
@@ -139,6 +138,7 @@ class AgentSignIn {
     std::string space_id;
     std::string task_id;
     std::u16string task_name;
+    std::u16string client_name;
     base::FilePath shared_profile;
     std::u16string profile_name;
     base::WeakPtr<content::WebContents> contents;
@@ -229,10 +229,13 @@ class AgentSignIn {
               bool save);
   // "Use the password saved for other.example".
   void UseOtherLogin(const std::string& ask_id, const std::string& login_id);
-  // "Unlock", for kUnlock: asks the system.
+  // Switch the saved credential prompt to manual entry for this form.
+  void UseAnother(const std::string& ask_id);
+  // Allow once, with device authentication when required.
   void Unlock(const std::string& ask_id);
   // Whether the person is why the card for this question goes: they filled it
   // in, said no, put it away or chose another one.
+  bool Approved(const std::string& ask_id) const;
   bool ClosedByPerson(const std::string& ask_id) const;
   // "Don't sign in".
   void Decline(const std::string& ask_id);
@@ -284,11 +287,8 @@ class AgentSignIn {
     url::Origin origin;
     std::u16string username;
     password_manager::PasswordString password;
-    // The tick. Without it the wish is only to see whether the site takes a
-    // new password.
-    bool save = false;
-    // The reference to prove, for a new password.
-    std::string secret_ref;
+    std::string session_id;
+    std::string task_id;
     // The tab and document it was filled in, and the fields.
     base::WeakPtr<content::WebContents> contents;
     std::string document_token;
@@ -372,8 +372,6 @@ class AgentSignIn {
   std::set<std::pair<std::string, std::string>> put_away_;
   // Task and site the person said no to.
   std::set<std::pair<std::string, std::string>> declined_;
-  // Session and site whose saved password the person unlocked.
-  std::set<std::pair<std::string, std::string>> unlocked_;
   std::map<std::string, base::Time> declined_sites_;
   std::deque<base::Time> refusals_;
   base::Time quiet_until_;

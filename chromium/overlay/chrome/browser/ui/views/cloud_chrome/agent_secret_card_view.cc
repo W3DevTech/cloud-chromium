@@ -114,7 +114,7 @@ AgentSecretCardView::AgentSecretCardView(const SecretAsk& ask,
     : ask_id_(ask.id),
       kind_(ask.kind),
       site_(ask.site),
-      shared_domain_(ask.shared_domain),
+      username_only_(ask.username_only),
       profile_name_(ask.profile_name),
       known_username_(ask.username),
       saved_usernames_(ask.saved_usernames),
@@ -129,7 +129,7 @@ AgentSecretCardView::AgentSecretCardView(const SecretAsk& ask,
   shadow_->SetShadow(kShadowElevation);
   shadow_->SetRoundedCornerRadius(kRadius);
   GetViewAccessibility().SetRole(ax::mojom::Role::kDialog);
-  GetViewAccessibility().SetName(Title(kind_, site_),
+  GetViewAccessibility().SetName(username_only_ ? base::StrCat({u"Username for ", Site(site_)}) : Title(kind_, site_),
                                  ax::mojom::NameFrom::kAttribute);
   Build(ask);
   // In a low window the words scroll, never the buttons.
@@ -166,7 +166,7 @@ void AgentSecretCardView::Build(const SecretAsk& ask) {
   header->SetCrossAxisAlignment(
       ::views::BoxLayout::CrossAxisAlignment::kStart);
   header->SetBetweenChildSpacing(8);
-  auto* title = header->AddChildView(Text(Title(kind_, site_),
+  auto* title = header->AddChildView(Text(username_only_ ? base::StrCat({u"Username for ", Site(site_)}) : Title(kind_, site_),
                                           ::views::style::STYLE_HEADLINE_5,
                                           ui::kColorSysOnSurface));
   header->SetFlexForView(title, 1);
@@ -187,9 +187,20 @@ void AgentSecretCardView::Build(const SecretAsk& ask) {
       {u"For the agent's task \"", Named(ask.task_name), u"\" \u00b7 ",
        ask.empty_profile ? std::u16string(u"Empty profile")
                          : Named(profile_name_)})));
+  if (!ask.client_name.empty()) {
+    content_->AddChildView(Text(base::StrCat(
+        {u"Reported client: ", Named(ask.client_name)})));
+  }
   if (kind_ == SecretAsk::Kind::kUnlock) {
     content_->AddChildView(Fact(base::StrCat(
-        {u"Unlock to use your saved password for ", Site(site_), u"."})));
+        {u"Use the saved login for ", Named(ask.username), u" on ",
+         Site(site_), u"?"})));
+  }
+  if (kind_ == SecretAsk::Kind::kUnlock) {
+    auto other = std::make_unique<::views::MdTextButton>(
+        Press(callbacks_.use_another), u"Use another value");
+    other->SetStyle(ui::ButtonStyle::kText);
+    controls_.push_back(content_->AddChildView(std::move(other)));
   }
   if (kind_ == SecretAsk::Kind::kCode) {
     content_->AddChildView(Fact(
@@ -263,7 +274,7 @@ void AgentSecretCardView::Build(const SecretAsk& ask) {
     username_ = field(u"Email or username", content_);
     username_->SetText(known_username_);
   }
-  if (kind_ != SecretAsk::Kind::kUnlock) {
+  if (kind_ != SecretAsk::Kind::kUnlock && !username_only_) {
     const bool code = kind_ == SecretAsk::Kind::kCode;
     const std::u16string label = code               ? u"Code"
                                  : ask.new_password ? u"New password"
@@ -331,7 +342,7 @@ void AgentSecretCardView::Build(const SecretAsk& ask) {
   auto fill = std::make_unique<::views::MdTextButton>(
       Press(base::BindRepeating(&AgentSecretCardView::Submit,
                                 base::Unretained(this))),
-      kind_ == SecretAsk::Kind::kUnlock ? u"Unlock" : u"Fill in");
+      kind_ == SecretAsk::Kind::kUnlock ? u"Allow once" : u"Fill in once");
   fill->SetStyle(ui::ButtonStyle::kProminent);
   fill_ = buttons->AddChildView(std::move(fill));
   controls_.push_back(fill_);
@@ -365,33 +376,12 @@ void AgentSecretCardView::Refresh() {
         username_ ? std::u16string(username_->GetText()) : known_username_;
     save_->SetText(
         std::ranges::contains(saved_usernames_, username)
-            ? std::u16string(u"Replace the saved password")
-            : base::StrCat({u"Save in ", Named(profile_name_),
-                            u", for you and for agents"}));
+            ? std::u16string(u"Replace in Password Manager")
+            : base::StrCat({u"Save in Password Manager for ", Named(profile_name_)}));
   }
-  std::u16string only = Site(site_);
-  if (!shared_domain_.empty()) {
-    only = base::StrCat({Site(shared_domain_), u" and its subdomains"});
-  }
-  if (kind_ == SecretAsk::Kind::kCode) {
-    limit_->SetText(base::StrCat(
-        {u"The browser fills this in once, only on this page of ", Site(site_),
-         u". It does not show the code to the agent. The site gets it."}));
-  } else if (kind_ == SecretAsk::Kind::kUnlock) {
-    limit_->SetText(base::StrCat(
-        {u"The browser fills it in only on ", only,
-         u". It does not show the password to the agent. The site gets it."}));
-  } else {
-    const std::u16string until =
-        save_ && save_->GetChecked()
-            ? base::StrCat({u". Agents can use it in ", Named(profile_name_),
-                            u" until you delete it."})
-            : std::u16string(
-                  u", until this agent is finished or you close the browser.");
-    limit_->SetText(base::StrCat(
-        {u"The browser fills this in only on ", only, until,
-         u" It does not show the password to the agent. The site gets it."}));
-  }
+  limit_->SetText(base::StrCat(
+      {u"One use on this page of ", Site(site_),
+       u". The site receives the value. The agent must ask again next time."}));
   const std::u16string other =
       secret_ && kind_ != SecretAsk::Kind::kCode
           ? callbacks_.saved_elsewhere.Run(std::u16string(secret_->GetText()))
@@ -435,7 +425,7 @@ bool AgentSecretCardView::CanFill() const {
                        .empty()) {
     return false;
   }
-  return !value.empty();
+  return username_only_ || !value.empty();
 }
 
 bool AgentSecretCardView::Allowed(const ui::Event& event) {
@@ -503,7 +493,7 @@ std::u16string AgentSecretCardView::Announcement(const SecretAsk& ask) {
           {start, u"a code for ", Site(ask.site), u". Press F6 to type it."});
     case SecretAsk::Kind::kUnlock:
       return base::StrCat({start, u"your saved password for ", Site(ask.site),
-                           u" unlocked. Press F6."});
+                           u". Press F6 to review."});
     case SecretAsk::Kind::kLogin:
     case SecretAsk::Kind::kPassword:
       return base::StrCat({start, u"a password for ", Site(ask.site),
@@ -642,7 +632,7 @@ bool AgentSecretCardView::HandleKeyEvent(::views::Textfield* sender,
     return true;
   }
   if (event.key_code() == ui::VKEY_RETURN) {
-    if (sender == username_ && secret_->GetText().empty()) {
+    if (sender == username_ && secret_ && secret_->GetText().empty()) {
       secret_->RequestFocus();
     } else if (sender == secret_ && username_ &&
                username_->GetText().empty()) {

@@ -55,6 +55,7 @@ class AgentSecretCardView : public ::views::AccessiblePaneView,
                                  bool save)>
         answer;
     base::RepeatingCallback<void(const std::string& login_id)> use_other;
+    base::RepeatingClosure use_another;
     base::RepeatingClosure unlock;
     base::RepeatingClosure decline;
     base::RepeatingClosure put_away;
@@ -70,6 +71,7 @@ class AgentSecretCardView : public ::views::AccessiblePaneView,
   AgentSecretCardView& operator=(const AgentSecretCardView&) = delete;
   ~AgentSecretCardView() override;
 
+  local_agent::SecretAsk::Kind kind() const { return kind_; }
   const std::string& ask_id() const { return ask_id_; }
   // The facts, which may come later, and how many others wait.
   void Update(const local_agent::SecretAsk& ask, size_t waiting);
@@ -154,7 +156,7 @@ class AgentSecretCardView : public ::views::AccessiblePaneView,
   const std::string ask_id_;
   const local_agent::SecretAsk::Kind kind_;
   const std::u16string site_;
-  const std::u16string shared_domain_;
+  const bool username_only_;
   const std::u16string profile_name_;
   const std::u16string known_username_;
   const std::vector<std::u16string> saved_usernames_;

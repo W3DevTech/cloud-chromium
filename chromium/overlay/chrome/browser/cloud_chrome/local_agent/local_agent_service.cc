@@ -471,6 +471,7 @@ struct LocalAgentService::Session {
   std::string token;
   // The program's id, which its references belong to.
   std::string program;
+  std::u16string client_name;
   int stream_connection = 0;
 
   // The task's name, reserved from the moment the Space is asked for.
@@ -1127,6 +1128,7 @@ void LocalAgentService::CreateSession(
   crypto::RandBytes(random);
   session->id = "s-" + base::HexEncodeLower(random);
   session->token = RandomString(32);
+  session->client_name = agent_control::SanitizeDisplayText(parsed->client_name, 80);
   session->program = parsed->program_id.empty() ? RandomString(16)
                                                 : parsed->program_id;
   session->stream_connection = request.connection_id;
@@ -3424,6 +3426,7 @@ void LocalAgentService::RunSecret(Session& session, SecretRequest request) {
     context.task_id = task->id;
   }
   context.task_name = session.name;
+  context.client_name = session.client_name;
   context.shared_profile = session.shared_profile;
   if (!session.shared_profile.empty()) {
     context.profile_name = ProfileName(session.shared_profile);
@@ -3580,6 +3583,9 @@ void LocalAgentService::FinishSecret(const std::string& session_id,
     did = u"filled in a user name";
   }
   if (outcome.input_sent) {
+    if (!session->client_name.empty()) {
+      base::StrAppend(&did, {u" · Client ", QuotedForActivity(session->client_name)});
+    }
     session->running->did = std::move(did);
   } else {
     // Nothing reached the page, but the person should know of it.

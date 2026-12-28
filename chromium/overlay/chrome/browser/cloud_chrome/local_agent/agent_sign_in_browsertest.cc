@@ -353,7 +353,23 @@ class AgentSignInTest : public LocalAgentBrowserTest {
                                      base::DictValue().Set("ref", Ref(name))));
   }
 
-  // login.fill into the fields of the last look that have these names.
+  // Exercise the same approval path as the native Allow once button.
+  base::DictValue ApproveSaved(const std::string& username = "Username",
+                               const std::string& password = "Password",
+                               const std::string& account = "") {
+    auto first = Login(username, password, account);
+    EXPECT_EQ("waiting", Result(first));
+    if (Result(first) != "waiting") {
+      return first;
+    }
+    const auto id = Field(first, "result.askId");
+    service()->sign_in().BringUp(id);
+    EXPECT_EQ(SecretAsk::Kind::kUnlock, Card().kind);
+    service()->sign_in().Unlock(id);
+    EXPECT_EQ("given", Result(Get(id)));
+    return Login(username, password, account);
+  }
+
   base::DictValue Login(const std::string& username = "Username",
                         const std::string& password = "Password",
                         const std::string& account = "") {
@@ -459,7 +475,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, FillsTheSavedLoginAndHidesIt) {
   // Nothing was put there by itself.
   EXPECT_EQ("", Value("Password"));
 
-  const base::DictValue filled = Login();
+  const base::DictValue filled = ApproveSaved();
   ASSERT_EQ("filled", Result(filled)) << Text(filled);
   EXPECT_EQ("saved", Field(filled, "result.source"));
   EXPECT_EQ("ada", Field(filled, "result.username"));
@@ -483,6 +499,27 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, FillsTheSavedLoginAndHidesIt) {
   EXPECT_EQ(1u, Saved().size());
 }
 
+IN_PROC_BROWSER_TEST_F(AgentSignInTest, SavedApprovalIsBoundToOneForm) {
+  UseMyProfile();
+  Save(u"ada", kSaved16);
+  AttachCard();
+  Start();
+  const auto ask = Field(Login(), "result.askId");
+  ASSERT_EQ("waiting", Result(Get(ask)));
+  service()->sign_in().Unlock(ask);
+  EXPECT_EQ("waiting", Result(Login("", "Password")));
+  EXPECT_EQ("", Value("Password"));
+  Go(Https("/login"));
+  EXPECT_EQ("waiting", Result(Login()));
+  EXPECT_EQ("", Value("Password"));
+  service()->sign_in().UseAnother(Card().id);
+  EXPECT_EQ(SecretAsk::Kind::kLogin, Card().kind);
+  Answer(u"other", kTyped16);
+  ASSERT_EQ("filled", Result(Login()));
+  EXPECT_EQ(kTyped, Value("Password"));
+  EXPECT_EQ("waiting", Result(Login()));
+}
+
 IN_PROC_BROWSER_TEST_F(AgentSignInTest, ChoosesBetweenAccounts) {
   UseMyProfile();
   Save(u"ada", kSaved16);
@@ -502,21 +539,22 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, ChoosesBetweenAccounts) {
       grace = Field(account.GetDict(), "accountId");
     }
   }
-  const base::DictValue filled = Login("Username", "Password", grace);
+  const base::DictValue filled = ApproveSaved("Username", "Password", grace);
   ASSERT_EQ("filled", Result(filled)) << Text(filled);
   EXPECT_EQ("made-up-other-3", Value("Password"));
   // The one used is used again.
   Go(Https("/login"));
-  EXPECT_EQ("grace", Field(Login(), "result.username"));
+  EXPECT_EQ("waiting", Result(Login()));
+  EXPECT_EQ(u"grace", Card().username);
 }
 
 IN_PROC_BROWSER_TEST_F(AgentSignInTest, ALoginOfTheSameSiteAndOfNoOther) {
   UseMyProfile();
   Save(u"ada", kSaved16, "login.site.com");
   Start();
-  const base::DictValue filled = Login();
-  ASSERT_EQ("filled", Result(filled)) << Text(filled);
-  EXPECT_EQ("login.site.com", Field(filled, "result.savedFor"));
+  NoCard();
+  EXPECT_EQ("no_saved_login", Result(Login()));
+  EXPECT_EQ("", Value("Password"));
 
   // Another registered domain has none of it.
   Go(Https("/login", "other.com"));
@@ -623,16 +661,15 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, AsksThePersonWhenNothingIsSaved) {
   EXPECT_EQ("ada", Value("Username"));
   Look();
   EXPECT_EQ(std::string::npos, Text(look_).find(kTyped)) << Text(look_);
-  // The reference is offered, not asked for again.
-  EXPECT_EQ("use_sign_in",
-            Result(Ask("password", {{"Password", "password"}})));
-  // The same reference, into the fields named.
+  // Neither a second fill nor a sibling origin can redeem the grant.
+  EXPECT_EQ("secret_gone", Result(Fill(ref, {{"Username", "username"},
+                                             {"Password", "password"}})));
+  EXPECT_EQ("waiting", Result(Login()));
   Go(Https("/password", "login.site.com"));
-  EXPECT_EQ("filled", Result(Fill(ref, {{"Password", "password"}})));
-  EXPECT_EQ(kTyped, Value("Password"));
-  // And never on another site.
+  EXPECT_EQ("secret_gone", Result(Fill(ref, {{"Password", "password"}})));
+  EXPECT_EQ("", Value("Password"));
   Go(Https("/password", "other.com"));
-  EXPECT_EQ("site_changed", Result(Fill(ref, {{"Password", "password"}})));
+  EXPECT_EQ("secret_gone", Result(Fill(ref, {{"Password", "password"}})));
   EXPECT_EQ("", Value("Password"));
   EXPECT_EQ("secret_gone",
             Result(Fill("secret-0", {{"Password", "password"}})));
@@ -666,7 +703,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, SaysThatTheSavedPasswordFailed) {
   Save(u"ada", kSaved16);
   AttachCard();
   Start();
-  ASSERT_EQ("filled", Result(Login()));
+  ASSERT_EQ("filled", Result(ApproveSaved()));
   Go(Https("/login"));
   const base::DictValue waiting =
       Ask("password", {{"Password", "password"}},
@@ -682,18 +719,24 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, UsernameFirstAndChangingAPassword) {
   AttachCard();
   Start("/username");
   const std::string ask = Field(Login("Username", ""), "result.askId");
-  // The whole login, on the first of the two pages.
+  // The second page needs a separate approval.
+  EXPECT_TRUE(Card().username_only);
+  EXPECT_FALSE(Card().can_save);
   EXPECT_EQ(SecretAsk::Kind::kLogin, Card().kind);
   Answer(u"ada", kTyped16);
   const base::DictValue first = Login("Username", "");
   ASSERT_EQ("filled", Result(first)) << Text(first);
   EXPECT_EQ("ada", Value("Username"));
   Go(Https("/password"));
+  ASSERT_EQ("waiting", Result(Login("", "Password")));
+  Answer(u"ada", kTyped16, false);
   ASSERT_EQ("filled", Result(Login("", "Password")));
   EXPECT_EQ(kTyped, Value("Password"));
 
   // A new password is typed by the person, into both of its fields.
   Go(Https("/change"));
+  ASSERT_EQ("waiting", Result(Login("", "Current")));
+  Answer(u"ada", kTyped16, false);
   ASSERT_EQ("filled", Result(Login("", "Current")));
   const base::DictValue fresh =
       Ask("password", {{"New", "password"}, {"Confirm", "password"}},
@@ -728,7 +771,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, ACodeIsUsedOnce) {
   const std::string ref =
       Field(Get(Field(waiting, "result.askId")), "result.secretRef");
   // Only where the person was asked to send it.
-  EXPECT_EQ("wrong_field", Result(Fill(ref, {{"Other", "code"}})));
+  EXPECT_EQ("secret_gone", Result(Fill(ref, {{"Other", "code"}})));
   ASSERT_EQ("filled", Result(Fill(ref, boxes)));
   EXPECT_EQ("4", Value("D1"));
   EXPECT_EQ("7", Value("D6"));
@@ -827,7 +870,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, TakeOverCancelsTheQuestion) {
   EXPECT_TRUE(service()->sign_in().OpenAsks().empty());
 }
 
-IN_PROC_BROWSER_TEST_F(AgentSignInTest, AReferenceOutlivesTasksNotStop) {
+IN_PROC_BROWSER_TEST_F(AgentSignInTest, AReferenceEndsWithItsSession) {
   UseMyProfile();
   AttachCard();
   Start();
@@ -838,13 +881,14 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, AReferenceOutlivesTasksNotStop) {
 
   // The session ends and the same program starts another.
   Leave(*client_);
-  EXPECT_EQ(1u, store.size());
+  EXPECT_EQ(0u, store.size());
   client_ = ConnectAs(std::string(32, 'a'));
   page_.clear();
   ASSERT_TRUE(CreateSpace(*client_, "Another"));
   Go(Https("/login"));
-  ASSERT_EQ("filled", Result(Login()));
-  EXPECT_EQ(kTyped, Value("Password"));
+  ASSERT_EQ("waiting", Result(Login()));
+  EXPECT_EQ("", Value("Password"));
+  Answer(u"ada", kTyped16);
 
   // Another program gets nothing of it.
   std::unique_ptr<Client> first = std::move(client_);
@@ -944,8 +988,10 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, SaysWhereTheFormSends) {
   Save(u"ada", u"made-up-shared-1", "other.com");
   AttachCard();
   Start("/abroad");
+  ASSERT_EQ("not_secure", Result(Login("", "Password")));
+  EXPECT_FALSE(service()->sign_in().CurrentAsk());
+  Go(Https("/password"));
   ASSERT_EQ("waiting", Result(Login("", "Password")));
-  EXPECT_EQ(u"other.com", Card().sends_to);
   // A password of another site, typed here.
   EXPECT_TRUE(base::test::RunUntil([&] {
     return !service()
@@ -1002,9 +1048,9 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, AFieldShownAsTextAndTooManyTries) {
 
   Go(Https("/login"));
   for (size_t i = 0; i < SecretStore::kMaxTries; ++i) {
-    ASSERT_EQ("filled", Result(Login())) << i;
+    ASSERT_EQ("filled", Result(ApproveSaved())) << i;
   }
-  EXPECT_EQ("too_many_tries", Result(Login()));
+  EXPECT_EQ("too_many_tries", Result(ApproveSaved()));
 }
 
 // Only tries that were not seen to sign in count against the limit.
@@ -1017,7 +1063,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, SignInsThatWorkedAreNotCounted) {
     if (i) {
       Go(Https("/login"));
     }
-    ASSERT_EQ("filled", Result(Login()));
+    ASSERT_EQ("filled", Result(ApproveSaved()));
     ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
     ASSERT_TRUE(Committed(Https("/done")));
     Look();
@@ -1031,12 +1077,12 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, SignInsThatFailedAreCounted) {
   Start("/retry");
   for (size_t i = 0; i < SecretStore::kMaxTries; ++i) {
     SCOPED_TRACE(i);
-    ASSERT_EQ("filled", Result(Login()));
+    ASSERT_EQ("filled", Result(ApproveSaved()));
     ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
     ASSERT_TRUE(Committed(Https("/retry")));
     Look();
   }
-  EXPECT_EQ("too_many_tries", Result(Login()));
+  EXPECT_EQ("too_many_tries", Result(ApproveSaved()));
 }
 
 // Closing the tab is not the page saying that the password was right, also
@@ -1055,7 +1101,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, ClosingTheTabForgetsNoTries) {
     if (i) {
       open();
     }
-    ASSERT_EQ("filled", Result(Login()));
+    ASSERT_EQ("filled", Result(ApproveSaved()));
     ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
     ASSERT_TRUE(Committed(Https("/retry-asks")));
     ASSERT_EQ("applied", Field(Run(*client_, "page.close", base::DictValue(),
@@ -1066,7 +1112,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, ClosingTheTabForgetsNoTries) {
     }));
   }
   open();
-  EXPECT_EQ("too_many_tries", Result(Login()));
+  EXPECT_EQ("too_many_tries", Result(ApproveSaved()));
 }
 
 // The provider's page is a tab like any other: its saved login is used there,
@@ -1084,7 +1130,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, SignsInAtAProviderInAPopup) {
     page_ = popup;
     ASSERT_TRUE(Committed(Https("/provider", "other.com")));
     Look();
-    const base::DictValue filled = Login();
+    const base::DictValue filled = ApproveSaved();
     ASSERT_EQ("filled", Result(filled)) << Text(filled);
     EXPECT_EQ("other.com", Field(filled, "result.savedFor"));
     Look();
@@ -1109,7 +1155,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, HidesAPasswordInDialogsTabsAndTheList) {
   Save(u"ada", kSaved16);
   service()->ClearActivity();
   Start("/repeat");
-  ASSERT_EQ("filled", Result(Login()));
+  ASSERT_EQ("filled", Result(ApproveSaved()));
   Look();
   auto answer = [&](const base::DictValue& receipt) {
     return Field(
@@ -1169,7 +1215,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, KeptOutOfHistoryAndSavedSessions) {
   UseMyProfile();
   Save(u"ada", kSaved16);
   Start("/get");
-  ASSERT_EQ("filled", Result(Login()));
+  ASSERT_EQ("filled", Result(ApproveSaved()));
   ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
   const std::string sent =
       Https(base::StrCat({"/sent?Username=ada&Password=", kSaved}));
@@ -1228,6 +1274,8 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, SavesNothingThatWasNeverTried) {
 
   // A wrong password brings the form back.
   Go(Https("/retry"));
+  ASSERT_EQ("waiting", Result(Login()));
+  Answer(u"ada", kTyped16, true);
   ASSERT_EQ("filled", Result(Login()));
   {
     // The same address again, so the navigation itself is waited for.
@@ -1245,6 +1293,8 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, SavesNothingThatWasNeverTried) {
 
   // Sent, and taken.
   Go(Https("/login"));
+  ASSERT_EQ("waiting", Result(Login()));
+  Answer(u"ada", kTyped16, true);
   ASSERT_EQ("filled", Result(Login()));
   ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
   ASSERT_TRUE(Committed(Https("/done")));
@@ -1257,7 +1307,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, ARefusedPasswordIsNotFilledAgain) {
   Save(u"ada", kSaved16);
   AttachCard();
   Start();
-  ASSERT_EQ("filled", Result(Login()));
+  ASSERT_EQ("filled", Result(ApproveSaved()));
   EXPECT_NE(std::u16string::npos, Bar(*client_)->presentation().detail.find(
                                       u"filled in the password for"));
   Go(Https("/login"));
@@ -1307,26 +1357,21 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, ANewPasswordIsNotUsedToSignInUntilTaken)
   Answer(u"", u"made-up-new-5");
   const std::string ref =
       Field(Get(Field(asked, "result.askId")), "result.secretRef");
-  ASSERT_EQ("filled", Result(Login("", "Old")));
+  ASSERT_EQ("filled", Result(ApproveSaved("", "Old")));
   EXPECT_EQ(kSaved, Value("Old"));
   ASSERT_EQ("filled", Result(Fill(ref, {{"New", "password"},
                                         {"Again", "password"}})));
   // The site has not taken it yet, and the form is still there.
   Look();
   Go(Https("/login"));
-  ASSERT_EQ("filled", Result(Login()));
+  ASSERT_EQ("filled", Result(ApproveSaved()));
   EXPECT_EQ(kSaved, Value("Password"));
 
   Go(Https("/renew"));
-  ASSERT_EQ("filled", Result(Login("", "Old")));
-  ASSERT_EQ("filled", Result(Fill(ref, {{"New", "password"},
-                                        {"Again", "password"}})));
-  ASSERT_EQ("applied", Field(Click("Sign in"), "status"));
-  ASSERT_TRUE(Committed(Https("/done")));
-  Look();
-  Go(Https("/login"));
-  ASSERT_EQ("filled", Result(Login()));
-  EXPECT_EQ("made-up-new-5", Value("Password"));
+  ASSERT_EQ("filled", Result(ApproveSaved("", "Old")));
+  ASSERT_EQ("secret_gone", Result(Fill(ref, {{"New", "password"},
+                                             {"Again", "password"}})));
+  EXPECT_EQ("", Value("New"));
 }
 
 IN_PROC_BROWSER_TEST_F(AgentSignInTest, ARefusedNewPasswordSaysNothingOfTheOld) {
@@ -1334,7 +1379,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, ARefusedNewPasswordSaysNothingOfTheOld) 
   Save(u"ada", kSaved16);
   AttachCard();
   Start();
-  ASSERT_EQ("filled", Result(Login()));
+  ASSERT_EQ("filled", Result(ApproveSaved()));
   Go(Https("/renew"));
   const base::DictValue asked =
       Ask("password", {{"New", "password"}, {"Again", "password"}},
@@ -1377,6 +1422,8 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, TheAccountTheUserNamed) {
   Answer(u"bob", kTyped16);
   ASSERT_EQ("filled", Result(named("Bob")));
   EXPECT_EQ(kTyped, Value("Password"));
+  ASSERT_EQ("waiting", Result(named("anna")));
+  service()->sign_in().Unlock(Card().id);
   ASSERT_EQ("filled", Result(named("anna")));
   EXPECT_EQ(kSaved, Value("Password"));
 }
@@ -1385,7 +1432,7 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, ACustomerNumberIsAUsername) {
   UseMyProfile();
   Save(u"4711", kSaved16);
   Start("/number");
-  const base::DictValue filled = Login();
+  const base::DictValue filled = ApproveSaved();
   ASSERT_EQ("filled", Result(filled)) << Text(filled);
   EXPECT_EQ("4711", Value("Username"));
 }
@@ -1409,14 +1456,12 @@ IN_PROC_BROWSER_TEST_F(AgentSignInTest, OneQuestionForASiteAndACodeForOnePage) {
   const std::string password = Field(Login(), "result.askId");
   EXPECT_EQ("withdrawn", Result(Get(second)));
   ASSERT_EQ(1u, service()->sign_in().OpenAsks().size());
-  // The same one, after a reload, stays the same one.
+  // A new document must ask again.
   Go(Https("/login"));
-  EXPECT_EQ(password,
-            Field(Ask("login", {{"Username", "username"},
-                                {"Password", "password"}}),
-                  "result.askId"));
+  const std::string next = Field(Login(), "result.askId");
+  EXPECT_NE(password, next);
   // Put away: the next for this site only lights the dot.
-  service()->sign_in().PutAway(password);
+  service()->sign_in().PutAway(next);
   Go(Https("/code1"));
   Ask("code", {{"Code", "code"}});
   ASSERT_EQ(1u, service()->sign_in().OpenAsks().size());
@@ -1703,11 +1748,8 @@ IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, SignsInWithWhatIsTypedOnIt) {
   EXPECT_TRUE(Says(u"No saved password for this site in "));
   EXPECT_TRUE(Says(u"The agent says: \"Needed to see bookings\""));
   EXPECT_TRUE(Says(u"Email or username"));
-  EXPECT_TRUE(Says(u", for you and for agents"));
-  EXPECT_TRUE(Says(u"The browser fills this in only on site.com and its "
-                   u"subdomains, until this agent is finished or you close the "
-                   u"browser. It does not show the password to the agent. The "
-                   u"site gets it."));
+  EXPECT_TRUE(Says(u"Save in Password Manager"));
+  EXPECT_TRUE(Says(u"One use on this page of site.com:"));
   EXPECT_TRUE(Says(u"Not expecting this? Choose Don't sign in."));
   EXPECT_FALSE(Says(u"waiting"));
   EXPECT_FALSE(card()->save_tick_for_testing()->GetChecked());
@@ -2014,7 +2056,7 @@ IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, NarrowLongAndLookAlikeNames) {
   std::string ask = Asked(Login());
   EXPECT_TRUE(Says(base::ASCIIToUTF16(std::string(kLongHost) + ":")))
       << Words();
-  EXPECT_TRUE(Says(u"only on site.com and its subdomains"));
+  EXPECT_TRUE(Says(u"One use on this page of "));
   ExpectCardInPlace();
   ExpectNothingCut(card());
   Picture("long-name");
@@ -2051,9 +2093,8 @@ IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, NarrowLongAndLookAlikeNames) {
 IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, FactsAndTheSaveTick) {
   UseMyProfile();
   Save(u"bob", u"made-up-shared-1", "other.com");
-  Start("/abroad");
+  Start("/password");
   std::string ask = Asked(Login("", "Password"));
-  EXPECT_TRUE(Says(u"This page sends it to other.com")) << Words();
   EXPECT_FALSE(Says(u"This is your saved password"));
   ASSERT_TRUE(base::test::RunUntil([&] {
     Type(card()->secret_field_for_testing(), u"made-up-shared-1");
@@ -2062,7 +2103,7 @@ IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, FactsAndTheSaveTick) {
   Picture("reused-password");
   Press(card()->save_tick_for_testing());
   EXPECT_TRUE(card()->save_tick_for_testing()->GetChecked());
-  EXPECT_TRUE(Says(u" until you delete it. It does not show")) << Words();
+  EXPECT_TRUE(Says(u"The agent must ask again next time."));
   EXPECT_FALSE(Says(u"until this agent is finished"));
   Type(card()->secret_field_for_testing(), kTyped16);
   EXPECT_FALSE(Says(u"This is your saved password"));
@@ -2076,7 +2117,7 @@ IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, FactsAndTheSaveTick) {
   page_.clear();
   ASSERT_TRUE(CreateSpace(*client_, "Another"));
   Go(Https("/login"));
-  ASSERT_EQ("filled", Result(Login()));
+  ASSERT_EQ("filled", Result(ApproveSaved()));
   base::DictValue more;
   more.Set("problem", "refused");
   ask = Field(Ask("login",
@@ -2087,9 +2128,9 @@ IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, FactsAndTheSaveTick) {
   ASSERT_TRUE(CardShown());
   EXPECT_TRUE(Says(u"The saved password did not work")) << Words();
   EXPECT_EQ(u"ada", card()->username_field_for_testing()->GetText());
-  EXPECT_TRUE(Says(u"Replace the saved password"));
+  EXPECT_TRUE(Says(u"Replace in Password Manager"));
   Type(card()->username_field_for_testing(), u"carol");
-  EXPECT_TRUE(Says(u", for you and for agents"));
+  EXPECT_TRUE(Says(u"Save in Password Manager"));
   Type(card()->username_field_for_testing(), u"ada");
   Picture("refused-password");
   // Ticked: saved once it has worked.
@@ -2097,7 +2138,9 @@ IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, FactsAndTheSaveTick) {
   Type(card()->secret_field_for_testing(), kTyped16);
   Press(card()->fill_button_for_testing());
   ASSERT_TRUE(CardGone());
-  ASSERT_EQ("filled", Result(Login()));
+  ASSERT_EQ("filled", Result(Fill(Field(Get(ask), "result.secretRef"),
+                                   {{"Username", "username"},
+                                    {"Password", "password"}})));
   Click("Sign in");
   ASSERT_TRUE(Committed(Https("/done")));
   Look();
@@ -2140,7 +2183,7 @@ IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, TheOldAndTheNewPassword) {
   EXPECT_EQ("wrong_field", Result(Ask("password", {{"Old", "password"},
                                                    {"New", "password"}})));
   EXPECT_EQ("use_sign_in", Result(Ask("password", {{"Old", "password"}})));
-  ASSERT_EQ("filled", Result(Login("", "Old")));
+  ASSERT_EQ("filled", Result(ApproveSaved("", "Old")));
   // A new one is the person's to choose, whatever is saved.
   const std::vector<std::pair<std::string, std::string>> fresh = {
       {"New", "password"}, {"Again", "password"}};
@@ -2182,8 +2225,8 @@ IN_PROC_BROWSER_TEST_F(AgentSecretCardTest, UnlockAndAnEmptyProfile) {
       }));
   Start();
   const std::string ask = Asked(Login());
-  EXPECT_TRUE(Says(u"Unlock to use your saved password for site.com:"))
-      << Words();
+  EXPECT_TRUE(Says(u"Use the saved login for ")) << Words();
+  EXPECT_TRUE(Says(u"Allow once"));
   EXPECT_FALSE(card()->secret_field_for_testing());
   Picture("unlock");
   Press(card()->fill_button_for_testing());

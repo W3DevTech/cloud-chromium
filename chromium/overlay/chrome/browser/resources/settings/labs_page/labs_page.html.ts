@@ -63,6 +63,16 @@ ${this.showLocalAgents_() ? html`
       </div>
     </div>
   </div>
+  <div class="cr-row hr">
+    <div class="flex cr-padded-text">
+      <div>Agent password vault</div>
+      <div class="secondary">Review, change or remove this profile’s saved
+        logins in Password Manager. Each agent fill requires your approval.
+        One-time codes are never saved.</div>
+    </div>
+    <a href="chrome://password-manager/passwords" target="_blank"
+        rel="noopener">Manage passwords</a>
+  </div>
   ${this.localAgents_?.enabled ? html`
     <div class="cr-row">
       <div class="flex cr-padded-text">

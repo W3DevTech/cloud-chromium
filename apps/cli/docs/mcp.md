@@ -16,7 +16,7 @@ stderr.
 The server can drive the CloudChromium you are already running, with no control
 plane and no sign-in. An agent works in a Space of its own that opens in the
 background: it opens pages there, reads them, clicks, types, chooses, presses
-keys, scrolls, opens and closes tabs, answers dialogs and signs in, without asking you before any of it. The browser does not
+keys, scrolls, opens and closes tabs and answers dialogs. Each credential fill needs your approval. The browser does not
 switch to it; you do, when you want to look, and Take over or Stop work at once.
 The browser and the MCP file speak protocol version 3 and ship together; a
 mismatch is refused with `BROWSER_VERSION`, which says which of the two to
@@ -114,7 +114,7 @@ The browser on this computer also refuses with:
 | `SITE_CHANGED` | The page is not on the site the secret or the question belongs to. |
 | `SHOWN_AS_TEXT` | The password field was switched to show its text, so nothing is filled. |
 | `NOT_SECURE` | Plain http (except this computer), a certificate error or a warned-about page: no fill and no card. |
-| `SECRET_GONE` | The `secretRef` no longer works: a used code, Stop, a switch off, 8 hours unused or a restart. |
+| `SECRET_GONE` | The `secretRef` no longer works: a used or expired approval, another document or task, Stop, a switch off or a restart. |
 | `TOO_MANY_TRIES` | The same password was filled 5 times in 10 minutes without a sign-in being seen to work. |
 | `NO_QUESTION` | `secret_status` for a question the browser does not have. |
 | `NEW_TAB` | A tab the browser does not open at all, such as one no click asked for. The address is given. |
@@ -205,28 +205,29 @@ password or code, and none of these tools has a parameter for one.
 | `secret_status` | `askId` (default: the task's last), `waitSeconds` (0 to 25, default 25), `withdraw` | `waiting`, `given` (`secretRef`, `username`), `declined`, `cancelled` (you took over), `withdrawn` |
 | `fill_secret` | `secretRef`; `codeRefs`, or `passwordRefs` and/or `usernameRef` | `filled` |
 
-`sign_in` and `fill_secret` only fill: the agent presses the button. A login
-saved for the site is used without asking you; with several, the agent takes the
-one that fits your request, otherwise the one used last, and names it. With none,
+`sign_in` and `fill_secret` only fill: the agent presses the button. The browser asks you to **Allow once** for each saved login fill, even on a site
+you approved before. An OS authentication prompt may follow. With none,
 a card appears in the window you are using, and the agent waits with
 `secret_status` without holding up its other work. With `username`, only that
 account is filled: if it is not saved, the card asks for its password.
 
 A password the agent says the site refused is never filled by `sign_in` again.
 A saved password does not go into a field for a new password; use `ask_secret`
-for it. Changing a password is two steps: `sign_in` for the current field, then
+for it. Changing a password takes two approvals: `sign_in` for the current field, then
 `ask_secret` for the new one and its repeat, and `fill_secret` with the answer.
-`sign_in` uses a new password only after a later page showed no password field.
-There is one open question for each site: another one replaces it, and a code
+There is one open question for each site: another one replaces it, and a
 question ends when its page is reloaded (`withdrawn`).
 
-A `secretRef` stands for what you typed. The browser fills it only on that site
-and only into a field of its kind, in any task of the same agent program (one
-`mcp --local` process, which sends the browser a random id of its own) in the
-same profile. It ends when that process ends, at Stop, when the switch goes off,
-after 8 hours unused and when the browser closes. A code works once. A program
-that serves several chats from one MCP process shares its references between
-them.
+Each approval is valid for one fill attempt within two minutes, for the same
+agent session, task, tab, document, origin and field nodes. Reloading the page
+or changing the fields requires a new request. An agent cannot redeem a
+reference in another task. A code is never saved. A username can appear in
+agent responses. Passwords and codes are filled by the browser. The receiving
+site can read them, so only approve sites you trust.
+
+Manage saved logins in Settings > Labs > Agent password vault. This opens the
+profile’s Password Manager. A saved login can still be used by the person
+browsing normally. Settings > Labs lists recent agent actions until exit.
 
 ### Sessions
 

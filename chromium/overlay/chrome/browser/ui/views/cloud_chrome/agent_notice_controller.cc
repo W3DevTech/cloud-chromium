@@ -26,10 +26,13 @@
 #include "chrome/browser/ui/views/cloud_chrome/agent_notice_view.h"
 #include "chrome/browser/ui/views/cloud_chrome/agent_secret_card_view.h"
 #include "ui/color/color_id.h"
+#include "ui/compositor/layer.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/background.h"
+#include "ui/views/border.h"
+#include "ui/views/controls/label.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
@@ -238,7 +241,7 @@ void AgentNoticeController::UpdateSecretCard(bool on_screen) {
     return;
   }
   RemoveSecretNotice();
-  if (secret_ && secret_->ask_id() != ask->id) {
+  if (secret_ && (secret_->ask_id() != ask->id || secret_->kind() != ask->kind)) {
     RemoveSecretCard();
   }
   if (!secret_) {
@@ -293,6 +296,7 @@ void AgentNoticeController::CreateSecretCard(const std::string& ask_id) {
         },
         method, ask_id);
   };
+  callbacks.use_another = act(&local_agent::AgentSignIn::UseAnother);
   callbacks.unlock = act(&local_agent::AgentSignIn::Unlock);
   callbacks.decline = act(&local_agent::AgentSignIn::Decline);
   callbacks.put_away = act(&local_agent::AgentSignIn::PutAway);
@@ -340,6 +344,34 @@ void AgentNoticeController::RemoveSecretCard() {
   const std::string ask_id = secret_->ask_id();
   secret_->Clear();
   host_->RemoveChildViewT(std::exchange(secret_, nullptr));
+  if (SignIn() && SignIn()->Approved(ask_id) &&
+      switcher_->visible_space() == browser_) {
+    if (!approval_notice_) {
+      auto label = std::make_unique<::views::Label>(
+          u"Approved once. Check agent activity for the result.");
+      label->SetMultiLine(true);
+      label->SetPaintToLayer();
+      label->layer()->SetFillsBoundsOpaquely(false);
+      label->SetBackground(::views::CreateRoundedRectBackground(
+          ui::kColorSysPrimaryContainer, 12));
+      label->SetEnabledColor(ui::kColorSysOnPrimaryContainer);
+      label->SetBorder(::views::CreateEmptyBorder(gfx::Insets(12)));
+      label->SetProperty(::views::kViewIgnoredByLayoutKey, true);
+      approval_notice_ = host_->AddChildView(std::move(label));
+      approval_notice_->GetViewAccessibility().AnnounceAlert(u"Approved once");
+    }
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(
+            [](base::WeakPtr<AgentNoticeController> self, unsigned generation) {
+              if (self && self->approval_notice_ &&
+                  self->approval_generation_ == generation) {
+                self->host_->RemoveChildViewT(
+                    std::exchange(self->approval_notice_, nullptr));
+                self->ScheduleUpdate();
+              }
+            }, weak_factory_.GetWeakPtr(), ++approval_generation_),
+        base::Seconds(5));
+  }
   // In a window that is left there is nothing to type into.
   if (!had_focus || switcher_->visible_space() != browser_) {
     return;
@@ -523,7 +555,7 @@ void AgentNoticeController::Place() {
   const bool start = start_ && start_->GetVisible();
   const bool secret = secret_ && secret_->GetVisible();
   if (!host_ ||
-      (!card && !start && !secret && !secret_notice_ && !secret_ended_)) {
+      (!card && !start && !secret && !secret_notice_ && !approval_notice_ && !secret_ended_)) {
     return;
   }
   // Under the toolbar, ending where the Spaces button ends; in the top end
@@ -583,6 +615,11 @@ void AgentNoticeController::Place() {
     secret_notice_->SetBounds(end - width, top, width, height);
     top += height + kBetween;
   }
+  if (approval_notice_) {
+    const int height = approval_notice_->GetHeightForWidth(max_width);
+    approval_notice_->SetBounds(end - max_width, top, max_width, height);
+    top += height + kBetween;
+  }
   if (secret_ended_) {
     const int width = std::min(AgentSecretEndedView::kWidth, max_width);
     const int height = secret_ended_->GetHeightForWidth(width);
@@ -615,6 +652,7 @@ void AgentNoticeController::RaiseNotices() {
   for (::views::View* view : {static_cast<::views::View*>(card_.get()),
                               static_cast<::views::View*>(start_.get()),
                               static_cast<::views::View*>(secret_notice_.get()),
+                              approval_notice_.get(),
                               static_cast<::views::View*>(secret_ended_.get()),
                               static_cast<::views::View*>(secret_.get())}) {
     if (view && view->GetVisible()) {
@@ -728,6 +766,7 @@ void AgentNoticeController::OnViewIsDeleting(::views::View* observed_view) {
   dot_ = nullptr;
   secret_ = nullptr;
   secret_notice_ = nullptr;
+  approval_notice_ = nullptr;
   secret_ended_ = nullptr;
   host_observation_.Reset();
   widget_observation_.Reset();

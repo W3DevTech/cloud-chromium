@@ -43,6 +43,7 @@
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/latency/latency_info.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 #include "url/url_constants.h"
 
 namespace cloud_chrome {
@@ -490,8 +491,10 @@ std::string AgentActions::Refuse(const WebElement& field,
           static_cast<size_t>(max_length)) {
     return "wrong_field";
   }
-  if (GURL(field.GetDocument().Url()).SchemeIs(url::kHttpsScheme) &&
-      FormAction(field).SchemeIs(url::kHttpScheme)) {
+  const GURL action = FormAction(field);
+  if (!action.is_empty() &&
+      url::Origin::Create(action) !=
+          url::Origin::Create(GURL(field.GetDocument().Url()))) {
     return "not_secure";
   }
   return std::string();

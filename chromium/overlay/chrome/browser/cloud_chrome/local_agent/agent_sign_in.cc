@@ -44,14 +44,7 @@ using Kind = mojom::AgentSecretKind;
 
 // What "the same site" is, as a key.
 std::string SiteId(const url::Origin& origin) {
-  const std::string domain =
-      net::registry_controlled_domains::GetDomainAndRegistry(
-          origin,
-          net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
-  if (origin.scheme() != url::kHttpsScheme || domain.empty()) {
-    return origin.Serialize();
-  }
-  return base::StrCat({domain, ":", base::NumberToString(origin.port())});
+  return origin.Serialize();
 }
 
 AgentSignIn::Outcome Answered(std::string_view status) {
@@ -161,6 +154,25 @@ class PageWatcher final : public content::WebContentsObserver {
 
 struct AgentSignIn::Pending {
   SecretAsk ask;
+  // A grant belongs to the exact request displayed in browser chrome.
+  base::TimeTicks approved_at;
+  std::string saved_hash;
+  bool consumed = false;
+
+  bool Matches(const Context& context, const SecretRequest& request,
+               const url::Origin& target) const {
+    return !consumed && ask.state == SecretAsk::State::kGiven &&
+           base::TimeTicks::Now() - approved_at < base::Minutes(2) &&
+           session_id == context.session_id && task_id == context.task_id &&
+           program == context.program && ask.shared_profile == context.shared_profile &&
+           contents.get() == context.contents.get() && origin == target &&
+           document_token == request.document_token &&
+           std::ranges::equal(fields, request.fields, [](const auto& bound,
+                                                         const SecretField& field) {
+             return bound.first == field.node && bound.second == field.kind;
+           });
+  }
+
   std::string program;
   std::string session_id;
   std::string task_id;
@@ -219,45 +231,19 @@ void AgentSignIn::SignIn(Context context, SecretRequest request, Done done) {
     std::move(done).Run(Failure("not_secure"));
     return;
   }
-  const int32_t username_node = NodeOf(request, Kind::kUsername);
-  const int32_t password_node = NodeOf(request, Kind::kPassword);
-  // What the person typed for this site comes first.
-  const std::u16string wanted = base::UTF8ToUTF16(request.username);
-  const SiteKey key{context.program, context.shared_profile, SiteId(origin)};
-  std::string ref;
-  const Secret* secret =
-      request.account_id.empty()
-          ? store_.FindPassword(context.program, context.shared_profile,
-                                origin, &ref, wanted)
-          : nullptr;
-  if (secret &&
-      !(password_node && IsRefused(key, secret->value.value()))) {
-    std::vector<mojom::AgentSecretFieldPtr> fields;
-    base::DictValue result = base::DictValue().Set("status", "filled").Set(
-        "source", "typed");
-    if (username_node && !secret->username.empty()) {
-      fields.push_back(Field(username_node, Kind::kUsername,
-                             base::UTF16ToUTF8(secret->username),
-                             /*saved=*/false));
+  // Only an answer for this exact form can authorize the follow-up call.
+  for (auto& [id, grant] : asks_) {
+    if (!grant->Matches(context, request, origin) ||
+        grant->secret_ref.empty() || !grant->from_sign_in ||
+        !request.account_id.empty() ||
+        (!request.username.empty() &&
+         !base::EqualsCaseInsensitiveASCII(grant->ask.username,
+                                           base::UTF8ToUTF16(request.username)))) {
+      continue;
     }
-    if (password_node) {
-      fields.push_back(Field(password_node, Kind::kPassword,
-                             base::UTF16ToUTF8(secret->value.value()),
-                             /*saved=*/false));
-    }
-    if (!secret->username.empty()) {
-      result.Set("username", base::UTF16ToUTF8(secret->username));
-    }
-    if (!fields.empty()) {
-      store_.Touch(ref);
-      if (password_node) {
-        filled_saved_.erase(key);
-      }
-      const std::string token = request.document_token;
-      Put(std::move(context), token, origin, std::move(fields),
-          std::move(result), std::move(done));
-      return;
-    }
+    request.secret_ref = grant->secret_ref;
+    Fill(std::move(context), std::move(request), std::move(done));
+    return;
   }
   content::WebContents* contents = context.contents.get();
   FindSavedLogins(
@@ -285,7 +271,7 @@ void AgentSignIn::OnSavedLogins(Context context,
   const std::u16string wanted = base::UTF8ToUTF16(request.username);
   std::vector<const SavedLogin*> direct;
   for (const SavedLogin& login : logins) {
-    if (login.match != affiliations::MatchType::kGrouped &&
+    if (login.match == affiliations::MatchType::kExact &&
         (wanted.empty() || !request.account_id.empty() ||
          base::EqualsCaseInsensitiveASCII(login.username, wanted))) {
       direct.push_back(&login);
@@ -293,13 +279,7 @@ void AgentSignIn::OnSavedLogins(Context context,
   }
   const SiteKey key{context.program, context.shared_profile, SiteId(origin)};
   if (direct.empty()) {
-    std::string ref;
-    const Secret* typed = store_.FindPassword(
-        context.program, context.shared_profile, origin, &ref, wanted);
-    // There was one to use, and the site did not take it.
-    const bool refused =
-        typed ? IsRefused(key, typed->value.value())
-              : wanted.empty() && refused_.contains(key);
+    const bool refused = refused_.contains(key);
     OpenForSignIn(std::move(context), std::move(request), origin,
                   std::move(logins), refused, std::move(done));
     return;
@@ -360,16 +340,24 @@ void AgentSignIn::OnSavedLogins(Context context,
 
   const int32_t username_node = NodeOf(request, Kind::kUsername);
   const int32_t password_node = NodeOf(request, Kind::kPassword);
-  content::WebContents* contents = context.contents.get();
   if (password_node && IsRefused(key, chosen->password.value())) {
     OpenForSignIn(std::move(context), std::move(request), origin,
                   std::move(logins), /*refused=*/true, std::move(done));
     return;
   }
-  // Where the system asks who is there before it fills a saved password.
-  if (password_node &&
-      !unlocked_.contains({context.session_id, SiteId(origin)}) &&
-      AsksWhoIsThere(contents)) {
+  // Re-read the store after approval. Replacing a login invalidates consent.
+  const std::string saved_hash = HashPassword(chosen->password.value());
+  Pending* approved = nullptr;
+  for (auto& [id, grant] : asks_) {
+    if (grant->ask.kind == SecretAsk::Kind::kUnlock &&
+        grant->Matches(context, request, origin) &&
+        grant->ask.username == chosen->username &&
+        grant->saved_hash == saved_hash) {
+      approved = grant.get();
+      break;
+    }
+  }
+  if (!approved) {
     if (declined_.contains(
           {TaskKey(context.session_id, context.task_id), SiteId(origin)})) {
       std::move(done).Run(Answered("declined"));
@@ -379,15 +367,6 @@ void AgentSignIn::OnSavedLogins(Context context,
       std::move(done).Run(Answered("no_saved_login"));
       return;
     }
-    for (const auto& [id, pending] : asks_) {
-      if (pending->ask.state == SecretAsk::State::kOpen &&
-          pending->session_id == context.session_id &&
-          pending->ask.kind == SecretAsk::Kind::kUnlock &&
-          IsSameSecretSite(pending->origin, origin)) {
-        std::move(done).Run(Waiting(id));
-        return;
-      }
-    }
     auto pending = std::make_unique<Pending>();
     pending->ask.kind = SecretAsk::Kind::kUnlock;
     pending->ask.username = chosen->username;
@@ -395,10 +374,18 @@ void AgentSignIn::OnSavedLogins(Context context,
     pending->document_token = request.document_token;
     pending->ask.reason = agent_control::SanitizeDisplayText(
         request.reason, kMaxReasonCharacters);
-    Open(std::move(context), std::move(pending), {}, {}, std::move(done));
+    pending->saved_hash = saved_hash;
+    pending->from_sign_in = true;
+    std::vector<std::pair<int32_t, Kind>> fields;
+    for (const auto& field : request.fields) {
+      fields.emplace_back(field.node, field.kind);
+    }
+    Open(std::move(context), std::move(pending), std::move(fields), {},
+         std::move(done));
     return;
   }
 
+  approved->consumed = true;
   std::vector<mojom::AgentSecretFieldPtr> fields;
   if (username_node && !chosen->username.empty()) {
     fields.push_back(Field(username_node, Kind::kUsername,
@@ -446,7 +433,9 @@ void AgentSignIn::OpenForSignIn(Context context,
     if (pending->ask.state == SecretAsk::State::kOpen &&
         pending->session_id == context.session_id &&
         pending->ask.kind != SecretAsk::Kind::kCode &&
-        IsSameSecretSite(pending->origin, origin) &&
+        pending->origin == origin && pending->task_id == context.task_id &&
+        pending->document_token == request.document_token &&
+        pending->contents.get() == context.contents.get() &&
         (request.username.empty() ||
          base::EqualsCaseInsensitiveASCII(
              pending->ask.username, base::UTF8ToUTF16(request.username)))) {
@@ -459,8 +448,7 @@ void AgentSignIn::OpenForSignIn(Context context,
     return;
   }
   auto pending = std::make_unique<Pending>();
-  // A page with only the username: the card takes the whole login, and the
-  // browser keeps both parts for the next page.
+  // A subsequent password page needs a fresh grant.
   pending->ask.kind = NodeOf(request, Kind::kUsername)
                           ? SecretAsk::Kind::kLogin
                           : SecretAsk::Kind::kPassword;
@@ -495,11 +483,6 @@ void AgentSignIn::Ask(Context context, SecretRequest request, Done done) {
     return;
   }
   const bool code = request.ask == SecretRequest::Ask::kCode;
-  std::string ref;
-  const bool typed =
-      !code && !request.refused &&
-      store_.FindPassword(context.program, context.shared_profile, origin,
-                          &ref);
   auto pending = std::make_unique<Pending>();
   pending->ask.kind = code ? SecretAsk::Kind::kCode
                       : request.ask == SecretRequest::Ask::kLogin
@@ -511,7 +494,7 @@ void AgentSignIn::Ask(Context context, SecretRequest request, Done done) {
   pending->ask.reason = agent_control::SanitizeDisplayText(
       request.reason, kMaxReasonCharacters);
   pending->ask.refused = request.refused;
-  pending->has_saved = typed;
+
   // Signing in does not fill that one again, whatever comes of the question.
   const SiteKey key{context.program, context.shared_profile, SiteId(origin)};
   if (const auto last = last_filled_.find(key);
@@ -540,7 +523,7 @@ void AgentSignIn::Ask(Context context, SecretRequest request, Done done) {
         const bool code = pending->ask.kind == SecretAsk::Kind::kCode;
         if (!code && !refused &&
             std::ranges::any_of(logins, [](const SavedLogin& login) {
-              return login.match != affiliations::MatchType::kGrouped;
+              return login.match == affiliations::MatchType::kExact;
             })) {
           pending->has_saved = true;
         }
@@ -637,16 +620,13 @@ void AgentSignIn::OnFieldsInspected(
       refused = "wrong_field";
     }
     const GURL action(field.form_action);
-    if (refused.empty() && origin.scheme() == url::kHttpsScheme &&
-        action.SchemeIs(url::kHttpScheme)) {
+    if (refused.empty() && !action.is_empty() &&
+        url::Origin::Create(action) != origin) {
       refused = "not_secure";
     }
     if (!refused.empty()) {
       std::move(done).Run(Failure(refused));
       return;
-    }
-    if (action.SchemeIsHTTPOrHTTPS() && action.host() != origin.host()) {
-      ask.sends_to = base::UTF8ToUTF16(action.host());
     }
     boxes += field.max_length == 1;
     if (kind == Kind::kPassword) {
@@ -655,6 +635,7 @@ void AgentSignIn::OnFieldsInspected(
       ask.old_password |= field.old_beside_new;
     }
   }
+  ask.username_only = fields.size() == 1 && fields[0].second == Kind::kUsername;
   ask.new_password = new_passwords > 0;
   const SiteKey key{context.program, context.shared_profile, SiteId(origin)};
   if (ask.new_password && !pending->refused_mark.empty()) {
@@ -695,6 +676,11 @@ void AgentSignIn::OnFieldsInspected(
     }
   }
   if (open && open->ask.kind == ask.kind &&
+      open->task_id == context.task_id && open->origin == origin &&
+      open->contents.get() == context.contents.get() &&
+      open->document_token == pending->document_token &&
+      open->fields == fields && open->saved_hash == pending->saved_hash &&
+      open->ask.reason == ask.reason &&
       open->ask.code_boxes == ask.code_boxes &&
       open->ask.new_password == ask.new_password &&
       open->ask.old_password == ask.old_password &&
@@ -727,31 +713,22 @@ void AgentSignIn::OnFieldsInspected(
   ask.id = base::StrCat({"ask-", base::HexEncodeLower(random)});
   ask.space_id = context.space_id;
   ask.task_name = context.task_name;
+  ask.client_name = context.client_name;
   ask.shared_profile = context.shared_profile;
   ask.profile_name = context.profile_name;
   ask.site = url_formatter::FormatOriginForSecurityDisplay(
       origin, url_formatter::SchemeDisplay::OMIT_CRYPTOGRAPHIC);
-  if (const std::string domain =
-          net::registry_controlled_domains::GetDomainAndRegistry(
-              origin,
-              net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
-      origin.scheme() == url::kHttpsScheme && !domain.empty()) {
-    ask.shared_domain = base::UTF8ToUTF16(domain);
-  }
   ask.order = ++next_order_;
   ask.empty_profile = context.shared_profile.empty();
   for (const SavedLogin& login : logins) {
-    if (login.match == affiliations::MatchType::kGrouped) {
-      ask.other_logins.push_back(
-          {login.id, base::UTF8ToUTF16(login.host), login.username});
-      pending->others[login.id] = login;
-    } else {
+    if (login.match == affiliations::MatchType::kExact) {
       ask.saved_usernames.push_back(login.username);
     }
   }
   if (passwords) {
     ask.no_saved_password = !ask.empty_profile && ask.saved_usernames.empty();
-    ask.can_save = !ask.empty_profile && CanSaveLogin(contents, origin);
+    ask.can_save = !ask.empty_profile && !ask.username_only &&
+                   CanSaveLogin(contents, origin);
     if (const auto used = chosen_.find(key);
         used != chosen_.end() && ask.username.empty()) {
       ask.username = used->second;
@@ -844,8 +821,16 @@ void AgentSignIn::Fill(Context context, SecretRequest request, Done done) {
     std::move(done).Run(Failure("secret_gone"));
     return;
   }
-  if (!IsSameSecretSite(secret->origin, origin)) {
-    std::move(done).Run(Failure("site_changed"));
+  Pending* grant = nullptr;
+  for (auto& [id, candidate] : asks_) {
+    if (candidate->secret_ref == request.secret_ref &&
+        candidate->Matches(context, request, origin)) {
+      grant = candidate.get();
+      break;
+    }
+  }
+  if (!grant || secret->origin != origin) {
+    std::move(done).Run(Failure("secret_gone"));
     return;
   }
   if (!IsSecureForSecrets(context.contents.get(), origin)) {
@@ -860,55 +845,13 @@ void AgentSignIn::Fill(Context context, SecretRequest request, Done done) {
       return;
     }
   }
+  // Consume before dispatch, including on an uncertain or failed fill.
+  grant->consumed = true;
   if (code) {
-    // Only where the person was asked to send it, or where the page drew
-    // those fields anew.
-    if (secret->document_token != request.document_token) {
-      std::move(done).Run(Failure("wrong_field"));
-      return;
-    }
-    std::vector<int32_t> nodes;
-    for (const SecretField& field : request.fields) {
-      nodes.push_back(field.node);
-    }
     const std::string value = base::UTF16ToUTF8(secret->value.value());
-    if (nodes == secret->nodes) {
-      FillCode(std::move(context), std::move(request), origin, value,
-               std::move(done));
-      return;
-    }
-    std::vector<int32_t> all = secret->nodes;
-    const size_t asked = all.size();
-    all.insert(all.end(), nodes.begin(), nodes.end());
-    AgentPage* page = AgentPage::FromWebContents(context.contents.get());
-    page->InspectFields(
-        frame, all,
-        base::BindOnce(
-            [](base::WeakPtr<AgentSignIn> self, Context context,
-               SecretRequest request, url::Origin origin, std::string value,
-               size_t asked, Done done,
-               std::vector<mojom::AgentFieldFactsPtr> facts) {
-              if (!self || !context.still_running.Run()) {
-                return;
-              }
-              const size_t now = request.fields.size();
-              bool redrawn = facts.size() == asked + now;
-              for (size_t i = 0; redrawn && i < asked; ++i) {
-                redrawn = !facts[i]->found;
-              }
-              for (size_t i = asked; redrawn && i < facts.size(); ++i) {
-                redrawn = now == 1 ? facts[i]->one_time_code
-                                   : now == asked && facts[i]->max_length == 1;
-              }
-              if (!redrawn) {
-                std::move(done).Run(Failure("wrong_field"));
-                return;
-              }
-              self->FillCode(std::move(context), std::move(request), origin,
-                             std::move(value), std::move(done));
-            },
-            weak_factory_.GetWeakPtr(), std::move(context), std::move(request),
-            origin, value, asked, std::move(done)));
+    store_.Remove(request.secret_ref);
+    FillCode(std::move(context), std::move(request), origin, value,
+             std::move(done));
     return;
   }
   std::vector<mojom::AgentSecretFieldPtr> fields;
@@ -920,10 +863,17 @@ void AgentSignIn::Fill(Context context, SecretRequest request, Done done) {
                               : secret->value.value()),
         /*saved=*/false));
   }
-  store_.Touch(request.secret_ref);
+  base::DictValue result = base::DictValue().Set("status", "filled");
+  if (grant->from_sign_in) {
+    result.Set("source", "typed");
+    if (!secret->username.empty()) {
+      result.Set("username", base::UTF16ToUTF8(secret->username));
+    }
+  }
+  store_.Remove(request.secret_ref);
   const std::string token = request.document_token;
   Put(std::move(context), token, origin, std::move(fields),
-      base::DictValue().Set("status", "filled"), std::move(done));
+      std::move(result), std::move(done));
 }
 
 void AgentSignIn::FillCode(Context context,
@@ -948,16 +898,6 @@ void AgentSignIn::FillCode(Context context,
                              /*saved=*/false));
     }
   }
-  // Once it has been in the page it is used up.
-  Done used = base::BindOnce(
-      [](base::WeakPtr<AgentSignIn> self, std::string ref, Done done,
-         Outcome outcome) {
-        if (self && (outcome.failure.empty() || outcome.input_sent)) {
-          self->store_.Remove(ref);
-        }
-        std::move(done).Run(std::move(outcome));
-      },
-      weak_factory_.GetWeakPtr(), request.secret_ref, std::move(done));
   // The boxes hold one character each; the whole code is what pages repeat.
   if (context.contents) {
     SecretHideList::Get().Add(
@@ -967,7 +907,7 @@ void AgentSignIn::FillCode(Context context,
   }
   const std::string token = request.document_token;
   Put(std::move(context), token, origin, std::move(fields),
-      base::DictValue().Set("status", "filled"), std::move(used));
+      base::DictValue().Set("status", "filled"), std::move(done));
 }
 
 void AgentSignIn::Put(Context context,
@@ -1031,7 +971,9 @@ void AgentSignIn::Put(Context context,
     password_nodes.insert(field->node_id);
     hash = HashPassword(value);
     of_wish |=
-        wanted != wishes_.end() && wanted->second.password.value() == value;
+        wanted != wishes_.end() && wanted->second.session_id == context.session_id &&
+        wanted->second.task_id == context.task_id &&
+        wanted->second.password.value() == value;
   }
   context.will_input.Run();
   std::vector<password_manager::PasswordString> values = counted;
@@ -1200,10 +1142,7 @@ void AgentSignIn::OnLook(const std::string& program,
       wish->second.contents.get() != contents) {
     return;
   }
-  if (!wish->second.secret_ref.empty()) {
-    store_.Prove(wish->second.secret_ref);
-  }
-  if (wish->second.save && CanSaveLogin(contents, wish->second.origin)) {
+  if (CanSaveLogin(contents, wish->second.origin)) {
     SaveLogin(contents, wish->second.origin, wish->second.username,
               wish->second.password);
   }
@@ -1213,7 +1152,9 @@ void AgentSignIn::OnLook(const std::string& program,
 void AgentSignIn::OnTakeOver(const std::string& session_id) {
   for (auto& [id, pending] : asks_) {
     if (pending->session_id == session_id &&
-        pending->ask.state == SecretAsk::State::kOpen) {
+        (pending->ask.state == SecretAsk::State::kOpen ||
+         pending->ask.state == SecretAsk::State::kGiven)) {
+      store_.Remove(pending->secret_ref);
       Settle(*pending, SecretAsk::State::kCancelled);
     }
   }
@@ -1223,12 +1164,17 @@ void AgentSignIn::OnSessionEnded(const std::string& session_id,
                                  const std::string& program,
                                  const base::FilePath& shared_profile,
                                  bool stopped) {
+  std::erase_if(wishes_, [&](const auto& entry) {
+    return entry.second.session_id == session_id;
+  });
   const size_t erased = std::erase_if(asks_, [&](const auto& entry) {
-    return entry.second->session_id == session_id;
+    if (entry.second->session_id != session_id) {
+      return false;
+    }
+    store_.Remove(entry.second->secret_ref);
+    return true;
   });
-  std::erase_if(unlocked_, [&](const auto& entry) {
-    return entry.first == session_id;
-  });
+
   std::erase_if(put_away_, [&](const auto& entry) {
     return entry.first == session_id;
   });
@@ -1283,7 +1229,7 @@ void AgentSignIn::DropAll() {
   wishes_.clear();
   attempts_.clear();
   chosen_.clear();
-  unlocked_.clear();
+
   last_filled_.clear();
   refused_.clear();
   put_away_.clear();
@@ -1342,7 +1288,12 @@ void AgentSignIn::Answer(const std::string& ask_id,
     // "493 817" is typed as it is read.
     base::RemoveChars(value, base::kWhitespaceUTF16, &value);
   }
-  if (value.empty()) {
+  if (ask.username_only) {
+    value.clear();
+    if (username.empty()) {
+      return;
+    }
+  } else if (value.empty()) {
     return;
   }
   Secret secret;
@@ -1369,26 +1320,20 @@ void AgentSignIn::Answer(const std::string& ask_id,
     filled_saved_.erase(key);
     // The person has spoken: what they give now is used.
     refused_.erase(key);
-    secret.unproven = ask.new_password;
-    const bool saving = save && ask.can_save;
-    if (saving || ask.new_password) {
+    if (save && ask.can_save) {
       SaveWish& wish = wishes_[key];
       wish = SaveWish();
       wish.origin = pending->origin;
       wish.username = ask.username;
       wish.password = secret.value;
-      wish.save = saving;
+      wish.session_id = pending->session_id;
+      wish.task_id = pending->task_id;
     }
   }
   if (store_.Find(pending->replaces, pending->program, ask.shared_profile)) {
     store_.Remove(pending->replaces);
   }
-  const bool unproven = secret.unproven;
   pending->secret_ref = store_.Add(std::move(secret));
-  if (unproven) {
-    wishes_[{pending->program, ask.shared_profile, SiteId(pending->origin)}]
-        .secret_ref = pending->secret_ref;
-  }
   put_away_.erase({pending->session_id, SiteId(pending->origin)});
   // The person answers: they are not being pestered.
   refusals_.clear();
@@ -1410,7 +1355,6 @@ void AgentSignIn::UseOtherLogin(const std::string& ask_id,
   const password_manager::PasswordString password = found->second.password;
   // A saved password like any other: the same question of who is there.
   if (pending->contents &&
-      !unlocked_.contains({pending->session_id, SiteId(pending->origin)}) &&
       AsksWhoIsThere(pending->contents.get())) {
     if (pending->authenticator) {
       return;
@@ -1467,10 +1411,32 @@ AgentSignIn::MakeAuthenticator(content::WebContents* contents) const {
   return client ? client->GetDeviceAuthenticator() : nullptr;
 }
 
+void AgentSignIn::UseAnother(const std::string& ask_id) {
+  Pending* pending = FindOpen(ask_id);
+  if (!pending || pending->ask.kind != SecretAsk::Kind::kUnlock ||
+      pending->authenticator || !pending->contents) {
+    return;
+  }
+  const bool login = std::ranges::any_of(pending->fields, [](const auto& field) {
+    return field.second == Kind::kUsername;
+  });
+  auto& ask = pending->ask;
+  ask.kind = login ? SecretAsk::Kind::kLogin : SecretAsk::Kind::kPassword;
+  ask.saved_usernames.push_back(ask.username);
+  ask.can_save = !ask.username_only && !ask.empty_profile &&
+                 CanSaveLogin(pending->contents.get(), pending->origin);
+  pending->saved_hash.clear();
+  Changed();
+}
+
 void AgentSignIn::Unlock(const std::string& ask_id) {
   Pending* pending = FindOpen(ask_id);
   if (!pending || pending->ask.kind != SecretAsk::Kind::kUnlock ||
       pending->authenticator || !pending->contents) {
+    return;
+  }
+  if (!AsksWhoIsThere(pending->contents.get())) {
+    Settle(*pending, SecretAsk::State::kGiven);
     return;
   }
   pending->authenticator = MakeAuthenticator(pending->contents.get());
@@ -1492,9 +1458,13 @@ void AgentSignIn::OnUnlocked(const std::string& ask_id, bool unlocked) {
   base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
       FROM_HERE, std::move(pending->authenticator));
   if (unlocked) {
-    unlocked_.insert({pending->session_id, SiteId(pending->origin)});
     Settle(*pending, SecretAsk::State::kGiven);
   }
+}
+
+bool AgentSignIn::Approved(const std::string& ask_id) const {
+  const Pending* pending = Find(ask_id);
+  return pending && pending->ask.state == SecretAsk::State::kGiven;
 }
 
 bool AgentSignIn::ClosedByPerson(const std::string& ask_id) const {
@@ -1601,6 +1571,28 @@ AgentSignIn::Pending* AgentSignIn::FindOpen(const std::string& ask_id) const {
 
 void AgentSignIn::Settle(Pending& pending, SecretAsk::State state) {
   pending.ask.state = state;
+  if (state == SecretAsk::State::kGiven) {
+    // At most one outstanding authorization for these targets.
+    for (auto& [id, prior] : asks_) {
+      if (prior.get() != &pending && prior->session_id == pending.session_id &&
+          prior->document_token == pending.document_token &&
+          prior->fields == pending.fields && prior->ask.state == state) {
+        prior->consumed = true;
+        store_.Remove(prior->secret_ref);
+      }
+    }
+    pending.approved_at = base::TimeTicks::Now();
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(
+            [](base::WeakPtr<AgentSignIn> self, const std::string& id) {
+              Pending* grant = self ? self->Find(id) : nullptr;
+              if (grant && !grant->consumed &&
+                  grant->ask.state == SecretAsk::State::kGiven) {
+                self->store_.Remove(grant->secret_ref);
+                self->Settle(*grant, SecretAsk::State::kWithdrawn);
+              }
+            }, weak_factory_.GetWeakPtr(), pending.ask.id), base::Minutes(2));
+  }
   // Not at once: the watcher may be what calls.
   if (pending.watcher) {
     base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
@@ -1630,8 +1622,7 @@ void AgentSignIn::Watch(Pending& pending) {
   }
   pending.watcher = std::make_unique<PageWatcher>(
       pending.contents.get(), pending.origin,
-      pending.ask.kind == SecretAsk::Kind::kCode ? pending.document_token
-                                                 : std::string(),
+      pending.document_token,
       base::BindRepeating(&AgentSignIn::OnPageLeft, weak_factory_.GetWeakPtr(),
                           pending.ask.id));
 }
