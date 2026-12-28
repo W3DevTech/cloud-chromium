@@ -6,7 +6,7 @@
 import {expect, test} from 'bun:test';
 
 import type {KeyInfo} from './row_model.ts';
-import {BarState, countAnnouncement, currentMoveState, defaultSelection, listKeyAction, ModeTracker, moveAnnouncement, moveSelection, preserveSelection, ScopeToggle, selectionAfterSnapshot} from './row_model.ts';
+import {matchesOpenUrl, BarState, countAnnouncement, currentMoveState, defaultSelection, listKeyAction, ModeTracker, moveAnnouncement, moveSelection, preserveSelection, ScopeToggle, selectionAfterSnapshot} from './row_model.ts';
 
 test('blank until the browser announces a show', () => {
   const state = new BarState();
@@ -277,4 +277,15 @@ test('every new query announces its count, including no matches', () => {
   expect(countAnnouncement(0)).toBe('No matches');
   expect(countAnnouncement(1)).toBe('1 result');
   expect(countAnnouncement(7)).toBe('7 results');
+});
+
+test('reuse compares the entire web address', () => {
+  const url = 'https://example.org/a?q=1#notes';
+  expect(matchesOpenUrl('https://EXAMPLE.org/a?q=1#notes', url)).toBe(true);
+  for (const other of ['https://example.org/a?q=2#notes',
+                       'https://example.org/a?q=1', url + '2',
+                       'https://name@example.org/a?q=1#notes', 'notes',
+                       'chrome://settings/']) {
+    expect(matchesOpenUrl(other, url)).toBe(false);
+  }
 });

@@ -100,6 +100,9 @@ mojom::ItemPtr ToMojo(const CommandBarItem& item) {
   // The Space's display name only (All Spaces rows). item.space_id is
   // deliberately not copied: the page never sees a Space id.
   result->space_label = item.space_label;
+  result->pinned = item.pinned;
+  result->same_profile = item.same_profile;
+  result->reusable = item.reusable;
   // Presentation of a move's state; the page never sends it back.
   result->move_state = item.move_state;
   return result;

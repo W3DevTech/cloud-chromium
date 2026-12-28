@@ -630,7 +630,10 @@ source_set("local_agent") {
       "local_agent/local_agent_service.cc",
       "local_agent/local_agent_service.h",
     ]
-    deps += [ ":cloud_tabs" ]
+    deps += [
+      ":cloud_tabs",
+      "//components/performance_manager",
+    ]
   }
 }
 

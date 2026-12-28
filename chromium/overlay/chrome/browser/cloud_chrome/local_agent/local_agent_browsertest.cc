@@ -87,6 +87,11 @@
 #include "components/download/public/common/download_item.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "components/performance_manager/public/decorators/page_live_state_decorator.h"
+#include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
+#include "components/tabs/public/tab_interface.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
+#include "ui/gfx/geometry/point_conversions.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -511,6 +516,72 @@ IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PersonsTabsAreLearnedAtHandBack) {
   WaitForPhase(*client, agent_control::Phase::kHandedBack);
   RefreshEpoch(*client);
   EXPECT_EQ(2u, ListedPages(*client).size());
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, PeekKeepsSource) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/late")));
+  auto* model = browser()->GetTabStripModel();
+  auto* source = model->GetActiveWebContents();
+  const int count = model->count();
+  ASSERT_TRUE(content::ExecJs(source, "document.querySelector('a').id='link'"));
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(source);
+  content::SimulateMouseClickAt(
+      source, blink::WebInputEvent::kShiftKey, blink::WebMouseEvent::Button::kLeft,
+      gfx::ToRoundedPoint(content::GetCenterCoordinatesOfElementWithId(
+          source, "link")));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !model->GetActiveTab()->CanShowModalUI(); }));
+  EXPECT_EQ(count, model->count());
+  tabs::TabDialogManager::From(model->GetActiveTab())->CloseDialog();
+  EXPECT_TRUE(model->GetActiveTab()->CanShowModalUI());
+  EXPECT_EQ(source, model->GetActiveWebContents());
+  EXPECT_EQ("/late", source->GetLastCommittedURL().path());
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, AltShiftOpensBeside) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/late")));
+  auto* model = browser()->GetTabStripModel();
+  auto* source = model->GetActiveWebContents();
+  const int count = model->count();
+  ASSERT_TRUE(content::ExecJs(source, "document.querySelector('a').id='link'"));
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(source);
+  content::SimulateMouseClickAt(
+      source, blink::WebInputEvent::kShiftKey | blink::WebInputEvent::kAltKey,
+      blink::WebMouseEvent::Button::kLeft,
+      gfx::ToRoundedPoint(content::GetCenterCoordinatesOfElementWithId(
+          source, "link")));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return model->GetActiveTab()->IsSplit(); }));
+  EXPECT_EQ(count + 1, model->count());
+  EXPECT_EQ("/late", source->GetLastCommittedURL().path());
+}
+
+IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, ProtectsOnlyDuringTask) {
+  using State = performance_manager::PageLiveStateDecorator;
+  TurnOn();
+  auto client = Connect();
+  ASSERT_TRUE(CreateSpace(*client, "Memory"));
+  auto first = AgentContents()->GetWeakPtr();
+  ASSERT_TRUE(State::HasAgentTask(first.get()));
+  State::SetIsAutoDiscardable(first.get(), false);
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      AgentWindow(), embedded_test_server()->GetURL("/late"),
+      ::ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  auto second = AgentContents()->GetWeakPtr();
+  ASSERT_NE(first.get(), second.get());
+  EXPECT_TRUE(State::HasAgentTask(second.get()));
+  Bar(*client)->Takeover();
+  EXPECT_TRUE(State::HasAgentTask(first.get()));
+  Bar(*client)->Stop();
+  EXPECT_EQ("stopped_by_user", EndReason(*client));
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
+  EXPECT_FALSE(State::HasAgentTask(first.get()));
+  EXPECT_FALSE(State::HasAgentTask(second.get()));
+  EXPECT_FALSE(State::IsAutoDiscardable(first.get()));
 }
 
 IN_PROC_BROWSER_TEST_F(LocalAgentBrowserTest, NamesAreRequired) {

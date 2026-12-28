@@ -35,6 +35,8 @@ class CommandBarEnvironment {
     std::string url;
     base::Time last_active;
     bool active = false;
+    bool pinned = false;
+    bool reusable = false;
   };
 
   // Presentation data only: a Space the sidebar already lists. It deliberately
@@ -55,6 +57,8 @@ class CommandBarEnvironment {
     std::string title;
     std::string url;
     base::Time last_active;
+    bool same_profile = false;
+    bool reusable = false;
   };
 
   // One open tab of another device on the same CloudChromium account, from the

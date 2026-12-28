@@ -323,6 +323,29 @@
         "chrome/browser/web_applications/BUILD.gn",
         "chrome/browser/web_applications/web_install_service_impl.cc"
       ]
+    },
+    {
+      "name": "0890-task-memory.patch",
+      "description": "Keep active agent tasks out of freezing and discard selection. Protect form results and exit warnings during automatic cleanup.",
+      "paths": [
+        "components/performance_manager/public/decorators/page_live_state_decorator.h",
+        "components/performance_manager/decorators/page_live_state_decorator.cc",
+        "components/performance_manager/public/freezing/cannot_freeze_reason.h",
+        "components/performance_manager/freezing/cannot_freeze_reason.cc",
+        "components/performance_manager/freezing/freezing_policy.h",
+        "components/performance_manager/freezing/freezing_policy.cc",
+        "chrome/browser/performance_manager/policies/cannot_discard_reason.h",
+        "chrome/browser/performance_manager/policies/cannot_discard_reason.cc",
+        "chrome/browser/performance_manager/policies/discard_eligibility_policy.cc"
+      ]
+    },
+    {
+      "name": "0900-split-gesture.patch",
+      "description": "Offer Alt+Shift as a second native split gesture, retaining the trusted input check.",
+      "paths": [
+        "third_party/blink/renderer/core/loader/navigation_policy.cc",
+        "third_party/blink/renderer/core/loader/navigation_policy_test.cc"
+      ]
     }
   ]
 }

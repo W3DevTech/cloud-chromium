@@ -322,3 +322,14 @@ export function currentMoveState(rows: readonly MoveRow[]): string|null {
   const row = rows.find(r => r.moveState !== '');
   return row ? row.moveState : null;
 }
+
+// Compare complete serialized URLs. Never strip a query or a fragment.
+export function matchesOpenUrl(text: string, candidate: string): boolean {
+  try {
+    const url = new URL(text);
+    return (url.protocol === 'https:' || url.protocol === 'http:') &&
+        !url.username && !url.password && url.href === candidate;
+  } catch {
+    return false;
+  }
+}

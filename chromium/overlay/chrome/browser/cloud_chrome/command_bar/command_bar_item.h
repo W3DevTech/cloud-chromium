@@ -172,6 +172,9 @@ struct CommandBarItem {
   // only, and produced only in kAllSpaces scope.
   std::string space_label;
   // Rendering hint only. Execute never trusts it to allow an action.
+  bool pinned = false;
+  bool same_profile = false;
+  bool reusable = false;
   bool enabled = true;
   CommandBarDisabledReason disabled_reason = CommandBarDisabledReason::kNone;
   // Short explanation for disabled rows. Presentation only.

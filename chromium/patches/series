@@ -15,3 +15,5 @@
 0860-agent-spaces.patch
 0870-wayland-hidden-window-frames.patch
 0880-agent-actions.patch
+0890-task-memory.patch
+0900-split-gesture.patch

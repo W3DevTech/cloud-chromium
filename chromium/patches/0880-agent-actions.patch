@@ -491,7 +491,7 @@ index bc3bbfed77755ecac822ed8a14acc51a1ee530ba..0754cd63609914cca32a090f030b24f4
    bool IsPasswordManagerEnabled() const final;
    bool UsesPlatformAutofill() const final;
 diff --git a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
-index 7dbf9fb2fdb74c29b8f149ab7c7bbc098d95a371..b4420a874fd9861bac69e6e0ed5fcbf366c726b8 100644
+index 7dbf9fb2fdb74c29b8f149ab7c7bbc098d95a371..94a6c08cee2427943f36452c675a73149646e042 100644
 --- a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
 +++ b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
 @@ -17,6 +17,7 @@ if (!is_android) {
@@ -502,8 +502,18 @@ index 7dbf9fb2fdb74c29b8f149ab7c7bbc098d95a371..b4420a874fd9861bac69e6e0ed5fcbf3
        "//chrome/browser/content_settings",
        "//chrome/browser/content_settings:content_settings_factory",
        "//chrome/browser/custom_handlers",
+@@ -45,6 +46,9 @@ if (!is_android) {
+       "//components/printing/browser",
+       "//content/public/browser",
+       "//ui/base",
++      "//ui/views",
++      "//ui/views/controls/webview",
++      "//chrome/browser/ui/tabs:tabs_public",
+     ]
+     if (use_aura) {
+       deps += [ "//chrome/browser/ui:overscroll_pref_manager" ]
 diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-index 5b0f5bb4ff93ed05ab2aab86fb3f9bfe199d881d..47e18df10d38fe73960a61127cc1ccf24bdd16cd 100644
+index 5b0f5bb4ff93ed05ab2aab86fb3f9bfe199d881d..5bf9f95e3afcba67938720d0d158ce83e49093b7 100644
 --- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 +++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 @@ -15,6 +15,7 @@
@@ -522,7 +532,141 @@ index 5b0f5bb4ff93ed05ab2aab86fb3f9bfe199d881d..47e18df10d38fe73960a61127cc1ccf2
  #include "chrome/browser/ui/tabs/tab_enums.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
-@@ -634,6 +636,28 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
+@@ -125,10 +127,123 @@
+ #include "ui/display/types/display_constants.h"
+ #endif  // BUILDFLAG(IS_MAC)
+ 
++#include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
++#include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/webview/webview.h"
++#include "ui/views/window/dialog_delegate.h"
++
+ DEFINE_USER_DATA(BrowserWebContentsDelegate);
+ 
+ namespace {
+ 
++// A preview has no tab handle, session entry or opener. The source owns
++// the dialog, so closing the source also destroys the temporary WebContents.
++class LinkPeek final : public base::SupportsUserData::Data {
++ public:
++  static bool Show(BrowserWindowInterface* browser, tabs::TabInterface* tab,
++                   const content::OpenURLParams& params) {
++    if (!tab || !tab->IsActivated() || !tab->CanShowModalUI() ||
++        browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++        params.disposition != ui::mojom::WindowOpenDisposition::kNewWindow ||
++        !params.is_renderer_initiated || !params.user_gesture ||
++        params.triggering_event_info !=
++            blink::mojom::TriggeringEventInfo::kFromTrustedEvent ||
++        params.started_from_context_menu || params.post_data ||
++        !ui::PageTransitionCoreTypeIs(params.transition, ui::PAGE_TRANSITION_LINK) ||
++        !params.url.SchemeIsHTTPOrHTTPS() || params.url.has_username() ||
++        params.url.has_password() ||
++        !tab->GetContents()->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
++        cloud_chrome::spaces::SpaceBrowserService::IsAgentsPage(
++            tab->GetContents())) {
++      return false;
++    }
++    auto* manager = tabs::TabDialogManager::From(tab);
++    if (!manager || !manager->GetHostWidget()) {
++      return false;
++    }
++    auto* source = tab->GetContents();
++    auto owner = std::make_unique<LinkPeek>();
++    auto* peek = owner.get();
++    source->SetUserData(&key_, std::move(owner));
++    peek->source_ = source->GetWeakPtr();
++    peek->browser_ = browser->GetWeakPtr();
++    peek->url_ = params.url;
++    auto& dialog = peek->dialog_;
++    dialog.SetModalType(ui::mojom::ModalType::kChild);
++    dialog.SetOwnershipOfNewWidget(
++        views::Widget::InitParams::CLIENT_OWNS_WIDGET);
++    dialog.SetTitle(u"Link preview");
++    dialog.SetButtonLabel(ui::mojom::DialogButton::kOk, u"Open in tab");
++    dialog.SetButtonLabel(ui::mojom::DialogButton::kCancel, u"Dismiss");
++    if (!tab->IsSplit()) {
++      dialog.SetExtraView(std::make_unique<views::MdTextButton>(
++          base::BindRepeating(&LinkPeek::Split, base::Unretained(peek)),
++          u"Open beside"));
++    }
++    auto* view = dialog.SetContentsView(
++        std::make_unique<views::WebView>(source->GetBrowserContext()));
++    // A read-only preview. Follow links and enter data in a normal tab with
++    // browser security UI. Never promote a redirect as a typed address.
++    view->SetCanProcessEventsWithinSubtree(false);
++    view->SetFocusBehavior(views::View::FocusBehavior::NEVER);
++    const auto bounds = source->GetContainerBounds();
++    view->SetPreferredSize(gfx::Size(std::clamp(bounds.width() - 80, 320, 820),
++                                     std::clamp(bounds.height() - 150, 160, 620)));
++    peek->widget_ = manager->CreateTabScopedDialog(&dialog);
++    peek->widget_->MakeCloseSynchronous(
++        base::BindOnce(&LinkPeek::Close, base::Unretained(peek)));
++    view->LoadInitialURL(params.url);
++    peek->ignore_.emplace(view->GetWebContents()->IgnoreInputEvents(std::nullopt));
++    manager->ShowDialog(peek->widget_.get(),
++                        std::make_unique<tabs::TabDialogManager::Params>());
++    return true;
++  }
++
++ private:
++  void Split() {
++    split_ = true;
++    widget_->Close();
++  }
++
++  void Close(views::Widget::ClosedReason reason) {
++    const bool promote =
++        split_ || reason == views::Widget::ClosedReason::kAcceptButtonClicked;
++    auto source = source_;
++    auto browser = browser_;
++    const bool split = split_;
++    const GURL url = url_;
++    ignore_.reset();
++    url_ = GURL();
++    widget_.reset();
++    if (!source || !browser ||
++        browser->GetTabStripModel()->GetActiveWebContents() != source.get() ||
++        cloud_chrome::spaces::SpaceBrowserService::IsAgentsPage(source.get())) {
++      return;
++    }
++    if (!promote) {
++      source->Focus();
++      return;
++    }
++    NavigateParams nav(browser.get(), url, ui::PAGE_TRANSITION_LINK);
++    nav.source_contents = source.get();
++    nav.user_gesture = true;
++    nav.disposition =
++        split && !browser->GetTabStripModel()->GetActiveTab()->IsSplit()
++            ? ui::mojom::WindowOpenDisposition::kNewSplitView
++            : ui::mojom::WindowOpenDisposition::kNewForegroundTab;
++    Navigate(&nav);
++  }
++
++  static inline const char key_ = 0;
++  base::WeakPtr<content::WebContents> source_;
++  base::WeakPtr<BrowserWindowInterface> browser_;
++  GURL url_;
++  bool split_ = false;
++  views::DialogDelegate dialog_;
++  std::unique_ptr<views::Widget> widget_;
++  std::optional<content::WebContents::ScopedIgnoreInputEvents> ignore_;
++};
++
+ const extensions::Extension* GetExtensionForOrigin(
+     Profile* profile,
+     const GURL& security_origin) {
+@@ -628,12 +743,38 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
+     return nullptr;
+   }
+ 
++  if (LinkPeek::Show(&browser_.get(), source_tab, params)) {
++    return nullptr;
++  }
++
+   const bool is_popup =
+       source && blocked_content::ConsiderForPopupBlocking(
+                     popup_delegate->nav_params()->disposition);
  
    chrome::ConfigureTabGroupForNavigation(popup_delegate->nav_params());
  
@@ -551,7 +695,7 @@ index 5b0f5bb4ff93ed05ab2aab86fb3f9bfe199d881d..47e18df10d38fe73960a61127cc1ccf2
    base::WeakPtr<content::NavigationHandle> navigation_handle =
        Navigate(popup_delegate->nav_params());
  
-@@ -774,6 +798,18 @@ content::WebContents* BrowserWebContentsDelegate::AddNewContents(
+@@ -774,6 +915,18 @@ content::WebContents* BrowserWebContentsDelegate::AddNewContents(
                                                          source, disposition);
    }
  
@@ -570,7 +714,7 @@ index 5b0f5bb4ff93ed05ab2aab86fb3f9bfe199d881d..47e18df10d38fe73960a61127cc1ccf2
    // Postpone activating popups opened by content-fullscreen tabs. This permits
    // popups on other screens and retains fullscreen focus for exit accelerators.
    // Popups are activated when the opener exits fullscreen, which happens
-@@ -824,6 +860,10 @@ void BrowserWebContentsDelegate::ActivateContents(
+@@ -824,6 +977,10 @@ void BrowserWebContentsDelegate::ActivateContents(
      return;
    }
    browser_->GetTabStripModel()->ActivateTabAt(index);
@@ -581,7 +725,7 @@ index 5b0f5bb4ff93ed05ab2aab86fb3f9bfe199d881d..47e18df10d38fe73960a61127cc1ccf2
    window_->Activate();
  }
  
-@@ -842,6 +882,12 @@ void BrowserWebContentsDelegate::LoadingStateChanged(
+@@ -842,6 +999,12 @@ void BrowserWebContentsDelegate::LoadingStateChanged(
  }
  
  void BrowserWebContentsDelegate::CloseContents(content::WebContents* source) {
@@ -594,7 +738,7 @@ index 5b0f5bb4ff93ed05ab2aab86fb3f9bfe199d881d..47e18df10d38fe73960a61127cc1ccf2
    unload_controller_->CloseContents(source);
  }
  
-@@ -1000,6 +1046,14 @@ bool BrowserWebContentsDelegate::ShowRepostFormWarningDialog(
+@@ -1000,6 +1163,14 @@ bool BrowserWebContentsDelegate::ShowRepostFormWarningDialog(
  std::unique_ptr<content::EyeDropper> BrowserWebContentsDelegate::OpenEyeDropper(
      content::RenderFrameHost* frame,
      content::EyeDropperListener* listener) {
@@ -609,7 +753,7 @@ index 5b0f5bb4ff93ed05ab2aab86fb3f9bfe199d881d..47e18df10d38fe73960a61127cc1ccf2
    return window_->OpenEyeDropper(frame, listener);
  }
  
-@@ -1183,6 +1237,11 @@ void BrowserWebContentsDelegate::RendererResponsive(
+@@ -1183,6 +1354,11 @@ void BrowserWebContentsDelegate::RendererResponsive(
  content::JavaScriptDialogManager*
  BrowserWebContentsDelegate::GetJavaScriptDialogManager(
      content::WebContents* source) {
@@ -621,7 +765,7 @@ index 5b0f5bb4ff93ed05ab2aab86fb3f9bfe199d881d..47e18df10d38fe73960a61127cc1ccf2
    if (content::JavaScriptDialogManager* interceptor =
            actor::JavaScriptDialogInterceptor::MaybeGetForWebContents(source)) {
      return interceptor;
-@@ -1399,6 +1458,10 @@ void BrowserWebContentsDelegate::RegisterProtocolHandler(
+@@ -1399,6 +1575,10 @@ void BrowserWebContentsDelegate::RegisterProtocolHandler(
  
    auto* web_contents =
        content::WebContents::FromRenderFrameHost(requesting_frame);

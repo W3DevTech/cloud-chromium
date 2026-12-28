@@ -233,3 +233,47 @@ body {
     outline: 2px solid Highlight;
   }
 }
+
+#options:not([hidden]) {
+  align-items: center;
+  border-bottom: 1px solid var(--bar-line);
+  color: var(--bar-quiet);
+  display: flex;
+  font-size: 12px;
+  gap: 12px;
+  padding: 6px 16px;
+}
+
+#options label {
+  align-items: center;
+  display: flex;
+  gap: 3px;
+}
+
+#fresh {
+  background: var(--bar-selected);
+  border: none;
+  border-radius: 6px;
+  color: var(--bar-fg);
+  margin-inline-start: auto;
+  padding: 5px 10px;
+}
+
+#fresh:disabled {
+  opacity: .5;
+}
+
+.compact .row {
+  min-height: 32px;
+  padding-block: 3px;
+}
+
+.compact .row:not(.status) .text {
+  align-items: baseline;
+  display: flex;
+  gap: 10px;
+}
+
+.compact .row[aria-disabled='true'] .text {
+  display: block;
+}

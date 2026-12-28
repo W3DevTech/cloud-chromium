@@ -229,6 +229,19 @@ index d2e8e8e43906afdf0fc5acd03dbf23048b532336..21b92b7d001dc666fb9155dcbca885ae
    <variant name=".CommentsSidePanel"/>
    <variant name=".Compose"/>
    <variant name=".ContextualTasks"/>
+diff --git a/tools/metrics/histograms/metadata/performance_manager/enums.xml b/tools/metrics/histograms/metadata/performance_manager/enums.xml
+index 6683d1e10b60ef966e905df53f93167688bb05a6..73148a5b5048347520d48c8fa7245a0376b4e0df 100644
+--- a/tools/metrics/histograms/metadata/performance_manager/enums.xml
++++ b/tools/metrics/histograms/metadata/performance_manager/enums.xml
+@@ -101,6 +101,8 @@ chromium-metrics-reviews@google.com.
+   <int value="27" label="User Edits"/>
+   <int value="28" label="GLIC Shared"/>
+   <int value="29" label="Web App"/>
++  <int value="30" label="Active agent task"/>
++  <int value="31" label="Form result or exit warning"/>
+ </enum>
+ 
+ <!-- LINT.ThenChange(//chrome/browser/performance_manager/policies/cannot_discard_reason.h:CannotDiscardReason) -->
 diff --git a/tools/metrics/histograms/metadata/profile/enums.xml b/tools/metrics/histograms/metadata/profile/enums.xml
 index 61b3593f57d5685d9cb9e8bea3e68c93c07ce189..be6eaf12716528d43520b95a972b0d9cb315b572 100644
 --- a/tools/metrics/histograms/metadata/profile/enums.xml

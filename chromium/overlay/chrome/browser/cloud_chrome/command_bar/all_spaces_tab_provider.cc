@@ -63,6 +63,8 @@ std::vector<CommandBarRow> AllSpacesTabProvider::Provide(
     }
     CommandBarRow row;
     row.item.kind = CommandBarItemKind::kOtherSpaceTab;
+    row.item.same_profile = tab.same_profile;
+    row.item.reusable = tab.reusable;
     row.item.title = title;
     row.item.subtitle = tab.url;
     // Left empty on purpose: the page uses `url` for favicon lookup, and a

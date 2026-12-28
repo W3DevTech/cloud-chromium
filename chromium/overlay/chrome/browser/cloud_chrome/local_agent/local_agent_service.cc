@@ -65,6 +65,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "components/url_formatter/elide_url.h"
 #include "components/version_info/version_info.h"
+#include "components/performance_manager/public/decorators/page_live_state_decorator.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
@@ -451,7 +452,62 @@ struct LocalAgentService::AgentSpace {
   std::unique_ptr<TabsLeaving> leaving;
 };
 
+// A task may outlive individual commands, wait on a login, or yield control.
+// Track membership for the whole lease, independently of extension settings.
+namespace {
+class TaskProtection final : public TabStripModelObserver {
+ public:
+  explicit TaskProtection(TabStripModel* model) {
+    model->AddObserver(this);
+    for (int i = 0; i < model->count(); ++i) {
+      Protect(model->GetWebContentsAt(i));
+    }
+  }
+
+  ~TaskProtection() override {
+    for (auto& [key, contents] : pages_) {
+      if (contents) {
+        performance_manager::PageLiveStateDecorator::SetHasAgentTask(
+            contents.get(), false);
+      }
+    }
+  }
+
+  void OnTabStripModelChanged(
+      TabStripModel* model,
+      const TabStripModelChange& change,
+      const TabStripSelectionChange& selection) override {
+    if (change.type() == TabStripModelChange::kInserted) {
+      for (const auto& tab : change.GetInsert()->contents) {
+        Protect(tab.contents);
+      }
+    } else if (change.type() == TabStripModelChange::kRemoved) {
+      for (const auto& tab : change.GetRemove()->contents) {
+        Release(tab.contents);
+      }
+    } else if (change.type() == TabStripModelChange::kReplaced) {
+      Release(change.GetReplace()->old_contents);
+      Protect(change.GetReplace()->new_contents);
+    }
+  }
+
+ private:
+  void Protect(content::WebContents* contents) {
+    pages_[contents] = contents->GetWeakPtr();
+    performance_manager::PageLiveStateDecorator::SetHasAgentTask(contents, true);
+  }
+
+  void Release(content::WebContents* contents) {
+    pages_.erase(contents);
+    performance_manager::PageLiveStateDecorator::SetHasAgentTask(contents, false);
+  }
+
+  std::map<content::WebContents*, base::WeakPtr<content::WebContents>> pages_;
+};
+}  // namespace
+
 struct LocalAgentService::Session {
+  std::unique_ptr<TaskProtection> protection;
   struct Task {
     std::string id;
     std::u16string name;
@@ -1226,6 +1282,7 @@ void LocalAgentService::End(const std::string& session_id, EndReason reason) {
   // Out of the table first: nothing below may find it again.
   std::unique_ptr<Session> session = std::move(found->second);
   sessions_.erase(found);
+  session->protection.reset();
   const bool needed_person = session->needs != NeedsPerson::kNone;
   if (session->stream_connection && server_ && reason != EndReason::kNone) {
     server_.AsyncCall(&LocalAgentServer::EndStream)
@@ -1710,6 +1767,7 @@ bool LocalAgentService::HoldSpace(Session& session,
     session.space_id.clear();
     return false;
   }
+  session.protection = std::make_unique<TaskProtection>(window->GetTabStripModel());
   if (record) {
     record->watcher.reset();
     record->park_timer.Stop();

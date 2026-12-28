@@ -110,7 +110,19 @@ std::vector<CommandBarRow> BuildSuggestionRows(
   const CommandBarLeaseDecision decision = CommandBarLeasePolicy::Evaluate(
       *context.facts, CommandBarAction::kHumanEffect);
 
-  for (const CommandBarSuggestion& suggestion : suggestions) {
+  // An exact address needs a fresh-tab action even if autocomplete drops
+  // duplicates. Never construct this action from a title or a partial match.
+  const GURL typed(context.typed_text);
+  std::vector<CommandBarSuggestion> candidates;
+  if (IsAllowedSuggestionUrl(context.typed_text) && seen.contains(typed)) {
+    seen.erase(typed);
+    CommandBarSuggestion fresh;
+    fresh.destination_url = typed.spec();
+    fresh.description = "Open in a new tab";
+    candidates.push_back(std::move(fresh));
+  }
+  candidates.insert(candidates.end(), suggestions.begin(), suggestions.end());
+  for (const CommandBarSuggestion& suggestion : candidates) {
     if (rows.size() >= kMaxSuggestionRows) {
       break;
     }

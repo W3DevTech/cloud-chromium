@@ -10,7 +10,7 @@ import {getFaviconForPageURL} from 'chrome://resources/js/icon.js';
 
 import type {ExecuteResult, Item} from './cloud_chrome_command_bar.mojom-webui.js';
 import {ErrorCode, ItemKind, Location, Mode, PageCallbackRouter, PageHandlerFactory, PageHandlerRemote, Scope} from './cloud_chrome_command_bar.mojom-webui.js';
-import {BarState, countAnnouncement, currentMoveState, defaultSelection, listKeyAction, ModeTracker, moveAnnouncement, moveSelection, selectionAfterSnapshot, ScopeToggle} from './row_model.js';
+import {matchesOpenUrl, BarState, countAnnouncement, currentMoveState, defaultSelection, listKeyAction, ModeTracker, moveAnnouncement, moveSelection, selectionAfterSnapshot, ScopeToggle} from './row_model.js';
 
 const state = new BarState();
 const scopeToggle = new ScopeToggle();
@@ -29,6 +29,54 @@ const emptyMessage = document.querySelector<HTMLParagraphElement>('#empty')!;
 const liveRegion = document.querySelector<HTMLParagraphElement>('#status')!;
 
 let items: Item[] = [];
+const options = document.querySelector<HTMLElement>('#options')!;
+const fresh = document.querySelector<HTMLButtonElement>('#fresh')!;
+function preference(id: string) {
+  const box = document.querySelector<HTMLInputElement>('#' + id)!;
+  const key = 'bar.' + id;
+  try {
+    box.checked = localStorage.getItem(key) === '1';
+  } catch {
+    // Storage can be disabled. Keep this window usable.
+  }
+  box.addEventListener('change', () => {
+    try {
+      localStorage.setItem(key, box.checked ? '1' : '0');
+    } catch {
+      // The preference still applies for this show.
+    }
+    document.body.classList.toggle('compact', compact.checked);
+    activateWhenSettled = false;
+    input.focus();
+    sendQuery();
+  });
+  return box;
+}
+const compact = preference('compact');
+const pins = preference('pins');
+const profile = preference('profile');
+const reuse = preference('reuse');
+document.body.classList.toggle('compact', compact.checked);
+
+function freshIndex() {
+  const typed = input.value.trim();
+  if (/^https?:/i.test(typed)) {
+    return items.findIndex(item => item.enabled &&
+        item.kind === ItemKind.kSuggestionUrl && matchesOpenUrl(typed, item.url));
+  }
+  return items.findIndex(item => item.enabled &&
+      (item.kind === ItemKind.kSuggestionUrl ||
+       item.kind === ItemKind.kSuggestionSearch));
+}
+
+fresh.addEventListener('click', () => {
+  const index = freshIndex();
+  if (state.active && !state.queryPending && !modeTracker.move && index >= 0) {
+    select(index, true);
+    activate(false);
+  }
+});
+
 let selected = -1;
 // True while an Execute is in flight, so Enter cannot be sent twice.
 let executing = false;
@@ -300,6 +348,7 @@ function applyMode(move: boolean) {
                            DEFAULT_LABEL);
   // All Spaces is a list scope; it means nothing while choosing a destination.
   scopeLabel.hidden = move;
+  options.hidden = move;
   announce(move ? 'Choose a Cloud Space' : 'Back to results');
 }
 
@@ -316,6 +365,7 @@ function sendQuery() {
     return;
   }
   // No scope: the browser owns it.
+  fresh.disabled = true;
   handler.query(state.showId, queryId, input.value);
 }
 
@@ -438,6 +488,10 @@ document.addEventListener('keydown', (e: KeyboardEvent) => {
     e.preventDefault();
     return;
   }
+  if (e.target instanceof Node && options.contains(e.target) &&
+      e.key !== 'Escape') {
+    return;
+  }
   switch (listKeyAction(e)) {
     case 'next':
       select(moveSelection(selected, items.length, 1), true);
@@ -505,6 +559,32 @@ callbackRouter.itemsChanged.addListener(
           rowKey(items[selected]!) :
           null;
       items = rows;
+      options.hidden = modeTracker.move;
+      if (!modeTracker.move) {
+        if (profile.checked) {
+          items = items.filter(item => item.kind !== ItemKind.kOtherSpaceTab ||
+              item.sameProfile);
+        }
+        // Only reorder browser-issued tokens. Never manufacture a destination.
+        const text = input.value.trim();
+        const priority = (item: Item) => {
+          if (!text) {
+            return pins.checked && item.pinned ? 0 : 1;
+          }
+          if (!reuse.checked && item.enabled &&
+              item.kind === ItemKind.kSuggestionUrl &&
+              matchesOpenUrl(text, item.url)) {
+            return 0;
+          }
+          if (reuse.checked && item.enabled && item.reusable &&
+              matchesOpenUrl(text, item.subtitle)) {
+            return 0;
+          }
+          return 1;
+        };
+        items = items.slice().sort((a, b) => priority(a) - priority(b));
+      }
+      fresh.disabled = modeTracker.move || freshIndex() < 0;
       const fallback = defaultSelection(
           items.map(item => ({informational: item.kind === ItemKind.kStatus})));
       selected = selectionAfterSnapshot(

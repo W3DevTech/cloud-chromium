@@ -23,6 +23,9 @@ std::vector<CommandBarRow> LocalTabProvider::Provide(
     }
     CommandBarRow row;
     row.item.kind = CommandBarItemKind::kOpenTab;
+    row.item.pinned = tab.pinned;
+    row.item.same_profile = true;
+    row.item.reusable = tab.reusable;
     row.item.title = title;
     row.item.subtitle = tab.url;
     row.item.url = tab.url;

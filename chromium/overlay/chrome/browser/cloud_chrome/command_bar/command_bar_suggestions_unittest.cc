@@ -292,6 +292,19 @@ TEST_F(BuildSuggestionRowsTest, DropsDuplicateOfAnOpenTabWithEquivalentSpelling)
   EXPECT_TRUE(Build({MakeSuggestion("https://DOCS.example", "docs")}).empty());
 }
 
+TEST_F(BuildSuggestionRowsTest, ExactAddressOffersFreshTab) {
+  CommandBarEnvironment::OpenTab tab;
+  tab.tab_id = 7;
+  tab.url = "https://docs.example/page?q=1#notes";
+  env_.tabs = {tab};
+  const auto rows = Build({}, tab.url);
+  ASSERT_EQ(1u, rows.size());
+  EXPECT_EQ(tab.url, rows[0].url);
+  EXPECT_EQ(CommandBarItemKind::kSuggestionUrl, rows[0].item.kind);
+  EXPECT_TRUE(Build({}, "https://docs.example/page?q=1").empty());
+  EXPECT_TRUE(Build({}, "https://docs.example/page?q=2#notes").empty());
+}
+
 TEST_F(BuildSuggestionRowsTest, DeniedPolicyRendersRowsDisabledWithTheReason) {
   env_.Pair(2);
   env_.SetLease(spaces::SpaceControlLeaseRegistry::Holder::kAgent, 2,

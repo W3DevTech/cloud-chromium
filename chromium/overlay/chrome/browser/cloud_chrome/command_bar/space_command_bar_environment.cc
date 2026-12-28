@@ -108,6 +108,9 @@ class SpaceCommandBarEnvironment : public CommandBarEnvironment {
         entry.url = DisplayUrl(tab->GetURL());
         entry.last_active = tab->GetLastActiveTime();
         entry.active = tab->IsActivated();
+        entry.pinned = tab->IsPinned();
+        entry.reusable = tab->GetURL().SchemeIsHTTPOrHTTPS() &&
+                         entry.url == tab->GetURL().spec();
         result.push_back(std::move(entry));
       }
     }
@@ -159,6 +162,10 @@ class SpaceCommandBarEnvironment : public CommandBarEnvironment {
           other.title = base::UTF16ToUTF8(tab->GetTitle());
           other.url = DisplayUrl(tab->GetURL());
           other.last_active = tab->GetLastActiveTime();
+          other.same_profile = tab->GetProfile() == GetCurrentSpaceProfile();
+          other.reusable = other.same_profile &&
+                           tab->GetURL().SchemeIsHTTPOrHTTPS() &&
+                           other.url == tab->GetURL().spec();
           result.push_back(std::move(other));
         }
       }
@@ -461,7 +468,8 @@ class SpaceCommandBarEnvironment : public CommandBarEnvironment {
   // belongs to that Space's own profile.
   bool IsTabInSpaceProfile(std::string_view space_id,
                            tabs::TabInterface* tab) const {
-    if (!tab || !service_) {
+    if (!tab || !service_ ||
+        spaces::SpaceBrowserService::IsAgentsPage(tab->GetContents())) {
       return false;
     }
     Profile* profile = service_->registry()->GetProfile(space_id);
