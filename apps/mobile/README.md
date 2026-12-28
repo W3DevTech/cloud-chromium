@@ -4,7 +4,7 @@ The native clients live together here. Each platform owns its build and tests.
 
 | Path | Contents |
 | --- | --- |
-| [ios](ios/) | SwiftUI and WebKit app, unit tests, UI tests and share extension |
+| [ios](ios/) | SwiftUI and WebKit app, unit tests and UI tests |
 | [android](android/) | Kotlin and Jetpack Compose app with Android WebView |
 | [shared](shared/) | Mobile assets, icons, design tokens and synthetic test fixtures |
 | [scripts](scripts/) | Tooling used by both mobile builds |
