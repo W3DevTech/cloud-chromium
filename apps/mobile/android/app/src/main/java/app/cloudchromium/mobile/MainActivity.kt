@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.content.Intent
 import android.webkit.*
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -41,6 +43,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(0, 0), navigationBarStyle = SystemBarStyle.light(0, 0))
         val data = runCatching {
             val rows = JSONArray(prefs.getString("spaces", "[]"))
             List(rows.length()) { i ->
@@ -218,7 +221,8 @@ class MainActivity : ComponentActivity() {
             Heading("Spaces")
             spaces.forEachIndexed { i, s ->
                 val owner = spaces.first { it.profile == s.profile }.name
-                Entry("${s.name} · ${s.tabs.size} tabs\nProfile · $owner") { active = i; save(); section = 0 }
+                val count = if (s.tabs.size == 1) "1 tab" else "${s.tabs.size} tabs"
+                Entry("${s.name} · $count\nProfile · $owner") { active = i; save(); section = 0 }
             }
             OutlinedTextField(name, { name = it.take(50) }, Modifier.padding(16.dp),
                 singleLine = true, label = { Text("New Space name") })
