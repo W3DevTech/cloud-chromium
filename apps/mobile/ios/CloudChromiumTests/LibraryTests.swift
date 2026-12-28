@@ -3,6 +3,12 @@ import WebKit
 @testable import CloudChromium
 
 final class LibraryTests: XCTestCase {
+    func testInvitations() {
+        let invite = "cloudchromium-mobile:linux.tail.ts.net#" + String(repeating: "f", count: 48)
+        XCTAssertEqual(Invitation(invite)?.host, "linux.tail.ts.net")
+        XCTAssertNil(Invitation(invite + "x"))
+        XCTAssertNil(destination("open " + invite))
+    }
     func testAddresses() {
         XCTAssertEqual(destination("example.org")?.host, "example.org")
         XCTAssertEqual(destination("two words")?.host, "www.google.com")

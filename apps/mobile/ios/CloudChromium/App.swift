@@ -3,8 +3,9 @@ import WebKit
 
 @main struct CloudChromiumApp: App {
     @StateObject private var browser = Browser()
+    @StateObject private var phone = Phone()
     var body: some Scene {
-        WindowGroup { Home().environmentObject(browser).tint(Color(red: 0.40, green: 0.26, blue: 0.78)) }
+        WindowGroup { Home().environmentObject(browser).environmentObject(phone).tint(Color(red: 0.40, green: 0.26, blue: 0.78)) }
     }
 }
 
@@ -127,10 +128,4 @@ struct Home: View {
             }
         }
     }
-}
-
-struct Connected: View {
-    let index: Int
-    let url: URL?
-    var body: some View { Text("Connect a Linux computer to continue.") }
 }
