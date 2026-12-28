@@ -29,6 +29,18 @@ struct Space: Codable, Identifiable {
     var profile = UUID()
     var pages = [Page()]
     var selected = 0
+    // Existing libraries predate editable shortcuts. An empty list is intentional.
+    private(set) var savedLinks: [URL]?
+    var favorites: [URL] { savedLinks ?? Self.startLinks }
+    static let startLinks = ["https://maps.google.com/", "https://www.notion.so/",
+                             "https://www.figma.com/", "https://kyoto.travel/"].compactMap { URL(string: $0) }
+    static func label(_ url: URL) -> String {
+        if let i = startLinks.firstIndex(of: url) { return ["Maps", "Notion", "Figma", "Kyoto"][i] }
+        return url.host?.replacingOccurrences(of: "www.", with: "") ?? url.absoluteString
+    }
+    mutating func toggleFavorite(_ url: URL) {
+        savedLinks = favorites.contains(url) ? favorites.filter { $0 != url } : favorites + [url]
+    }
 
     mutating func close(_ index: Int) {
         pages.remove(at: index)

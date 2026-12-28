@@ -3,6 +3,18 @@ import WebKit
 @testable import CloudChromium
 
 final class LibraryTests: XCTestCase {
+    func testDaybreak() throws {
+        XCTAssertEqual(greeting(8), "Good morning.")
+        XCTAssertEqual(greeting(14), "Good afternoon.")
+        XCTAssertEqual(greeting(21), "Good evening.")
+        var library = Library()
+        for url in Space.startLinks { library.current.toggleFavorite(url) }
+        let saved = try JSONEncoder().encode(library)
+        XCTAssertTrue(try JSONDecoder().decode(Library.self, from: saved).current.favorites.isEmpty)
+        library.add("Work", isolated: false)
+        XCTAssertEqual(library.current.favorites, Space.startLinks)
+    }
+
     func testInvitations() {
         let invite = "cloudchromium-mobile:linux.tail.ts.net#" + String(repeating: "f", count: 48)
         XCTAssertEqual(Invitation(invite)?.host, "linux.tail.ts.net")
