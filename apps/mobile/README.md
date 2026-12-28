@@ -11,3 +11,9 @@ The native clients live together here. Each platform owns its build and tests.
 | [../../packages/contracts](../../packages/contracts/) | Protocol definitions shared with the desktop and services |
 
 Keep native build files in each platform directory. The mobile clients do not need to join the Bun workspace.
+
+## Design and development
+
+Open [the interactive concept](docs/concept.html) in a browser to explore the two example flows. It uses sample data and simulates device actions.
+
+See [architecture](docs/ARCHITECTURE.md), [development](docs/DEVELOPMENT.md) and [release checks](docs/RELEASING.md).
