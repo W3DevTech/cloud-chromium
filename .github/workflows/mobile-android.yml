@@ -50,6 +50,7 @@ jobs:
             adb shell uiautomator dump /sdcard/window.xml || continue
             adb exec-out cat /sdcard/window.xml > "$RUNNER_TEMP/window.xml"
             if grep -q 'Continue browsing' "$RUNNER_TEMP/window.xml" && grep -q 'Vault' "$RUNNER_TEMP/window.xml"; then
+              sleep 2
               adb exec-out screencap -p > "$RUNNER_TEMP/daybreak-android.png"
               exit 0
             fi

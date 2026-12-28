@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.*
@@ -85,6 +86,7 @@ private val strokes = mapOf(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun Daybreak(space: Space, query: String, edit: (String) -> Unit, go: (String) -> Unit,
                         choose: (Int) -> Unit, select: (Int) -> Unit, favorites: (List<String>) -> Unit) {
+    val compact = LocalConfiguration.current.screenHeightDp <= 700
     var hour by remember { mutableIntStateOf(LocalTime.now().hour) }
     LaunchedEffect(Unit) { while (true) { delay(60000); hour = LocalTime.now().hour } }
     var removing by remember { mutableStateOf<String?>(null) }
@@ -101,10 +103,10 @@ private val strokes = mapOf(
             }
             IconButton({ choose(4) }, Modifier.background(Paper, CircleShape).semantics { contentDescription = "Vault" }) { Glyph("lock", 20) }
         }
-        Text(greeting(hour), Modifier.padding(top = 22.dp, start = 12.dp, end = 12.dp),
+        Text(greeting(hour), Modifier.padding(top = if (compact) 10.dp else 22.dp, start = 12.dp, end = 12.dp),
             fontFamily = FontFamily.Serif, fontSize = 37.sp, lineHeight = 42.sp, letterSpacing = (-1.6).sp, textAlign = TextAlign.Center)
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-            val artHeight = (maxWidth * .66f).coerceIn(210.dp, 315.dp)
+            val artHeight = if (compact) 188.dp else (maxWidth * .66f).coerceIn(210.dp, 315.dp)
             Image(painterResource(R.drawable.daybreak), null, Modifier.fillMaxWidth().height(artHeight).padding(bottom = 25.dp),
                 contentScale = ContentScale.FillBounds)
             Surface(Modifier.padding(horizontal = 18.dp).widthIn(max = 580.dp).fillMaxWidth(),
@@ -123,7 +125,7 @@ private val strokes = mapOf(
         }
         Column(Modifier.widthIn(max = 620.dp).padding(horizontal = 20.dp)) {
             space.favorites.chunked(4).forEach { group ->
-                Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth().padding(top = if (compact) 13.dp else 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     group.forEach { link ->
                         val i = space.favorites.indexOf(link) % 4
                         val label = linkName(link)
@@ -143,7 +145,7 @@ private val strokes = mapOf(
                     }
                 }
             }
-            Text("Continue browsing", Modifier.padding(top = 22.dp, bottom = 8.dp), color = Muted, fontWeight = FontWeight.SemiBold)
+            Text("Continue browsing", Modifier.padding(top = if (compact) 15.dp else 22.dp, bottom = 8.dp), color = Muted, fontWeight = FontWeight.SemiBold)
             val pages = space.tabs.indices.reversed().filter { space.tabs[it].url.isNotBlank() }
             if (pages.isEmpty()) Text("Open tabs in this Space will appear here.", color = Muted, fontSize = 13.sp)
             pages.forEach { i ->
