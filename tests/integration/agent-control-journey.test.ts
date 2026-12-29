@@ -3,8 +3,8 @@
 // agent is told to look at the page again before it carries on. Runs the standalone control plane over HTTP
 // with the real product gateway; needs a browser binary:
 //
-//   CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium \
-//     bun test tests/integration/agent-control-journey.test.ts
+//   CLOUD_CHROME_TEST_CHROME_BINARY="$PWD/deps/chromium/out/Release/CloudChromium" \
+//     bun test ./tests/integration/agent-control-journey.test.ts
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

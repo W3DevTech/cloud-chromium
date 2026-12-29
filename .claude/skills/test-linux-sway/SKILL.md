@@ -17,13 +17,15 @@ shows a build, wait for it.
 
 ```sh
 export PATH=/data/tools/depot_tools:$PATH
-cd /data/chromium-160/src && autoninja -C out/Release chrome
+test "$(git -C deps/chromium rev-parse HEAD)" = "$(git rev-parse HEAD:deps/chromium)" &&
+  (cd deps/chromium && autoninja -C out/Release chrome)
 ```
 
 Then confirm the checkout matches the repository, from the repository root:
 
 ```sh
-python3 scripts/chromium/source-layout.py --fork /data/chromium-160/src check
+python3 scripts/chromium/source-layout.py check --pin
+python3 scripts/chromium/source-layout.py export --fork deps/chromium --check
 ```
 
 If it differs, say which changes are in the build but not in `main` (or the

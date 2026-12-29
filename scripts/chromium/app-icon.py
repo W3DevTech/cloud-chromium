@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Writes every "Sunrise bar" product logo, into this repository and a Chromium checkout.
 
-    python3 scripts/chromium/app-icon.py --fork /data/chromium-160/src
-    python3 scripts/chromium/source-layout.py --fork /data/chromium-160/src export
+    python3 scripts/chromium/app-icon.py --fork deps/chromium
+    python3 scripts/chromium/source-layout.py --fork deps/chromium export
 
 The art is app-icon/icon-main.svg (48 px and up) and app-icon/icon-small.svg (below).
 Each image keeps the size and PNG colour type (palette or RGBA) of the file it replaces;

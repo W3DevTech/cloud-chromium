@@ -16,8 +16,8 @@
 // Run under a display, with a window manager, scrot, a C compiler (the XTest driver) and openssl:
 //
 //   ANALYTICS_EVIDENCE=.agents/tasks/2026-12-19/06-analytics/evidence \
-//   CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium \
-//     xvfb-run -a -s '-screen 0 1400x900x24' bun test tests/integration/analytics-browser-capture.test.ts
+//   CLOUD_CHROME_TEST_CHROME_BINARY="$PWD/deps/chromium/out/Release/CloudChromium" \
+//     xvfb-run -a -s '-screen 0 1400x900x24' bun test ./tests/integration/analytics-browser-capture.test.ts
 //
 // The window is fixed (1200x800 at 0,0), so the prompt's buttons and the Settings switch are at fixed places; the
 // numbers below come from the screenshots in the evidence folder. They hold with this build's fonts and sizes: if a

@@ -30,7 +30,7 @@ const node = process.env.CLOUD_CHROME_TEST_NODE ?? (existsSync("/usr/bin/node") 
 const argv = process.argv.slice(2);
 assert(argv.length === 0 || (argv.length === 2 && argv[0] === "--browser"), "usage: local-agent-e2e.ts [--browser <id>]");
 const attached = argv[1];
-const binary = resolve(process.env.CLOUD_CHROME_TEST_CHROME_BINARY ?? "/data/chromium-160/src/out/Release/CloudChromium");
+const binary = resolve(process.env.CLOUD_CHROME_TEST_CHROME_BINARY ?? join(root, "deps/chromium/out/Release/CloudChromium"));
 
 const HEADING = "Local agent fixture";
 const LATE = "This line came late";

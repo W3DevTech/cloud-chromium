@@ -128,7 +128,7 @@ export function principalProof(principalId: string): string {
 }
 
 const DEFAULTS = {
-  chromeBinary: "deps/chromium/out/Default/CloudChromium",
+  chromeBinary: "deps/chromium/out/Release/CloudChromium",
   headless: true,
   healthPath: "/healthz",
   hostname: "0.0.0.0",

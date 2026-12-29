@@ -11,8 +11,8 @@
 // Run under a display, with a C compiler for the XTest driver (clicks on the left menu are real mouse events):
 //
 //   SETTINGS_ERRORS_EVIDENCE=.agents/tasks/2026-12-20/08-release-fixes/evidence/settings-errors \
-//   CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium \
-//     xvfb-run -a -s '-screen 0 1400x900x24' bun test tests/integration/settings-console-errors-browser.test.ts
+//   CLOUD_CHROME_TEST_CHROME_BINARY="$PWD/deps/chromium/out/Release/CloudChromium" \
+//     xvfb-run -a -s '-screen 0 1400x900x24' bun test ./tests/integration/settings-console-errors-browser.test.ts
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

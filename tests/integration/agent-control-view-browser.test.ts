@@ -11,8 +11,8 @@
 // Needs a display (run under xvfb-run), scrot and a C compiler for the XTest driver:
 //
 //   AGENT_CONTROL_VIEW_EVIDENCE=.agents/tasks/2026-12-19/04-agent-control-view/evidence \
-//   CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium \
-//     xvfb-run -a -s '-screen 0 1400x900x24' bun test tests/integration/agent-control-view-browser.test.ts
+//   CLOUD_CHROME_TEST_CHROME_BINARY="$PWD/deps/chromium/out/Release/CloudChromium" \
+//     xvfb-run -a -s '-screen 0 1400x900x24' bun test ./tests/integration/agent-control-view-browser.test.ts
 //
 // The browser reads the control plane's address and the person's session from a private file named by
 // --cloud-chrome-agent-control-test-config (loopback only), and writes where its buttons and cursor are to

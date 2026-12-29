@@ -6,7 +6,7 @@ set -euo pipefail
 
 SKILL=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=${CC_REPO:-$(cd "$SKILL/../../.." && pwd)}
-CHROME=${CC_CHROME:-/data/chromium-160/src/out/Release/CloudChromium}
+CHROME=${CC_CHROME:-$REPO/deps/chromium/out/Release/CloudChromium}
 RUN_AS=${CC_SWAY_USER:-desktop}
 NAME=${CC_SWAY_NAME:-cc-sway}
 XNUM=${CC_SWAY_DISPLAY:-77}

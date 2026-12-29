@@ -1,7 +1,7 @@
 // Element refs and element actions on the product endpoint (page.element_*), end to end: stdio MCP against the
 // real product gateway and a real CloudChromium, on pages that include a hostile one.
 //
-//   CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium bun test tests/integration/mcp-product-elements.test.ts
+//   CLOUD_CHROME_TEST_CHROME_BINARY="$PWD/deps/chromium/out/Release/CloudChromium" bun test ./tests/integration/mcp-product-elements.test.ts
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";

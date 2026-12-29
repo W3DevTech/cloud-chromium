@@ -219,6 +219,19 @@ GitHub environment and temporary relay described in [CI setup](infra/ci/README.m
 secret values are provisioned at run time and must not be copied into this
 repository.
 
+## Local Linux browser path
+
+The Sway launcher and local agent integration runner expect
+`deps/chromium/out/Release/CloudChromium` under the repository root.
+Before building, compare `git -C deps/chromium rev-parse HEAD` with
+`git rev-parse HEAD:deps/chromium`. If they differ, preserve any local
+changes and check for a mounted checkout before switching versions.
+
+To test a separate existing binary, set `CC_CHROME` for Sway,
+`CLOUD_CHROME_TEST_CHROME_BINARY` for integration tests, or
+`CLOUD_CHROME_CHROME_BINARY` for the standalone control plane.
+Use absolute paths so child processes can change working directories.
+
 ## Publishing the complete Chromium source
 
 [W3Dev/chromium](https://github.com/W3Dev/chromium) has two branches per published version.

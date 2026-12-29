@@ -13,8 +13,8 @@
 // Run under a display (a window manager is not needed), with scrot and a C compiler for the XTest driver:
 //
 //   COMMAND_BAR_EVIDENCE=.agents/tasks/2026-12-20/08-release-fixes/evidence/command-bar \
-//   CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium \
-//     xvfb-run -a -s '-screen 0 1400x900x24' bun test tests/integration/command-bar-typed-urls-browser.test.ts
+//   CLOUD_CHROME_TEST_CHROME_BINARY="$PWD/deps/chromium/out/Release/CloudChromium" \
+//     xvfb-run -a -s '-screen 0 1400x900x24' bun test ./tests/integration/command-bar-typed-urls-browser.test.ts
 //
 // No name resolves (--host-resolver-rules), so a search that the bar falls back to cannot reach any host.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";

@@ -7,7 +7,7 @@
 //  3. The operator endpoint with a real browser: the task name and action labels reach the control plane.
 //
 // 2 and 3 need a browser binary:
-//   CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium bun test tests/integration/mcp-control-view.test.ts
+//   CLOUD_CHROME_TEST_CHROME_BINARY="$PWD/deps/chromium/out/Release/CloudChromium" bun test ./tests/integration/mcp-control-view.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";

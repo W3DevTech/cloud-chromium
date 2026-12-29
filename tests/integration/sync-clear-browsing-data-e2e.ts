@@ -9,7 +9,7 @@
 // Run (needs Docker for the database and a built browser):
 //   docker run --rm -d --name cc-pg-wf -e POSTGRES_PASSWORD=test -p 127.0.0.1:55433:5432 postgres:16-alpine
 //   CLOUD_CHROME_AUTH_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres \
-//   CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium \
+//   CLOUD_CHROME_TEST_CHROME_BINARY="$PWD/deps/chromium/out/Release/CloudChromium" \
 //     bun tests/integration/sync-clear-browsing-data-e2e.ts
 //
 // Checks: the server has the history rows; "Last hour" removes the recent ones and keeps the three day old

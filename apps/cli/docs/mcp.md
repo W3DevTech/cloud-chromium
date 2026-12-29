@@ -601,7 +601,7 @@ tests skip. The control view has its own files:
   scripting (needs a browser).
 - `tests/integration/mcp-control-view.test.ts` (not in the `test:mcp` list,
   run it directly): stdio against the fake plane over HTTP; with a browser
-  (`CLOUD_CHROME_TEST_CHROME_BINARY=/data/chromium-160/src/out/Release/CloudChromium`)
+  (`CLOUD_CHROME_TEST_CHROME_BINARY="$PWD/deps/chromium/out/Release/CloudChromium"`)
   stdio against the real product gateway (fill, takeover, person acts, hand
   back, `SNAPSHOT_REQUIRED`, snapshot, continue), the task name and action
   label in the real control view, and the operator endpoint.
