@@ -219,6 +219,34 @@ GitHub environment and temporary relay described in [CI setup](infra/ci/README.m
 secret values are provisioned at run time and must not be copied into this
 repository.
 
+## Publishing the complete Chromium source
+
+[W3Dev/chromium](https://github.com/W3Dev/chromium) has two branches per published version.
+`cloudchromium/<version>` is the unchanged upstream commit pinned by
+`deps/chromium`. CI checks out that commit and applies the layout once.
+`cloudchromium/<version>-patched` is a public snapshot of the resulting source
+tree. Never use the snapshot as the gitlink or apply the layout to it again.
+
+Keep changes in this repository's `chromium/` patches, overlay and branding
+rules. After pushing reviewed changes to main, use a Chromium checkout with
+the base object available, `origin` set to `https://github.com/W3Dev/chromium.git`
+and Google Chromium as `upstream`. Keep the gclient solution URL aligned with
+origin. Preview first, then publish with an account that can push to the fork.
+
+```sh
+scripts/chromium/publish-source.sh /path/to/chromium
+scripts/chromium/publish-source.sh /path/to/chromium --publish
+```
+
+The publisher reads the committed layout at HEAD and uses a temporary index.
+It checks the fingerprint, pin and clean remote branch, screens the generated
+diff for common credential and artifact patterns, and never stages local files.
+Review the source for sensitive data before publishing. The screen cannot
+identify every secret. Publication requires main to match origin/main. It
+creates a child of the previous snapshot, skips identical trees and verifies
+the pushed tree and clean branch. Each new commit records the CloudChromium
+revision and layout fingerprint. Do not edit the generated branch directly.
+
 ## Updating Chromium
 
 Update the fork pin, the `chromium/` folder (with its `FINGERPRINT`) and the
